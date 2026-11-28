@@ -210,8 +210,9 @@ class Server:
                 argv = [exe, "test", str((self.work / unit).resolve()), "--nologo", "--verbosity", "quiet",
                         f"-p:RestoreSources={cache}", "-consoleLoggerParameters:ErrorsOnly;NoSummary",
                         # Quiet the build, not the tests: a failing test's message and stack are what the
-                        # caller needs.
-                        "--logger", "console;verbosity=normal",
+                        # caller needs. "minimal" prints those and the totals; "normal" also lists every
+                        # passing test, which made a passing run cost tens of kilobytes (Egret, section 5.7).
+                        "--logger", "console;verbosity=minimal",
                         # Leave no compiler or build server running after the call: a lingering one
                         # holds files in the session and outlives the run.
                         "-p:UseSharedCompilation=false", "-nodeReuse:false"]
