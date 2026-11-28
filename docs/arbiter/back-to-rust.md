@@ -1350,8 +1350,29 @@ carry the session's identity on every event.
 - **If the service cannot be reached, the adapter adds nothing.** With no
   session it cannot know what was already given, and repeating is worse
   than silence.
-- The record is bounded in size and in age. Where it is kept and for how
-  long is a question for the user (number 20 below).
+- **Retention, decided by the user on 28 November 2026.** The record has
+  two parts with different lifetimes:
+
+  | Part | Holds | Kept | Stored |
+  | --- | --- | --- | --- |
+  | Working state | The task as last stated, names and paths from prompts, files and ranges the agent read | One hour after the session's last event | Memory only, never on disk |
+  | Supplied-facts list | Identifiers of what AIRK already added: locations, test links, commands, whether the map was given. No prompt text, no file content | 24 hours after the last event | Memory, with a small file in AIRK's own state folder so it survives a service restart |
+
+  - Both parts end at once when the client reports the session ended.
+  - Caps apply as well as time: a maximum number of sessions and a maximum
+    size for each; the oldest go first.
+  - `airkctl` lists the sessions AIRK is tracking and clears one or all.
+    Explorer shows what was injected into a session while its record
+    exists.
+  - Nothing is written into the repository and nothing is sent anywhere.
+  - When the working state has expired and the list has not, AIRK still
+    avoids repeats and ranks additions without task context, using a
+    stricter threshold for adding anything.
+  - The 24 hours covers a break and an overnight resume. No measurement
+    supports that figure over 8 or 72; it is a setting.
+  - What sessions teach about a repository (question 21) is a separate
+    record with no prompt text and no session identity, and neither timer
+    applies to it.
 
 #### What stays for people
 
@@ -1449,6 +1470,10 @@ About the product, for the user:
     that calls the service the right answer?
 20. The session record holds the user's prompts and what the agent read.
     Where is it kept, for how long, and can the user see and clear it?
+    **Answered, 28 November 2026:** working state in memory for one hour
+    after the last event; a list of supplied facts, without prompt text,
+    for 24 hours; both visible and clearable. Details under "The session
+    record and the hook adapter" above.
 21. May the map carry what earlier sessions found late? That means
     learning from sessions, with a person able to review what was learned.
 22. What happens to users of the seven tools? A period with both
