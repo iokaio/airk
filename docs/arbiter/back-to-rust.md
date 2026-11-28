@@ -48,6 +48,14 @@ and the two private result files of series `E2E-single-r1`.
      supports.
 7. **Keep the lexical index.** Add the topical map as a derived view and
    read-only live reads beside it (section 8).
+8. **The solution may not be a retrieval tool.** The interventions that
+   improved agents in published work mostly reached the agent without it
+   choosing a new tool. Sections 6.6 to 6.9 set out what a solution might
+   be, first within AIRK's present shape and then without that limit: a
+   local scout, a context manager, a verification service, memory learned
+   from sessions, and structure-aware search and read. This is speculation.
+   The paid sessions are shaped to measure the ceiling of each (section
+   5.6).
 
 ## 2. Inventory of experiment levers
 
@@ -276,6 +284,8 @@ points that change this plan.
 
 Purpose: watch what an unaided agent does on a wider and more realistic
 range of work than twenty development tasks in two repositories.
+Section 5.6 lists the eight measurements every session must yield; the
+task set and the coding rules are built to produce them.
 
 - **Budget: $200**, a hard ceiling across the whole study, tracked from
   session receipts. Sessions so far have cost about $0.06 to $0.25 each,
@@ -375,6 +385,8 @@ One document, `docs/arbiter/agent-needs-study.md`, that answers:
 4. How much of the cost could any outside help remove at all?
 5. Which hand-supplied facts changed behavior and cost, and which did not?
 6. What do outside sources add or contradict?
+7. What is the measured ceiling of each candidate direction (the eight
+   measurements of section 5.6)?
 
 The user reviews this report before the design review begins.
 
@@ -426,6 +438,40 @@ What changes:
   role of a file. Do not tell the agent how to work; the Badger skill and
   the test-first instruction both lowered results.
 - **Guard.** Correctness in every comparison.
+
+### 5.6 Measurements the paid sessions must produce
+
+The sessions are unaided, so they cannot test a solution. They can
+measure how much room each candidate in sections 6.8 and 6.9 has. Every
+session is coded for the eight measurements below, and tranche 3 tests the
+facts by hand.
+
+| # | Measurement | How it is taken | What it decides |
+| --- | --- | --- | --- |
+| 1 | Which late fact dominates: a hidden dependency, the covering test, or how to build and run | Each late fact from the Part A coding is classed by kind, per repository and task kind | Which information to supply first |
+| 2 | How much reading is waste | Files and ranges read that the session never edits, cites or uses in its answer, as a share of bytes read | The room for narrower reads and for a reading set |
+| 3 | How much of discovery is reading to find, and how much is reading to understand | Reads of files later used count as understanding; reads that only led to the next search count as finding | The ceiling for a local scout |
+| 4 | How much context is carried but never used again | Tool results that no later edit, answer or search draws on, weighted by the round trips they were carried through | The ceiling for a context manager |
+| 5 | How often facts and failures repeat across sessions of one repository | The same late fact or the same failure cause seen in two or more sessions | The value of memory learned from sessions |
+| 6 | What verification costs and why | Verification cost split into choosing tests, running them, reading results and repairing; whether the first run was the right tests | The room for a verification service |
+| 7 | Whether a hand-written orientation card reduces read waves with correctness held | Tranche 3: matched pairs with and without a card of build, test layout and main components | Whether an up-front map earns its tokens |
+| 8 | Whether enriched search results are used and help | Tranche 3: matched pairs where search results are given by hand with the enclosing range, callers and covering tests | Whether structure inside ordinary answers works |
+
+What this adds to the session design in section 5.2:
+
+- Tasks are chosen so each repository has several sessions of related
+  work. Measurement 5 needs repeats within a repository, not only across
+  them.
+- Every coding task has tests the agent can run, and the commands it runs
+  are recorded. Measurement 6 needs them.
+- Each session's final answer or patch is kept with the transcript so that
+  what was used can be told from what was only read (measurements 2 to
+  4). These three are judged directly from the transcript and will carry
+  some judgment; the coding rules are written down before the sessions
+  run.
+- The orientation card and the enriched results for tranche 3 are written
+  by hand from the repository, before the matched sessions, and never from
+  a task's reference answer.
 
 ## 6. Design review: what AIRK can do against what it should do
 
@@ -516,9 +562,158 @@ the CLI and Explorer.
 ### 6.5 Output of the review
 
 `docs/arbiter/agent-surface-review.md`: each assumption kept, changed or
-dropped, with its evidence; the proposed tool set with each tool's purpose
-stated as the agent work it removes; what changes for human surfaces; and
-the contract decisions required. The user approves this before code.
+dropped, with its evidence; each direction in sections 6.8 and 6.9 with
+its measured ceiling from section 5.6 and a verdict; the proposed tool set
+or other delivery, with each part's purpose stated as the agent work it
+removes; what changes for human surfaces; and the contract decisions
+required. The user approves this before code.
+
+### 6.6 What the sources say about few tools, and what improved agents
+
+The advice to offer few tools has more opinion behind it than
+measurement.
+
+- Anthropic's posts call bloated tool sets a common failure mode and
+  advise a minimal set. Claude Code has about 20 tools and a high bar for
+  adding one. No threshold or measurement is given.
+- The harness study has the only numbers. One strong model did as well
+  with a shell alone as with the full tool set, at half the cost (69.4% at
+  $1.11 against 65.8% at $2.33). Another collapsed with a shell alone
+  (45.4% against 68.6%). "Fewer is better" depends on the model.
+- Figures such as accuracy degrading past 30 to 50 tools are second-hand;
+  the originals were not found.
+- Our own measurement is about 12,900 tokens for seven tools and a skill.
+
+The firmest evidence concerns whether an offered tool is used at all: the
+dependency-graph tool was called in 42 percent of trials despite an
+instruction.
+
+What improved agents, and how it reached them:
+
+| Intervention | Result | How it reached the agent |
+| --- | --- | --- |
+| Dependency graph | 99.4% of required files on hidden-dependency tasks, against 76.2% | A separate tool, called less than half the time |
+| Build-and-test map, about 5,200 tokens | Time down 54%, accuracy up 12% | Loaded up front; no call needed |
+| Code-to-test map | Test regressions 6.08% to 1.82% | A static text file the agent queries |
+| Graph expansion inside lexical search | File accuracy up 12 to 14 points | Inside the search the agent already runs |
+| Pruning what reads return | Tokens down 23%, success unchanged | Inside the agent's own read step |
+| Concise reply format | About a third of the tokens | A parameter on an existing tool |
+
+The gains that did not depend on the agent's choice arrived whole. The
+one that did was capped by adoption. Sources and their limits are on the
+[sources page](agent-needs-sources.md).
+
+### 6.7 AIRK's challenges against that pattern
+
+1. **AIRK sits outside the agent's loop.** The two strongest designs
+   changed the agent's own search and read steps. AIRK, as an MCP server,
+   is a set of extra tools beside them.
+2. **The fixed charge.** Seven definitions and a skill are paid for before
+   any benefit.
+3. **Adoption.** Natural use was 1 in 4 in the last comparison.
+4. **Freshness.** Claude Code's makers dropped a pre-built index because
+   indexes go stale as the agent edits.
+5. **Over-reading.** Agents open many times more files than they need,
+   and a reply that adds text does not stop them.
+
+### 6.8 What a solution might look like, close to AIRK's present shape
+
+Speculation. The paid sessions decide which parts survive.
+
+- **An orientation card.** A small per-repository map generated from the
+  index: how the repository builds and tests, where tests live, its main
+  components and entry points. Delivered as a file the agent loads at
+  start, like the project's guidance file. No tool call and no adoption
+  problem. (Measurement 7.)
+- **Structure inside answers the agent already wants.** A search hit
+  carries its enclosing definition's range, its callers and its covering
+  tests. This works only if AIRK's search is a strict improvement on grep,
+  so the agent uses it out of habit. (Measurement 8.)
+- **Reaching into the native loop.** Some agents let an outside program
+  add context to a tool result; in Claude Code that is a hook after Grep
+  or Read. AIRK could append "related: these three files, this test" to an
+  ordinary grep result. It is specific to each client and untested.
+- **One or two tools, not seven.** Likely a "what belongs with this" call
+  that returns a reading set with roles and tests, and little else. The
+  rest stays in the CLI for people.
+- **Narrower reads.** The index knows where definitions start and end, so
+  AIRK can offer the part of a file that matters. (Measurement 2.)
+- **Live bytes.** Reading current files at reply time answers the
+  staleness objection.
+
+A first guess, held loosely: the orientation card and in-loop enrichment
+carry most of the value, and Gather Context shrinks to the reading-set
+call.
+
+### 6.9 Without the constraint of what AIRK is today
+
+The user's direction of 28 November 2026: do not be constrained by what
+AIRK is today. Without that limit the question is what would remove the
+most agent work, and the answer may not be a retrieval tool. Most cost is
+the agent reading its way to understanding; most failure is a wrong
+change a test would have caught. Five directions follow, ordered by where
+the money is.
+
+1. **A local scout that does the reading for free.** Discovery is 73 to
+   94 percent of cost in our sessions, and every token of it is billed.
+   AIRK already runs a model on the user's GPU. Instead of reranking
+   passages, a local model runs the search-and-read waves on local compute
+   and hands the paid agent a reading set with roles. Anthropic describes
+   sub-agents returning 1,000 to 2,000 tokens from tens of thousands
+   explored. The catch: the paid agent must still understand the code, and
+   time before the first edit goes with success. The scout hands over what
+   to read, not a summary to trust. (Measurement 3.)
+2. **A context manager between the agent and its model.** Cache reads are
+   the largest token category in every phase, and pruning what reads
+   return cut tokens 23 percent with no loss of success. A layer that
+   trims tool results, drops repeated reads and keeps the lines that
+   matter attacks cost whatever the agent is doing. It is not search, and
+   it needs a position inside the agent's loop. (Measurement 4.)
+3. **A verification service.** It answers three questions: which tests
+   cover what I am about to change; what is the cheapest way to run them
+   here; what does the failure mean, in three lines. Test output made
+   repairs 70 percent cheaper in the Dragonfly series, and a code-to-test
+   map cut regressions by two thirds. It could go as far as running the
+   tests in a sandbox and returning the verdict. (Measurement 6.)
+4. **Repository memory learned from the sessions themselves.** In the
+   Caribou series eleven failing patches hit the same fault, reusing one
+   HTTP response object across sync and async tests. Every session
+   rediscovered it or failed to. A system that watches agent sessions,
+   extracts the fact that arrived late or the mistake that recurred, and
+   writes it into what the next session starts with would have prevented
+   most of those failures. The study done by hand here becomes the
+   product. (Measurement 5.)
+5. **A replacement for the agent's own tools.** Agents ignore optional
+   tools but always use search and read. Ship structure-aware versions of
+   those: a search that returns the hit, its enclosing definition, its
+   callers and its tests; a read that returns the relevant part. This
+   means being a plug-in, or the harness itself. (Measurements 2 and 8.)
+
+They are layers of one thing, a system that makes a repository cheap for
+an agent to work in:
+
+| Layer | Removes | Evidence so far |
+| --- | --- | --- |
+| Learned memory and orientation card | Rediscovery of repeated facts and mistakes | Caribou repeats; build-map study |
+| Local scout | Paid reading waves | Our cost split; the sub-agent pattern |
+| Structure-aware search and read | Follow-the-name chains, over-reading | Our late-read finding; in-loop graph study |
+| Context manager | Carried and repeated context | Pruning study; cache-read share |
+| Verification service | Wrong patches, repair cycles | Dragonfly; code-to-test map |
+
+The index stays underneath all five as the source of structure, tests and
+history. People keep search and answer on top of the same index.
+
+What is not known:
+
+- Whether a local model is a good enough scout. A weak model fails at
+  localization about half the time in published work.
+- Whether clients allow the in-loop position. It differs for Claude Code,
+  Codex and Cursor, and some may allow none.
+- Whether pruning context costs correctness on harder tasks than the
+  benchmark's.
+- Several of these cross lines the project has drawn so far: agent
+  orchestration, running tests, sitting between the agent and its model.
+  Each is a decision for the user (section 11).
 
 ## 7. Porting the best of the prototype, with levers
 
@@ -880,6 +1075,13 @@ For the study:
 
 For the design review, when it is reached:
 
+- Whether AIRK may take on work outside retrieval, each a line the
+  project has drawn so far: orchestrating a local scout model; running
+  tests or a sandbox; sitting between the agent and its model to manage
+  context; watching agent sessions to learn from them; shipping as a
+  plug-in or hook inside a client. The standing rules forbid unapproved
+  agent orchestration and sidecars, so each needs an explicit decision.
+
 5. Whether the MCP tool set, names and reply forms may change again.
 6. Whether AIRK may answer verification questions (which tests, how to run
    them), which is new ground for the product.
@@ -893,6 +1095,12 @@ For the design review, when it is reached:
     or written once an hour and read cheaply after, as in real use.
 
 ## 12. Limits of this analysis
+
+- Sections 6.8 and 6.9 are speculation. No part of them has been built or
+  tested, and the evidence behind each is a different study, on different
+  agents and tasks, mostly preprints.
+- Measurements 2 to 4 in section 5.6 depend on judging what the agent
+  "used". They will be approximate.
 
 - The E2E comparison is four pairs, one session each. The arithmetic on the
   session-start charge is exact; its cause is inferred from token
