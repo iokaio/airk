@@ -109,9 +109,10 @@ Dragonfly repair sessions.
 
 ## Part B: new unaided sessions
 
-Not started. Needs: consent for `askthefiles`, `airk` and `ServiceWire`; a
-frozen task set across the five repositories; test access in the session;
-model settings recorded (finding 8).
+Not started. Planned in [agent-needs-sessions.md](agent-needs-sessions.md):
+series Egret (breadth, 80 sessions), Firefly (depth, 60) and Gecko
+(hand-supplied help in four arms, 160), under the $200 ceiling. Needs the
+user's consent for `askthefiles`, `airk` and `ServiceWire`, and a go.
 
 ## Part C: online research
 
