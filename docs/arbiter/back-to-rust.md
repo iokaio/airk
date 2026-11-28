@@ -2459,8 +2459,6 @@ section or step named holds the detail. Update this list as work closes.
 - [x] Task set for four repositories, each task proven (28 tasks)
 - [x] Series Egret: 56 sessions, $11.81 (5.7)
 - [x] Series Firefly: 20 sessions with concise test output, $3.77 (5.7)
-- [ ] Correct the two rubrics found wrong in Egret (askthefiles-E7, servicewire-E6)
-- [ ] Remove about 20 GB of series build output after review
 
 ### Design (section 6)
 
@@ -2473,9 +2471,9 @@ section or step named holds the detail. Update this list as work closes.
 - [x] All 28 questions answered and accepted
 - [x] Time limits and the map-size rule set
 - [x] Implementation plan rewritten for the accepted design (section 10)
-- [ ] The user's review of section 10, with its choices (10.3) and deferrals (10.7)
-- [ ] The user's go
-- [ ] Standing assignment updated in `CLAUDE.md`, `AGENTS.md` and `docs/agent-current-work.md`
+- [x] The user's review of section 10, with its choices (10.3) and deferrals (10.7)
+- [x] The user's go
+- [x] Standing assignment updated in `CLAUDE.md`, `AGENTS.md` and `docs/agent-current-work.md`
 
 ### Phase 0: prove the idea by hand, and probe delivery
 
