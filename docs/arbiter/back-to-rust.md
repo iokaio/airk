@@ -1036,8 +1036,11 @@ What is not known:
 Revised 28 November 2026 after the Egret and Firefly results (section 5.7)
 and the user's direction that day. It replaces the earlier version of this
 section, which leaned on a generated file in the repository and a skill.
-**Nothing here is built or decided.** Section 6.11 holds the comparison of
-the three clients' hook documentation that this section relies on.
+**Nothing here is built.** The design and the answers to its 28 open
+questions were accepted by the user on 28 November 2026; building waits
+for a rewritten implementation plan and the user's go. Section 6.11 holds
+the comparison of the three clients' hook documentation that this section
+relies on.
 
 #### What the user has directed
 
@@ -1511,9 +1514,16 @@ About proving it:
 
 On 28 November 2026 the user asked for the recommendation to be applied to
 every open question and set out for review. The user reviewed them the
-same day: 11, 15, 16, 20, 22, 26 and 28 are decided, and 7, 9, 10 and 12
-were changed on the user's direction. **The rest are proposed, not
-decided.** The numbers match the questions above.
+same day, changed eight (7, 9, 10, 11, 12, 22, 26, 28), had already
+settled three (15, 16, 20), and then accepted the rest as proposed.
+**All 28 answers below are accepted by the user as of 28 November 2026.**
+Two readings were accepted with them: verifying the test-run catalog
+means examining each cloned repository, with tests run only where a
+toolchain is already installed; and the product never runs tests while
+the evaluation on the study repositories still does, to learn which tests
+truly cover a change. Acceptance settles the design. It is not a go to
+build: the implementation plan (section 10) predates this design and has
+to be rewritten and approved first. The numbers match the questions above.
 
 *About the clients. These cannot be settled by discussion; the proposed
 answer is how each will be found out.*
