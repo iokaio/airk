@@ -185,7 +185,10 @@ class Server:
                 # Restore from the machine's package cache only: a missing package fails here, never downloads.
                 cache = os.environ.get("NUGET_PACKAGES") or str(Path(os.environ.get("USERPROFILE", "")) / ".nuget" / "packages")
                 argv = [exe, "test", str((self.work / unit).resolve()), "--nologo", "--verbosity", "quiet",
-                        f"-p:RestoreSources={cache}", "-consoleLoggerParameters:ErrorsOnly;NoSummary"]
+                        f"-p:RestoreSources={cache}", "-consoleLoggerParameters:ErrorsOnly;NoSummary",
+                        # Leave no compiler or build server running after the call: a lingering one
+                        # holds files in the session and outlives the run.
+                        "-p:UseSharedCompilation=false", "-nodeReuse:false"]
                 if names:
                     argv += ["--filter", "|".join(f"FullyQualifiedName~{name}" for name in names)]
             else:
@@ -210,6 +213,7 @@ class Server:
             system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
             env["PATH"] = os.pathsep.join([str(Path(exe).parent), str(system / "System32"), str(system)])
             env.update({"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_CLI_UI_LANGUAGE": "en",
+                        "MSBUILDDISABLENODEREUSE": "1", "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
                         "CARGO_TERM_COLOR": "never", "CARGO_NET_OFFLINE": "true"})
         start = time.monotonic()
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,

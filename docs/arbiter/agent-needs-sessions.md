@@ -584,3 +584,57 @@ server can now supply coding tasks with tests. Still to measure: the cold
 and warm build of the larger packages (the server itself), before a task
 that needs them is accepted. Sessions that run Cargo share one target
 folder and so run one at a time.
+
+### 11.12 `ServiceWire`'s eight Egret tasks are written (28 November 2026)
+
+The task files are private inputs under the campaign folder. Two areas of
+four related tasks each.
+
+| Slot | Kind | Width | Area | Check | State |
+| --- | --- | --- | --- | --- | --- |
+| E1 | Bug fix, failing test visible | narrow | Host lifecycle and logging | One extracted test | Proven |
+| E2 | Small change to a named class | narrow | Host lifecycle and logging | One extracted test | Proven |
+| E3 | Feature across several files | broad | Host lifecycle and logging | One extracted test | Proven |
+| E4 | Bug fix | narrow | Parameter wire format | One extracted test | Proven |
+| E5 | Write tests for existing behavior | broad | Parameter wire format | Four planted faults the new tests must catch | Faults located; grader not built |
+| E6 | Trace a call, client to host and back | broad research | Call path | Rubric of 8 facts, 6 essential | Written |
+| E7 | Where settings are decided | narrow research | Compression settings | Rubric of 5 facts | Written |
+| E8 | Two-step change, second depends on first | broad | Parameter wire format | One extracted test | Proven |
+
+"Proven" means `study_task_check.py` ran the check on clean copies and saw
+it fail on the base commit and pass on the solution commit.
+
+Departures from the task matrix of section 4.2:
+
+- **No task needs a rule found only in documents.** At the commits these
+  tasks start from, `ServiceWire` has no documents beyond its README. Slot
+  4 is a second bug fix instead. That kind has to come from the other
+  repositories.
+- **The test-writing task is graded by planted faults.** The solver's new
+  tests must pass on its own final copy, the library must be unchanged,
+  and each of four single-line faults (a changed type code) must make at
+  least one new test fail. The grader for this is still to write.
+- **A feature task's check fails on the base by not compiling,** since the
+  check calls what the feature adds. The other proofs fail on an
+  assertion or an exception.
+
+**A leftover compiler server, found and fixed.** After the proofs, one
+proof folder could not be deleted: `dotnet test` had left its shared C#
+compiler server running, holding files inside the folder. The test tool
+now turns off the shared compiler and build-node reuse for every .NET
+run. A re-run of the E1 proof left no build process behind, and the proof
+copies are removed once each proof is written. Each study session's test
+runs will be a little slower for it.
+
+Preparation still to do, replacing the list in section 11.10:
+
+1. 24 more Egret tasks: 8 each for `askthefiles`, `munarium` and
+   `bookbuilder`, with at least one that needs a rule from documents.
+2. The planted-fault grader for test-writing tasks.
+3. A real test run for `bookbuilder`'s .NET tests, and for `munarium`'s
+   larger Rust packages.
+4. Deliver repository guidance through the session's system prompt in the
+   harness, recorded in each receipt.
+5. Extend `session_study.py` for measurements 1 to 6, with the coding
+   rules written down first.
+6. Run the test tool once through its checked-session guard, end to end.
