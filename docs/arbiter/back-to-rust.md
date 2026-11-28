@@ -1098,7 +1098,7 @@ How each client is told, to be confirmed per client:
 | Route | Loaded | Freshness | Reach |
 | --- | --- | --- | --- |
 | The MCP server's own instructions text | By the client at connect | Generated for each connection from the current index | Any MCP client; size limits vary and AIRK's is 512 bytes today |
-| A generated map file referenced from `CLAUDE.md` or `AGENTS.md` | By the client at session start | As of the last regeneration | Any client that reads a guidance file |
+| A generated map file referenced from `CLAUDE.md` or `AGENTS.md` | By the client at session start | As of the last regeneration | Any client that reads a guidance file. Set aside on 28 November 2026 in favor of the session-start hook (section 6.11) |
 | A session-start hook that prints the map | By the client at session start | Generated at that moment | Claude Code; others differ |
 | The skill body | Only when the agent opens the skill | Shipped with AIRK | Clients with skills |
 
@@ -1183,6 +1183,75 @@ exists. A check in the build compares them.
 
 The session plan is in
 [agent-needs-sessions.md](agent-needs-sessions.md).
+
+### 6.11 Delivering the map by hook: what the three clients document
+
+The user's direction of 28 November 2026: prefer injecting the map at
+session start over writing it to a file, so that nothing resembling a
+prompt or instruction is written into the indexed repository. This
+replaces the generated file and managed block of section 6.10 as the
+primary route. The table is from each client's documentation as read on
+that date (Claude Code: hooks, sub-agents, memory and context-window
+pages; Codex: hooks and subagents pages; Copilot: hooks reference, the VS
+Code hooks page and the CLI hooks guide). **None of it has been run.**
+"Not stated" means the pages read do not say.
+
+| Question | Claude Code | Codex | GitHub Copilot |
+| --- | --- | --- | --- |
+| Session-start hook can add context the model sees | Yes, `additionalContext` | Yes; plain output or `hookSpecificOutput.additionalContext`, added as developer context | Yes, `additionalContext`; whether it arrives as system or user text is not stated |
+| What the hook is told | Working folder, session, source | `cwd`, `session_id`, model, permission mode, `source` (startup, resume, clear, compact, fork) | `cwd`, `sessionId`, `source` (startup, resume, new), optional first prompt |
+| Does a sub-agent see what session start added | No: a sub-agent starts with a fresh context (its own system prompt, the delegated task, `CLAUDE.md`, git status) | Not stated | Not stated |
+| Sub-agent start hook can add context | Yes | Yes, `additionalContext` as developer context for the sub-agent; matched by agent type | Yes, `additionalContext` prepended to the sub-agent's first user message; matched by agent name |
+| Sub-agents that emit no start event | None noted | None noted | The built-in `general-purpose` agent emits no sub-agent start or stop event; the other built-in agents and custom agents do |
+| Tool hooks fire inside a sub-agent | Yes, same configured hooks, with the agent's id and type in the input | Not stated; the tool-hook inputs list no agent id | Hooks that fire inside a sub-agent carry agent id and type; not stated outright that tool hooks do |
+| After-tool hook can add context | Yes | Yes, for shell, patch, MCP and other local tools; not hosted tools | Yes, appended to the tool result (10 KB cap on combined additions); can also replace the result |
+| After compaction | Earlier hook context is summarized away; session start runs again with source `compact` | Session start runs again with source `compact`; there are before- and after-compaction hooks | A before-compaction hook exists, notification only; whether session start runs again is not stated |
+| Hook configuration outside the repository | User-level settings | `~/.codex/hooks.json` or the user's `config.toml` | `~/.copilot/hooks/` or user settings, for the CLI, VS Code and the app |
+| Where it must be in the repository | Nowhere | Nowhere | The cloud agent reads only `.github/hooks/*.json` in the repository |
+| Trust | Project-level agent hooks need the workspace trusted | Hooks must be reviewed and trusted; trust is tied to the hook's hash, and a changed hook is skipped until trusted again | Repository hooks need a trusted folder |
+| Limits | Not gathered | 600 s default time limit; about 2,500 tokens of model-visible output per hook by default | 30 s default time limit, failing open; 10 MiB output cap |
+| Status | Not gathered | Enabled by default | VS Code hooks in preview; cloud sessions experimental |
+
+What this means for the implementation:
+
+1. **One adapter per client, three events to start:** session start,
+   sub-agent start, after tool execution. All three clients document all
+   three, with the exception below.
+2. **The map is registered twice,** for session start and for sub-agent
+   start. A sub-agent gets a smaller map chosen by its type: components
+   and entry points for one that explores, test commands for one that
+   changes code.
+3. **Handle the `compact` source.** In Claude Code and Codex the
+   session-start hook runs again after compaction and must add the map
+   back. For Copilot this is not documented, so the before-compaction hook
+   and a check on the next tool event are the fallback.
+4. **Keep the map under about 2,000 tokens.** Codex caps a hook's
+   model-visible output near 2,500 tokens by default.
+5. **Answer fast and fail open.** Copilot allows 30 seconds and ignores a
+   hook that times out. The map is prepared when the index publishes, not
+   when the session starts.
+6. **Configuration lives at user level** for all three local clients, so
+   nothing is written into the repository. Two consequences: the hook runs
+   for every repository the user opens, so it must return nothing quickly
+   for a folder AIRK does not index; and Copilot's cloud agent cannot be
+   served without a file in the repository, which is configuration, not
+   instructions, and is the user's decision.
+7. **Codex's hash-bound trust** means every change AIRK makes to its hook
+   definition must be approved again by the user. The hook definition
+   should be a stable one-line command that calls the AIRK service, with
+   all behavior behind it.
+8. **Known gaps to test with a marker probe on each client** before
+   building on them: whether a Codex or Copilot sub-agent sees
+   session-start context; whether tool hooks fire inside Codex and Copilot
+   sub-agents and identify them; Copilot's general-purpose sub-agent, which
+   gets no start event and so no map; whether Copilot re-runs session
+   start after compaction; and whether hooks run in headless mode and in
+   untrusted folders.
+
+Decisions this adds to section 11: where hook configuration may be
+written (user level only, or also a repository file for Copilot's cloud
+agent), and whether AIRK may install and update that configuration itself
+through `airkctl agents connect`, as it does the MCP entry today.
 
 ## 7. Porting the best of the prototype, with levers
 
