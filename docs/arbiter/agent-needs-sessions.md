@@ -766,3 +766,75 @@ Limits of these eight:
   sessions and their grading.
 
 Count so far: 16 of 32 Egret tasks. `munarium` and `bookbuilder` remain.
+
+### 11.16 `munarium`'s eight tasks, a Cargo hazard, and the session tools (28 November 2026)
+
+The user directed on this date that the study proceed without stopping for
+input, the only stop being an action that would take paid spend over the
+$200 ceiling.
+
+**`munarium` tasks.** All eight are written. Larger Rust packages were
+measured first: `munarium-store-mem` and `munarium-datastore` each build
+cold and run their tests in about 33 s.
+
+| Slot | Kind | Width | Area | Tests | State |
+| --- | --- | --- | --- | --- | --- |
+| E1 | Bug fix, failing test visible | narrow | Streaming turn parser (Python client) | pytest | Proven |
+| E2 | Small change to named types | narrow | Client models for turn execution (.NET client) | .NET | Proven |
+| E3 | Feature | broad | Client models for turn execution (Python client) | pytest | Proven |
+| E4 | Change whose rule is only in a document | broad | Vector index build inputs (Rust server) | Cargo, a non-default feature | Proven |
+| E5 | Write tests for existing behavior | broad | Streaming turn parser | pytest, three planted faults | Proven fair |
+| E6 | Trace the streaming turn from bytes to result | broad research | Streaming turn parser | Rubric of 7 facts, 6 essential | Written |
+| E7 | What the event size limit is and what passing it does | narrow research | Streaming turn parser | Rubric of 4 facts | Written |
+| E8 | Two-step change | broad | Streaming turn parser | pytest | Proven |
+
+E2 and E3 are the same server feature exposed on two clients, which gives
+a repeated fact across sessions by design. The first version of E5 was
+refused twice by its proof: once because the edit that removed two tests
+also removed a helper, and once because existing tests already caught two
+of its three faults. Its faults were replaced with three the existing
+tests do not catch.
+
+**Two copies sharing a Cargo build folder ran each other's test binary.**
+The proof of E4 reported the real change failing. Cargo names a workspace
+package by its path inside the workspace, so the base copy and the
+solution copy looked identical to it, and a freshly extracted copy's files
+carry old timestamps, so Cargo judged the earlier build current. Two study
+sessions on one repository would have had the same fault. A `cargo-test`
+profile now always builds in the session's own folder
+(`"target_dir": "session"`); the shared folder was removed. This costs a
+cold build per copy, about 35 s for these packages, and about 0.7 to 2.5
+GB a session until the session is settled.
+
+**Other changes to the session test tool.**
+
+- A `cargo-test` profile may name up to eight Cargo features, for tests
+  behind a non-default feature.
+- .NET runs now show each failing test's message and stack. The setting
+  that quieted build warnings had also silenced the tests, leaving only a
+  count, which is useless to an agent.
+
+**`study_session.py`** connects a proven task to the runner. `prepare`
+builds the starting copy once for a task (with a visible check in place),
+a solver file that holds the instruction and nothing about the check, the
+test profile, and the repository's guidance file. `grade` copies a
+finished session's files, lays the hidden check over the copy and runs it;
+for a test-writing task it also requires the product code unchanged and
+every planted fault caught; a research answer is set beside its rubric
+for a person to judge. Dry run on `servicewire-E1`: an untouched starting
+copy grades FAIL and the real change grades PASS.
+
+**Guidance delivery.** `agent_cost_run.py` takes `--guidance-file`. The
+file's text is placed before the task in the form a client uses for
+project instructions, and its name, size and digest are recorded in the
+session receipt. This is the stand-in of section 11.4.
+
+**`bookbuilder`.** Its test project builds in 47 s in a clean copy. Some
+of its tests fail there because they expect an installed pipeline
+catalog, so only tests a proof shows passing on a clean copy are used.
+Two tasks are proven so far (E1, a visible-test bug fix in scene planning
+progress; E2, a load-time rule for versioned planners). For both, the
+project's bug log at head describes the cause and the fix, so that entry
+is removed from the starting copy.
+
+Count: 26 of 32 Egret tasks.

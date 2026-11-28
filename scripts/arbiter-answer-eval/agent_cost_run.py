@@ -203,6 +203,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--product-http", action="store_true", help="use the fixture MCP endpoint for both discovery and native calls")
     parser.add_argument("--verification", type=Path, help="public checked test profile, identical across comparison arms")
     parser.add_argument("--prepared-work", action="store_true", help="adopt a fresh checked session/work, retaining it for index teardown")
+    parser.add_argument("--guidance-file", type=Path, action="append", default=[],
+                        help="project guidance (the repository's CLAUDE.md, or a study map) placed before the task; repeatable")
     parser.add_argument("--research-frozen-index", type=Path, help="eligible-source receipt for four frozen final-text tasks")
     parser.add_argument("--finalist-freeze", type=Path, help="selected policy source and prompt/frame parity freeze")
     parser.add_argument("--companion-admission", type=Path, help="lifetime and native dispatch proof for the finalist")
@@ -364,6 +366,16 @@ def main(argv: list[str] | None = None) -> int:
     if settings:
         argv_out.extend(["--settings", json.dumps(settings)])
     prompt = task["instruction"]
+    guidance = []
+    for path in args.guidance_file:
+        # A client loads project guidance at session start only in a folder it trusts, and a session
+        # folder made for a run is never one. This places the same text before the task, in the form the
+        # client uses, as a stated stand-in (docs/arbiter/agent-needs-sessions.md, section 11.4).
+        text = path.resolve(strict=True).read_text(encoding="utf-8-sig")
+        guidance.append({"name": path.name, "bytes": len(text.encode("utf-8")), "sha256": common.sha256_file(path.resolve())})
+        prompt = "\n".join(["<system-reminder>",
+                            f"Contents of {path.name} (project instructions, checked into the codebase):", "",
+                            text.rstrip(), "</system-reminder>", "", prompt])
     if args.skill_mode:
         env["CLAUDE_CODE_DISABLE_BUNDLED_SKILLS"] = "1"
         if args.skill_mode == "explicit":
@@ -414,6 +426,8 @@ def main(argv: list[str] | None = None) -> int:
                                  "fixture": str(handle.path), "handle_sha256": handle.sha256}
     expected_mcp = set(mcp_names(args.arm, args.product_tools, bool(test_profile)))
     offered_mcp = {name for name in session["tools_offered"] or [] if name.startswith("mcp__")}
+    if guidance:
+        session["guidance"] = guidance
     if args.prepared_work:
         session["prepared_workspace"] = {"work": str(work), "baseline": str(snapshot),
                                          "mcp_catalog_valid": offered_mcp == expected_mcp}
