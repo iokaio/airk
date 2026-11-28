@@ -81,7 +81,8 @@ def rounds_of(folder: pathlib.Path) -> list[dict]:
                     call = {"tool": block.get("name", ""), "kind": kind(block.get("name", "")),
                             "path": normal(arguments.get("file_path") or ""),
                             "pattern": str(arguments.get("pattern") or arguments.get("task") or "")[:120],
-                            "offset": arguments.get("offset"), "limit": arguments.get("limit"), "result": ""}
+                            "offset": arguments.get("offset"), "limit": arguments.get("limit"),
+                            "selectors": arguments.get("selectors"), "result": ""}
                     row["calls"].append(call)
                     pending[block["id"]] = call
         elif event.get("type") == "user":

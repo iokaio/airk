@@ -838,3 +838,91 @@ project's bug log at head describes the cause and the fix, so that entry
 is removed from the starting copy.
 
 Count: 26 of 32 Egret tasks.
+
+### 11.17 Task set closed at 28; pilot run (28 November 2026)
+
+**`bookbuilder` supplies four tasks, not eight.** Two proven coding tasks
+(E1, E2) and two research tasks (E6, E7).
+
+- Its desktop application (`ironspire/factory`) does not compile from a
+  clean copy of head: a name it uses is not in the tracked files. Two
+  tasks drawn there (collapsible navigation categories; two navigation
+  faults) were refused by their proofs and are dropped. The two research
+  tasks on the same code stay, since reading needs no build.
+- Its main test project takes 8.5 minutes to run whole in a clean copy,
+  and at least 275 tests fail there because they expect an installed
+  pipeline catalog.
+- Its front-end tests have no runner in the test tool.
+- Finding four more sound tasks there would take hours with uncertain
+  return. The gap is recorded instead: `bookbuilder` has no feature,
+  document-rule, test-writing or two-step task.
+
+The Egret set is therefore 28 tasks: 8 `ServiceWire`, 8 `askthefiles`, 8
+`munarium`, 4 `bookbuilder`. By kind: 5 bug fixes, 4 small changes, 3
+features, 2 document-rule changes, 3 two-step changes (17 coding tasks,
+each with a proven check), 3 test-writing tasks proven fair, and 8
+research tasks with rubrics.
+
+**Authorization.** The user's instruction to proceed without stopping,
+within the $200 ceiling, is taken as the go for the paid series and as
+consent to send task text, source and test output from `askthefiles` and
+`ServiceWire` to Anthropic, both repositories having been named by the
+user for these sessions.
+
+**Pilot.** One session in each repository, the visible-test bug fix (E1),
+ordinary tools with tests, the repository's guidance placed before the
+task.
+
+| Session | Cost | Round trips | Test runs | Guidance bytes | Check |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `servicewire-E1` | $0.055 | 5 | 1 | none (no file) | Passed |
+| `munarium-E1` | $0.083 | 4 | 1 | 23,039 | Passed |
+| `askthefiles-E1` | $0.153 | 8 | 3 | 2,790 | Passed |
+| `bookbuilder-E1` | $0.173 | 9 | 2 | 10,198 | Passed |
+
+Total $0.463, about $0.12 a session, well under the $0.60 at which the
+plan would have been cut back.
+
+- In `bookbuilder` the agent also wrote an entry in the project's bug log,
+  which that repository's guidance asks for and the task did not. Guidance
+  changes what the agent does; earlier series, run without it, did not
+  show this.
+- **A fault found by the pilot.** The runner deleted each session's files
+  after saving a patch, so the hidden check had nothing to run against.
+  `agent_cost_run.py --keep-work` now leaves them, and the four pilot
+  sessions were graded from their starting copies plus their saved
+  patches.
+- The runner's list of changed files includes build output, because tests
+  build inside the session's files. Measurements ignore build folders.
+
+**Series tooling.** `study_series.py` prepares, runs, grades and logs each
+session one at a time, resumes after an interruption, and will not start a
+session once counted spending plus a one-dollar allowance would pass the
+ceiling.
+
+## 12. Measurement rules, fixed before Egret was read
+
+Applied by `session_measures.py`. Nothing here judges correctness.
+
+A file is **used** by a session when the session edited it, or its name
+appears in the final answer, or a test the session ran named it. Any other
+file the session read is **unused**.
+
+| # | Measurement | Rule |
+| --- | --- | --- |
+| 1 | Late facts by kind | A late fact is a used file first read in a second or later read wave, or after the first edit or test run. Kind by file: a test file is a covering test; a project, build or configuration file is build or run; a document is intent; other source is a dependency. An unused late read is waste, not a fact |
+| 2 | Waste | Bytes returned by reads of unused files, as a share of all bytes returned by reads |
+| 3 | Finding and understanding | Bytes from reads of used files are understanding. Bytes from searches and from reads of unused files are finding |
+| 4 | Carried context | A tool result's bytes times the round trips after it is its carried weight. The measure is the share of carried weight belonging to searches and unused reads |
+| 5 | Repeats | A late-fact file, or a failed grade, seen in two or more sessions of one repository |
+| 6 | Verification | From the first test run on: cost of rounds that ran tests, rounds that edited (repair) and other rounds; number of test runs; whether the first run passed |
+
+Known weaknesses, stated in advance:
+
+- "Used" by name in the final answer over-counts common file names and
+  under-counts files the agent learned from but did not mention.
+- File kind is taken from the path and extension.
+- For a bug-fix task whose failing test is visible, a first test run that
+  fails is the agent reproducing the fault, not choosing the wrong test.
+  Measurement 6's "first run passed" is read with the task kind.
+- Bytes are counted, not tokens.
