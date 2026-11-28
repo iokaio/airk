@@ -1496,6 +1496,63 @@ About proving it:
 28. Is one acting model enough, or must Codex and Copilot be measured
     before their adapters are built?
 
+#### Proposed answers, for the user's review
+
+On 28 November 2026 the user asked for the recommendation to be applied to
+every open question and set out for review. **Each answer below is
+proposed, not decided,** except 15 and 20, which the user settled
+earlier. The numbers match the questions above.
+
+*About the clients. These cannot be settled by discussion; the proposed
+answer is how each will be found out.*
+
+| # | Question, in short | Proposed answer |
+| --- | --- | --- |
+| 1 | Does a Codex or Copilot sub-agent see session-start context | Assume it does not. Always supply the sub-agent's map through its own start hook. Confirm with a marker probe when each adapter is built |
+| 2 | Do tool hooks fire inside Codex and Copilot sub-agents | Probe each client. Until confirmed, do not rely on after-tool additions reaching sub-agents there |
+| 3 | Copilot's general-purpose sub-agent has no start event | Accept the gap. It gets no map, and after-tool additions only if question 2 confirms tool hooks fire for it. Document it as a known limit |
+| 4 | Does Copilot re-run session start after compaction | Probe. If it does not, re-add the map at the first tool event after a compaction that the before-compaction hook reported |
+| 5 | Can before-tool and prompt hooks add context | Not needed for the first version, which adds context only at session start, sub-agent start and after a tool. Probe when a use for them is proposed |
+| 6 | Do hooks run headless and in untrusted folders | Probe on Claude Code first, at once and for a few cents, with the marker method used for guidance files. The study harness depends on the answer |
+| 7 | What happens when a hook is slow or fails | Set AIRK's own limit at 2 seconds for session start and 1 second after a tool, far inside every client's. Measure each client's behavior on a deliberate timeout in the probe |
+| 8 | Does injected context break the prompt cache | Measure in the probe, from token categories, as was done for the session-start charge in section 5.7 |
+
+*About what AIRK can produce. The proposed answer is a small build and a
+measurement.*
+
+| # | Question, in short | Proposed answer |
+| --- | --- | --- |
+| 9 | How accurate is a static code-to-test map, per language | Build it first as a view derived from existing index facts, for C#, Rust, Python and TypeScript on the four study repositories. Measure: of the tests that fail when a change is taken out, what share does the map name, and how many does it name that do not matter. Proposed bar to ship a language as "verified": it names at least three quarters of the failing tests while naming no more than ten tests for a change. Other languages ship as "from the catalog", marked as such |
+| 10 | How is the catalog verified for forty languages | Verified before first release: C#, Rust, Python, TypeScript and JavaScript, on the study repositories. Next: Go, Java, Kotlin, C and C++, Ruby, PHP and Swift, one public project each. The rest carry catalog entries marked unverified, and AIRK names tests for them but gives a command only where the repository's own scripts supply one |
+| 11 | Tests that need something not running | Say what is needed only when the repository states it (a skip message, a setting read by the test, a compose file beside it). Never assume. Otherwise give the command without a claim about preconditions |
+| 12 | Is a 2,000-token map useful for a large repository | Generate maps for the four study repositories and test them by hand in the next paid series before building the generator into the product. For a large repository the map covers the top level and the projects under the working folder, not everything |
+| 13 | Call edges that are only candidates | Send an edge as a fact only when the called name has one definition in scope. Otherwise leave it out of hook additions, and show it in tool replies marked as a candidate |
+| 14 | How fast are the lookups | Measure on the real indexes of the study repositories with the first build. Proposed limits: 50 milliseconds to answer "not indexed", 300 for a map already prepared, 500 for a covering-tests lookup |
+
+*For the user.*
+
+| # | Question, in short | Proposed answer |
+| --- | --- | --- |
+| 15 | May AIRK ship hook adapters | **Decided: yes.** The sidecar rule was removed |
+| 16 | May `airkctl agents connect` install hook configuration | Yes, on four conditions: the user runs it for each client and sees what will be written first; one stable command line for each event, with all behavior behind it; AIRK changes only its own entries; `airkctl agents disconnect` removes them and a status command shows what is installed |
+| 17 | A hook file in the repository for Copilot's cloud agent | No. The cloud agent runs on GitHub's machines and cannot reach an AIRK service on the user's computer, so the file would do nothing. Out of scope while AIRK is local. Nothing is written into the repository |
+| 18 | A user-level hook fires in every repository | Accept, with a "not indexed" answer in under 50 milliseconds, failing open, and a per-user list of folders where AIRK stays silent |
+| 19 | Codex ties trust to a hook's hash | One stable command at a path that does not change between AIRK versions, so the user approves it once |
+| 20 | Session retention | **Decided:** one hour for working state in memory; 24 hours for the list of supplied facts |
+| 21 | May the map carry what earlier sessions found late | Yes, within limits: per repository, only counts of files found late and of test commands that failed, with no prompt text and no session identity; a fact enters the map after three sessions; shown in Explorer; clearable; one switch turns it off |
+| 22 | What happens to users of the seven tools | A clean change at one version, not both surfaces at once, since two surfaces would double the fixed cost. For one release a call to an old tool name returns a short typed error naming its replacement. The CLI keeps all seven |
+| 23 | Names and reply shapes of the two tools | Names `find_code` and `related_code`, since a bare `find` reads like the agent's own file search. Reply schemas `airk.agent.find/1` and `airk.agent.related/1`, owned in Rust and recorded in the MCP contract before code |
+| 24 | Is the code-to-test map a new index format | Two steps. First a view derived when an index is opened, with no format change, used to measure accuracy. Stored in the index only after it meets the bar of question 9, as a new format with a rebuild, by a recorded contract decision at that time |
+| 25 | Is running tests in scope | No. AIRK says which tests and how. Reconsider only if agents still run the wrong tests after being told |
+
+*About proving it.*
+
+| # | Question, in short | Proposed answer |
+| --- | --- | --- |
+| 26 | What counts as success for the hand-supplied series | Cost at one price at least 15 percent lower than the same-time control on tasks with tests; no more failed checks than the control; and the predicted behavior seen: runs of everything at least halved and failed runs lower. Three sessions for each task in each arm. Injected tokens reported |
+| 27 | Where harder tasks come from | Twelve larger tasks from the three repositories whose tests run cleanly, each a change of several files, stated as a user would state it: the symptom or the wish, with no file or symbol named. Proven with hidden checks as before. Plus four tracing questions |
+| 28 | Is one acting model enough | For the hand-supplied series, yes: Sonnet in Claude Code. Before the Codex and Copilot adapters ship, a delivery probe and a ten-task confirmation on each, under a separate budget the user sets |
+
 ### 6.11 Delivering the map by hook: what the three clients document
 
 The user's direction of 28 November 2026: prefer injecting the map at
