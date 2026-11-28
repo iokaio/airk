@@ -100,6 +100,10 @@ Dragonfly repair sessions.
 
 - Two repositories, twenty tasks, one model. The baseline sessions had no
   shell and no tests, which is not how agents normally work.
+- No session loaded the repository's own guidance file (`CLAUDE.md`).
+  Confirmed on 28 November 2026 from first-call token counts; see the
+  [session plan](agent-needs-sessions.md#111-guidance-files-were-never-loaded-in-earlier-sessions-28-november-2026).
+  Normal use loads it.
 - Phase costs are assigned by round trip. A round trip that both reads and
   edits counts as writing.
 - "Already on screen" is matched by file name, which over-counts common

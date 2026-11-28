@@ -2,8 +2,10 @@
 
 Part B of [the study](agent-needs-study.md), for
 [the back-to-Rust plan](back-to-rust.md#52-part-b-new-sonnet-sessions-with-ordinary-tools-only).
-Written 28 November 2026. **Nothing here has run. No session starts until
+Written 28 November 2026. **No session has run. No session starts until
 the user gives consent for the three added repositories and says go.**
+Free preparation began the same day; its findings are in section 11 and
+change sections 3, 4.3 and 8.
 
 ## 1. What the sessions are for
 
@@ -276,6 +278,10 @@ All free. Each is done before the series it serves.
 
 ## 10. Limits
 
+- The session test tool does not yet run .NET or Rust tests (section
+  11.2). Until it does, coding tasks in four of the five repositories
+  cannot have test access.
+
 - One acting model and one client. Nothing here says how another agent
   behaves.
 - Tasks from history are biased toward work that was committed with
@@ -286,3 +292,84 @@ All free. Each is done before the series it serves.
 - Arm D tests one kind of staleness for each repository.
 - The test tool runs approved commands only. A developer's shell is
   wider.
+
+## 11. Preparation record
+
+### 11.1 Guidance files were never loaded in earlier sessions (28 November 2026)
+
+Confirmed from the transcripts. The first model call of a `bookbuilder`
+session and of a `munarium` session each carried about 4,100 tokens of
+context in total, although `munarium`'s guidance file alone is 23 KB, and
+no guidance text appears in any transcript. Every result so far describes
+an agent working without the repository's own instructions.
+
+What the client's documentation says, as read for this plan
+(code.claude.com/docs, pages on memory, CLI reference, settings, skills
+and environment variables):
+
+| Point | Documented behavior | Consequence for the harness |
+| --- | --- | --- |
+| Which flag blocked loading | Not stated. The harness passes `--setting-sources ""` and replaces the system prompt; the documentation ties neither to `CLAUDE.md` | Must be found by a small probe (below) |
+| Parent folders | `CLAUDE.md` is loaded from the working folder and every folder above it | Session work folders sit under the `airk` checkout today. With loading on, `airk`'s own `CLAUDE.md` would enter every session. Work folders must move outside any repository, or that file must be excluded with the documented `claudeMdExcludes` setting |
+| `AGENTS.md` | Read only when no `CLAUDE.md` exists in the folder or above, unless a setting says both | Four repositories have both files, byte-identical or close; `CLAUDE.md` is what loads. A map pointer goes in `CLAUDE.md`, or in both |
+| Imports | `@path` in `CLAUDE.md` pulls in another file at launch, up to four levels | The map can be its own file, included by one line. Behavior in headless mode is not documented and is part of the probe |
+| Skills | Project skills load from `.claude/skills/`; only name and description are in context until used. `--disable-slash-commands` turns all skills off | The harness passes that flag today. Gecko arm C must drop it |
+| User-level content | Excluding the user setting source is not documented to exclude the user's own `CLAUDE.md` | Exclude it explicitly, and disable automatic memory with the documented environment variable, so sessions do not carry this machine's personal context |
+| Receipt of what loaded | Interactive only | The harness records first-call token counts and checks for a marker line from each expected file |
+
+**Probe needed before the pilot.** Three or four one-turn headless calls
+in a synthetic folder that holds only a made-up `CLAUDE.md` with a marker
+line, an imported file with a second marker, and a parent folder with a
+third. Each call asks the model to repeat the markers it can see. This
+establishes which flags load the project file, whether imports work
+headless, and whether the parent exclusion works. No repository content
+is sent. Expected cost under $0.05 in total. It is a paid call, so it
+waits for the user's word.
+
+### 11.2 The session test tool is narrower than this plan assumed
+
+`session_verify.py` offers `run_tests` in two forms only: pytest modules
+under `clients/python/tests/` (written for `munarium`'s Python client),
+and a fixed set of contract cases for one `bookbuilder` front-end module.
+Its time limit is 120 seconds.
+
+What the five repositories need:
+
+| Repository | Tests found | Runner needed |
+| --- | --- | --- |
+| `askthefiles` | 1 .NET test project; 2 pytest files | `dotnet test` with a filter |
+| `ServiceWire` | 7 .NET test and integration projects | `dotnet test` with a filter |
+| `bookbuilder` | 4 .NET test projects; 421 front-end test files | `dotnet test`; the front-end runner by file |
+| `munarium` | 27 Cargo packages, 49 Rust integration test files; 32 pytest files; 1 .NET test project | `cargo test` by package and test name; pytest; `dotnet test` |
+| `airk` | 21 Cargo packages, 97 Rust integration test files; 603 pytest files; 151 extension test files | `cargo nextest` by package and test; pytest; the extension runner |
+
+Work to do, free:
+
+1. Add profile kinds to the test tool: `dotnet-test` (project and filter),
+   `cargo-test` (package and test filter, a warm target folder outside the
+   session, offline), a general `pytest` (module pattern set by the
+   profile), and a front-end runner by file.
+2. Keep the tool's safety: only listed projects and selectors, no free
+   command text, output capped, a longer and per-kind time limit.
+3. One profile a repository, checked by running a known passing test and
+   a known failing one.
+4. Measure warm build and test times. A task whose tests take more than a
+   few minutes warm is not used.
+5. Tests for the new kinds, in `test_session_verify.py`.
+
+.NET 10.0.204 is installed. D: has 730 GB free against the 200 GB floor.
+
+### 11.3 Changes to this plan from the two findings
+
+- **Section 3.** "Guidance loaded as in normal use" depends on the probe.
+  Work folders move outside the `airk` checkout, or `airk`'s file is
+  excluded. Moving the campaign's work location needs the user's
+  approval.
+- **Section 4.3.** Test access for .NET and Rust tasks depends on the
+  test tool work above.
+- **Section 8.** New first steps: the probe; then the test tool kinds and
+  profiles. Task drawing can proceed in parallel, since tasks come from
+  history and need no session.
+- **Interpretation of earlier results.** The baseline and every series so
+  far ran without repository guidance and, mostly, without tests. The
+  study record says so already for tests; it now applies to guidance too.
