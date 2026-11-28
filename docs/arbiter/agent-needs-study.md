@@ -43,7 +43,8 @@ Dragonfly repair sessions.
 
 2. **Reading is sequential.** Baseline sessions read 824 distinct files in
    all, and only 150 of them in the first wave. The median session had 5
-   read waves and reached its first edit on round trip 9. Coding tasks read
+   read waves, and the median coding session made its first edit on round
+   trip 8. Coding tasks read
    a median of 10.5 files, research tasks 15.
 
 3. **The files read late were mostly already on screen.** Of 639 files
@@ -71,7 +72,7 @@ Dragonfly repair sessions.
    so this says nothing about re-reading after a failed test.
 
 7. **Files are still being discovered after editing begins.** 35 files in
-   the baseline were first read after the first edit, in 18 of 44 coding
+   the baseline were first read after the first edit, in 17 of 44 coding
    sessions.
 
 8. **The unaided baseline is not stable from day to day.** Munarium-T1 with

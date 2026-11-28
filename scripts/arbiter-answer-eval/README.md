@@ -1772,3 +1772,11 @@ For coding append `--verification FROZEN_PUBLIC_PROFILE.json` on both matched ar
 `single_stage_live_probe.py --handle SESSION_HANDLE.json --freeze POLICY_FREEZE.json --judge VERIFIED_SCORER.json --admission COMPANION_ADMISSION.json --work DISPOSABLE_MUNARIUM_CANDIDATE/work --baseline IMMUTABLE_BASELINE --output CHECKED_NEW_PROBE_DIR` runs the model-bearing local stdio path without Sonnet. Prepare an empty checked output directory and `gather` subdirectory, preflight the output files and dispose of the controlled source change only after verifying restoration and native publication. The probe uses a previously exercised development symbol, validates typed unsupported and malformed calls, saves exact wire frames and measures source freshness across the edit.
 
 After a settled prospective session, use `stage_blind_session.ps1 -Session SESSION` to stage anonymous first and final submissions from the archived patch and tool events. The script keeps the phase mapping private and reuses a packet when both submissions are identical. After independent grading, run `python -B single_stage_panel.py DESIGN SERIES NEW_REPORT.json` to authenticate the freeze, graded inputs and invoices, recover tool order and compare raw and common-price costs under equal-task and fourfold-narrow weighting. Run both commands through the checked same-human procedure.
+
+### Coding sessions turn by turn (agent study)
+
+`session_study.py` supports the study in `docs/arbiter/back-to-rust.md` section 5 and its record in `docs/arbiter/agent-needs-study.md`. Input: one or more session folders, or folders that hold them (each session has a `stream.jsonl`). Output: one line a session, a totals line, and with `--json FILE` the full records. It classes each round trip by the tools used, prices it at one price from its own token usage, splits the session into discovery, writing, verification and final answer, and counts read waves, files first read late (newly found or already shown), repeated reads and files first read after editing began. It runs no model and judges no correctness.
+
+```text
+python -B session_study.py CAMPAIGN/agent-cost/baseline-sonnet-r1 --json NEW_RECORDS.json [--detail]
+```
