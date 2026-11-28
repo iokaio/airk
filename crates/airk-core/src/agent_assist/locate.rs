@@ -24,6 +24,12 @@ pub struct Located {
 /// paths are case-insensitive.
 pub fn normalize(path: &str, case_insensitive: bool) -> String {
     let mut text = path.replace('\\', "/");
+    // Windows' verbatim prefix (`\\?\C:\...`, `\\?\UNC\server\...`) names the same folder.
+    if let Some(rest) = text.strip_prefix("//?/UNC/") {
+        text = format!("//{rest}");
+    } else if let Some(rest) = text.strip_prefix("//?/") {
+        text = rest.to_owned();
+    }
     while text.len() > 1 && text.ends_with('/') && !text.ends_with(":/") {
         text.pop();
     }

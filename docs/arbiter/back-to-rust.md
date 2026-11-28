@@ -904,11 +904,75 @@ cannot see these, as section 6.10 said it would not. The bar is met in
 aggregate; the three cases over ten are changes to two files whose links
 were added together.
 
-First timings were too slow for the hook: 0.3 to 2.5 s a call on munarium,
-1.3 s on askthefiles and 12.9 s on bookbuilder, because every test file of
-the language was read. The lookup now asks the lexical index for test files
-that contain a target name, and reads only those and the ones paired by
-name; it is to be measured again.
+Timings, slowest call a repository, debug build, three measurements on
+the same exports:
+
+| Lookup | ServiceWire | askthefiles | munarium | bookbuilder | Failing files named |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| r1: read every test file of the language (up to 600) | 0.36 s | 1.33 s | 2.47 s | 12.88 s | 20 of 25 |
+| r2: read only test files the lexical index finds a name in | 0.35 s | 1.11 s | 0.87 s | 8.41 s | 19 of 25 |
+| r3: count names found per file, read the 40 best and the paired | 0.47 s | 1.11 s | 1.85 s | 1.93 s | 20 of 25 |
+
+The r3 lookup is kept: every call fits the 3-second after-tool limit of
+section 6.10 with the same accuracy as reading everything. These are debug
+builds of the kernel called directly; a release build through the service
+is measured with the hooks (Phase 2).
+
+#### Verification by reading (step 1.8)
+
+One public repository per catalog family, cloned at depth 1 into
+`study/catalog-verify-r1` (28 clones, about 130 MB; D: had 748 GB free
+against the 200 GiB floor; nothing from a clone was built or run). The
+native kernel indexed each clone and the catalog classified every file
+(`catalog_verify.py`, `measure_test_recognition_on_a_repository_copy`); the
+clone's own CI and contributor lines that run tests were compared with the
+catalog's commands by reading.
+
+| Family | Repository | Test files recognized | Framework seen | Repository's command | Level |
+| --- | --- | ---: | --- | --- | --- |
+| .NET | jbogard/MediatR | 76 | xUnit | (build script) | verified: run on the study repositories |
+| Rust | serde-rs/json | 33 | built-in | `cargo test` | verified: run on munarium |
+| Python | psf/requests | 15 | pytest | `python -m pytest tests` | verified: run on munarium |
+| JavaScript | expressjs/express | 92 | Mocha (named Vitest before the fix below) | `npm test` | consistent |
+| Go | spf13/cobra | 17 | testing | `go test ./...` | consistent |
+| JVM | google/gson | 146 | JUnit | `mvn test` | catalog: commands are Gradle's, Maven's in a note |
+| C, C++ | fmtlib/fmt | 56 | GoogleTest | `ctest -C <type>` | consistent |
+| Swift | apple/swift-argument-parser | 65 | Swift Testing | (none found) | catalog |
+| Ruby | rack/rack | 44 | Minitest and RSpec | `bundle exec rake test` | catalog: rack runs Minitest through rake |
+| PHP | guzzle/guzzle | 72 | PHPUnit | `./vendor/bin/phpunit` | consistent |
+| Dart | dart-lang/args | 11 | package:test | `dart test` | consistent |
+| Elixir, Erlang | elixir-plug/plug | 37 | ExUnit | `mix test` | consistent, after the fix below |
+| Haskell, OCaml | commercialhaskell/path | 9 | Hspec | `cabal test` | consistent |
+| Clojure | clojure/data.json | 5 | clojure.test | (none found) | catalog |
+| Julia | JuliaLang/Example.jl | 1 | Test | (none found) | catalog |
+| R | tidyverse/glue | 9 | testthat | (coverage job only) | catalog |
+| Perl | libwww-perl/URI | none | none | `prove -lr t` | catalog: the indexer does not classify `.t` and `.pm` files as Perl, so nothing could be checked |
+| Lua | lunarmodules/penlight | 63 | Busted | `busted` | consistent |
+| Zig | karlseguin/http.zig | none | none | (none found) | catalog: tests are blocks inside the source files, as the entry's note says |
+| PowerShell | pester/Pester | 102 | Pester | `Invoke-Pester` | consistent |
+| Bash | bats-core/bats-core | 38 | none | `bats test` | catalog: `.bats` files are not indexed as Bash |
+| Solidity | transmissions11/solmate | 39 | Foundry | `forge test` | consistent |
+| Apex | trailheadapps/apex-recipes | 62 | Apex tests | `sf apex test run` | catalog: the repository spells the command differently from the catalog |
+| Fortran | fortran-lang/stdlib | 44 | none (test-drive) | `ctest` | catalog; test-drive added and a ctest note |
+| Pascal | VSoftTechnologies/DUnitX | 28 | DUnitX | (none found) | catalog |
+| VHDL, Verilog | VUnit/vunit | 203 | VUnit | `run.py` | catalog: no command by design |
+| COBOL | openmainframeproject/cobol-check | none | none | Gradle for the tool itself | catalog: `.cut` suites are not indexed |
+| Database code | utPLSQL/utPLSQL | 127 | utPLSQL | (Docker database) | catalog: no command by design |
+
+Corrections made from this reading: Elixir's `.exs` extension marked
+configuration files as tests and was removed (tests are `*_test.exs`);
+framework detection now prefers an import over a marker, and the JavaScript
+frameworks that are imported carry no markers, so a Mocha repository is not
+named Vitest; Fortran gained test-drive. Each family's level is recorded in
+the catalog (`verification`): 3 verified, 10 consistent, the rest catalog
+alone. Gaps that belong to the indexer, not the catalog, are listed as
+found: Perl `.t`/`.pm`, `.bats` and `.cut` files are not given those
+languages, so their tests cannot be recognized yet.
+
+Gate B, as the plan defines it: the map names at least three quarters of the
+failing tests (80 percent) and ten or fewer files for most changes (19 of
+22); every language family has a verification row. It reports and does not
+wait.
 
 ## 6. Design review: what AIRK can do against what it should do
 

@@ -3318,7 +3318,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                 crate::install::Discovery::Verified(verified) => Some(PathBuf::from(&verified.record.locations.state)),
                 _ => None,
             });
-            crate::hook::run(&client, control, VERSION)
+            crate::hook::run(&client, control, VERSION, cx.io.stdin, cx.io.stdout)
         }
         Command::Agents { action } => agents_command(cx, selection, action),
         Command::Scope { action } => scope_command(cx, selection, action),

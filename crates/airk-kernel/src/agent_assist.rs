@@ -26,7 +26,9 @@ const MAX_EXAMINED: usize = 600;
 /// Lexical chunks asked for each target name; a full page marks the examination as cut.
 const LEXICAL_CHUNKS: usize = 100;
 /// Target names looked up in the lexical index for one request.
-const LOOKUP_NAMES: usize = 48;
+const LOOKUP_NAMES: usize = 128;
+/// Test files read for one request, by the number of target names found in them; paired files come on top.
+const MAX_READ: usize = 40;
 /// Bytes of one test file's extracted text that are scanned.
 const MAX_TEST_BYTES: usize = 512 * 1024;
 /// Test definitions named for one link.
@@ -115,7 +117,9 @@ impl Kernel {
                 }
             }
         }
-        let mut found = BTreeSet::new();
+        // For each test file, how many distinct target names the lexical index or the fact postings
+        // find in it. The files that match the most names, and every file paired by name, are read.
+        let mut matches: BTreeMap<String, BTreeSet<&String>> = BTreeMap::new();
         // The longest names are the most specific; a file with hundreds of definitions is looked up by
         // its first LOOKUP_NAMES of them, and every name still counts when a candidate is read.
         let mut lookup: Vec<&String> = symbols.iter().collect();
@@ -127,7 +131,7 @@ impl Kernel {
         for symbol in lookup {
             for path in all_paths(&read, Lookup::FactName(symbol))? {
                 if tests.contains(&path) {
-                    found.insert(path);
+                    matches.entry(path).or_default().insert(symbol);
                 }
             }
             let query = SearchQuery {
@@ -140,14 +144,32 @@ impl Kernel {
             if page.values.len() >= LEXICAL_CHUNKS || page.incomplete {
                 reply.examination_truncated = true;
             }
-            found.extend(page.values.into_iter().map(|candidate| candidate.citation.path));
+            for candidate in page.values {
+                matches
+                    .entry(candidate.citation.path)
+                    .or_default()
+                    .insert(symbol);
+            }
         }
+        let mut ranked: Vec<(usize, String)> = matches
+            .iter()
+            .map(|(path, names)| (names.len(), path.clone()))
+            .collect();
+        ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+        if ranked.len() > MAX_READ {
+            reply.examination_truncated = true;
+            ranked.truncate(MAX_READ);
+        }
+        let chosen: BTreeSet<String> = ranked.into_iter().map(|(_, path)| path).collect();
         let mut candidates: Vec<Candidate> = tests
             .iter()
             .filter_map(|path| {
                 let (stem, _) = test_catalog::stem_and_extension(path);
                 let paired = entry.pairs(stem, source_stem);
-                (paired || found.contains(path)).then(|| Candidate { path: path.clone(), paired })
+                (paired || chosen.contains(path)).then(|| Candidate {
+                    path: path.clone(),
+                    paired,
+                })
             })
             .collect();
         candidates.sort_by_key(|c| (!c.paired, c.path.clone()));

@@ -46,10 +46,18 @@ pub(crate) fn translate_claude(input: &Value) -> Option<HookEvent> {
                 _ => StartSource::Other,
             },
         },
-        "SubagentStart" => HookEventKind::SubagentStart { agent_type: text("agent_type") },
+        "SubagentStart" => HookEventKind::SubagentStart {
+            agent_type: text("agent_type"),
+        },
         "UserPromptSubmit" => HookEventKind::UserPromptSubmit,
-        "PreToolUse" => HookEventKind::PreToolUse { tool: tool_kind(&text("tool_name")?), paths: paths() },
-        "PostToolUse" => HookEventKind::PostToolUse { tool: tool_kind(&text("tool_name")?), paths: paths() },
+        "PreToolUse" => HookEventKind::PreToolUse {
+            tool: tool_kind(&text("tool_name")?),
+            paths: paths(),
+        },
+        "PostToolUse" => HookEventKind::PostToolUse {
+            tool: tool_kind(&text("tool_name")?),
+            paths: paths(),
+        },
         "PreCompact" => HookEventKind::PreCompact,
         "SessionEnd" => HookEventKind::SessionEnd,
         _ => return None,
@@ -69,31 +77,57 @@ pub(crate) fn render_claude(input: &Value, reply: &HookReply) -> Option<String> 
     let added = reply.add.as_ref().filter(|text| !text.is_empty())?;
     let name = input.get("hook_event_name")?.as_str()?;
     // Claude Code takes additional context from these events only (section 5.8, step 0.1).
-    if !matches!(name, "SessionStart" | "SubagentStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse") {
+    if !matches!(
+        name,
+        "SessionStart" | "SubagentStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse"
+    ) {
         return None;
     }
-    Some(json!({"hookSpecificOutput": {"hookEventName": name, "additionalContext": added}}).to_string())
+    Some(
+        json!({"hookSpecificOutput": {"hookEventName": name, "additionalContext": added}})
+            .to_string(),
+    )
 }
 
-/// Run the adapter: read stdin, ask the service, print. Always exit 0.
-pub(crate) fn run(client: &str, control: Option<std::path::PathBuf>, version: &str) -> u8 {
-    use std::io::{Read, Write};
-    let Some(HookClient::ClaudeCode) = HookClient::parse(client) else { return 0 };
+/// Run the adapter: read the client's event, ask the service, print. Always exit 0.
+pub(crate) fn run(
+    client: &str,
+    control: Option<std::path::PathBuf>,
+    version: &str,
+    stdin: &mut dyn std::io::Read,
+    stdout: &mut dyn std::io::Write,
+) -> u8 {
+    use std::io::Read;
+    let Some(HookClient::ClaudeCode) = HookClient::parse(client) else {
+        return 0;
+    };
     let mut bytes = Vec::new();
-    if std::io::stdin().take(MAX_INPUT_BYTES as u64 + 1).read_to_end(&mut bytes).is_err() || bytes.len() > MAX_INPUT_BYTES {
+    if stdin
+        .take(MAX_INPUT_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .is_err()
+        || bytes.len() > MAX_INPUT_BYTES
+    {
         return 0;
     }
-    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else { return 0 };
-    let Some(event) = translate_claude(&input) else { return 0 };
+    let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
+        return 0;
+    };
+    let Some(event) = translate_claude(&input) else {
+        return 0;
+    };
     let Some(control) = control else { return 0 };
-    let reply = match crate::service::request(&control, airk_core::service::ControlMethod::AgentHook { event }, version) {
+    let reply = match crate::service::request(
+        &control,
+        airk_core::service::ControlMethod::AgentHook { event },
+        version,
+    ) {
         Ok(airk_core::service::ControlResponse::AgentHook { reply }) => reply,
         _ => return 0,
     };
     if let Some(output) = render_claude(&input, &reply) {
-        let mut stdout = std::io::stdout().lock();
-        let _ = stdout.write_all(output.as_bytes());
-        let _ = stdout.write_all(b"\n");
+        let _ = writeln!(stdout, "{output}");
+        let _ = stdout.flush();
     }
     0
 }
@@ -101,7 +135,9 @@ pub(crate) fn run(client: &str, control: Option<std::path::PathBuf>, version: &s
 #[cfg(test)]
 mod tests {
     use super::{render_claude, translate_claude};
-    use airk_core::agent_assist::hook::{HookEventKind, HookReason, HookReply, StartSource, ToolKind};
+    use airk_core::agent_assist::hook::{
+        HookEventKind, HookReason, HookReply, StartSource, ToolKind,
+    };
     use serde_json::json;
 
     /// Shapes recorded from Claude Code 2.1.330 (back-to-rust.md section 5.8, probe hooks-r2), with
@@ -110,19 +146,44 @@ mod tests {
     fn claude_code_inputs_translate_to_neutral_events() {
         let start = json!({"session_id": "s-1", "transcript_path": "C:/t.jsonl", "cwd": "D:/work", "hook_event_name": "SessionStart", "source": "compact"});
         let event = translate_claude(&start).unwrap();
-        assert_eq!(event.event, HookEventKind::SessionStart { source: StartSource::Compact });
-        assert_eq!((event.session.as_str(), event.cwd.as_str(), event.agent), ("s-1", "D:/work", None));
+        assert_eq!(
+            event.event,
+            HookEventKind::SessionStart {
+                source: StartSource::Compact
+            }
+        );
+        assert_eq!(
+            (event.session.as_str(), event.cwd.as_str(), event.agent),
+            ("s-1", "D:/work", None)
+        );
         let edit = json!({"session_id": "s-1", "cwd": "D:/work", "hook_event_name": "PostToolUse", "tool_name": "Edit",
                           "tool_input": {"file_path": "D:/work/src/a.cs", "old_string": "x", "new_string": "y"},
                           "tool_response": {"filePath": "D:/work/src/a.cs"}, "tool_use_id": "t-1",
                           "agent_id": "a-9", "agent_type": "general-purpose"});
         let event = translate_claude(&edit).unwrap();
-        assert_eq!(event.event, HookEventKind::PostToolUse { tool: ToolKind::Edit, paths: vec!["D:/work/src/a.cs".into()] });
+        assert_eq!(
+            event.event,
+            HookEventKind::PostToolUse {
+                tool: ToolKind::Edit,
+                paths: vec!["D:/work/src/a.cs".into()]
+            }
+        );
         assert_eq!(event.agent.as_deref(), Some("a-9"));
         let grep = json!({"session_id": "s-1", "cwd": "D:/work", "hook_event_name": "PreToolUse", "tool_name": "Grep", "tool_input": {"pattern": "x"}});
-        assert_eq!(translate_claude(&grep).unwrap().event, HookEventKind::PreToolUse { tool: ToolKind::Search, paths: vec![] });
-        assert!(translate_claude(&json!({"session_id": "s", "cwd": "D:/w", "hook_event_name": "Stop"})).is_none());
-        assert!(translate_claude(&json!({"cwd": "D:/w", "hook_event_name": "SessionStart"})).is_none());
+        assert_eq!(
+            translate_claude(&grep).unwrap().event,
+            HookEventKind::PreToolUse {
+                tool: ToolKind::Search,
+                paths: vec![]
+            }
+        );
+        assert!(
+            translate_claude(&json!({"session_id": "s", "cwd": "D:/w", "hook_event_name": "Stop"}))
+                .is_none()
+        );
+        assert!(
+            translate_claude(&json!({"cwd": "D:/w", "hook_event_name": "SessionStart"})).is_none()
+        );
     }
 
     #[test]
@@ -132,7 +193,16 @@ mod tests {
             render_claude(&input, &HookReply::added("Tests that cover a".into())).unwrap(),
             r#"{"hookSpecificOutput":{"additionalContext":"Tests that cover a","hookEventName":"PostToolUse"}}"#
         );
-        assert_eq!(render_claude(&input, &HookReply::nothing(HookReason::NotIndexed)), None);
-        assert_eq!(render_claude(&json!({"hook_event_name": "SessionEnd"}), &HookReply::added("x".into())), None);
+        assert_eq!(
+            render_claude(&input, &HookReply::nothing(HookReason::NotIndexed)),
+            None
+        );
+        assert_eq!(
+            render_claude(
+                &json!({"hook_event_name": "SessionEnd"}),
+                &HookReply::added("x".into())
+            ),
+            None
+        );
     }
 }

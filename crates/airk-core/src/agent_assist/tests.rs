@@ -306,6 +306,8 @@ mod hook_session_locate {
         );
         assert_eq!(main_checkout("gitdir: D:/code/app/.git\n"), None);
         assert!(silenced(&["D:/private".into()], "D:/private/notes", true));
+        assert_eq!(locate(&roots, r"\\?\D:\code\app\x", true).unwrap().relative, "x");
+        assert_eq!(normalize(r"\\?\UNC\server\share", false), "//server/share");
         assert!(!silenced(&["D:/private".into()], "D:/privateer", true));
     }
 
