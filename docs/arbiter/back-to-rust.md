@@ -249,6 +249,12 @@ No Rust change is made until this stage has reported and the user has
 reviewed it. It has three parts. The first costs nothing and starts the
 others.
 
+**Progress on 28 November 2026.** Part A has a first result and Part C a
+second pass with the sources read. Part B has not started. Findings are in
+the [study record](agent-needs-study.md) and the
+[sources page](agent-needs-sources.md); section 5.5 below carries the
+points that change this plan.
+
 ### 5.1 Part A: the transcripts we already have
 
 - **Material.** The 60 ordinary-tools baseline sessions (20 tasks, three
@@ -313,7 +319,17 @@ range of work than twenty development tasks in two repositories.
   and the Part A coding.
 - **Tranche 3 is the cheapest honest test of an idea.** It checks whether a
   fact helps before any system is built to produce it. It predicts a
-  behavior change and looks for it.
+  behavior change and looks for it. First candidates, each supported by
+  our transcripts and by outside studies (section 5.5): the hidden
+  dependencies of the code being changed, with each file's role; the tests
+  that cover that code; a short map of how the repository builds and runs
+  its tests.
+- **Repeats and controls.** Identical runs vary about twofold on average,
+  here and in published work. Every condition is repeated and compared
+  only with controls run at the same time, with model settings recorded.
+- **Correctness is measured in every session.** Published work finds that
+  more time before the first edit goes with more success, so a saving in
+  discovery counts only if correctness holds.
 - **Series names** continue the animal alphabet from E.
 - **Rules that still bind.** One price for comparison. Private task text
   and source sent to Anthropic need the user's consent for each new
@@ -362,6 +378,55 @@ One document, `docs/arbiter/agent-needs-study.md`, that answers:
 
 The user reviews this report before the design review begins.
 
+### 5.5 Findings so far that change this plan
+
+From our own transcripts ([study record](agent-needs-study.md)):
+
+1. Without tests, 73 percent of a coding session's cost and 94 percent of a
+   research session's comes before the first edit. With tests (four
+   sessions) it is 51 percent, with 23 percent in verification.
+2. Reading is sequential: 824 files read in 62 sessions, 150 of them in the
+   first wave; a median of five read waves a session.
+3. Of 639 files first read in a later wave, 575 had already been named in
+   an earlier search result. The agent had the path and lacked the file's
+   role. The other 64 were found by searching for a name taken from the
+   file just read: a handler to its service, a call to its handler through
+   a message name.
+4. The same task with the same inputs cost $0.55 and $0.17 twelve hours
+   apart.
+
+From outside sources ([sources page](agent-needs-sources.md); preprints,
+some read as abstracts only):
+
+5. For strong models, reaching the right code is not the main failure: 60
+   to 69 percent of failures edit the right functions and still produce a
+   wrong patch. Agents open 8 to 12 times more files than needed, and read
+   operations take about three quarters of tokens in one measurement.
+6. A dependency-graph tool offered to Claude Code was called in 42 percent
+   of trials despite an instruction, and never on one task group. It
+   reached 99.5 percent of required files when called and 80.2 percent
+   when not.
+7. A code-to-test map cut test regressions from 6.08 to 1.82 percent.
+   Instructing the agent to work test-first without the map raised them to
+   9.94 percent.
+8. Across agents, delaying the first edit correlates with resolving the
+   task (0.68), and so does the share of effort spent validating (0.50).
+9. The makers of Claude Code replaced a pre-built index with live grep,
+   citing stale indexes, and advise few tools, concise replies and content
+   loaded when needed.
+
+What changes:
+
+- **Aim.** Narrow what the agent reads and support verification. Locating
+  code is not where a strong agent needs help.
+- **Delivery.** Put structural evidence inside replies the agent already
+  asks for. A tool the agent must choose is often not chosen, here and
+  elsewhere.
+- **Information, not instruction.** Give the dependency, the test map, the
+  role of a file. Do not tell the agent how to work; the Badger skill and
+  the test-first instruction both lowered results.
+- **Guard.** Correctness in every comparison.
+
 ## 6. Design review: what AIRK can do against what it should do
 
 Before any kernel change, the evidence is set against AIRK as it is. The
@@ -399,10 +464,21 @@ get cheaply: call structure, document knowledge and revision identity. Its
 weakest is the thing it has spent the most effort on, returning text the
 agent can read for itself.
 
+Outside evidence already bears on several rows (section 5.5): rows 4 and
+6 by the 42 percent adoption of an offered graph tool; row 5 by a strong
+model doing as well with a shell alone at half the cost; row 8 by Claude
+Code's own move from an index to live search; row 9 by the measured effect
+of a code-to-test map.
+
 ### 6.3 Possible directions for the tools
 
 Candidates for the review, not decisions. Each must pass the test in
 section 4.3.
+
+- **Evidence inside the replies the agent already asks for.** A search hit
+  or a definition reply carries the structural neighbors and the covering
+  tests, so the benefit does not depend on the agent choosing another
+  tool. One published design does this inside the agent's own search loop.
 
 - **A reading set instead of a brief.** Gather Context returns five to ten
   locations with one-line roles, built to be read in parallel, with
@@ -827,6 +903,9 @@ For the design review, when it is reached:
   lists and constants, not from tracing code paths. Step 2b corrects it.
 - The lever effects in section 2 come from two repositories, twenty
   development tasks and one acting model. Many were measured on one task.
-- No online source has been consulted yet. Section 5.3 lists what to look
-  for, not what is known.
+- The outside sources (section 5.5) are nearly all preprints. Four were
+  read as abstracts only, and long pages were cut off, so some figures come
+  from a reader's summary. None was reproduced.
+- The transcript findings come from two repositories, twenty tasks and one
+  model, and most of those sessions had no tests.
 - No code was changed and nothing was run to produce this document.
