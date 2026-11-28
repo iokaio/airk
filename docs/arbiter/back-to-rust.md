@@ -1202,18 +1202,156 @@ against about 12,900 today for seven tools and a skill. To be measured.
 The same lookups serve both. A hook addition and a tool reply for the same
 question are the same facts in the same form.
 
-#### What AIRK must be able to do that it cannot do today
+#### What AIRK cannot produce today, and what will be built
 
-| Capability | State today | Needed |
+**Accepted by the user on 28 November 2026 with three modifications,**
+marked below: test coverage and test commands must cover every
+programming language the indexer supports, and the hook path must keep a
+session so that the same facts are not supplied again on repeated searches.
+
+What exists today is a first reading from the index contract, module
+names and constants; the code paths were not traced.
+
+| # | Capability | Today | Accepted proposal |
+| --- | --- | --- | --- |
+| 1 | Which tests cover a piece of code | Nothing links a symbol to its tests | A code-to-test map, for every supported language (below) |
+| 2 | How to run those tests | Build files are read by ingest adapters; nothing an agent can use | A test-run catalog, for every supported language (below) |
+| 3 | The session map | None | Generated from index facts when a publication completes; kept with the index, never in the repository |
+| 4 | Related files with roles | The structure rule follows callers, callees and users, and returns passages | The same lookups returned as locations, each with a role from its edge kind; candidate edges marked or filtered |
+| 5 | The session record | None; each call stands alone | Kept by the service for each client session (below) |
+| 6 | Working folder to index | Scope is configured on the MCP connection | Resolve a path to the index whose root contains it, worktrees included; "not indexed" answered fast enough to run at every session start |
+| 7 | Live confirmation | Saved sources can be compared with live bytes | Before a location is sent: the file exists in the working folder and the range still holds the definition named; otherwise re-locate by name or drop it |
+| 8 | Hook adapters | None; `airkctl agents connect` writes MCP configuration | One small command for all clients, session-aware through the service (below) |
+
+**1. The code-to-test map, for every supported language.**
+
+The indexer parses about forty programming languages, among them C#, F#,
+Rust, Python, JavaScript, TypeScript, Go, Java, Kotlin, Scala, Groovy, C,
+C++, Objective-C, Swift, Ruby, PHP, Dart, Elixir, Erlang, Haskell, OCaml,
+Clojure, Julia, R, Perl, Lua, Zig, PowerShell, Bash, Solidity, Apex,
+Fortran, Pascal, COBOL, Verilog and VHDL, besides data, markup, build and
+shader languages. A design that knew three of them would not meet the
+user's condition, so the map is built from a language-neutral core and a
+catalog of conventions.
+
+- *Language-neutral core.* Three kinds of evidence, each recorded on the
+  link it produces:
+  1. **Reference.** A test names or calls the symbol. This uses the
+     definition, call and use facts the index already extracts, so it
+     works for any language that has them.
+  2. **Naming and layout.** A test file or test project paired with a
+     source file or project by the conventions of its ecosystem.
+  3. **Recorded runs,** later: which tests were run after which edits,
+     when AIRK has seen that.
+- *What makes a test a test* differs by language and framework: an
+  attribute in C#, a `#[test]` item in Rust, a name prefix in Python and
+  Go, a `describe`/`it` call in JavaScript, a class that extends a base in
+  Java and Swift, a file suffix in Ruby and Dart. This is data, held in
+  the catalog below, not code scattered through the indexer.
+- *Every link carries its evidence and a confidence.* A link by direct
+  reference outranks one by name alone. Replies say which.
+- *Where static reading cannot see* (a test that reaches code through an
+  HTTP call, reflection or a generated client), the map says it has no
+  link. It does not guess.
+- *Check.* For each language with a study repository, suggested tests are
+  compared with the tests that actually fail when the code is changed.
+
+**2. The test-run catalog, for every supported language.**
+
+One catalog, owned in Rust like the model catalog, with an entry for each
+language the indexer's adapter registry lists. An entry holds, per test
+framework of that language:
+
+- how a test is recognized (for the map above);
+- the project or build file that marks a test project;
+- the runner command, and the selector for one file, one class or suite,
+  and one test;
+- how to pass a feature flag or configuration where the ecosystem has
+  one;
+- what output marks pass and fail.
+
+A first proposal of entries, from general knowledge and each to be
+verified against a real project before it is trusted:
+
+| Language | Frameworks | Runner and selector |
 | --- | --- | --- |
-| Code-to-test map | None | Which tests cover a symbol or file, from references in test files, naming and layout; checked against real test runs |
-| How to run tests | None | The command and selector for each project, from project files and build scripts |
-| Session map | None | Generated from the index for each publication |
-| Related set with roles | Call and use edges exist; results come back as passages | Locations with roles |
-| Session record | None | Kept by the service for each client session |
-| Working folder to index | Scope is configured on the MCP connection | Resolve a hook's working folder to an index, and say "not indexed" at once |
-| Live confirmation | Saved sources are compared with live bytes | Each cited range confirmed against the working folder before it is sent |
-| Hook adapters | None | One small command for each client that calls the running service |
+| C#, F# | xUnit, NUnit, MSTest; Expecto | `dotnet test <project> --filter FullyQualifiedName~<name>` |
+| Rust | built-in tests, nextest | `cargo test -p <package> <name>` with features |
+| Python | pytest, unittest | `pytest <file>::<test>` |
+| JavaScript, TypeScript | Vitest, Jest, Mocha, node:test | the runner with a file and a name pattern |
+| Go | testing | `go test <package> -run <name>` |
+| Java, Kotlin, Groovy | JUnit, TestNG, Kotest, Spock | Maven `-Dtest=<Class>#<method>` or Gradle `test --tests <pattern>` |
+| Scala | ScalaTest, MUnit | `sbt "testOnly <class>"` |
+| C, C++ | GoogleTest, Catch2, CTest | `ctest -R <pattern>` or the test binary's own filter |
+| Swift, Objective-C | XCTest, Swift Testing | `swift test --filter <name>` or `xcodebuild -only-testing` |
+| Ruby | RSpec, Minitest | `rspec <file>:<line>` |
+| PHP | PHPUnit, Pest | `phpunit --filter <name>` |
+| Dart | package:test, Flutter | `dart test <file> -n <name>` |
+| Elixir, Erlang | ExUnit; EUnit, Common Test | `mix test <file>:<line>`; `rebar3 eunit` |
+| Haskell, OCaml | Hspec, Tasty; Alcotest, dune | `cabal test` or `stack test` with a match; `dune test` |
+| Clojure, Julia, R, Perl, Lua, Zig | clojure.test; Test; testthat; prove; Busted; built-in | each ecosystem's runner and filter |
+| PowerShell, Bash | Pester; Bats | `Invoke-Pester` with a name filter; `bats <file>` |
+| Solidity, Apex | Foundry, Hardhat; Apex tests | `forge test --match-test <name>`; `sf apex run test` |
+| Fortran, Pascal, COBOL, Verilog, VHDL | pFUnit, fpm; FPCUnit, DUnit; cobol-check; cocotb, VUnit | entries where a convention exists, otherwise "none known" |
+| Shader, assembly, data and markup languages | none of their own | covered through the host language's tests, or "none" |
+
+Rules for the catalog:
+
+- **Every indexed language has an entry, even if the entry is "no test
+  convention known".** A conformance test fails when a language is added
+  to the indexer without one. "None" is an answer AIRK can give; silence
+  is not.
+- **A repository's own way wins.** Where the repository has a test
+  script, a task runner entry or a CI definition, the command is read from
+  there. The catalog is the fallback.
+- **No command without confidence.** A wrong command costs the agent a
+  failed run, which is the behavior this is meant to remove. Where AIRK
+  cannot tell, it names the tests and gives no command.
+- **Preconditions are stated when known** (a feature, a service, an
+  environment setting) and never assumed.
+- **Three levels of trust,** shown in replies: verified on a real project
+  by running it; from the catalog and consistent with the project's
+  files; from the catalog alone.
+- Verification order follows use: C#, Rust, Python and TypeScript first
+  (the study repositories), then Go, Java and the other large ecosystems,
+  each with one real project.
+- The catalog is data, so correcting an entry is not a code change. It is
+  a natural section of the runbook (section 9).
+
+**5 and 8. The session record and the hook adapter, session-aware.**
+
+A hook is a short-lived command: the client starts it for one event and it
+exits. It cannot remember anything itself. The session therefore lives in
+the AIRK service, and the adapter's one job besides translation is to
+carry the session's identity on every event.
+
+- The adapter passes the client's session identifier, the sub-agent
+  identifier where the client gives one, and the working folder. The
+  service keys the session record on them.
+- **Nothing is supplied twice.** The record holds every fact AIRK has
+  added in this session: each location, each test link, each test
+  command, the map. Before adding anything after a search or a read, the
+  service removes what the session already has. Repeated greps over the
+  same code get nothing after the first.
+- **What the agent has already seen for itself is not supplied either.**
+  The record notes the files and ranges the agent has read and the paths
+  its searches returned. A related file the agent has already opened is
+  not offered as news.
+- **A budget for each request and for the session.** Once it is spent,
+  AIRK adds nothing until the next user prompt resets the request budget.
+- **Sub-agents have their own record under the parent's,** so a fact given
+  to the parent can still be given to a sub-agent that never saw it, and
+  not twice to either.
+- **After compaction the record survives,** since it is outside the
+  conversation, but the conversation has lost what was added. The record
+  marks earlier additions as possibly forgotten, so the facts that still
+  matter to the current task may be offered once more. The
+  `PreCompact` event is where that mark is made.
+- **If the service cannot be reached, the adapter adds nothing.** With no
+  session it cannot know what was already given, and repeating is worse
+  than silence.
+- The record is bounded in size and in age. Where it is kept and for how
+  long is a question for the user (number 20 below).
 
 #### What stays for people
 
@@ -1272,12 +1410,15 @@ what the documentation says):
 
 About what AIRK can produce:
 
-9. How accurate can a code-to-test map be from static reading alone, in
-   C#, Rust, Python and TypeScript? What is the measure, and what accuracy
-   is enough to help more than it misleads?
-10. How does AIRK learn the right test command and selector for a project
-    without being told? Project files, build scripts and CI definitions
-    are candidates; none is tested.
+9. How accurate can a code-to-test map be from static reading alone?
+   The user requires every indexed language to be covered, so the question
+   is asked per language: what is the measure, what accuracy is enough to
+   help more than it misleads, and which languages can only ever answer
+   "no link known"?
+10. How is the test-run catalog verified for some forty languages? The
+    entries proposed above come from general knowledge. Each needs a real
+    project. Which languages are verified before a first release, and
+    what does AIRK say for the rest?
 11. What does AIRK say when tests need something that is not running, as
     with the database in `askthefiles`?
 12. Can a session map under 2,000 tokens say something useful about a
@@ -1289,8 +1430,12 @@ About what AIRK can produce:
 
 About the product, for the user:
 
-15. May AIRK ship a hook adapter for each client? The standing rules
-    forbid unapproved sidecars and agent orchestration.
+15. May AIRK ship a hook adapter for each client? **Answered, 28
+    November 2026: yes.** The user removed the rule against sidecars from
+    the project's standing rules (`CLAUDE.md` and `AGENTS.md`). The rule
+    against unapproved agent orchestration stays, and the adapter does
+    none: it is a short-lived command that translates one event and calls
+    the service.
 16. May `airkctl agents connect` install and update hook configuration at
     user level, as it writes the MCP entry today?
 17. Is a hook file inside the repository acceptable for Copilot's cloud
@@ -1770,7 +1915,9 @@ For the design review, when it is reached:
    tests or a sandbox; sitting between the agent and its model to manage
    context; watching agent sessions to learn from them; shipping as a
    plug-in or hook inside a client. The standing rules forbid unapproved
-   agent orchestration and sidecars, so each needs an explicit decision.
+   agent orchestration, so each needs an explicit decision. The rule
+   against sidecars was removed by the user on 28 November 2026, which
+   settles the hook adapter (section 6.10, question 15).
 8. Whether the MCP tool set, names and reply forms may change again, down
    to the two tools of section 6.10.
 9. Whether AIRK may answer verification questions (which tests, how to run
