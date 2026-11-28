@@ -57,7 +57,8 @@ def prepare(args) -> int:
     shutil.rmtree(scratch)
     solver = {key: task[key] for key in ("id", "repository", "slot", "kind", "instruction")}
     (home / "solver.json").write_text(json.dumps(solver, indent=1) + "\n", encoding="utf-8", newline="\n")
-    arguments = ["--task", str(home / "solver.json"), "--snapshot", str(tree), "--repo", task["repository"], "--arm", "plain"]
+    arguments = ["--task", str(home / "solver.json"), "--snapshot", str(tree), "--repo", task["repository"], "--arm", "plain",
+                 "--keep-work"]
     if "check" in task:
         (home / "profile.json").write_text(json.dumps(task["check"]["profile"], indent=1) + "\n", encoding="utf-8", newline="\n")
         arguments += ["--checked-windows", "--verification", str(home / "profile.json")]

@@ -205,6 +205,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--prepared-work", action="store_true", help="adopt a fresh checked session/work, retaining it for index teardown")
     parser.add_argument("--guidance-file", type=Path, action="append", default=[],
                         help="project guidance (the repository's CLAUDE.md, or a study map) placed before the task; repeatable")
+    parser.add_argument("--keep-work", action="store_true",
+                        help="leave the session's working checkout in place afterwards, for grading against a hidden check")
     parser.add_argument("--research-frozen-index", type=Path, help="eligible-source receipt for four frozen final-text tasks")
     parser.add_argument("--finalist-freeze", type=Path, help="selected policy source and prompt/frame parity freeze")
     parser.add_argument("--companion-admission", type=Path, help="lifetime and native dispatch proof for the finalist")
@@ -398,7 +400,7 @@ def main(argv: list[str] | None = None) -> int:
     (args.output / "answer.md").write_text(answer, encoding="utf-8", newline="\n")
     patch, changed = changes(snapshot, work)
     (args.output / "changes.patch").write_text(patch, encoding="utf-8", newline="\n")
-    if not args.prepared_work:
+    if not args.prepared_work and not args.keep_work:
         shutil.rmtree(work)  # externally indexed work is retired by its owner first
     calls = common.read_jsonl(args.output / "gather" / "calls.jsonl") if (args.output / "gather" / "calls.jsonl").is_file() else []
     session = {"schema": SCHEMA, "at": common.now_iso(), "task": {"path": str(args.task), "sha256": common.sha256_file(args.task),
