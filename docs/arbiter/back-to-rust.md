@@ -613,6 +613,8 @@ one that did was capped by adoption. Sources and their limits are on the
 1. **AIRK sits outside the agent's loop.** The two strongest designs
    changed the agent's own search and read steps. AIRK, as an MCP server,
    is a set of extra tools beside them.
+   Documented hooks in several clients offer a way in; see
+   [agent-hooks.md](agent-hooks.md).
 2. **The fixed charge.** Seven definitions and a skill are paid for before
    any benefit.
 3. **Adoption.** Natural use was 1 in 4 in the last comparison.
@@ -638,6 +640,24 @@ Speculation. The paid sessions decide which parts survive.
   add context to a tool result; in Claude Code that is a hook after Grep
   or Read. AIRK could append "related: these three files, this test" to an
   ordinary grep result. It is specific to each client and untested.
+  **Reference for implementation:** [agent-hooks.md](agent-hooks.md),
+  added by the user on 28 November 2026. It surveys which agents document
+  a hook that adds context after a native tool call (Claude Code, Codex,
+  GitHub Copilot, Gemini CLI, Cursor, OpenCode, Cline, Kiro and Devin are
+  listed), with a sample adapter for each of the first three, and proposes
+  a design: one shared retrieval operation behind small per-client
+  adapters; a narrow job for the hook ("given what the agent just searched
+  or read, is there a small amount of related evidence"), cheap to
+  decline; client events normalized before retrieval; task intent kept in
+  a session record; additions capped at roughly 200 to 400 tokens with two
+  to four explained references; no repeats across a session; evidence
+  bound to the active working folder and its freshness; and a delivery
+  probe with a marker before any quality is measured. Its own statement
+  of limits applies: it compares documented mechanisms as of that date,
+  and none of the integrations has been run. Its four-way comparison
+  (native tools; with AIRK tools; with automatic additions; with both) is
+  the experiment to run once measurement 8 of section 5.6 shows that
+  enriched results help when supplied by hand.
 - **One or two tools, not seven.** Likely a "what belongs with this" call
   that returns a reading set with roles and tests, and little else. The
   rest stays in the CLI for people. Section 6.10 develops this, with the
