@@ -125,7 +125,15 @@ and they await the user's review. In brief: 34 of 34 coding sessions and
 tests available verification took 52 percent of a coding session's cost
 and discovery 42; 27 of 93 test runs ran everything; 30 percent of files
 read were never used; late facts in coding sessions were tests and
-documents as often as source files. Firefly and Gecko have not started.
+documents as often as source files.
+
+**Firefly has run** (28 November 2026): the 20 tasks with tests, one
+session each, after the test tool was changed to report a passing run in a
+few lines. $3.77. Verification is 37 percent of a coding session on this
+measurement (52 in Egret, inflated by verbose test output) and discovery
+47. Concise output alone cut the cost of a session by 16 percent. The
+agent's test-running behavior was unchanged. 18 of 20 passed. The
+hand-supplied-help series has not started.
 
 ## Part C: online research
 

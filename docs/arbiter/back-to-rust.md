@@ -69,8 +69,10 @@ and the two private result files of series `E2E-single-r1`.
     against 42 percent of a coding session), and the agent did not know
     which tests cover its change: 27 of 93 test runs ran everything. For
     small coding tasks discovery was already short; sequential reading
-    showed in research tasks. One figure is inflated by a flaw in our own
-    test tool and should be measured again.
+    showed in research tasks. One figure was inflated by a flaw in our own
+    test tool. Measured again with concise test output (series Firefly,
+    20 sessions, $3.77), verification is 37 percent and discovery 47, and
+    the concise output alone cut the cost of a session by 16 percent.
 
 ## 2. Inventory of experiment levers
 
@@ -569,6 +571,69 @@ One caution on the 52 percent, in the next table's last row.
   relied on. The direction of the finding does not depend on it: the
   wasted and repeated runs are in the transcripts.
 
+#### Measured again with concise test output (series Firefly)
+
+The user chose to fix the test tool and measure again. The tool now
+reports a passing .NET run in a few lines and keeps full detail for
+failures: 50 passing tests return 420 bytes. Firefly then ran the 20 tasks
+that have tests, one session each, with everything else as in Egret. Cost
+$3.77.
+
+| Measure, tasks with tests | Egret (40 sessions) | Firefly (20 sessions) |
+| --- | ---: | ---: |
+| Cost a session, at one price | $0.219 | $0.185 |
+| Discovery share | 42% | 47% |
+| Writing share | 6% | 16% |
+| Verification share | 52% | 37% |
+| Test runs a session | 2.33 | 2.35 |
+| Runs that selected nothing and ran everything | 27 of 93 | 16 of 47 |
+| Runs that failed | 30 of 93 | 13 of 47 |
+| Runs stopped by the output or time limit | 9 | 0 |
+| Output of a passing run, median | 7,184 bytes | 442 bytes |
+| Test output a session, mean | 29,900 bytes | 7,800 bytes |
+| Passed the hidden check | 39 of 40 | 18 of 20 |
+
+| Repository | Egret cost a session | Firefly cost a session | Egret verification | Firefly verification |
+| --- | ---: | ---: | ---: | ---: |
+| `ServiceWire` | $0.108 | $0.109 | 43% | 29% |
+| `munarium` | $0.189 | $0.182 | 33% | 32% |
+| `askthefiles` | $0.309 | $0.186 | 68% | 50% |
+| `bookbuilder` | $0.370 | $0.422 | 46% | 31% |
+
+What the comparison shows:
+
+- **The true verification share is about 37 percent, not 52.** About a
+  third of the verification cost in Egret was our own tool's verbose
+  output. Verification is still the second largest part of a coding
+  session, close behind discovery at 47 percent.
+- **Making test output concise cut the cost of a session by 16 percent,
+  and by 40 percent in the repository with the heaviest tests,** with no
+  retrieval and no change to the agent. Short tool output is worth real
+  money, and the change costs nothing at run time.
+- **The agent's behavior did not change.** It still made 2.35 test runs a
+  session, still ran everything in a third of them, and still failed
+  about three runs in ten. The finding that it does not know which tests
+  cover its change stands on the cleaner data.
+- **Two sessions failed their checks.** In `askthefiles-E3` the redirect
+  was placed after a check that answers "service unavailable" for account
+  pages, so one case in ten returned the wrong status: a real ordering
+  mistake, in one of three sessions of that task. In `munarium-E5` the
+  agent's new tests again missed the same planted fault, as in one of the
+  two Egret sessions: a real weakness in the tests it writes for that
+  rule. Over both series, coding and test-writing sessions passed 57 of
+  60.
+
+Limits of the comparison: Firefly has one session a task against two, the
+two series ran some hours apart on the same day, and single sessions vary
+about twofold. `bookbuilder`'s two sessions are too few to read.
+
+Study spend after Firefly: $15.65 of $200.
+
+Series names: "Firefly" was planned for the depth series and was used
+here for the re-measurement, since each new series takes the next letter.
+The depth series and the hand-supplied-help series, if run, take the
+letters that follow.
+
 #### How the agent read
 
 | Measure | Coding (40) | Research (16) |
@@ -629,8 +694,8 @@ Stated as readings for review, not decisions.
 
 1. **Verification is the first place to help.** Telling the agent which
    tests cover the code it is changing, and how to run only those, attacks
-   the largest share of coding cost seen here and the behavior seen most
-   often: running everything, guessing, repairing its own tests. Outside
+   over a third of coding cost (37 percent on the corrected measurement)
+   and the behavior seen most often: running everything, guessing, repairing its own tests. Outside
    work found the same (a code-to-test map cut regressions by two thirds).
    This moves the "verification answers" direction of section 6.3 and the
    verification service of section 6.9 to the front.
@@ -668,10 +733,9 @@ Stated as readings for review, not decisions.
 
 #### Choices for the user
 
-1. **Fix the test tool's output and measure again.** Re-run the 40 coding
-   sessions' tasks once with concise test output (about $8) to get a
-   trustworthy verification share. Recommended before anything is built on
-   that figure.
+1. **Fix the test tool's output and measure again.** Done on the user's
+   word: series Firefly, above. Verification is 37 percent of a coding
+   session, and concise output alone cut cost 16 percent.
 2. **Firefly as planned, or revised.** The plan's depth series repeats the
    tasks with the most avoidable work. On this evidence it should repeat
    the verification-heavy and tracing tasks.

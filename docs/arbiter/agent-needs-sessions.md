@@ -959,3 +959,22 @@ This section records the run.
   setting lists every passing test. A passing run returned a median of 7
   KB and 31 KB in `askthefiles`. It should return a few lines when tests
   pass and full detail only for failures.
+
+## 14. Firefly: what ran
+
+Results are in back-to-rust.md section 5.7, under "Measured again with
+concise test output".
+
+- 28 November 2026, after `session_verify.py` was changed from
+  `console;verbosity=normal` to `minimal` (a failing test still shows its
+  message and stack; 50 passing tests return 420 bytes).
+- `study_series.py --repeats 1 --ceiling 60 --count-spend Egret` over the
+  20 tasks that have tests. 20 sessions, exit 0, $3.77 by receipts.
+- 18 of 20 passed. `askthefiles-E3`: one of ten hidden test cases failed
+  (a redirect placed after a check that answers 503 for account pages).
+  `munarium-E5`: two of three planted faults caught, the same one missed
+  as in Egret's first repeat.
+- Test database up for the series and down after; no build process or
+  container left running.
+- The name Firefly was planned for the depth series. Series take the next
+  letter as they are run, so later series move on from G.
