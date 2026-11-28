@@ -4100,10 +4100,11 @@ async fn exposed_code_facts_preserve_retained_producer_kind_and_language_labels(
 }
 
 // Current-only catalog coverage: docs/split/contracts.md, retired U95 comparison.
-const CURRENT_PUBLIC_TOOL_NAMES: [&str; 30] = [
+const CURRENT_PUBLIC_TOOL_NAMES: [&str; 31] = [
     "capabilities",
     "changes",
     "code_facts",
+    "covering_tests",
     "diagnostics",
     "document_facts",
     "draft_plan",

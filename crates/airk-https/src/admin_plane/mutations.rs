@@ -439,7 +439,10 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         ControlResponse::AdminNativeOpened { .. }
         | ControlResponse::AdminNativeChunk { .. }
         | ControlResponse::AdminNativeCancelled {}
-        | ControlResponse::AdminNativeClosed {} => NativeOutcome::Refused("admin_internal".into()),
+        | ControlResponse::AdminNativeClosed {}
+        // Hook events and hook sessions come from `airkctl` on the owner pipe, never from Admin.
+        | ControlResponse::AgentHook { .. }
+        | ControlResponse::AgentSessions { .. } => NativeOutcome::Refused("admin_internal".into()),
         ControlResponse::Job { job } if job.outcome.is_none() => {
             NativeOutcome::Success(RequestState::Accepted)
         }

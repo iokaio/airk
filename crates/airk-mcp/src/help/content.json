@@ -1164,6 +1164,73 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Use when you need the tests that cover an indexed file, or one symbol it defines, and how to run only those. Returns test files with their evidence (a test that uses the code, a test file that names it, or a test file paired by name), the tests inside them that use it, and a command for each project from the test-run catalog with its trust level. Static reading only: tests that reach code through HTTP or reflection are not seen, and the reply says when there is no link or no command. Runs nothing.",
+      "inputSchema": {
+        "$defs": {
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Collection-relative indexed path of the code under test, never an absolute path.",
+            "type": "string"
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          },
+          "symbol": {
+            "description": "One name the file defines, to narrow the links to that symbol.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "airk_covering_tests"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Troubleshoot AIRK: full published coverage, runtime versions and process identities, scoped job/queue state, worker progress, source watcher and sampled waits. The MCP frontend adds configured query_concurrency from admission. Read-only; may be slower and larger than airk_status. Use airk_status for routine readiness checks. response_mode=full detail is always included; does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
@@ -4084,6 +4151,78 @@
         "type": "object"
       },
       "name": "read_around"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Use when you need the tests that cover an indexed file, or one symbol it defines, and how to run only those. Returns test files with their evidence (a test that uses the code, a test file that names it, or a test file paired by name), the tests inside them that use it, and a command for each project from the test-run catalog with its trust level. Static reading only: tests that reach code through HTTP or reflection are not seen, and the reply says when there is no link or no command. Runs nothing.",
+      "inputSchema": {
+        "$defs": {
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Collection-relative indexed path of the code under test, never an absolute path.",
+            "type": "string"
+          },
+          "project": {
+            "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          },
+          "symbol": {
+            "description": "One name the file defines, to narrow the links to that symbol.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "covering_tests"
     },
     {
       "annotations": {

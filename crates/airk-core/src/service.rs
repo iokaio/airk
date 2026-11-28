@@ -582,6 +582,22 @@ pub enum ControlMethod {
     /// M10 (split step 3c.5d): the model catalog report `model-catalog`
     /// printed (the kernel's catalog inspection and the bundled manifest).
     ModelCatalog {},
+    /// `airk.agent.hook/1`: one client hook event from `airkctl hook <client> <event>`
+    /// (`agent_assist/CONTRACT.md` decision A4). Answered fast and never failed: an error is
+    /// an empty reply.
+    AgentHook {
+        event: crate::agent_assist::hook::HookEvent,
+    },
+    /// `airkctl agents sessions`: the tracked client sessions, after clearing one session
+    /// (`client` and `session`) or, with `clear` and neither, every session.
+    AgentSessions {
+        #[serde(default)]
+        clear: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        client: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        session: Option<String>,
+    },
     /// M11 (split step 3d): one offline Explorer operation, as the CLI ran
     /// it (drafts, validation, templates, proposal status). `document` is the
     /// draft file `proposal-status` read (≤ 1 MiB); `project` the binding a
@@ -729,7 +745,9 @@ impl ControlMethod {
             | Self::AgentEndpoint {}
             | Self::WorkspaceScopeDefault { .. }
             | Self::WorkspaceScopeDefaults {}
-            | Self::AdminScopeGrant { .. } => {
+            | Self::AdminScopeGrant { .. }
+            | Self::AgentHook { .. }
+            | Self::AgentSessions { .. } => {
                 return Some("console_method_not_reviewed");
             }
             // Exhaustive review: a new service method must be considered here before
@@ -1687,6 +1705,15 @@ pub enum ControlResponse {
     /// M10: the model catalog report.
     ModelCatalog {
         document: serde_json::Value,
+    },
+    /// The answer to [`ControlMethod::AgentHook`].
+    AgentHook {
+        reply: crate::agent_assist::hook::HookReply,
+    },
+    /// The answer to [`ControlMethod::AgentSessions`].
+    AgentSessions {
+        sessions: Vec<crate::agent_assist::session::SessionSummary>,
+        cleared: usize,
     },
     /// N1: the complete document `airk` printed (a report in CSV or Markdown
     /// is a string).

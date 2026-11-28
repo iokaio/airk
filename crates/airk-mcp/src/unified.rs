@@ -1428,6 +1428,7 @@ mod tests {
             "capabilities",
             "changes",
             "code_facts",
+            "covering_tests",
             "diagnostics",
             "document_facts",
             "draft_plan",
@@ -1456,7 +1457,7 @@ mod tests {
             "suggest_view",
             "validate_draft",
         ];
-        assert_eq!(catalog.len(), 30);
+        assert_eq!(catalog.len(), 31);
         let names: std::collections::BTreeSet<_> =
             catalog.iter().map(|t| t.name.as_ref()).collect();
         assert_eq!(names, expected.into_iter().collect());

@@ -177,6 +177,10 @@ class Server:
 
     def execute(self, args):
         selected = selection(self.data, args)
+        if self.data["kind"] == "pytest" and not args.get("selectors"):
+            # "Run everything" runs the listed modules present in the checkout. A study task may list a hidden
+            # check module that only grading lays back; naming it here would fail every unselected run.
+            selected = [module for module in selected if (self.work / module).is_file()] or selected
         self.calls += 1
         folder = self.records / str(self.calls)
         scratch = folder / "tmp"

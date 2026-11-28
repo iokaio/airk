@@ -1,0 +1,1721 @@
+{
+ "schema": "airk.test-catalog/1",
+ "entries": [
+  {
+   "id": "dotnet",
+   "languages": [
+    "csharp",
+    "fsharp",
+    "fsharp-signature",
+    "vbnet",
+    "razor"
+   ],
+   "frameworks": [
+    {
+     "id": "xunit",
+     "name": "xUnit",
+     "markers": [
+      "[Fact",
+      "[Theory",
+      "[SkippableFact"
+     ],
+     "imports": [
+      "Xunit"
+     ]
+    },
+    {
+     "id": "nunit",
+     "name": "NUnit",
+     "markers": [
+      "[Test]",
+      "[TestCase",
+      "[TestFixture"
+     ],
+     "imports": [
+      "NUnit.Framework"
+     ]
+    },
+    {
+     "id": "mstest",
+     "name": "MSTest",
+     "markers": [
+      "[TestMethod",
+      "[TestClass"
+     ],
+     "imports": [
+      "Microsoft.VisualStudio.TestTools.UnitTesting"
+     ]
+    },
+    {
+     "id": "expecto",
+     "name": "Expecto",
+     "markers": [
+      "testCase ",
+      "testList "
+     ],
+     "imports": [
+      "Expecto"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "Tests",
+     "Test",
+     "Specs",
+     "Spec"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}Tests",
+    "{stem}Test",
+    "{stem}Specs",
+    "{stem}Spec"
+   ],
+   "project": {
+    "files": [
+     "*.csproj",
+     "*.fsproj",
+     "*.vbproj"
+    ],
+    "contains": [
+     "Microsoft.NET.Test.Sdk",
+     "xunit",
+     "NUnit",
+     "MSTest",
+     "Expecto"
+    ]
+   },
+   "commands": {
+    "all": "dotnet test {project}",
+    "file": null,
+    "class": "dotnet test {project} --filter FullyQualifiedName~{class}",
+    "test": "dotnet test {project} --filter FullyQualifiedName~{test}"
+   },
+   "verification": "verified",
+   "class_from_stem": true
+  },
+  {
+   "id": "rust",
+   "languages": [
+    "rust"
+   ],
+   "frameworks": [
+    {
+     "id": "builtin",
+     "name": "Rust built-in tests",
+     "markers": [
+      "#[test]",
+      "#[tokio::test",
+      "#[cfg(test)]"
+     ],
+     "imports": []
+    },
+    {
+     "id": "nextest",
+     "name": "cargo-nextest",
+     "markers": [],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "_tests",
+     "_test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}_tests",
+    "{stem}_test",
+    "{stem}"
+   ],
+   "project": {
+    "files": [
+     "Cargo.toml"
+    ],
+    "contains": [
+     "[package]"
+    ]
+   },
+   "commands": {
+    "all": "cargo test -p {package}",
+    "file": "cargo test -p {package} --test {file_stem}",
+    "class": null,
+    "test": "cargo test -p {package} {test}"
+   },
+   "verification": "verified",
+   "note": "Unit tests often sit in a #[cfg(test)] module of the file itself."
+  },
+  {
+   "id": "python",
+   "languages": [
+    "python"
+   ],
+   "frameworks": [
+    {
+     "id": "pytest",
+     "name": "pytest",
+     "markers": [
+      "def test_",
+      "import pytest",
+      "@pytest."
+     ],
+     "imports": [
+      "pytest"
+     ]
+    },
+    {
+     "id": "unittest",
+     "name": "unittest",
+     "markers": [
+      "unittest.TestCase",
+      "def test"
+     ],
+     "imports": [
+      "unittest"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "_test"
+    ],
+    "name_prefixes": [
+     "test_"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "test_{stem}",
+    "{stem}_test"
+   ],
+   "project": {
+    "files": [
+     "pyproject.toml",
+     "pytest.ini",
+     "setup.cfg",
+     "tox.ini",
+     "setup.py"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "python -m pytest",
+    "file": "python -m pytest {file}",
+    "class": "python -m pytest {file}::{class}",
+    "test": "python -m pytest {file}::{test}"
+   },
+   "verification": "verified"
+  },
+  {
+   "id": "javascript",
+   "languages": [
+    "javascript",
+    "typescript",
+    "tsx",
+    "vue",
+    "svelte",
+    "astro"
+   ],
+   "frameworks": [
+    {
+     "id": "vitest",
+     "name": "Vitest",
+     "markers": [],
+     "imports": [
+      "vitest"
+     ]
+    },
+    {
+     "id": "jest",
+     "name": "Jest",
+     "markers": [],
+     "imports": [
+      "@jest/globals"
+     ]
+    },
+    {
+     "id": "mocha",
+     "name": "Mocha",
+     "markers": [
+      "describe(",
+      "it("
+     ],
+     "imports": [
+      "mocha"
+     ]
+    },
+    {
+     "id": "node-test",
+     "name": "node:test",
+     "markers": [],
+     "imports": [
+      "node:test"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test",
+     "__tests__",
+     "spec"
+    ],
+    "name_suffixes": [
+     ".test",
+     ".spec",
+     "-test",
+     "_test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}.test",
+    "{stem}.spec"
+   ],
+   "project": {
+    "files": [
+     "package.json"
+    ],
+    "contains": [
+     "\"test\""
+    ]
+   },
+   "commands": {
+    "all": "npm test",
+    "file": null,
+    "class": null,
+    "test": null
+   },
+   "verification": "consistent",
+   "note": "The runner differs by project; the package.json test script decides it, so only the script is named."
+  },
+  {
+   "id": "go",
+   "languages": [
+    "go"
+   ],
+   "frameworks": [
+    {
+     "id": "testing",
+     "name": "testing",
+     "markers": [
+      "func Test",
+      "testing.T"
+     ],
+     "imports": [
+      "testing"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [],
+    "name_suffixes": [
+     "_test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}_test"
+   ],
+   "project": {
+    "files": [
+     "go.mod"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "go test ./...",
+    "file": "go test ./{dir}",
+    "class": null,
+    "test": "go test ./{dir} -run {test}"
+   },
+   "verification": "consistent"
+  },
+  {
+   "id": "jvm",
+   "languages": [
+    "java",
+    "kotlin",
+    "groovy",
+    "gradle-groovy",
+    "gradle-kotlin",
+    "scala"
+   ],
+   "frameworks": [
+    {
+     "id": "junit",
+     "name": "JUnit",
+     "markers": [
+      "@Test",
+      "@ParameterizedTest"
+     ],
+     "imports": [
+      "org.junit"
+     ]
+    },
+    {
+     "id": "testng",
+     "name": "TestNG",
+     "markers": [
+      "@Test"
+     ],
+     "imports": [
+      "org.testng"
+     ]
+    },
+    {
+     "id": "kotest",
+     "name": "Kotest",
+     "markers": [
+      "StringSpec",
+      "FunSpec"
+     ],
+     "imports": [
+      "io.kotest"
+     ]
+    },
+    {
+     "id": "spock",
+     "name": "Spock",
+     "markers": [
+      "extends Specification"
+     ],
+     "imports": [
+      "spock.lang"
+     ]
+    },
+    {
+     "id": "scalatest",
+     "name": "ScalaTest",
+     "markers": [
+      "AnyFunSuite",
+      "AnyFlatSpec"
+     ],
+     "imports": [
+      "org.scalatest"
+     ]
+    },
+    {
+     "id": "munit",
+     "name": "MUnit",
+     "markers": [
+      "FunSuite"
+     ],
+     "imports": [
+      "munit"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "test",
+     "tests"
+    ],
+    "name_suffixes": [
+     "Test",
+     "Tests",
+     "Spec",
+     "IT"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}Test",
+    "{stem}Tests",
+    "{stem}Spec"
+   ],
+   "project": {
+    "files": [
+     "pom.xml",
+     "build.gradle",
+     "build.gradle.kts",
+     "build.sbt"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "gradle test",
+    "file": null,
+    "class": "gradle test --tests {class}",
+    "test": "gradle test --tests {class}.{test}"
+   },
+   "verification": "catalog",
+   "note": "Maven projects use mvn test -Dtest=<Class>#<method>; sbt projects use sbt testOnly <class>.",
+   "class_from_stem": true
+  },
+  {
+   "id": "native",
+   "languages": [
+    "c",
+    "cpp",
+    "cuda"
+   ],
+   "frameworks": [
+    {
+     "id": "googletest",
+     "name": "GoogleTest",
+     "markers": [
+      "TEST(",
+      "TEST_F("
+     ],
+     "imports": [
+      "gtest/gtest.h"
+     ]
+    },
+    {
+     "id": "catch2",
+     "name": "Catch2",
+     "markers": [
+      "TEST_CASE("
+     ],
+     "imports": [
+      "catch2"
+     ]
+    },
+    {
+     "id": "ctest",
+     "name": "CTest",
+     "markers": [
+      "add_test("
+     ],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "_test",
+     "_tests",
+     "_unittest",
+     "Test"
+    ],
+    "name_prefixes": [
+     "test_"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}_test",
+    "test_{stem}",
+    "{stem}_unittest"
+   ],
+   "project": {
+    "files": [
+     "CMakeLists.txt"
+    ],
+    "contains": [
+     "add_test",
+     "enable_testing"
+    ]
+   },
+   "commands": {
+    "all": "ctest --test-dir build",
+    "file": null,
+    "class": null,
+    "test": "ctest --test-dir build -R {test}"
+   },
+   "verification": "consistent"
+  },
+  {
+   "id": "apple",
+   "languages": [
+    "swift",
+    "objc",
+    "objcpp"
+   ],
+   "frameworks": [
+    {
+     "id": "xctest",
+     "name": "XCTest",
+     "markers": [
+      "XCTestCase",
+      "func test"
+     ],
+     "imports": [
+      "XCTest"
+     ]
+    },
+    {
+     "id": "swift-testing",
+     "name": "Swift Testing",
+     "markers": [
+      "@Test"
+     ],
+     "imports": [
+      "Testing"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "Tests",
+     "Test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}Tests",
+    "{stem}Test"
+   ],
+   "project": {
+    "files": [
+     "Package.swift"
+    ],
+    "contains": [
+     "testTarget"
+    ]
+   },
+   "commands": {
+    "all": "swift test",
+    "file": null,
+    "class": "swift test --filter {class}",
+    "test": "swift test --filter {class}/{test}"
+   },
+   "verification": "catalog",
+   "class_from_stem": true
+  },
+  {
+   "id": "ruby",
+   "languages": [
+    "ruby"
+   ],
+   "frameworks": [
+    {
+     "id": "rspec",
+     "name": "RSpec",
+     "markers": [
+      "describe ",
+      "it '",
+      "it \""
+     ],
+     "imports": [
+      "rspec"
+     ]
+    },
+    {
+     "id": "minitest",
+     "name": "Minitest",
+     "markers": [
+      "Minitest::Test",
+      "def test_"
+     ],
+     "imports": [
+      "minitest"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "spec",
+     "test"
+    ],
+    "name_suffixes": [
+     "_spec",
+     "_test"
+    ],
+    "name_prefixes": [
+     "test_"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}_spec",
+    "{stem}_test",
+    "test_{stem}"
+   ],
+   "project": {
+    "files": [
+     "Gemfile",
+     ".rspec"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "bundle exec rspec",
+    "file": "bundle exec rspec {file}",
+    "class": null,
+    "test": null
+   },
+   "verification": "catalog"
+  },
+  {
+   "id": "php",
+   "languages": [
+    "php"
+   ],
+   "frameworks": [
+    {
+     "id": "phpunit",
+     "name": "PHPUnit",
+     "markers": [
+      "extends TestCase",
+      "function test"
+     ],
+     "imports": [
+      "PHPUnit"
+     ]
+    },
+    {
+     "id": "pest",
+     "name": "Pest",
+     "markers": [
+      "test(",
+      "it("
+     ],
+     "imports": [
+      "Pest"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "Test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}Test"
+   ],
+   "project": {
+    "files": [
+     "phpunit.xml",
+     "phpunit.xml.dist",
+     "composer.json"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "vendor/bin/phpunit",
+    "file": "vendor/bin/phpunit {file}",
+    "class": null,
+    "test": "vendor/bin/phpunit --filter {test}"
+   },
+   "verification": "consistent"
+  },
+  {
+   "id": "dart",
+   "languages": [
+    "dart"
+   ],
+   "frameworks": [
+    {
+     "id": "package-test",
+     "name": "package:test",
+     "markers": [
+      "test(",
+      "group("
+     ],
+     "imports": [
+      "package:test",
+      "package:flutter_test"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "_test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}_test"
+   ],
+   "project": {
+    "files": [
+     "pubspec.yaml"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "dart test",
+    "file": "dart test {file}",
+    "class": null,
+    "test": "dart test {file} -n {test}"
+   },
+   "verification": "consistent",
+   "note": "Flutter projects use flutter test."
+  },
+  {
+   "id": "beam",
+   "languages": [
+    "elixir",
+    "erlang"
+   ],
+   "frameworks": [
+    {
+     "id": "exunit",
+     "name": "ExUnit",
+     "markers": [
+      "use ExUnit.Case",
+      "test \""
+     ],
+     "imports": [
+      "ExUnit"
+     ]
+    },
+    {
+     "id": "eunit",
+     "name": "EUnit",
+     "markers": [
+      "_test()"
+     ],
+     "imports": [
+      "eunit"
+     ]
+    },
+    {
+     "id": "common-test",
+     "name": "Common Test",
+     "markers": [
+      "_SUITE"
+     ],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "_test",
+     "_tests",
+     "_SUITE"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}_test",
+    "{stem}_tests",
+    "{stem}_SUITE"
+   ],
+   "project": {
+    "files": [
+     "mix.exs",
+     "rebar.config"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "mix test",
+    "file": "mix test {file}",
+    "class": null,
+    "test": null
+   },
+   "verification": "consistent",
+   "note": "Erlang projects use rebar3 eunit or rebar3 ct."
+  },
+  {
+   "id": "ml",
+   "languages": [
+    "haskell",
+    "haskell-literate",
+    "ocaml",
+    "ocaml-interface"
+   ],
+   "frameworks": [
+    {
+     "id": "hspec",
+     "name": "Hspec",
+     "markers": [
+      "describe \"",
+      "it \""
+     ],
+     "imports": [
+      "Test.Hspec"
+     ]
+    },
+    {
+     "id": "tasty",
+     "name": "Tasty",
+     "markers": [
+      "testCase "
+     ],
+     "imports": [
+      "Test.Tasty"
+     ]
+    },
+    {
+     "id": "alcotest",
+     "name": "Alcotest",
+     "markers": [
+      "Alcotest.test_case"
+     ],
+     "imports": [
+      "Alcotest"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "Spec",
+     "_test",
+     "Test"
+    ],
+    "name_prefixes": [
+     "test_"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}Spec",
+    "test_{stem}",
+    "{stem}_test"
+   ],
+   "project": {
+    "files": [
+     "*.cabal",
+     "stack.yaml",
+     "dune-project"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "cabal test",
+    "file": null,
+    "class": null,
+    "test": null
+   },
+   "verification": "consistent",
+   "note": "OCaml projects use dune test."
+  },
+  {
+   "id": "lisp",
+   "languages": [
+    "clojure"
+   ],
+   "frameworks": [
+    {
+     "id": "clojure-test",
+     "name": "clojure.test",
+     "markers": [
+      "deftest "
+     ],
+     "imports": [
+      "clojure.test"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "_test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}_test"
+   ],
+   "project": {
+    "files": [
+     "deps.edn",
+     "project.clj"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "clojure -X:test",
+    "file": null,
+    "class": null,
+    "test": null
+   },
+   "verification": "catalog"
+  },
+  {
+   "id": "julia",
+   "languages": [
+    "julia"
+   ],
+   "frameworks": [
+    {
+     "id": "test",
+     "name": "Test",
+     "markers": [
+      "@testset",
+      "@test "
+     ],
+     "imports": [
+      "Test"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [],
+    "name_prefixes": [
+     "test_"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "test_{stem}",
+    "runtests"
+   ],
+   "project": {
+    "files": [
+     "Project.toml"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "julia --project -e 'using Pkg; Pkg.test()'",
+    "file": null,
+    "class": null,
+    "test": null
+   },
+   "verification": "catalog"
+  },
+  {
+   "id": "r",
+   "languages": [
+    "r",
+    "rmd"
+   ],
+   "frameworks": [
+    {
+     "id": "testthat",
+     "name": "testthat",
+     "markers": [
+      "test_that(",
+      "expect_"
+     ],
+     "imports": [
+      "testthat"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "testthat"
+    ],
+    "name_suffixes": [],
+    "name_prefixes": [
+     "test-",
+     "test_"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "test-{stem}",
+    "test_{stem}"
+   ],
+   "project": {
+    "files": [
+     "DESCRIPTION"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "Rscript -e 'devtools::test()'",
+    "file": null,
+    "class": null,
+    "test": null
+   },
+   "verification": "catalog"
+  },
+  {
+   "id": "perl",
+   "languages": [
+    "perl"
+   ],
+   "frameworks": [
+    {
+     "id": "test-more",
+     "name": "Test::More",
+     "markers": [
+      "use Test::More",
+      "ok("
+     ],
+     "imports": [
+      "Test::More"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "t"
+    ],
+    "name_suffixes": [],
+    "name_prefixes": [],
+    "extensions": [
+     ".t"
+    ]
+   },
+   "pairing": [
+    "{stem}"
+   ],
+   "project": {
+    "files": [
+     "Makefile.PL",
+     "Build.PL",
+     "cpanfile"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "prove -lr t",
+    "file": "prove -l {file}",
+    "class": null,
+    "test": null
+   },
+   "verification": "catalog"
+  },
+  {
+   "id": "lua",
+   "languages": [
+    "lua"
+   ],
+   "frameworks": [
+    {
+     "id": "busted",
+     "name": "Busted",
+     "markers": [
+      "describe(",
+      "it("
+     ],
+     "imports": [
+      "busted"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "spec",
+     "test",
+     "tests"
+    ],
+    "name_suffixes": [
+     "_spec",
+     "_test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}_spec",
+    "{stem}_test"
+   ],
+   "project": {
+    "files": [
+     ".busted"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "busted",
+    "file": "busted {file}",
+    "class": null,
+    "test": null
+   },
+   "verification": "consistent"
+  },
+  {
+   "id": "zig",
+   "languages": [
+    "zig"
+   ],
+   "frameworks": [
+    {
+     "id": "builtin",
+     "name": "zig test blocks",
+     "markers": [
+      "test \""
+     ],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [],
+    "name_suffixes": [],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}"
+   ],
+   "project": {
+    "files": [
+     "build.zig"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "zig build test",
+    "file": "zig test {file}",
+    "class": null,
+    "test": null
+   },
+   "verification": "catalog",
+   "note": "Tests are usually test blocks in the source file itself."
+  },
+  {
+   "id": "powershell",
+   "languages": [
+    "powershell"
+   ],
+   "frameworks": [
+    {
+     "id": "pester",
+     "name": "Pester",
+     "markers": [
+      "Describe ",
+      "It "
+     ],
+     "imports": [
+      "Pester"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     ".Tests"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}.Tests"
+   ],
+   "project": null,
+   "commands": {
+    "all": "Invoke-Pester",
+    "file": "Invoke-Pester -Path {file}",
+    "class": null,
+    "test": null
+   },
+   "verification": "consistent"
+  },
+  {
+   "id": "shell",
+   "languages": [
+    "bash"
+   ],
+   "frameworks": [
+    {
+     "id": "bats",
+     "name": "Bats",
+     "markers": [
+      "@test \""
+     ],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [],
+    "name_prefixes": [],
+    "extensions": [
+     ".bats"
+    ]
+   },
+   "pairing": [
+    "{stem}"
+   ],
+   "project": null,
+   "commands": {
+    "all": "bats test",
+    "file": "bats {file}",
+    "class": null,
+    "test": null
+   },
+   "verification": "catalog"
+  },
+  {
+   "id": "solidity",
+   "languages": [
+    "solidity"
+   ],
+   "frameworks": [
+    {
+     "id": "foundry",
+     "name": "Foundry",
+     "markers": [
+      "function test",
+      "is Test"
+     ],
+     "imports": [
+      "forge-std"
+     ]
+    },
+    {
+     "id": "hardhat",
+     "name": "Hardhat",
+     "markers": [
+      "describe(",
+      "it("
+     ],
+     "imports": [
+      "hardhat"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     ".t"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}.t"
+   ],
+   "project": {
+    "files": [
+     "foundry.toml",
+     "hardhat.config.js",
+     "hardhat.config.ts"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "forge test",
+    "file": "forge test --match-path {file}",
+    "class": "forge test --match-contract {class}",
+    "test": "forge test --match-test {test}"
+   },
+   "verification": "consistent"
+  },
+  {
+   "id": "salesforce",
+   "languages": [
+    "apex"
+   ],
+   "frameworks": [
+    {
+     "id": "apex-test",
+     "name": "Apex tests",
+     "markers": [
+      "@IsTest",
+      "@isTest",
+      "testMethod"
+     ],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "Test",
+     "_Test"
+    ],
+    "name_prefixes": [],
+    "extensions": []
+   },
+   "pairing": [
+    "{stem}Test",
+    "{stem}_Test"
+   ],
+   "project": {
+    "files": [
+     "sfdx-project.json"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "sf apex run test",
+    "file": null,
+    "class": "sf apex run test --class-names {class}",
+    "test": "sf apex run test --tests {class}.{test}"
+   },
+   "verification": "catalog",
+   "class_from_stem": true
+  },
+  {
+   "id": "fortran",
+   "languages": [
+    "fortran-free",
+    "fortran-fixed"
+   ],
+   "frameworks": [
+    {
+     "id": "pfunit",
+     "name": "pFUnit",
+     "markers": [
+      "@test"
+     ],
+     "imports": [
+      "funit"
+     ]
+    },
+    {
+     "id": "test-drive",
+     "name": "test-drive",
+     "markers": [
+      "new_unittest",
+      "collect_"
+     ],
+     "imports": [
+      "testdrive"
+     ]
+    },
+    {
+     "id": "fpm",
+     "name": "fpm test",
+     "markers": [],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [],
+    "name_prefixes": [
+     "test_"
+    ],
+    "extensions": [
+     ".pf"
+    ]
+   },
+   "pairing": [
+    "test_{stem}"
+   ],
+   "project": {
+    "files": [
+     "fpm.toml"
+    ],
+    "contains": []
+   },
+   "commands": {
+    "all": "fpm test",
+    "file": null,
+    "class": null,
+    "test": "fpm test {test}"
+   },
+   "verification": "catalog",
+   "note": "CMake projects run their Fortran tests with ctest."
+  },
+  {
+   "id": "pascal",
+   "languages": [
+    "delphi"
+   ],
+   "frameworks": [
+    {
+     "id": "dunitx",
+     "name": "DUnitX",
+     "markers": [
+      "[TestFixture]",
+      "[Test]"
+     ],
+     "imports": [
+      "DUnitX"
+     ]
+    },
+    {
+     "id": "fpcunit",
+     "name": "FPCUnit",
+     "markers": [
+      "TTestCase"
+     ],
+     "imports": [
+      "fpcunit"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "Tests",
+     "Test"
+    ],
+    "name_prefixes": [
+     "Test"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "Test{stem}",
+    "{stem}Tests"
+   ],
+   "project": null,
+   "commands": null,
+   "verification": "catalog",
+   "note": "No command-line convention is common to these frameworks."
+  },
+  {
+   "id": "hdl",
+   "languages": [
+    "vhdl",
+    "verilog",
+    "systemverilog"
+   ],
+   "frameworks": [
+    {
+     "id": "cocotb",
+     "name": "cocotb",
+     "markers": [
+      "@cocotb.test"
+     ],
+     "imports": [
+      "cocotb"
+     ]
+    },
+    {
+     "id": "vunit",
+     "name": "VUnit",
+     "markers": [
+      "test_runner_setup"
+     ],
+     "imports": [
+      "vunit_lib"
+     ]
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [
+     "_tb",
+     "_test"
+    ],
+    "name_prefixes": [
+     "tb_",
+     "test_"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "tb_{stem}",
+    "{stem}_tb",
+    "test_{stem}"
+   ],
+   "project": null,
+   "commands": null,
+   "verification": "catalog",
+   "note": "Testbenches are run by the project's own simulator script."
+  },
+  {
+   "id": "cobol",
+   "languages": [
+    "cobol-fixed",
+    "cobol-free"
+   ],
+   "frameworks": [
+    {
+     "id": "cobol-check",
+     "name": "cobol-check",
+     "markers": [
+      "TESTSUITE",
+      "TESTCASE"
+     ],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [],
+    "name_prefixes": [],
+    "extensions": [
+     ".cut"
+    ]
+   },
+   "pairing": [
+    "{stem}"
+   ],
+   "project": null,
+   "commands": null,
+   "verification": "catalog",
+   "note": "cobol-check suites are .cut files beside the program; no common runner command."
+  },
+  {
+   "id": "vendor-sql",
+   "languages": [
+    "sql",
+    "sql-postgresql",
+    "sql-mysql",
+    "plsql",
+    "tsql",
+    "abap"
+   ],
+   "frameworks": [
+    {
+     "id": "pgtap",
+     "name": "pgTAP",
+     "markers": [
+      "SELECT plan(",
+      "ok("
+     ],
+     "imports": []
+    },
+    {
+     "id": "utplsql",
+     "name": "utPLSQL",
+     "markers": [
+      "--%suite",
+      "--%test"
+     ],
+     "imports": []
+    },
+    {
+     "id": "tsqlt",
+     "name": "tSQLt",
+     "markers": [
+      "tSQLt."
+     ],
+     "imports": []
+    },
+    {
+     "id": "abap-unit",
+     "name": "ABAP Unit",
+     "markers": [
+      "FOR TESTING"
+     ],
+     "imports": []
+    }
+   ],
+   "test_paths": {
+    "segments": [
+     "tests",
+     "test"
+    ],
+    "name_suffixes": [],
+    "name_prefixes": [
+     "test_"
+    ],
+    "extensions": []
+   },
+   "pairing": [
+    "test_{stem}"
+   ],
+   "project": null,
+   "commands": null,
+   "verification": "catalog",
+   "note": "Database code is usually tested by the host application's tests or a database-specific runner."
+  },
+  {
+   "id": "build-config",
+   "languages": [
+    "msbuild",
+    "cmake",
+    "make",
+    "starlark",
+    "nix",
+    "hcl",
+    "dockerfile",
+    "compose",
+    "kubernetes",
+    "github-actions",
+    "gitlab-ci",
+    "project-manifest",
+    "proto",
+    "graphql",
+    "openapi",
+    "json",
+    "yaml",
+    "toml",
+    "ini",
+    "xml",
+    "csv",
+    "tsv",
+    "edn"
+   ],
+   "none": "Build, configuration, schema and data formats have no tests of their own; they are covered by the tests of the code or build that reads them."
+  },
+  {
+   "id": "markup-docs",
+   "languages": [
+    "markdown",
+    "mdx",
+    "instruction-markdown",
+    "html",
+    "css",
+    "scss",
+    "svg",
+    "notebook",
+    "text",
+    "pdf",
+    "docx",
+    "xlsx",
+    "pptx"
+   ],
+   "none": "Markup, style and document formats have no test convention of their own."
+  },
+  {
+   "id": "gpu-assembly",
+   "languages": [
+    "wgsl",
+    "glsl",
+    "assembly",
+    "assembly-x86-att",
+    "assembly-x86-intel",
+    "assembly-aarch64"
+   ],
+   "none": "Shader and assembly code is tested through the host program's tests, when at all."
+  }
+ ]
+}

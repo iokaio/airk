@@ -130,9 +130,7 @@ pub fn agent(client: super::Client) -> Agent {
 pub struct Inputs<'a> {
     pub control: &'a Path,
     pub version: &'a str,
-    /// The installed `airkctl`. Unused since U110 writes no header helper;
-    /// kept until the caller stops passing it.
-    #[allow(dead_code)]
+    /// The installed `airkctl`: the command Claude Code's hooks run (decision A7).
     pub airkctl: &'a Path,
     /// Project folders to check (absolute).
     pub projects: Vec<PathBuf>,
@@ -255,6 +253,8 @@ pub fn connect(
         |source| config::connect_scoped(agent, scope, source, server_key, &url, configured_scope),
     )
     .map_err(|error| edit_failed_at(error, &file, manual.as_ref()))?;
+    // Connecting Claude Code installs its hooks with the MCP entry (question 16 of section 6.10).
+    let hooks = (agent == Agent::Claude).then(|| hooks(inputs, "install")).transpose()?;
     Ok(json!({
         "schema": 1,
         "client": agent.name(),
@@ -265,7 +265,53 @@ pub fn connect(
         "configuredScope": configured_scope,
         "changed": changed,
         "manual": manual,
+        "hooks": hooks,
     }))
+}
+
+/// Claude Code's user settings file, where its hooks live: `CLAUDE_CONFIG_DIR`, else `~/.claude`.
+fn claude_settings_file() -> Result<PathBuf, ErrorLine> {
+    let env = user_env();
+    let folder = match (env.claude_config_dir, env.home) {
+        (Some(dir), _) => PathBuf::from(dir),
+        (None, Some(home)) => PathBuf::from(home).join(".claude"),
+        (None, None) => return Err(refused("no home folder for Claude Code's user settings")),
+    };
+    Ok(folder.join("settings.json"))
+}
+
+/// `agents hooks install|remove|status` for Claude Code, at user level (decision A7). Connect runs
+/// install with the MCP entry; nothing is written into a repository.
+pub(crate) fn hooks(inputs: &Inputs<'_>, action: &str) -> Result<Value, ErrorLine> {
+    let file = claude_settings_file()?;
+    let airkctl = inputs.airkctl.to_string_lossy().into_owned();
+    let command = config::hooks::command(&airkctl);
+    if action == "status" {
+        let source = match std::fs::read_to_string(&file) {
+            Ok(text) => text,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
+            Err(error) => return Err(refused(error)),
+        };
+        let events = config::hooks::status(&source, &airkctl).map_err(refused)?;
+        return Ok(json!({"schema": 1, "client": "claude", "file": file, "command": command, "events": events}));
+    }
+    let install = match action {
+        "install" => true,
+        "remove" => false,
+        _ => return Err(refused("hooks action must be install, remove or status")),
+    };
+    let changed = config::edit_file_for(
+        if install { config::EditOperation::Connect } else { config::EditOperation::Remove },
+        &file,
+        None,
+        install,
+        |source| {
+            let source = source.unwrap_or("");
+            if install { config::hooks::install(source, &airkctl) } else { config::hooks::remove(source) }
+        },
+    )
+    .map_err(|error| edit_failed_at(error, &file, None))?;
+    Ok(json!({"schema": 1, "client": "claude", "file": file, "command": command, "action": action, "changed": changed}))
 }
 
 fn project_root_of(entry: &config::Entry, inputs: &Inputs<'_>) -> Option<PathBuf> {

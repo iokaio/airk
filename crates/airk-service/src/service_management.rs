@@ -1128,6 +1128,8 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::SetGpuAllowed(_)
         | ControlMethod::ToolsCatalog { .. }
         | ControlMethod::ToolsCall { .. }
+        | ControlMethod::AgentHook { .. }
+        | ControlMethod::AgentSessions { .. }
         | ControlMethod::Lifecycle { .. }
         | ControlMethod::LifecycleStatus
         | ControlMethod::RecordClientError { .. }

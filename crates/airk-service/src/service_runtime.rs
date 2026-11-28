@@ -15,6 +15,7 @@ use tokio::{
     sync::{Notify, Semaphore},
     task::JoinSet,
 };
+mod agent_hooks;
 mod agent_plane;
 mod agents;
 mod answer_jobs;
@@ -106,6 +107,8 @@ struct State {
     /// project owners that run in this service find it by control root
     /// (`answer_jobs::for_control`) for as long as this state holds it.
     _answer_jobs: Arc<answer_jobs::ServiceAnswerJobs>,
+    /// Client hook sessions (`agent_hooks`): working state in memory, supplied facts also in a file.
+    agent_hooks: Mutex<agent_hooks::Hooks>,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -1268,6 +1271,26 @@ fn canonical_control(
                 )
                 .await
             }
+            // Client hook events (agent_assist decision A4): answered in the service, never failed.
+            ControlMethod::AgentHook { event } => ControlResponse::AgentHook {
+                reply: agent_hooks::event(&state, event).await,
+            },
+            ControlMethod::AgentSessions {
+                clear,
+                client,
+                session,
+            } => {
+                let which = match (clear, client, session) {
+                    (false, _, _) => None,
+                    (true, Some(client), Some(session)) => Some(Some((client, session))),
+                    (true, None, None) => Some(None),
+                    _ => return Ok((ControlResponse::Failure { code: "agent_sessions_invalid".into() }, false)),
+                };
+                match agent_hooks::sessions(&state, which) {
+                    Ok((sessions, cleared)) => ControlResponse::AgentSessions { sessions, cleared },
+                    Err(_) => ControlResponse::Failure { code: "agent_sessions_unavailable".into() },
+                }
+            }
             method => state.management.request_guarded(method, effect_check).await,
         };
         if shutdown {
@@ -1635,6 +1658,7 @@ async fn serve_owned(
         selection_control,
         admin: Arc::new(admin),
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),
+        agent_hooks: Mutex::new(agent_hooks::Hooks::default()),
         _answer_jobs: answer_jobs,
     });
     #[cfg(feature = "local-inference")]

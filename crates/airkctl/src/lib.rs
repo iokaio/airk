@@ -20,6 +20,7 @@ pub mod registration;
 /// command tree; owned here since that tree left `airk` in split Phase 4.
 #[rustfmt::skip]
 pub mod evidence;
+pub(crate) mod hook;
 pub mod service;
 pub(crate) mod setup_receipt;
 pub mod start;

@@ -23,6 +23,7 @@ mod edit;
 mod edit_record;
 mod eligibility;
 mod io;
+pub(crate) mod hooks;
 mod jsonc;
 mod locations;
 mod recognize;

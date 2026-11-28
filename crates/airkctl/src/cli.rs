@@ -146,6 +146,12 @@ enum Command {
         #[arg(long)]
         owner_watch: bool,
     },
+    /// The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on
+    /// stdin, asks the service, prints the client's output or nothing, and always exits 0.
+    Hook {
+        /// The client whose event format stdin carries: claude-code.
+        client: String,
+    },
     /// Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110).
     Agents {
         #[command(subcommand)]
@@ -392,6 +398,33 @@ enum AgentsCommand {
         /// Unused since U110 (no credential helper is written).
         #[arg(long)]
         airkctl: Option<PathBuf>,
+    },
+    /// Claude Code's AIRK hooks in its user settings: install (also done by connect), remove or status.
+    Hooks {
+        #[arg(long)]
+        runtime_dir: Option<PathBuf>,
+        #[arg(value_parser = ["install", "remove", "status"])]
+        action: String,
+    },
+    /// The client sessions AIRK is tracking and what each was given; --clear clears one or all.
+    Sessions {
+        #[arg(long)]
+        runtime_dir: Option<PathBuf>,
+        #[arg(long)]
+        clear: bool,
+        /// With --clear and --session: the client of the session to clear (claude-code).
+        #[arg(long, requires = "session")]
+        client: Option<String>,
+        #[arg(long, requires = "client")]
+        session: Option<String>,
+    },
+    /// Folders where AIRK's hooks add nothing: list them, add one, or --remove one.
+    Silence {
+        #[arg(long)]
+        runtime_dir: Option<PathBuf>,
+        folder: Option<PathBuf>,
+        #[arg(long, requires = "folder")]
+        remove: bool,
     },
     /// Remove AIRK entries, optionally selecting exact list rows or a connection.
     Remove {
@@ -1862,7 +1895,10 @@ impl AgentsCommand {
             | AgentsCommand::List { runtime_dir, .. }
             | AgentsCommand::Connect { runtime_dir, .. }
             | AgentsCommand::Repair { runtime_dir, .. }
-            | AgentsCommand::Remove { runtime_dir, .. } => runtime_dir.clone(),
+            | AgentsCommand::Remove { runtime_dir, .. }
+            | AgentsCommand::Hooks { runtime_dir, .. }
+            | AgentsCommand::Sessions { runtime_dir, .. }
+            | AgentsCommand::Silence { runtime_dir, .. } => runtime_dir.clone(),
         }
     }
 }
@@ -2057,11 +2093,65 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
                 manage::connect(&inputs, *client, scope, server_key, configured_scope.as_deref())
             }
         },
+        AgentsCommand::Hooks { action: hooks, .. } => match inputs(&[], true) {
+            Err(line) => Err(line),
+            Ok((projects, airkctl, user)) => manage::hooks(
+                &manage::Inputs { control: &control, version: VERSION, airkctl: &airkctl, projects, user },
+                hooks,
+            ),
+        },
+        AgentsCommand::Sessions { clear, client, session, .. } => {
+            match crate::service::request(
+                &control,
+                ControlMethod::AgentSessions { clear: *clear, client: client.clone(), session: session.clone() },
+                VERSION,
+            ) {
+                Ok(airk_core::service::ControlResponse::AgentSessions { sessions, cleared }) => {
+                    Ok(serde_json::json!({"schema": 1, "sessions": sessions, "cleared": cleared}))
+                }
+                Ok(other) => Err(crate::service::refusal(&other)),
+                Err(line) => Err(line),
+            }
+        }
+        AgentsCommand::Silence { folder, remove, .. } => silence(&control, folder.as_deref(), *remove),
     };
     match result {
         Ok(value) => json_line(cx, &value),
         Err(line) => fail(cx, &line),
     }
+}
+
+/// `agents silence`: the per-user list of folders where AIRK's hooks add nothing, kept as an
+/// owner-private record in the service's control folder (decision A7). The service reads it on
+/// every hook event, so a change applies at once.
+fn silence(control: &Path, folder: Option<&Path>, remove: bool) -> Result<serde_json::Value, ErrorLine> {
+    const FILE: &str = "agent-silent-folders.json";
+    const LIMIT: usize = 256 * 1024;
+    let failed = |message: String| crate::registration::failed(&message);
+    let mut folders: Vec<String> = match airk_ipc::private_record::read_private(control, FILE, LIMIT) {
+        Ok(Some(bytes)) => serde_json::from_slice::<serde_json::Value>(&bytes)
+            .ok()
+            .and_then(|value| serde_json::from_value(value["folders"].clone()).ok())
+            .unwrap_or_default(),
+        Ok(None) => Vec::new(),
+        Err(error) => return Err(failed(format!("{error:#}"))),
+    };
+    if let Some(folder) = folder {
+        let absolute = std::path::absolute(folder).map_err(|error| failed(error.to_string()))?;
+        let text = plain(absolute).to_string_lossy().replace('\\', "/");
+        if remove {
+            folders.retain(|existing| !existing.eq_ignore_ascii_case(&text));
+        } else if !folders.iter().any(|existing| existing.eq_ignore_ascii_case(&text)) {
+            folders.push(text);
+        }
+        if folders.len() > 1024 {
+            return Err(failed("too many silent folders".into()));
+        }
+        let bytes = serde_json::to_vec(&serde_json::json!({"schema": "airk.agent.silent/1", "folders": folders}))
+            .map_err(|error| failed(error.to_string()))?;
+        airk_ipc::private_record::write_private(control, FILE, &bytes, LIMIT, true).map_err(|error| failed(format!("{error:#}")))?;
+    }
+    Ok(serde_json::json!({"schema": 1, "silent_folders": folders}))
 }
 
 /// `scope default|defaults` (U110): the service-stored workspace defaults.
@@ -3221,6 +3311,14 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             options.owner_watch = owner_watch;
             options.full_responses = cx.io.full_responses;
             session::serve(options)
+        }
+        Command::Hook { client } => {
+            // Silent by design: a hook prints only the client's output, or nothing.
+            let control = selection.control.clone().or_else(|| match crate::install::discover() {
+                crate::install::Discovery::Verified(verified) => Some(PathBuf::from(&verified.record.locations.state)),
+                _ => None,
+            });
+            crate::hook::run(&client, control, VERSION)
         }
         Command::Agents { action } => agents_command(cx, selection, action),
         Command::Scope { action } => scope_command(cx, selection, action),

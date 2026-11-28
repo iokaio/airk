@@ -9,6 +9,7 @@ use airk_ingest::IndexReport;
 pub use airk_ingest::pdf_worker::dispatch as dispatch_pdf_worker;
 pub use airk_store::current::CurrentGateContention;
 
+mod agent_assist;
 pub mod analysis;
 pub mod changes;
 pub mod combined_reads;
@@ -120,9 +121,8 @@ pub struct Kernel {
     service_selection: Option<Arc<airk_store::service::collection::Selection>>,
     service_freshness: Option<Arc<service_freshness::Cache>>,
     lexical_repair_timing: Arc<std::sync::Mutex<Option<LexicalRepairTiming>>>,
-    lexical_audit: Arc<
-        std::sync::Mutex<airk_store::service::collection::integrity::LexicalAuditCursor>,
-    >,
+    lexical_audit:
+        Arc<std::sync::Mutex<airk_store::service::collection::integrity::LexicalAuditCursor>>,
     split_authority: Option<SplitKernelAuthority>,
     native_owner: Arc<
         std::sync::Mutex<
@@ -166,8 +166,6 @@ impl LexicalRepairReservation {
         self.0.try_lock().is_ok_and(|state| state.waiter.is_some())
     }
 }
-
-
 
 #[cfg(windows)]
 fn managed_data_path(path: PathBuf) -> Result<PathBuf> {

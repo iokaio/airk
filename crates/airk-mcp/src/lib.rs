@@ -446,6 +446,18 @@ pub struct PathArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct CoveringTestsArgs {
+    #[serde(flatten)]
+    pub response: ResponseArgs,
+    /// Collection-relative indexed path of the code under test, never an absolute path.
+    pub path: String,
+    /// One name the file defines, to narrow the links to that symbol.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub symbol: Option<String>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OutlineArgs {
     #[serde(flatten)]
     pub verification: response::VerificationArgs,
@@ -1346,6 +1358,26 @@ impl AirkServer {
                 )
             },
         )
+        .await
+    }
+
+    #[tool(
+        name = "airk_covering_tests",
+        description = "Use when you need the tests that cover an indexed file, or one symbol it defines, and how to run only those. Returns test files with their evidence (a test that uses the code, a test file that names it, or a test file paired by name), the tests inside them that use it, and a command for each project from the test-run catalog with its trust level. Static reading only: tests that reach code through HTTP or reflection are not seen, and the reply says when there is no link or no command. Runs nothing.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn covering_tests(&self, Parameters(args): Parameters<CoveringTestsArgs>) -> CallToolResult {
+        let target = airk_core::agent_assist::TestsTarget {
+            path: args.path,
+            symbol: args.symbol,
+        };
+        self.execute_response(UsageOperation::CoveringTests, args.response, move |kernel| {
+            kernel.covering_tests(&target)
+        })
         .await
     }
 

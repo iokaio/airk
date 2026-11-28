@@ -305,12 +305,15 @@ impl Reader<'_> {
 pub(super) enum Out {
     Str(String),
     Obj(Vec<(String, Out)>),
+    /// A complete JSON value written on one line (hook groups, numbers, arrays).
+    Raw(Value),
 }
 
 impl Out {
     pub(super) fn to_value(&self) -> Value {
         match self {
             Out::Str(text) => Value::String(text.clone()),
+            Out::Raw(value) => value.clone(),
             Out::Obj(fields) => Value::Object(
                 fields
                     .iter()
@@ -325,6 +328,7 @@ impl Out {
         let inner = format!("{indent}{}", format.unit);
         let (open, close, body): (&str, &str, Vec<String>) = match self {
             Out::Str(text) => return quoted(text),
+            Out::Raw(value) => return value.to_string(),
             Out::Obj(fields) => (
                 "{",
                 "}",
@@ -635,6 +639,18 @@ pub(super) fn remove_member(source: &str, path: &[String], key: &str) -> Result<
     }
     .ok_or_else(|| format!("{key} is missing"))?;
     Ok(remove_child(source, node, index))
+}
+
+/// Append one complete JSON value to the array at `path`, keeping the file's own layout.
+pub(super) fn append_element(source: &str, path: &[String], value: &Value) -> Result<String, String> {
+    let tree = parse(source)?;
+    match tree.at(path) {
+        Some(node) if matches!(&node.kind, Kind::Array(_)) => {
+            let text = value.to_string();
+            Ok(insert_child(source, node, &|_, _| text.clone()))
+        }
+        _ => Err(format!("{} must be an array; existing configuration preserved.", path.join("."))),
+    }
 }
 
 pub(super) fn remove_element(

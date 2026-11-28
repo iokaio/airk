@@ -163,7 +163,11 @@ def run(session: pathlib.Path, task: dict) -> dict:
     server = session_verify.Server(session, session_verify.profile(profile_path), guarded=False)
     result = server.execute({"selectors": task["check"]["selectors"]})
     text = result["content"][0]["text"]
-    return {"passed": not result["isError"], "tail": text[-1200:]}
+    # The lines that say which tests failed and the per-target totals, so a proof shows why the base failed
+    # (an assertion, not a build error) even when the output tail is taken up by other messages.
+    summary = [line.strip()[:240] for line in text.splitlines()
+               if any(mark in line for mark in ("[FAIL]", "Failed!", "Passed!", "error CS", " FAILED", " passed", " failed"))]
+    return {"passed": not result["isError"], "summary": summary[:40], "tail": text[-1200:]}
 
 
 def prove_mutation(args, task: dict) -> int:

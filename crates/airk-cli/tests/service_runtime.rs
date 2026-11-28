@@ -1994,6 +1994,7 @@ fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
         "capabilities",
         "changes",
         "code_facts",
+        "covering_tests",
         "diagnostics",
         "document_facts",
         "draft_plan",

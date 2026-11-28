@@ -59,15 +59,19 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ceiling", required=True, type=float, help="USD; no session starts at or past it")
     parser.add_argument("--reserve-per-session", type=float, default=1.0, help="USD assumed for the next session")
     parser.add_argument("--count-spend", nargs="*", default=[], type=pathlib.Path, help="other series folders that count")
+    parser.add_argument("--arms", nargs="+", default=["plain"],
+                        help="plain (control), map (session-start map) or map-tests (map plus covering tests after an edit); "
+                             "arms of one task and repeat run back to back")
+    parser.add_argument("--maps", type=pathlib.Path, help="folder of hand-written maps, <repository>.md, for the map arms")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
     args.series.mkdir(parents=True, exist_ok=True)
     log = args.series / "series.jsonl"
     done = {json.loads(line)["session"] for line in log.read_text(encoding="utf-8").splitlines()} if log.is_file() else set()
     for repeat in range(args.first_repeat, args.first_repeat + args.repeats):
-        for task_file in args.tasks:
+        for task_file, arm in [(t, a) for t in args.tasks for a in args.arms]:
             task = json.loads(task_file.read_text(encoding="utf-8"))
-            name = f"{task['id']}.plain.r{repeat}"
+            name = f"{task['id']}.{arm}.r{repeat}"
             if name in done:
                 continue
             total = spent([args.series, *args.count_spend])
@@ -85,16 +89,30 @@ def main(argv: list[str] | None = None) -> int:
             arguments = json.loads((home / "prepared.json").read_text(encoding="utf-8"))["runner_arguments"]
             output = args.series / name
             receipt = output / "session.json"
+            extra = []
+            if arm != "plain":
+                # The hook's own files sit beside the session folder, which the runner creates itself.
+                profile = home / "profile.json"
+                config = {"map": str((args.maps / f"{task['repository'].lower()}.md").resolve(strict=True)),
+                          "tests": arm == "map-tests", "profile": str(profile) if profile.is_file() else None,
+                          "state": str((args.series / f"{name}.hook-state.json").resolve()),
+                          "log": str((args.series / f"{name}.hook-log.jsonl").resolve())}
+                config_file = args.series / f"{name}.hooks.json"
+                config_file.write_text(json.dumps(config, indent=1), encoding="utf-8")
+                extra = ["--study-hooks", str(config_file)]
             if receipt.is_file():
                 # A session that ran outside this script (the pilot) is recorded and graded, not run again.
                 session = subprocess.CompletedProcess([], 0, "", "")
             else:
-                session = run(["agent_cost_run.py", *arguments, "--model", args.model, "--max-round-trips", "80",
+                session = run(["agent_cost_run.py", *arguments, *extra, "--model", args.model, "--max-round-trips", "80",
                                "--output", str(output)])
-            record = {"session": name, "task": task["id"], "kind": task["kind"], "width": task["width"],
+            record = {"session": name, "task": task["id"], "arm": arm, "kind": task["kind"], "width": task["width"],
                       "repository": task["repository"], "runner_exit": session.returncode}
             if receipt.is_file():
                 data = json.loads(receipt.read_text(encoding="utf-8"))
+                hooks = (data.get("study_hooks") or {}).get("events") or []
+                record.update(hook_added_bytes=sum(e.get("added_bytes") or 0 for e in hooks),
+                              hook_additions=sum(1 for e in hooks if e.get("added_bytes")))
                 record.update(cost_usd=data.get("cost_usd"), round_trips=data.get("round_trips"),
                               completed=data.get("completed"), tool_uses=data.get("tool_uses"),
                               wall_seconds=data.get("wall_seconds"),

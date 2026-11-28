@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The neutral hook event and reply (`airk.agent.hook/1`): what a client
+//! adapter (`airkctl hook <client> <event>`) sends the service for one client
+//! hook event, and what the service answers. Client field names never reach
+//! the service; each adapter translates its client's input into this form and
+//! the reply back into its client's output. Contract: `CONTRACT.md` decision A4.
+use serde::{Deserialize, Serialize};
+
+pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
+/// Bytes of context one addition after a tool may carry (about 400 tokens).
+pub const MAX_TOOL_ADDITION_BYTES: usize = 1_600;
+/// Paths one event may name; more are cut, never silently: the count is kept.
+pub const MAX_EVENT_PATHS: usize = 32;
+/// Bytes of one identifier or path field.
+pub const MAX_FIELD_BYTES: usize = 4_096;
+
+/// The clients with an adapter.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum HookClient {
+    ClaudeCode,
+}
+
+impl HookClient {
+    pub fn parse(name: &str) -> Option<Self> {
+        match name {
+            "claude-code" => Some(Self::ClaudeCode),
+            _ => None,
+        }
+    }
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude-code",
+        }
+    }
+}
+
+/// Why a session (re)started; `Compact` means the conversation was just summarized.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum StartSource {
+    Startup,
+    Resume,
+    Clear,
+    Compact,
+    Other,
+}
+
+/// What a tool did, as far as AIRK cares.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ToolKind {
+    /// The tool changed the named files.
+    Edit,
+    /// The tool read the named files.
+    Read,
+    /// The tool searched; the named paths are what it returned, when the client says.
+    Search,
+    /// Anything else, including running tests or commands.
+    Other,
+}
+
+/// The six events of section 6.10, plus the end of a session.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum HookEventKind {
+    SessionStart { source: StartSource },
+    SubagentStart { agent_type: Option<String> },
+    UserPromptSubmit,
+    PreToolUse { tool: ToolKind, paths: Vec<String> },
+    PostToolUse { tool: ToolKind, paths: Vec<String> },
+    PreCompact,
+    SessionEnd,
+}
+
+/// One client hook event, in neutral form.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookEvent {
+    pub schema: String,
+    pub client: HookClient,
+    /// The client's session identifier.
+    pub session: String,
+    /// The sub-agent identifier, when the event comes from inside a sub-agent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent: Option<String>,
+    /// The client's working folder, absolute.
+    pub cwd: String,
+    pub event: HookEventKind,
+}
+
+/// The service's answer: text to add to the agent's context, or nothing.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HookReply {
+    pub schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub add: Option<String>,
+    /// Why nothing was added, or what was: a short code for logs and `airkctl agents sessions`.
+    pub reason: HookReason,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HookReason {
+    Added,
+    NotIndexed,
+    Silenced,
+    NothingToAdd,
+    AlreadySupplied,
+    BudgetSpent,
+    Observed,
+    Ended,
+    Failed,
+}
+
+impl HookReply {
+    pub fn nothing(reason: HookReason) -> Self {
+        Self {
+            schema: HOOK_SCHEMA.into(),
+            add: None,
+            reason,
+        }
+    }
+    pub fn added(text: String) -> Self {
+        Self {
+            schema: HOOK_SCHEMA.into(),
+            add: Some(text),
+            reason: HookReason::Added,
+        }
+    }
+}
+
+impl HookEvent {
+    /// Bound and check an event before the service acts on it.
+    pub fn validate(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(
+            self.schema == HOOK_SCHEMA,
+            "hook event schema must be {HOOK_SCHEMA}"
+        );
+        for field in [Some(&self.session), self.agent.as_ref(), Some(&self.cwd)]
+            .into_iter()
+            .flatten()
+        {
+            anyhow::ensure!(
+                !field.is_empty() && field.len() <= MAX_FIELD_BYTES,
+                "hook event field out of bounds"
+            );
+            anyhow::ensure!(!field.contains('\0'), "hook event field contains NUL");
+        }
+        if let HookEventKind::PreToolUse { paths, .. } | HookEventKind::PostToolUse { paths, .. } =
+            &self.event
+        {
+            anyhow::ensure!(
+                paths.len() <= MAX_EVENT_PATHS,
+                "hook event names too many paths"
+            );
+            for path in paths {
+                anyhow::ensure!(
+                    !path.is_empty() && path.len() <= MAX_FIELD_BYTES && !path.contains('\0'),
+                    "hook event path out of bounds"
+                );
+            }
+        }
+        Ok(())
+    }
+}

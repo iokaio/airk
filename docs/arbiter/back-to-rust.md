@@ -769,6 +769,147 @@ Stated as readings for review, not decisions.
 4. **Harder tasks.** Add larger and vaguer tasks, so that there is
    discovery to shorten and failure to prevent.
 
+### 5.8 Phase 0 results (from 28 November 2026)
+
+The user said go on 28 November 2026 for phases 0, 1 and 2 of section 10.
+
+#### Step 0.1: delivery probe on Claude Code
+
+`scripts/arbiter-answer-eval/hook_probe.py`, Claude Code 2.1.330 headless,
+`claude-sonnet-5-5`, a synthetic folder holding one two-line file and no
+repository content. Every hook logs the input the client delivered and
+adds one marker line as `additionalContext`. Receipts:
+`study/probes/hooks-r1` (inside the `airk` checkout, whose folder the
+client trusts) and `study/probes/hooks-r2-outside-trusted` (run under the
+session's temporary folder, which has no trust record, then copied).
+Cost $0.56 for nine calls, a first attempt with a path fault included.
+
+| Question | Answer, with the call that shows it |
+| --- | --- |
+| Do hooks run headless | Yes, in every call |
+| In a folder with no trust record | Yes, from flag-level settings (`--settings`, call A) and from the folder's own `.claude/settings.json` with `--setting-sources project` (call B), both outside any trusted parent |
+| Does session-start context reach the model | Yes. It arrives as a hook-context message in a system position near the start, not inside a tool result |
+| Does `UserPromptSubmit` and `PreToolUse` context reach it | Yes, both (question 5 of section 6.10: the route exists, the first version still does not use it) |
+| Does after-tool context reach it | Yes, as a hook-context message right after the tool result |
+| Does a sub-agent see session-start context | **No.** The sub-agent reported only its own start marker and its own tool markers |
+| Does sub-agent-start context reach the sub-agent | Yes |
+| Do tool hooks fire inside a sub-agent | Yes. Their input carries `agent_id` and `agent_type` (`general-purpose`); so do `SubagentStart` and `SubagentStop` |
+| A slow hook | An after-tool hook that sleeps 20 s with `"timeout": 3` was cancelled (`outcome: cancelled`); the session went on and finished in 7.2 s with nothing added. Fail-open holds on the client side |
+| Effect on the prompt cache | A session-start addition of about 3,040 tokens left the cached prefix intact: cache reads stayed at 2,655 tokens and the addition was written to the one-hour cache (3,748 against 705 tokens written). Identical additions in two consecutive sessions were written both times, since each session's own context comes before them. So the map costs one cache write a session, and does not break the cache of the tools and system prompt |
+| Input fields | Every event: `session_id`, `transcript_path`, `cwd`, `hook_event_name`. Tool events add `tool_name`, `tool_input`, `tool_use_id`, and after the tool `tool_response` and `duration_ms`. `SessionStart` gives `source`; `SessionEnd` gives `reason`; `UserPromptSubmit` gives `prompt` |
+
+Two facts found on the way that the product adapter must handle:
+
+- **Claude Code on Windows runs hook commands through Git Bash.** A
+  command line with backslash paths failed in the first attempt (`command
+  not found`, the backslashes removed). The installed hook command must
+  use forward slashes or no path at all.
+- A session started with `--setting-sources project` inside the `airk`
+  checkout loaded that checkout's own `CLAUDE.md` from the parent folder
+  (55,000 tokens written to the cache in call B of `hooks-r1`). Study
+  sessions keep `--setting-sources ""` and pass hooks with `--settings`.
+
+**Consequence for Gecko (step 0.4):** the map and the covering tests are
+delivered through real hook commands, as in the product, not through the
+prompt prefix.
+
+#### Step 0.2: sixteen harder tasks
+
+Twelve coding tasks and four tracing questions, private inputs under
+`study/tasks-gecko`, frozen in `freeze.json` (revision 2). Each coding task
+starts from the head commit with a behavior taken out (by hand edits, or by
+reversing a commit's changes to named files); its hidden check is the
+repository's own test file for that behavior, deleted from the starting copy
+and laid back for grading. Every check was proven by `study_task_check.py`:
+it fails on the starting copy and passes on the real code, and the proof now
+records which tests failed.
+
+| Task | Kind | Files the fix touches | Hidden check |
+| --- | --- | --- | --- |
+| `servicewire-G1` | TCP connect under a saturated thread pool, sockets not leaked | 4 (revert of c0f9992) | `IssueRegressionTests` |
+| `servicewire-G2` | Framed-wire error answers as the protocol document says | 2 | `WireV2Tests` |
+| `servicewire-G3` | Exceptions from service methods reach the caller | 2 (one deleted file to rebuild) | `CompiledDispatchTests` |
+| `askthefiles-G1` | Two data-connector safeguards (address notations, edit guards) | 2 | `DataConnectorReviewTests` |
+| `askthefiles-G2` | Help shows each person only their sections and links | 2 | `HelpTests` |
+| `askthefiles-G3` | Ingress trust as the deployment documents say | 1, rule in documents | `ScalingTests` |
+| `askthefiles-G4` | Report export and download need a recent MFA sign-in | 2 | `ScaffoldTests` |
+| `munarium-G1` | Python client never resends a delivered command | 2 | `test_replay_safety`, five review-batch tests |
+| `munarium-G2` | Profile-less turn bytes unchanged; both transports agree | 2 | `test_evidence_hierarchy` |
+| `munarium-G3` | The same retry rule in the .NET client | 2 | The .NET client test project |
+| `munarium-G4` | Recovery checkpoint pages within the documented size | 1 (Rust), rule in documents | `munarium-store-mem` tests |
+| `munarium-G5` | Budget replacement sends exactly the budgets | 2 | `test_max_tokens`, synchronous tests |
+
+Tracing questions with rubrics: `servicewire-T1` (sync and wire choice),
+`askthefiles-T1` (answering a question), `munarium-T1` (platform action
+ledger), `bookbuilder-T1` (Ironspire generation job). The two Egret rubrics
+found wanting were corrected (`askthefiles-E7` accepts the start-up
+authorization policies; `servicewire-E6` accepts the v2 call path).
+
+Departures, stated: two tasks touch one file, with their rule written in
+documents; "several files" is two for most. Async Python tests are left out
+of two checks because the test tool's offline guard refuses the socket pair
+asyncio needs on Windows. `askthefiles-G1`'s statement was revised after the
+price probe: its check asserts two exact refusal messages and a link-local
+address, which the first statement did not give; both probe sessions that
+failed it had done reasonable work.
+
+#### Step 0.3: maps and covering-test facts
+
+Four maps written by hand from the repositories' structure, never from a
+task's answer: `study/gecko/maps/<repository>.md`. Rendered sizes: ServiceWire
+about 2.2 KB, askthefiles 7.7 KB, munarium 6.3 KB, bookbuilder 2.2 KB, each
+under its budget by the map-size rule. Test-file names in a map are rendered
+from the session's own working folder, so a map never names a file the
+session's checkout lacks (the hidden check files among them).
+
+Covering tests after an edit are not written by hand per task. The hook
+(`study_hook.py`) finds them mechanically in the working folder: the names
+the edited file defines, looked up in its test files, at most three files,
+with the `run_tests` selector that runs only those. This is the same rule as
+the product's code-to-test map, so Gecko tests the product's form of the fact.
+
+#### Step 0.4: Gecko, price probe
+
+One session of each arm on `askthefiles-G1` (receipts in
+`agent-cost/Gecko-price-probe`): $0.54, $0.51 and $0.43. The map-and-tests
+arm used 7 round trips and 1 test run against 10 and 5 for the control.
+At a mean of about $0.49, 144 sessions cost about $71, against the $70
+ceiling; the ceiling was restated to $80, which keeps the plan's projected
+total (study so far $17.8, Gecko $80, Heron $45, Ibis $45) under $200. The
+series runs in two parallel streams by repository; results follow when it
+ends.
+
+### 5.9 Phase 1 results (from 28 November 2026)
+
+#### Accuracy by running (step 1.7)
+
+The tests that fail when a change is taken out are known for every proven
+coding task of Egret and Gecko: the check files. The native kernel answered
+`covering_tests` for each source file the change touched, on a clean export
+of the solution commit (`covering_tests_accuracy.py`, receipts in
+`study/covering-accuracy-r1`).
+
+| Measure | Result | Bar (question 9) |
+| --- | ---: | --- |
+| Cases | 22 (ServiceWire 3, askthefiles 8, munarium 9, bookbuilder 2) | |
+| Failing test files named | 20 of 25 (80 percent) | At least 75 percent |
+| Cases naming more than ten files | 3 of 22 | No more than ten for a change |
+| Other files named, median | 7 | |
+
+The five misses are tests that reach the code through an HTTP request to the
+application (`askthefiles-G4`, `askthefiles-E3`), through a default object
+the test never names (`servicewire-G3`), or through the other client of a
+pair (`munarium-G1`, `munarium-G3`, one of two files each). Static reading
+cannot see these, as section 6.10 said it would not. The bar is met in
+aggregate; the three cases over ten are changes to two files whose links
+were added together.
+
+First timings were too slow for the hook: 0.3 to 2.5 s a call on munarium,
+1.3 s on askthefiles and 12.9 s on bookbuilder, because every test file of
+the language was read. The lookup now asks the lexical index for test files
+that contain a target name, and reads only those and the ones paired by
+name; it is to be measured again.
+
 ## 6. Design review: what AIRK can do against what it should do
 
 Before any kernel change, the evidence is set against AIRK as it is. The

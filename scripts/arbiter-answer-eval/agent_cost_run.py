@@ -207,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="project guidance (the repository's CLAUDE.md, or a study map) placed before the task; repeatable")
     parser.add_argument("--keep-work", action="store_true",
                         help="leave the session's working checkout in place afterwards, for grading against a hidden check")
+    parser.add_argument("--study-hooks", type=Path,
+                        help="Gecko hook config (study_hook.py): session-start map and/or covering tests after an edit")
     parser.add_argument("--research-frozen-index", type=Path, help="eligible-source receipt for four frozen final-text tasks")
     parser.add_argument("--finalist-freeze", type=Path, help="selected policy source and prompt/frame parity freeze")
     parser.add_argument("--companion-admission", type=Path, help="lifetime and native dispatch proof for the finalist")
@@ -365,6 +367,16 @@ def main(argv: list[str] | None = None) -> int:
             hooks[event] = [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": cmd}]}]
         settings["hooks"] = hooks
         env.update({name: str(args.output / "tmp") for name in ("TEMP", "TMP", "TMPDIR", "CLAUDE_CODE_TMPDIR")})
+    if args.study_hooks:
+        # Delivered as a client hook, as the product will deliver it (back-to-rust.md section 5.8, step 0.1).
+        # Git Bash runs hook commands on Windows, so every path is written with forward slashes.
+        hook = " ".join(subprocess.list2cmdline([part]) for part in
+                        [Path(sys.executable).as_posix(), "-B", (HERE / "study_hook.py").as_posix(), "--config",
+                         args.study_hooks.resolve(strict=True).as_posix()])
+        hooks = settings.setdefault("hooks", {})
+        hooks.setdefault("SessionStart", []).append({"hooks": [{"type": "command", "command": hook, "timeout": 5}]})
+        hooks.setdefault("PostToolUse", []).append({"matcher": "Edit|Write",
+                                                    "hooks": [{"type": "command", "command": hook, "timeout": 10}]})
     if settings:
         argv_out.extend(["--settings", json.dumps(settings)])
     prompt = task["instruction"]
@@ -430,6 +442,10 @@ def main(argv: list[str] | None = None) -> int:
     offered_mcp = {name for name in session["tools_offered"] or [] if name.startswith("mcp__")}
     if guidance:
         session["guidance"] = guidance
+    if args.study_hooks:
+        hook_config = json.loads(args.study_hooks.read_text(encoding="utf-8"))
+        hook_log = Path(hook_config["log"])
+        session["study_hooks"] = {"config": hook_config, "events": common.read_jsonl(hook_log) if hook_log.is_file() else []}
     if args.prepared_work:
         session["prepared_workspace"] = {"work": str(work), "baseline": str(snapshot),
                                          "mcp_catalog_valid": offered_mcp == expected_mcp}
