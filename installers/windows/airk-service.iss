@@ -389,6 +389,21 @@ begin
   if Result = '' then Result := 'AIRK setup failed without a message.';
 end;
 
+{ AIRK's own Claude Code hook entries follow the installation (agent_assist CONTRACT.md decision
+  A7): after an install or upgrade they are rewritten to this installation's airkctl, only where
+  the user had connected; before an uninstall they are removed. A refusal or failure is logged and
+  never fails setup or removal. }
+procedure MaintainHookEntries(const Action: String);
+var
+  Code: Integer;
+begin
+  if not Exec(ExpandConstant('{app}\bin\airkctl.exe'), 'agents hooks ' + Action, '', SW_HIDE,
+    ewWaitUntilTerminated, Code) then
+    Log('airkctl agents hooks ' + Action + ' could not start')
+  else if Code <> 0 then
+    Log('airkctl agents hooks ' + Action + ' exited with ' + IntToStr(Code));
+end;
+
 { Extract the setup image and its inventory for the steps that precede
   placement. The image is copied into the private setup folder and verified
   there, so the bytes that run are the bytes checked. }
@@ -1024,6 +1039,7 @@ begin
         RaiseException('AIRK Service files are installed, but setup did not complete:' + #13#10 +
           SetupFailure(SetupOperation));
       AddOwnedUserPath;
+      MaintainHookEntries('repair');
       { Inno has finalized and closed both uninstaller files before ssPostInstall. }
       if RunSetup(PreflightImage(SetupOperation),
         ExtractFileDir(SetupOperation) + '\operation-request.json', '--seal-inno') <> 0 then
@@ -1109,6 +1125,7 @@ begin
       end;
       if (CompletionRequired <> 'true') and (CompletionRequired <> 'false') then
         RaiseException('Invalid native removal recovery observation.');
+      MaintainHookEntries('remove');
       if (CompletionRequired = 'true') and (RunSetup(Image, Operation, '') <> 0) then
         RaiseException('AIRK Service uninstall did not complete; its files were preserved:' + #13#10 +
           SetupFailure(Operation));

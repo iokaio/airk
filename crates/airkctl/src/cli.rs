@@ -399,12 +399,16 @@ enum AgentsCommand {
         #[arg(long)]
         airkctl: Option<PathBuf>,
     },
-    /// Claude Code's AIRK hooks in its user settings: install (also done by connect), remove or status.
+    /// Claude Code's AIRK hooks in its user settings: install (also done by connect), repair (rewrite
+    /// existing entries to the installed airkctl; the installer runs it), remove or status.
     Hooks {
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
-        #[arg(value_parser = ["install", "remove", "status"])]
+        #[arg(value_parser = ["install", "repair", "remove", "status"])]
         action: String,
+        /// Write this airkctl's own path instead of the installed airkctl's (a development build).
+        #[arg(long)]
+        development: bool,
     },
     /// The client sessions AIRK is tracking and what each was given; --clear clears one or all.
     Sessions {
@@ -2093,11 +2097,12 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
                 manage::connect(&inputs, *client, scope, server_key, configured_scope.as_deref())
             }
         },
-        AgentsCommand::Hooks { action: hooks, .. } => match inputs(&[], true) {
+        AgentsCommand::Hooks { action: hooks, development, .. } => match inputs(&[], true) {
             Err(line) => Err(line),
             Ok((projects, airkctl, user)) => manage::hooks(
                 &manage::Inputs { control: &control, version: VERSION, airkctl: &airkctl, projects, user },
                 hooks,
+                *development,
             ),
         },
         AgentsCommand::Sessions { clear, client, session, .. } => {
@@ -3220,8 +3225,21 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                 Ok(verified) => verified,
                 Err(code) => return code,
             };
+            // Claude Code's AIRK hook entries go with the installation (decision A7); a refusal to
+            // edit is reported and does not stop the uninstall.
+            let control = PathBuf::from(&verified.record.locations.state);
+            let hooks = this_airkctl().and_then(|airkctl| {
+                crate::agents::manage::hooks(
+                    &crate::agents::manage::Inputs { control: &control, version: VERSION, airkctl: &airkctl, projects: Vec::new(), user: true },
+                    "remove",
+                    false,
+                )
+            });
             return match crate::uninstall::launch(&verified, purge_indexes) {
-                Ok(value) => json_line(cx, &value),
+                Ok(mut value) => {
+                    value["hooks"] = hooks.unwrap_or_else(|line| serde_json::json!({"skipped": line.message}));
+                    json_line(cx, &value)
+                }
                 Err(line) => fail(cx, &line),
             };
         }

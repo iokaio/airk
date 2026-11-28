@@ -114,7 +114,8 @@ pub fn manual(
     let url = endpoint["url"]
         .as_str()
         .ok_or_else(|| refused("the AIRK service's HTTP endpoint names no URL"))?;
-    serde_json::to_value(manual_entry(client, scope, &file, server_key, url, None)?).map_err(refused)
+    serde_json::to_value(manual_entry(client, scope, &file, server_key, url, None)?)
+        .map_err(refused)
 }
 
 /// The client `connect` writes for.
@@ -254,7 +255,10 @@ pub fn connect(
     )
     .map_err(|error| edit_failed_at(error, &file, manual.as_ref()))?;
     // Connecting Claude Code installs its hooks with the MCP entry (question 16 of section 6.10).
-    let hooks = (agent == Agent::Claude).then(|| hooks(inputs, "install")).transpose()?;
+    // A refused hook edit (no installation, a shared folder) does not undo the MCP entry; it is reported.
+    let hooks = (agent == Agent::Claude).then(|| {
+        hooks(inputs, "install", false).unwrap_or_else(|line| json!({"skipped": line.message}))
+    });
     Ok(json!({
         "schema": 1,
         "client": agent.name(),
@@ -280,38 +284,94 @@ fn claude_settings_file() -> Result<PathBuf, ErrorLine> {
     Ok(folder.join("settings.json"))
 }
 
-/// `agents hooks install|remove|status` for Claude Code, at user level (decision A7). Connect runs
-/// install with the MCP entry; nothing is written into a repository.
-pub(crate) fn hooks(inputs: &Inputs<'_>, action: &str) -> Result<Value, ErrorLine> {
-    let file = claude_settings_file()?;
-    let airkctl = inputs.airkctl.to_string_lossy().into_owned();
-    let command = config::hooks::command(&airkctl);
-    if action == "status" {
-        let source = match std::fs::read_to_string(&file) {
-            Ok(text) => text,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-            Err(error) => return Err(refused(error)),
-        };
-        let events = config::hooks::status(&source, &airkctl).map_err(refused)?;
-        return Ok(json!({"schema": 1, "client": "claude", "file": file, "command": command, "events": events}));
+/// The `airkctl` hook entries may name: the verified installation's own, at its stable path, so an
+/// upgrade in place keeps every entry valid. A development build writes itself only when asked.
+fn hook_airkctl(inputs: &Inputs<'_>, development: bool) -> Result<PathBuf, ErrorLine> {
+    if development {
+        return Ok(inputs.airkctl.to_path_buf());
     }
-    let install = match action {
-        "install" => true,
-        "remove" => false,
-        _ => return Err(refused("hooks action must be install, remove or status")),
+    match crate::install::discover() {
+        crate::install::Discovery::Verified(verified) => {
+            Ok(PathBuf::from(&verified.record.executables.airkctl.path))
+        }
+        _ => Err(refused(
+            "Hook entries name only the installed airkctl, and no verified AIRK installation was found.              Install AIRK, or pass --development to write this airkctl's path.",
+        )),
+    }
+}
+
+/// `agents hooks install|repair|remove|status` for Claude Code, at user level (decision A7).
+/// `repair` rewrites AIRK's entries to the current command only when some are present, which is
+/// what the installer runs after an install or upgrade; it never adds entries nobody connected.
+pub(crate) fn hooks(
+    inputs: &Inputs<'_>,
+    action: &str,
+    development: bool,
+) -> Result<Value, ErrorLine> {
+    let file = claude_settings_file()?;
+    let read = || match std::fs::read_to_string(&file) {
+        Ok(text) => Ok(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(error) => Err(refused(error)),
     };
+    if action == "remove" {
+        // Removal never needs an installation: an entry may name a deleted airkctl.
+        if !config::hooks::status(&read()?, "")
+            .map_err(refused)?
+            .iter()
+            .any(|row| row.installed)
+        {
+            return Ok(
+                json!({"schema": 1, "client": "claude", "file": file, "action": action, "changed": false}),
+            );
+        }
+        let changed = config::edit_file_for(
+            config::EditOperation::Remove,
+            &file,
+            None,
+            false,
+            |source| config::hooks::remove(source.unwrap_or("")),
+        )
+        .map_err(|error| edit_failed_at(error, &file, None))?;
+        return Ok(
+            json!({"schema": 1, "client": "claude", "file": file, "action": action, "changed": changed}),
+        );
+    }
+    let airkctl = hook_airkctl(inputs, development)?
+        .to_string_lossy()
+        .into_owned();
+    let command = config::hooks::command(&airkctl);
+    let events = config::hooks::status(&read()?, &airkctl).map_err(refused)?;
+    match action {
+        "status" => {
+            return Ok(
+                json!({"schema": 1, "client": "claude", "file": file, "command": command, "events": events}),
+            );
+        }
+        "repair" if !events.iter().any(|row| row.installed) => {
+            return Ok(
+                json!({"schema": 1, "client": "claude", "file": file, "command": command, "action": action,
+                             "changed": false, "reason": "no AIRK hook entries to repair"}),
+            );
+        }
+        "repair" | "install" => {}
+        _ => {
+            return Err(refused(
+                "hooks action must be install, repair, remove or status",
+            ));
+        }
+    }
     let changed = config::edit_file_for(
-        if install { config::EditOperation::Connect } else { config::EditOperation::Remove },
+        config::EditOperation::Connect,
         &file,
         None,
-        install,
-        |source| {
-            let source = source.unwrap_or("");
-            if install { config::hooks::install(source, &airkctl) } else { config::hooks::remove(source) }
-        },
+        action == "install",
+        |source| config::hooks::install(source.unwrap_or(""), &airkctl),
     )
     .map_err(|error| edit_failed_at(error, &file, None))?;
-    Ok(json!({"schema": 1, "client": "claude", "file": file, "command": command, "action": action, "changed": changed}))
+    Ok(
+        json!({"schema": 1, "client": "claude", "file": file, "command": command, "action": action, "changed": changed}),
+    )
 }
 
 fn project_root_of(entry: &config::Entry, inputs: &Inputs<'_>) -> Option<PathBuf> {

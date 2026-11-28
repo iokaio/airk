@@ -238,13 +238,30 @@ fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> R
     let run = |action: &str| -> Result<serde_json::Value> {
         let output = common::ctl::Ctl::new()
             .env("CLAUDE_CONFIG_DIR", profile.path())
-            .args(["agents", "hooks", "--runtime-dir"])
+            .args(["agents", "hooks", "--development", "--runtime-dir"])
             .arg(control.path())
             .arg(action)
             .output()?;
-        anyhow::ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        anyhow::ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
         Ok(serde_json::from_slice(&output.stdout)?)
     };
+    // Repair and remove change nothing where AIRK has no entries: an install or upgrade never adds
+    // hooks for a user who did not connect, and an uninstall leaves other hooks alone.
+    let before = fs::read_to_string(&settings)?;
+    let repaired = run("repair")?;
+    assert_eq!(
+        (repaired["changed"].clone(), repaired["reason"].clone()),
+        (
+            serde_json::json!(false),
+            serde_json::json!("no AIRK hook entries to repair")
+        )
+    );
+    assert_eq!(run("remove")?["changed"], false);
+    assert_eq!(fs::read_to_string(&settings)?, before);
     if private.is_none() {
         // A shared temporary folder is refused, and the refusal changes nothing.
         let before = fs::read_to_string(&settings)?;
@@ -255,16 +272,32 @@ fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> R
     assert_eq!(run("install")?["changed"], true);
     let installed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
     assert_eq!(installed["model"], "sonnet");
-    assert_eq!(installed["hooks"]["Stop"][0]["hooks"][0]["command"], "notify");
-    assert!(installed["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
-        .as_str()
-        .is_some_and(|command| command.ends_with(" hook claude-code") && !command.contains('\\')));
+    assert_eq!(
+        installed["hooks"]["Stop"][0]["hooks"][0]["command"],
+        "notify"
+    );
+    assert!(
+        installed["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
+            .as_str()
+            .is_some_and(
+                |command| command.ends_with(" hook claude-code") && !command.contains('\\')
+            )
+    );
     assert_eq!(run("install")?["changed"], false);
     let status = run("status")?;
-    assert!(status["events"].as_array().context("events")?.iter().all(|e| e["installed"] == true && e["current"] == true));
+    assert!(
+        status["events"]
+            .as_array()
+            .context("events")?
+            .iter()
+            .all(|e| e["installed"] == true && e["current"] == true)
+    );
     assert_eq!(run("remove")?["changed"], true);
     let removed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
-    assert_eq!(removed, serde_json::json!({"model": "sonnet", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify"}]}]}}));
+    assert_eq!(
+        removed,
+        serde_json::json!({"model": "sonnet", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify"}]}]}})
+    );
     Ok(())
 }
 
@@ -277,25 +310,37 @@ fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> R
 #[ignore = "long-lived fixture for the Heron series"]
 fn heron_fixture() -> Result<()> {
     use airk_core::service::JobKind;
-    let folder = std::path::PathBuf::from(std::env::var_os("AIRK_HERON_FIXTURE").context("AIRK_HERON_FIXTURE")?);
+    let folder = std::path::PathBuf::from(
+        std::env::var_os("AIRK_HERON_FIXTURE").context("AIRK_HERON_FIXTURE")?,
+    );
     let seed = folder.join("seed");
     let seed_data = folder.join("seed-data");
     fs::create_dir_all(seed.join("src"))?;
     fs::create_dir_all(&seed_data)?;
     fs::create_dir_all(folder.join("requests"))?;
     fs::create_dir_all(folder.join("responses"))?;
-    fs::write(seed.join("src/seed.py"), "def seed_value():\n    return 1\n")?;
+    fs::write(
+        seed.join("src/seed.py"),
+        "def seed_value():\n    return 1\n",
+    )?;
     let service = common::Service::reviewed(&seed, &seed_data, "default");
     common::call(&seed, &seed_data, "default", &["index"])?;
     fs::write(
         folder.join("ready.json"),
-        serde_json::to_vec_pretty(&serde_json::json!({"control": service.control, "pid": std::process::id()}))?,
+        serde_json::to_vec_pretty(
+            &serde_json::json!({"control": service.control, "pid": std::process::id()}),
+        )?,
     )?;
     while !folder.join("stop").exists() {
         let mut pending: Vec<_> = fs::read_dir(folder.join("requests"))?
             .filter_map(|entry| entry.ok().map(|entry| entry.path()))
             .filter(|path| path.extension().is_some_and(|e| e == "json"))
-            .filter(|path| !folder.join("responses").join(path.file_name().unwrap()).exists())
+            .filter(|path| {
+                !folder
+                    .join("responses")
+                    .join(path.file_name().unwrap())
+                    .exists()
+            })
             .collect();
         pending.sort();
         for request in pending {
@@ -328,7 +373,10 @@ fn heron_fixture() -> Result<()> {
                     "outcome": format!("{:?}", record.outcome), "seconds": started.elapsed().as_secs_f64()}))
             })()
             .unwrap_or_else(|error| serde_json::json!({"ok": false, "error": format!("{error:#}")}));
-            fs::write(folder.join("responses").join(request.file_name().unwrap()), serde_json::to_vec_pretty(&outcome)?)?;
+            fs::write(
+                folder.join("responses").join(request.file_name().unwrap()),
+                serde_json::to_vec_pretty(&outcome)?,
+            )?;
         }
         std::thread::sleep(std::time::Duration::from_millis(300));
     }

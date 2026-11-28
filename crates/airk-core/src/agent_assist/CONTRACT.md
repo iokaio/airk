@@ -145,3 +145,27 @@ It is reachable from `airkctl tools call` for people and tools. It is not in
   them (and an event key, or the `hooks` object, left empty by that); `agents
   hooks status` reports each event as installed and current or not. Every
   other hook and the file's layout are preserved (the JSONC editor).
+
+### A7 amended, 28 November 2026: entries follow the installation
+
+At the user's direction, so that an upgrade never leaves hooks pointing at a
+stale program:
+
+- Hook entries name only the verified installation's own `airkctl`
+  (`record.executables.airkctl.path`; on Windows `{app}\bin\airkctl.exe`, a
+  path without a version in it). Without a verified installation, `install`
+  and `repair` refuse unless `--development` asks to write the running
+  `airkctl`'s path. `agents connect --client claude` reports a refused hook
+  edit beside its MCP result instead of failing.
+- `agents hooks repair` rewrites AIRK's existing groups to the current command
+  and changes nothing where AIRK has none, so it never adds hooks for a user
+  who did not connect. The Windows installer runs it after setup completes an
+  install or upgrade.
+- `agents hooks remove` needs no installation (an entry may name a deleted
+  program). The Windows installer runs it before removal, and `airkctl service
+  uninstall` runs it before handing the uninstall to setup, reporting the
+  outcome beside its result.
+- All of these are best effort: a refused or failed edit is logged or
+  reported and never fails an install, upgrade or uninstall.
+- Not yet covered: the macOS and Linux installers (outside this campaign's
+  Windows scope).
