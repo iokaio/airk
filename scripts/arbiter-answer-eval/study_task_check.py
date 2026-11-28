@@ -47,6 +47,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+import os
 import pathlib
 import subprocess
 import sys
@@ -78,8 +79,16 @@ def checkout(repo: pathlib.Path, commit: str, session: pathlib.Path, revert: dic
             patch.write_bytes(git(repo, "diff", "--binary", f"{revert['commit']}~1", revert["commit"], "--", *revert["paths"]))
             if not patch.stat().st_size:
                 raise ValueError("the commit to take back out changes none of the named paths")
+            # The copy may sit inside another repository's folder tree. Without a ceiling Git treats it
+            # as part of that repository, skips every path and still reports success.
+            before = {name: (work / name).read_bytes() if (work / name).is_file() else None for name in revert["paths"]}
             subprocess.run(["git", "apply", "-R", "--ignore-whitespace", "--whitespace=nowarn", str(patch)],
-                           cwd=work, check=True, capture_output=True)
+                           cwd=work, check=True, capture_output=True,
+                           env={**os.environ, "GIT_CEILING_DIRECTORIES": str(work.parent)})
+            unchanged = [name for name in revert["paths"]
+                         if ((work / name).read_bytes() if (work / name).is_file() else None) == before[name]]
+            if unchanged:
+                raise ValueError(f"taking the change back out left these paths as they were: {unchanged}")
     return work
 
 

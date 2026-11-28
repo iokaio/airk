@@ -685,3 +685,42 @@ configuration, presentation intake and others.
   document-rule task above is dropped.
 
 Docker 29.8.0 is installed; its service was not running when checked.
+
+### 11.14 `askthefiles` test database in use; first task proven (28 November 2026)
+
+The user chose to run the project's test database for the study.
+
+- **Docker.** Its service was not running. Docker Desktop was started; its
+  disk image (`docker_data.vhdx`, 265.7 GB) and WSL's configured 16 GB swap
+  are on C:, which has 2,425 GB free. The `postgres:16` image (468 MB) was
+  pulled.
+- **Container.** Started from the repository's own
+  `deploy/compose.account-tests.yaml` under the project name
+  `airk-study-askthefiles-tests`: loopback address only, port 55432, data
+  in memory. Nothing in the user's checkout was changed. It is started for
+  each batch of proofs or sessions and taken down afterwards.
+- **The test tool.** A profile may now carry up to eight settings its
+  tests need (`"env": {...}`), written by the profile's author and never
+  by the acting agent. Names that steer the tool chain itself (`PATH`,
+  the package and Cargo cache locations and similar) are refused. The
+  `askthefiles` profile passes the connection setting from the project's
+  own compose file.
+
+**A fault in the take-back-out mode, found by its own proof.** The first
+attempt still reported the check passing on the starting code. The copy
+had not been changed at all: session folders sit inside the `airk`
+checkout, so Git treated the copy as part of that repository, skipped
+every path in the patch and reported success. `study_task_check.py` now
+gives Git a ceiling at the copy's parent folder and refuses to continue
+unless every named path actually changed.
+
+**`askthefiles-E4` is proven.** A change whose rule is written only in a
+document (`docs/operations/munarium-vocabulary.md`): which identities are
+compared when a cited original is opened. It starts from head f8081f5 with
+commit 15f54ba taken back out of two files. Base: 2 tests failed.
+Solution: 5 passed, 2 skipped (those two need a live server).
+
+Lesson recorded for every later proof: a check that "passes" on the
+starting code can mean the test was skipped or the starting code was
+never changed. The proof step exists to catch exactly that, and did,
+twice.

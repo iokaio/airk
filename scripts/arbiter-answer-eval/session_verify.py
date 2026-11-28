@@ -36,6 +36,13 @@ MANIFEST = re.compile(r"(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*Cargo\.toml")
 DOTNET_FILTER = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
 CARGO_FILTER = re.compile(r"[A-Za-z_][A-Za-z0-9_:]*")
 BUILD_KINDS = ("dotnet-test", "cargo-test")
+# A profile's author (never the acting agent) may pass settings a repository's tests need, such as the
+# address of its own local test database. Names that steer the tool chain itself are refused.
+ENV_NAME = re.compile(r"[A-Z][A-Z0-9_]{2,63}")
+RESERVED_ENV = frozenset({"PATH", "TEMP", "TMP", "TMPDIR", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "SYSTEMROOT", "WINDIR",
+                          "COMSPEC", "NUGET_PACKAGES", "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "DOTNET_ROOT",
+                          "RUSTFLAGS", "RUSTC", "RUSTC_WRAPPER", "CARGO_TARGET_DIR", "MSBUILDDISABLENODEREUSE",
+                          "DOTNET_CLI_USE_MSBUILD_SERVER"})
 # What a compiler and test host need from the launching environment. No secrets are named here.
 BUILD_ENV = ("USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles",
              "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "PATHEXT",
@@ -86,6 +93,13 @@ def profile(path):
         data = dict(data, target_dir=str(target.resolve()))
     else:
         raise ValueError("Unknown verification profile")
+    extra = data.get("env", {})
+    if extra and data["kind"] not in BUILD_KINDS:
+        raise ValueError("Only the build kinds take profile environment settings")
+    if not isinstance(extra, dict) or len(extra) > 8 or any(
+            not isinstance(name, str) or not ENV_NAME.fullmatch(name) or name in RESERVED_ENV
+            or not isinstance(value, str) or len(value) > 1024 or chr(0) in value for name, value in extra.items()):
+        raise ValueError("Profile env must be up to 8 upper-case names with string values, none reserved")
     limit = data.get("timeout", TIMEOUT)
     if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_TIMEOUT:
         raise ValueError(f"timeout must be 1 to {MAX_TIMEOUT} seconds")
@@ -215,6 +229,7 @@ class Server:
             env.update({"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_CLI_UI_LANGUAGE": "en",
                         "MSBUILDDISABLENODEREUSE": "1", "DOTNET_CLI_USE_MSBUILD_SERVER": "0",
                         "CARGO_TERM_COLOR": "never", "CARGO_NET_OFFLINE": "true"})
+            env.update(self.data.get("env", {}))
         start = time.monotonic()
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 cwd=self.work, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

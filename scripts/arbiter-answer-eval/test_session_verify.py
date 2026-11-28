@@ -59,6 +59,12 @@ class VerificationTest(unittest.TestCase):
             self.assertEqual(good["timeout"], 600)
             self.assertEqual(load({"kind": "cargo-test", "runtime": str(cargo), "packages": ["api_types"],
                                    "manifest": "server/Cargo.toml", "target_dir": str(target)})["timeout"], 120)
+            with_env = load({"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["a/B.Tests.csproj"],
+                             "env": {"EXAMPLE_TEST_DATABASE": "Host=127.0.0.1;Port=5"}})
+            self.assertEqual(with_env["env"], {"EXAMPLE_TEST_DATABASE": "Host=127.0.0.1;Port=5"})
+            for bad_env in ({"PATH": "x"}, {"lower": "x"}, {"CARGO_HOME": "x"}, {"GOOD_NAME": 5}, {"NUGET_PACKAGES": "x"}):
+                with self.subTest(env=bad_env), self.assertRaises(ValueError):
+                    load({"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["a/B.Tests.csproj"], "env": bad_env})
             for bad in ({"kind": "dotnet-test", "runtime": str(other), "projects": ["a/B.csproj"]},
                         {"kind": "dotnet-test", "runtime": str(dotnet), "projects": []},
                         {"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["../B.csproj"]},
