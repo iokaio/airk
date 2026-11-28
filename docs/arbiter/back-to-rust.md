@@ -1,41 +1,53 @@
-# Back to Rust: what the prototype taught, and how to keep experimenting inside the product
+# Back to Rust: what the prototype taught, what an agent actually needs, and how to find out
 
 Written 28 November 2026 at the user's request, after the single-Arbiter
-end-to-end comparison. This is analysis and a proposed plan. Nothing here is
-decided or built. It draws on the
-[research record](topical-index-research.md), the
+end-to-end comparison, and revised the same day after the user's direction
+and a review of Codex's discussion of what a coding agent lacks. This is
+analysis and a proposed plan. Nothing here is decided or built. It draws on
+the [research record](topical-index-research.md), the
 [handoff](topical-index-handoff.md), the
 [kernel loop page](gather-context-loop.md), the kernel and index contracts,
 and the two private result files of series `E2E-single-r1`.
 
 ## 1. Summary
 
-1. **The last comparison measured the price of offering AIRK, not the
+1. **We optimized the wrong measure.** The experiments scored a reply by
+   whether it held passages a grader marked as relevant. We never
+   established which of the agent's own actions those passages would
+   replace. A better score could mean a better answer, or a longer one the
+   agent still had to check. The first draft of this plan would have
+   rebuilt that measure in Rust.
+2. **The unit of value is a piece of work the agent no longer does:** a
+   search, a sequential read, a wrong edit, a repair cycle. The one session
+   that used Gather Context and won did so in 3 turns instead of 5, by
+   reading three files in parallel on its second turn.
+3. **The last comparison measured the price of offering AIRK, not the
    quality of Gather Context.** In three of four AIRK sessions the agent
    never called `gather_context`. Those three still cost 27 to 78 percent
-   more. The one session that called it was 8 percent cheaper and took 3
-   turns instead of 5.
-2. **Most of the extra cost is a fixed charge at session start.** Three AIRK
-   sessions wrote about 12,900 more tokens to the one-hour cache than their
-   ordinary pairs (17,130, 16,895 and 17,089 against 4,258, 4,023 and
+   more.
+4. **Most of that extra cost is a fixed charge at session start.** Three
+   AIRK sessions wrote about 12,900 more tokens to the one-hour cache than
+   their ordinary pairs (17,130, 16,895 and 17,089 against 4,258, 4,023 and
    4,217). At the comparison's $4 per million that is $0.052 a session. On
    the Munarium narrow task that charge is the whole difference ($0.1253
    against $0.0730). The likely content is the seven tool definitions and
    the skill; the receipts do not itemize it, so that is an inference.
-3. **The Python prototype is a poor stand-in for the product.** It scans
-   live files with Python regular expressions (5 to 10 seconds a call), runs
-   Qwen in a separate Python process (58 seconds for the one live call),
-   serves a subset of the Gather options, and borrows the other six tools
-   from the native service. Its replay numbers are useful for comparing
-   rules with each other. They do not predict product cost or latency.
-4. **What the prototype did establish is a set of levers.** About sixty
-   things were varied across the experiments. Section 2 lists them with
-   what each one did.
-5. **Recommendation.** Stop tuning in Python. Move the levers into the Rust
-   kernel as one policy value read from a JSON runbook, add a free replay
-   command over real indexes, and port the prototype's gathering strategy
-   as switchable steps. Keep the lexical index. Add the topical map and
-   live reads beside it. Section 7 is the plan.
+5. **The Python prototype is a poor stand-in for the product** (section 3).
+   Its numbers compare rules with each other. They do not predict product
+   cost, latency or agent behavior.
+6. **The plan now has three stages, in this order.**
+   - *Study* (section 5): gather evidence of what a coding agent does, where
+     it loses turns and why it fails. Existing transcripts, new Sonnet
+     sessions with ordinary tools only under a $200 budget, and deep online
+     research. This step is crucial; nothing after it starts without it.
+   - *Design review* (section 6): set what AIRK can do against what the
+     evidence says it should do, and redesign the MCP tools where they fall
+     short, while AIRK stays a search and answer tool for people.
+   - *Rust work* (sections 7 to 10): a policy value and JSON runbooks for
+     experimenting inside the product, then only the features the study
+     supports.
+7. **Keep the lexical index.** Add the topical map as a derived view and
+   read-only live reads beside it (section 8).
 
 ## 2. Inventory of experiment levers
 
@@ -162,9 +174,262 @@ the measured ones; where a result was inside the noise it says so.
 A rule that wins in the prototype has shown that an idea is worth trying.
 It has not shown what the product would do with it.
 
-## 4. Porting the best of the prototype, with levers
+## 4. The question we should have asked
 
-### 4.1 What is already in Rust
+"What does a coding agent need, that it often lacks, to save turns and
+finish at lower cost?" The working answer, from Codex's review of the
+failed campaign and of the ordinary-tools sessions, which this analysis
+accepts:
+
+> A coding agent often lacks a cheap way to resolve the uncertainty that
+> decides its next action. A tool saves time and money when its answer lets
+> the agent skip work it would otherwise have done.
+
+### 4.1 Where an agent gets stuck
+
+| The agent is unsure of | What would help | Work it removes |
+| --- | --- | --- |
+| Which path actually runs | The entry point, the implementation and the configuration that selects it | Reading several plausible implementations and tracing each |
+| What to inspect before editing | A small set of related locations, each with its role: the rule, where it is applied, a representative test | Finding one location a turn, because each read reveals only the next name |
+| What would show the change is wrong | The right test selector, its fixture, what the environment allows | A speculative patch, the wrong suite, debugging the test setup |
+| What is supposed to happen | The product decision or compatibility promise, or a clear statement that none exists | Searching code for intent the code cannot hold; rework |
+| Whether earlier findings still hold | Which revision and working-tree state a finding describes, and what changed since | Defensive re-reading after an edit; acting on stale evidence |
+
+### 4.2 What the ordinary-tools sessions show so far
+
+These are observations from few sessions and are hypotheses for the study.
+
+- Sonnet searches and reads in parallel without help. In all 60 baseline
+  sessions the first turn was a search, and every session issued parallel
+  reads at some point.
+- 19 of 60 sessions spent two or more search-only turns before the first
+  read. That marks where to look. It does not show those turns were wasted.
+- In four fresh sessions the avoidable work was specific each time: a
+  service behind a handler found one turn late; a second search needed only
+  to get line numbers; a test strategy the environment forbade, found after
+  the tests were written. In the fourth session nothing arrived late, and
+  no tool could have helped.
+- A noisy search result is not by itself a problem. One session got a
+  250-file result and read the right two files on its next turn.
+
+### 4.3 The test for any proposed feature
+
+For each costly stretch of a session, ask: **what is the smallest fact,
+available at that moment, that would have changed what the agent did
+next?** A feature is worth building only if we can name
+
+1. the fact,
+2. the turns, reads or repairs it removes, and
+3. the change in behavior that would prove it: sequential reads become
+   parallel, a wrong edit does not happen, the right test runs first.
+
+"Here are six relevant files" fails this test. "The CLI and the HTTP
+endpoint both call this function, and this test exercises the failing
+branch" passes it.
+
+### 4.4 What this changes in the earlier analysis
+
+- The lever inventory (section 2) stays as a record. Most of its ranking
+  and packing levers tune the old measure and lose priority.
+- The reply's purpose changes from "the passages" to "what to read
+  together, and why each matters".
+- Verification becomes a subject in its own right. It was absent from the
+  first draft, although the Dragonfly series had already shown test output
+  cut repair cost by 70 percent.
+- The other six tools matter as much as Gather Context. A search hit that
+  carries path, line and enough context to choose a range saves a turn
+  without any brief.
+- The case for the Rust index gets stronger. "The handler delegates to this
+  service" is a call edge. The index stores call edges; the Python map does
+  not.
+
+## 5. The study: evidence before design
+
+No Rust change is made until this stage has reported and the user has
+reviewed it. It has three parts. The first costs nothing and starts the
+others.
+
+### 5.1 Part A: the transcripts we already have
+
+- **Material.** The 60 ordinary-tools baseline sessions (20 tasks, three
+  repeats), the E2E controls, and the Aardvark, Badger, Caribou and
+  Dragonfly sessions, including their failures.
+- **Method.** Code each session turn by turn: search, read, edit, test,
+  repair. Mark every *late fact* (something learned on one turn that an
+  earlier turn needed), every repeated read, every edit later undone, and
+  every failed check with its cause.
+- **Output.** A table of late facts by kind, with the work each cost, and a
+  failure list by cause. A first count of how much of a session's cost is
+  discovery, how much is writing, and how much is verification and repair.
+  That last split sets the ceiling on what any retrieval tool can save.
+- **Maintained tooling.** The coding script lives under
+  `scripts/arbiter-answer-eval/` with a README. Judgments are made directly
+  by the primary agent, as before; no judge agents.
+
+### 5.2 Part B: new Sonnet sessions with ordinary tools only
+
+Purpose: watch what an unaided agent does on a wider and more realistic
+range of work than twenty development tasks in two repositories.
+
+- **Budget: $200**, a hard ceiling across the whole study, tracked from
+  session receipts. Sessions so far have cost about $0.06 to $0.25 each,
+  so the budget is far more than a first round needs. Spend in tranches
+  and stop when new sessions stop showing new kinds of late fact:
+
+  | Tranche | Ceiling | Purpose |
+  | --- | --- | --- |
+  | 1 | $40 | Breadth: new tasks, new repositories, tests available in the session |
+  | 2 | $60 | Depth: the task kinds where tranche 1 found the most avoidable work, with repeats |
+  | 3 | $60 | Hand-supplied facts: give the agent, by hand, the small fact a finding predicts, on fresh matched tasks |
+  | Reserve | $40 | Reruns after harness faults; unspent if not needed |
+
+- **Conditions.** Sonnet with its ordinary file tools and the ability to run
+  tests, as in normal development. No AIRK, no MCP tools, no skill. Full
+  transcripts and token categories kept.
+- **Tasks.** Coding and research, broad and narrow, including bug fixes
+  from a failing test, changes that cross several files, changes that need
+  a product decision found only in documents, and work after an edit has
+  made earlier findings stale. At least one repository beyond Munarium and
+  Bookbuilder, and at least one much larger one.
+- **What is recorded.** Turns, tool sequence, bytes entering context by
+  tool, cost at one price, time, final correctness by independent check,
+  and the Part A coding.
+- **Tranche 3 is the cheapest honest test of an idea.** It checks whether a
+  fact helps before any system is built to produce it. It predicts a
+  behavior change and looks for it.
+- **Series names** continue the animal alphabet from E.
+- **Rules that still bind.** One price for comparison. Private task text
+  and source sent to Anthropic need the user's consent for each new
+  repository. The earlier direction that model-assisted work uses OpenAI
+  models stands; Sonnet is the subject being observed, by the user's
+  decision.
+
+### 5.3 Part C: online research
+
+Purpose: learn what others have measured, so the study does not rediscover
+it at our expense.
+
+- **Questions.**
+  1. Where do coding agents spend turns and tokens: locating code, reading,
+     editing, or verifying and repairing?
+  2. Why do coding agents fail? Published failure analyses of agent
+     trajectories on real repository tasks.
+  3. Which kinds of context have been shown to help or to hurt: repository
+     maps, call graphs, retrieval, test selection, documentation?
+  4. What is known about the cost of offering tools: definition size, tool
+     count, skills, and how often agents choose an offered tool?
+  5. What do the makers of agents and models advise about tool design and
+     context, and what evidence do they give?
+  6. How do other code-context products for agents present results, and
+     what have they reported about measured benefit?
+- **Sources to search.** Peer-reviewed and preprint studies of agent
+  trajectories on repository benchmarks; engineering write-ups from model
+  and agent makers; reports from code-search and code-assistant products;
+  public evaluations of MCP servers. Each claim is traced to its primary
+  source and marked as measured, reported or opinion.
+- **Output.** `docs/arbiter/agent-needs-sources.md`: findings by question,
+  each with its citation, the strength of its evidence and what it implies
+  for AIRK. Claims that conflict with our own transcripts are listed, not
+  smoothed over.
+
+### 5.4 The study report
+
+One document, `docs/arbiter/agent-needs-study.md`, that answers:
+
+1. What does the agent do, by task kind?
+2. Which facts arrive late, how often, and what does each cost?
+3. Why do sessions fail?
+4. How much of the cost could any outside help remove at all?
+5. Which hand-supplied facts changed behavior and cost, and which did not?
+6. What do outside sources add or contradict?
+
+The user reviews this report before the design review begins.
+
+## 6. Design review: what AIRK can do against what it should do
+
+Before any kernel change, the evidence is set against AIRK as it is. The
+review expects to redesign or refactor some or all of the MCP tools.
+
+### 6.1 Assumptions to challenge
+
+| # | Assumption built into AIRK today | Why it is in doubt |
+| --- | --- | --- |
+| 1 | An agent is best served by passages of source text | Agents read the files anyway; the win observed was parallel reading |
+| 2 | One large Gather call beats several small exact answers | Narrow tasks lose with any Gather reply; small facts may be the product |
+| 3 | The agent will state its needs well | Needs were often too general to fetch from |
+| 4 | The agent will choose the tool when it helps | Natural use was 1 of 4 in E2E; forced use lowered correctness |
+| 5 | Seven tools is the right surface | The surface itself costs about 12,900 tokens a cold session |
+| 6 | MCP tools plus a skill are the right delivery | A shorter surface, a single tool or another route has not been compared |
+| 7 | A reranking model is needed | Its gains were on the old measure; no paid result shows it pays |
+| 8 | An index as of its last publication is fresh enough | Agents edit as they go, then doubt what they read earlier |
+| 9 | AIRK's job ends at finding text | Verification, where much cost sits, is outside it today |
+| 10 | One reply form suits people and agents | A person wants an answer to read; an agent wants its next action settled |
+
+### 6.2 Capability against need
+
+A first reading, to be corrected by the study.
+
+| Agent need (section 4.1) | What AIRK holds today | Gap |
+| --- | --- | --- |
+| Which path runs | Definitions, call edges and users in the index's code facts; configuration files indexed | Edges are syntax candidates, not resolved calls. No reply says "this is the one that runs, selected by this setting" |
+| What to inspect together | The structure rule follows callers, callees and users | Results come back as passages inside a brief, not as a short set of locations with roles |
+| What would show I am wrong | Test files indexed; file roles in the prototype map | No link from code to the tests that exercise it, no test selector, no knowledge of how tests are run |
+| What is supposed to happen | Documents, decisions and contracts indexed, including PDFs and Office files | Search finds them by words; nothing ties a decision to the code it governs |
+| Can I rely on it | Publications, revision identity, a check of saved sources against live bytes | Shown as provenance detail, not as a plain answer to "has this changed since I read it" |
+
+AIRK's strongest material for an agent may be what ordinary tools cannot
+get cheaply: call structure, document knowledge and revision identity. Its
+weakest is the thing it has spent the most effort on, returning text the
+agent can read for itself.
+
+### 6.3 Possible directions for the tools
+
+Candidates for the review, not decisions. Each must pass the test in
+section 4.3.
+
+- **A reading set instead of a brief.** Gather Context returns five to ten
+  locations with one-line roles, built to be read in parallel, with
+  passages optional.
+- **Exact answers that include the next step.** A definition reply names
+  its main call sites and its test. A search hit carries path, line and the
+  range of the enclosing definition.
+- **Verification answers.** Which tests exercise this symbol or file, how
+  that project selects and runs them, and what fixtures they need.
+- **Intent answers.** The decision, contract or guidance that governs a
+  piece of code, or a statement that none is indexed.
+- **Change awareness.** What changed in these files since a given
+  publication or since the agent last read them.
+- **A smaller surface.** Fewer tools, or one tool with modes, if the fixed
+  charge proves to matter in real use.
+- **Declining.** Saying quickly that ordinary tools will do, which the
+  evidence already supports for narrow requests.
+
+### 6.4 People keep what they have
+
+AIRK remains a search and answer tool for human users through Workbench,
+the CLI and Explorer.
+
+- The standing rule holds: CLI, Admin, Workbench and MCP reads use one
+  canonical implementation. An agent-facing reply is a different view of
+  the same read, not a second engine.
+- New capabilities built for agents (the tests for a symbol, the decision
+  behind a file, what changed) become available to people through the same
+  surfaces.
+- The CLI stays full. The MCP surface stays small.
+- Answer-style results for people (a readable answer with citations) and
+  action-style results for agents (what to read, what to run) are two
+  renderings chosen by the caller, each under contract.
+
+### 6.5 Output of the review
+
+`docs/arbiter/agent-surface-review.md`: each assumption kept, changed or
+dropped, with its evidence; the proposed tool set with each tool's purpose
+stated as the agent work it removes; what changes for human surfaces; and
+the contract decisions required. The user approves this before code.
+
+## 7. Porting the best of the prototype, with levers
+
+### 7.1 What is already in Rust
 
 - The seven-tool surface, configured scope, the passage assurance and the
   removal of distrust text (commits of 27 November 2026).
@@ -178,9 +443,12 @@ It has not shown what the product would do with it.
   (`answer/extend.rs`, `retrieve.rs`, `deliver.rs`, `nominate.rs`,
   `airk-core/src/arbiter/answer_loop.rs`, `airk-mcp/src/response/brief.rs`).
 
-### 4.2 What to port
+### 7.2 What to port
 
-In order of evidence:
+This list is provisional. It ranks the prototype's ideas by the old
+measure, passages placed in a reply. The study in section 5 and the review
+in section 6 decide what is built; an item stays only if it removes a
+named piece of agent work. In order of the evidence so far:
 
 1. **Decline for narrow requests** (lever 8). Cheap, deterministic, and the
    only change that turned a large loss into a small one in paid runs.
@@ -202,7 +470,7 @@ Not ported: file nomination by need, the novelty rule, the protected
 leader, uncapped hop terms, the document boost. They stay recorded as
 rejected.
 
-### 4.3 The shape: one policy value
+### 7.3 The shape: one policy value
 
 - One Rust owner, in `airk-core`: `GatherPolicy`. It holds every lever as a
   typed field with a compiled default and a compiled hard limit. The
@@ -216,9 +484,9 @@ rejected.
 - Every reply receipt records the digest of the resolved policy, so a
   result can always be tied to the settings that produced it.
 
-## 5. Topical index: replace the lexical index, or add to it
+## 8. Topical index: replace the lexical index, or add to it
 
-### 5.1 What the two hold
+### 8.1 What the two hold
 
 | | Lexical index (`airk-index/1`) | Topical map (prototype) |
 | --- | --- | --- |
@@ -229,7 +497,7 @@ rejected.
 | Size | Proportional to content | A few percent of content |
 | Freshness | As of the last publication | The map as of its build; text always live |
 
-### 5.2 Work to replace lexical with topical
+### 8.2 Work to replace lexical with topical
 
 1. Build the map in the scan: role classification, definition lines, word
    tables. Most inputs exist already (selectors, file records, language).
@@ -243,14 +511,14 @@ rejected.
    recorded contract decision.
 5. Remove FTS5 chunks, or keep them only for extracted documents.
 
-### 5.3 Is replacement worth it
+### 8.3 Is replacement worth it
 
 No. Four reasons.
 
 1. **The measured gain did not come from storage.** The kernel's Gather
    reply named 32 of 113 notes at their lines; the prototype named 74. But
    the index's own exact lookups find 90 of 97 truth items. The difference
-   is how the request was turned into lookups, which is section 4.2 item 4
+   is how the request was turned into lookups, which is section 7.2 item 4
    and needs no new index.
 2. **Live scanning does not cover what the product indexes.** PDFs, Office
    files, notebooks and OCR text cannot be searched live. Sources that are
@@ -261,7 +529,7 @@ No. Four reasons.
 4. **Concept search needs content terms.** `search_passages` on a question
    with no identifier in it has nothing to look up in a map of names.
 
-### 5.4 What is worth keeping
+### 8.4 What is worth keeping
 
 - **The map as a derived view.** Word to names, word to files, roles and
   path words, built from records the index already holds. First version: in
@@ -269,7 +537,7 @@ No. Four reasons.
   build time is a problem, and then by a contract decision.
 - **Roles as a first-class attribute.** Source, test, configuration, build,
   document, guidance. They drive weights, standing needs and the runbook's
-  matching (section 6).
+  matching (section 9).
 - **Live reads as a lane, read-only.** Three uses, each a lever:
   1. *Delivery from live bytes.* The index gives the location. The passage
      text is read from the file. If the file's hash differs from the
@@ -287,9 +555,9 @@ No. Four reasons.
   reports it. This is consistent with the standing rule that sources are
   read-only to indexing and retrieval.
 
-## 6. Runbooks: changing behavior without rebuilding
+## 9. Runbooks: changing behavior without rebuilding
 
-### 6.1 What a runbook is
+### 9.1 What a runbook is
 
 A JSON file that resolves to one `GatherPolicy` and one tool-surface
 description for a request. The compiled program holds a fixed vocabulary of
@@ -318,7 +586,7 @@ not code.
 }
 ```
 
-### 6.2 Stacks
+### 9.2 Stacks
 
 "Stack" works in two senses and both are useful.
 
@@ -347,7 +615,7 @@ not code.
   five language clients can get the named-language rule, without either
   rule touching the other.
 
-### 6.3 The step vocabulary
+### 9.3 The step vocabulary
 
 Each step is compiled Rust with typed parameters. A runbook can omit a
 step, order the retrieval steps and set parameters within hard limits.
@@ -369,7 +637,7 @@ step, order the retrieval steps and set parameters within hard limits.
 | `pack` | files, passage bytes, need ordering, reply cap |
 | `decline` | thresholds, wide-word list, refusal text |
 
-### 6.4 The other six tools
+### 9.4 The other six tools
 
 The same file carries a section for each tool:
 
@@ -383,7 +651,7 @@ The same file carries a section for each tool:
 - whether the tool is offered at all, which makes surface size (lever 1)
   testable down to one or two tools.
 
-### 6.5 More variables a runbook could control
+### 9.5 More variables a runbook could control
 
 - A prefix budget: a cap on the bytes of `tools/list` plus server guidance,
   with the runbook choosing what to cut first. This targets the fixed
@@ -402,7 +670,7 @@ The same file carries a section for each tool:
   differ.
 - Deadlines by step, so a slow step is cut rather than the whole call.
 
-### 6.6 How far toward a scripting language
+### 9.6 How far toward a scripting language
 
 Start declarative: layers, a step list and typed parameters. This covers
 every lever in section 2 and is checkable before it runs.
@@ -417,7 +685,7 @@ user decision because each adds a dependency:
    results harder to reproduce and review. Not recommended until the
    declarative form has been outgrown by evidence.
 
-### 6.7 Guard rails
+### 9.7 Guard rails
 
 - A runbook can never widen scope, read outside the index's inventory,
   exceed a compiled hard limit, skip an exclusion or change an identity or
@@ -432,13 +700,15 @@ user decision because each adds a dependency:
   runbook; loading another is an explicit setting.
 - The resolved policy digest and the runbook name go into every receipt.
 
-### 6.8 The fast loop
+### 9.8 The fast loop
 
 The point is to iterate inside the compiled program on real indexes:
 
 - `airkctl gather replay --runbook <file> --calls <calls.json> --scope <name>`
-  runs recorded calls against a real index and scores placement against
-  task notes. No agent, no cost.
+  runs recorded calls against a real index. No agent, no cost. Its main
+  score is the one from section 4: of the files and facts the unaided agent
+  reached over several turns, how many the reply gives together, early.
+  Placement against task notes is kept as a secondary figure.
 - `--trace` reports, for each step, how many candidates entered and left
   and where each reference item was lost. This is the stage trace Codex
   built in Python, as a product diagnostic.
@@ -449,54 +719,94 @@ The point is to iterate inside the compiled program on real indexes:
   an agent.
 - The service picks up a changed runbook on the next request. No restart.
 
-## 7. Implementation plan
+## 10. Implementation plan
 
-Each phase is small, ends in a commit, and names its check. Phases 1 to 3
-change no behavior.
+Three stages. A stage does not start until the user has reviewed the one
+before it.
 
-| Phase | Work | Check |
+### 10.1 Stage 1: study (section 5)
+
+| Step | Work | Done when |
 | --- | --- | --- |
-| 0 | Decisions in section 8. Record them in the kernel CONTRACT before code. | Recorded. |
-| 1 | `GatherPolicy` in `airk-core`. Move the loop's constants and `GatheringRules` into its defaults. Mechanical only. | Retained fixtures reply byte-identically. Clippy and the loop tests pass. |
-| 2 | Runbook loader: parse, validate, layer resolution, digest in receipts, `airkctl runbook check/explain/diff`. Built-in runbook equals the defaults. | Unit tests with literal expected policies. A bad runbook falls back and reports. |
-| 3 | `airkctl gather replay` with `--trace`, and `airkctl tools surface`. Port the 20 recorded calls and notes as private inputs. | Replay of the default runbook is compared with the kernel's recorded placement (32 of 113) on the frozen indexes, and any difference explained. |
-| 4 | Scope attributes: roles, language shares, size class, frameworks, computed per publication in memory. The derived topical tables. | Attributes for Munarium and Bookbuilder match a hand-written expectation. |
-| 5 | Port steps behind levers, default off, one commit each: `terms` and `expand_names`; exact census; rank weights and the language rule; focused packing with first turn; spare expansion; decline. | For each: default replay unchanged; with the lever on, free replay compared with the Python figure in section 2 and the difference explained. |
-| 6 | Live-read lane: delivery from live bytes, bounded census, hash check and fallback. | Edit a file after publication: the passage shows the new bytes and the citation says so. Denied paths are never opened. |
-| 7 | Tool-surface section of the runbook for all seven tools. `tools/list` served from the resolved runbook. | Surface bytes reported. Catalog fixtures regenerate from the built-in runbook unchanged. |
-| 8 | `arbiter_files` step on the native inference lane, when a native 4B Arbiter is qualified. | Model identity bound in the receipt. Free replay against the Python Qwen figures (64 of 168 in the first six). |
-| 9 | Stack layers for the two evaluation repositories, then a third unseen repository. | Free replay per stack. No rule set from a task's reference notes. |
-| 10 | With the user's word: one paid series (the next name is E, for example Egret) on unseen tasks. Report the prefix charge, Gather use, turns, cost at one price and final correctness separately. | The user reviews before any default changes. |
+| 1a | Transcript coding tool and the Part A analysis of existing sessions | Late-fact table and failure list written; cost split by discovery, writing and verification |
+| 1b | Online research | `agent-needs-sources.md` with traced citations |
+| 1c | Task set and harness for unaided Sonnet sessions; consent for any new private repository | Tasks, checks and scoring frozen before any run |
+| 1d | Tranche 1, then review; tranche 2, then review | Spend within ceilings; findings added |
+| 1e | Tranche 3: hand-supplied facts on fresh matched tasks | Predicted behavior change seen or not seen, per fact |
+| 1f | Study report | `agent-needs-study.md` reviewed by the user |
 
-Order of value if time is short: phases 1 to 3 and 7 first. They give a
-free loop on the real product and a direct measure of the fixed charge,
-which is the largest measured cost.
+Steps 1a and 1b cost no agent credits and start first.
 
-## 8. Decisions needed from the user
+### 10.2 Stage 2: design review (section 6)
 
-1. Approve `GatherPolicy` and the runbook as described, including that a
-   release build may load a non-built-in runbook only by explicit setting.
-2. Keep the lexical index and add the topical map as a derived in-memory
-   view (recommended), or commission the replacement in section 5.2.
-3. Allow read-only live reads of indexed source files at request time, with
-   the rules in section 5.4.
-4. Whether tool descriptions and field documentation may come from the
-   runbook. They are part of the catalog fixtures today.
-5. Whether a reply-form lever may omit optional fields of the brief reply,
-   or whether each form needs its own schema tag.
-6. Whether to reduce the prefix: fewer tools offered by default, shorter
-   descriptions, or guidance moved out of the skill.
-7. The measure for the next paid series: report the session-start charge
-   separately, and decide whether a cold prefix in every session is the
-   right model of real use, where the prefix is written once an hour and
-   read cheaply after.
+| Step | Work | Done when |
+| --- | --- | --- |
+| 2a | Check each assumption in section 6.1 against the study | Each marked kept, changed or dropped, with evidence |
+| 2b | For each supported fact, establish whether the Rust index can produce it today, cheaply | Capability table corrected from live code, not from contracts |
+| 2c | Propose the tool set and reply forms for agents and for people | `agent-surface-review.md` |
+| 2d | User decisions on contracts, wire shapes and surface | Recorded in the owning CONTRACT files |
 
-## 9. Limits of this analysis
+### 10.3 Stage 3: Rust
+
+The instrument comes first, then only what stage 2 approved.
+
+| Step | Work | Check |
+| --- | --- | --- |
+| 3a | `GatherPolicy` in `airk-core`. Move the loop's constants and `GatheringRules` into its defaults. Mechanical only. | Retained fixtures reply byte-identically. Clippy and the loop tests pass. |
+| 3b | Runbook loader: parse, validate, layers, digest in receipts, `airkctl runbook check/explain/diff`. | Unit tests with literal expected policies. A bad runbook falls back and reports. |
+| 3c | `airkctl gather replay` with `--trace`, scoring by the section 4 measure, and `airkctl tools surface`. | Replays the study's recorded sessions on real indexes. Surface bytes reported. |
+| 3d | Scope attributes and the derived topical tables, in memory. | Attributes for the study's repositories match a hand-written expectation. |
+| 3e | The features stage 2 approved, each behind a lever, default off, one commit each. | Default replay unchanged; with the lever on, the predicted change appears in replay. |
+| 3f | Live-read lane, if approved. | An edited file's passage shows the new bytes and says so. Denied paths are never opened. |
+| 3g | Tool surface from the runbook, if approved. | Catalog fixtures regenerate unchanged from the built-in runbook. |
+| 3h | With the user's word: one paid series on unseen tasks, AIRK against ordinary tools. | Session-start charge, tool use, turns, cost at one price and final correctness reported separately. |
+
+Steps 3a to 3c change no behavior. They may be brought forward during
+stage 1 if the user wants the instrument ready, since they do not depend on
+the study's findings. Everything from 3d on waits for stage 2.
+
+The Arbiter file-scoring step and stack-specific layers (sections 7.2 and
+9.2) are not scheduled. They return only if the study shows file choice,
+or stack-specific knowledge, removes agent work.
+
+## 11. Decisions needed from the user
+
+For the study:
+
+1. Confirm the $200 ceiling covers all three tranches and the reserve, or
+   whether hand-supplied-fact sessions (tranche 3) are funded separately.
+2. Which additional repositories may be used, and consent for sending their
+   task text and source to Anthropic. A public open-source repository
+   avoids the consent question for part of the set.
+3. Whether the online research may run as a multi-agent deep-research task
+   (faster, more credits) or as a single-session search (slower, cheaper).
+4. Whether steps 3a to 3c may proceed during the study.
+
+For the design review, when it is reached:
+
+5. Whether the MCP tool set, names and reply forms may change again.
+6. Whether AIRK may answer verification questions (which tests, how to run
+   them), which is new ground for the product.
+7. Keep the lexical index and add the topical map as a derived in-memory
+   view (recommended), or commission the replacement in section 8.2.
+8. Allow read-only live reads of indexed source files at request time, with
+   the rules in section 8.4.
+9. Whether tool descriptions may come from a runbook, and whether a release
+   build may load a non-built-in runbook only by explicit setting.
+10. How the session-start charge is counted: a cold prefix every session,
+    or written once an hour and read cheaply after, as in real use.
+
+## 12. Limits of this analysis
 
 - The E2E comparison is four pairs, one session each. The arithmetic on the
-  prefix charge is exact; its cause is inferred from token categories.
+  session-start charge is exact; its cause is inferred from token
+  categories.
+- The account of what agents need (section 4) rests on a few sessions and
+  on reasoning. It is the hypothesis the study tests, not a finding.
+- The capability table (section 6.2) was written from contracts, module
+  lists and constants, not from tracing code paths. Step 2b corrects it.
 - The lever effects in section 2 come from two repositories, twenty
   development tasks and one acting model. Many were measured on one task.
-- The Rust survey read contracts, module lists and constants. It did not
-  trace every call path. Phase 1 will find levers this inventory missed.
+- No online source has been consulted yet. Section 5.3 lists what to look
+  for, not what is known.
 - No code was changed and nothing was run to produce this document.
