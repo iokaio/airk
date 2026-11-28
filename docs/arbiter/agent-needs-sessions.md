@@ -492,3 +492,76 @@ commits. A candidate is "narrow" when it touched one or two source files.
 5. Extend `session_study.py` for measurements 1 to 6, with the coding
    rules written down first.
 6. Run the real tool through its checked-session guard once, end to end.
+
+### 11.8 Real test runs in the four repositories (28 November 2026)
+
+Each ran through the session test tool on a clean `git archive` copy under
+the campaign folder, offline.
+
+| Repository | What ran | Result |
+| --- | --- | --- |
+| `ServiceWire` | Unit test project | 72 tests in 17.5 s cold |
+| `askthefiles` | Web test project | 342 tests (231 passed, 111 skipped) |
+| `munarium` | .NET client test project | 112 tests passed |
+| `munarium` | Rust package `munarium-api-types`, `cargo test --offline` | **Fails before building.** A locked dependency (`zip 9.8.0`) is not in this machine's Cargo cache, so the server has not been built here with its current dependencies. Its toolchain file also names a Linux target |
+| `bookbuilder` | Not yet run | |
+
+**Consequence for `munarium`.** Rust server tasks cannot have test access
+here unless the missing crates are fetched once, which is a download and
+needs the user's word, and the server then builds on Windows, which is not
+known. Until then `munarium`'s coding tasks are drawn from its Python and
+.NET clients, whose tests run. Its research tasks can still cover the Rust
+server, since they need no tests.
+
+### 11.9 How a task's check is proven
+
+A commit often bundles several changes, and its tests then call things the
+other changes added. A task therefore usually cannot use the commit's test
+file whole. The check is a small test file written by hand from the
+commit's own tests for that one change, kept beside the task.
+
+`study_task_check.py` proves each task before it is used. It makes two
+clean copies, the task's base commit and its solution commit, lays the
+check file over each, runs the task's selectors through the test tool, and
+requires the base to fail and the solution to pass. It writes the proof,
+with digests, beside the task. A task without a sound proof is not used.
+
+- For a bug-fix task that names its failing test, the check file is also
+  placed in the session's starting copy (`"visible": true`). Otherwise the
+  solver never sees it.
+- The test tool gained an unguarded mode for this: no acting agent is
+  present, so the checked-session procedure around each call is skipped.
+
+**First task proven.** `servicewire-E1`, a narrow bug fix (console logging
+prints `System.String[]` in place of the formatted message; from the
+v6.0.1 fixes). Base commit: 1 test failed on its assertion. Solution
+commit: 1 passed.
+
+### 11.10 What the first tasks showed about drawing tasks
+
+- **Old history is unusable for tests.** `ServiceWire` has 33 candidate
+  commits, but only those from 2026 target a framework the installed
+  toolchain builds. Earlier ones target frameworks that are not installed.
+  Each repository's usable window has to be found the same way.
+- **Stage commits hold several tasks each.** One 2026 `ServiceWire`
+  commit fixes five reported issues; another lists nine changes. A task is
+  one of those changes, stated from the release notes and the code.
+- **Some tests fix an interface the solver could not guess.** A test that
+  calls a new constructor argument added only for testing cannot check a
+  task unless the task statement gives that interface. Such changes are
+  used only when the statement can reasonably specify it.
+- **Writing 32 tasks is hours of careful work,** one at a time: read the
+  change, write the statement, extract the check, prove it. It will take
+  several working sessions.
+
+Preparation still to do, replacing section 11.7:
+
+1. The other 31 Egret tasks, each with a sound proof: 7 more for
+   `ServiceWire`, 8 each for the other three.
+2. A real test run for `bookbuilder`'s .NET tests.
+3. The user's decision on fetching `munarium`'s missing crates.
+4. Deliver repository guidance through the session's system prompt in the
+   harness, recorded in each receipt.
+5. Extend `session_study.py` for measurements 1 to 6, with the coding
+   rules written down first.
+6. Run the test tool once through its checked-session guard, end to end.

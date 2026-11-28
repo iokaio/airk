@@ -130,8 +130,10 @@ def guard(mode, session, number=None):
 
 
 class Server:
-    def __init__(self, session, data):
-        self.session, self.data = session.resolve(strict=True), data
+    def __init__(self, session, data, guarded=True):
+        # ``guarded=False`` is for offline task checks (``study_task_check.py``): no acting agent, so the
+        # checked-session procedure around each call is skipped and the call's record folder is made here.
+        self.session, self.data, self.guarded = session.resolve(strict=True), data, guarded
         self.work = self.session / "work"
         if Path(data["runtime"]).resolve().is_relative_to(self.session):
             raise ValueError("Verification runtime must be outside the editable session")
@@ -153,9 +155,12 @@ class Server:
     def execute(self, args):
         selected = selection(self.data, args)
         self.calls += 1
-        guard("BeforeVerification", self.session, self.calls)
         folder = self.records / str(self.calls)
         scratch = folder / "tmp"
+        if self.guarded:
+            guard("BeforeVerification", self.session, self.calls)
+        else:
+            scratch.mkdir(parents=True)
         # Pass the actual source paths only to the worker. The acting agent selects tests, never argv.
         kind = self.data["kind"]
         paths = (self.data["modules"] if kind == "pytest" else self.data["projects"] if kind == "dotnet-test"
@@ -252,7 +257,8 @@ class Server:
                    "timed_out": timed_out, "output_limit_hit": limit.is_set(), "raw_bytes": len(raw),
                    "sha256": hashlib.sha256(raw).hexdigest(), "display_truncated": len(raw) > DISPLAY_LIMIT}
         (folder / "result.json").write_text(json.dumps(receipt, indent=2), encoding="utf-8")
-        guard("AfterVerification", self.session, self.calls)
+        if self.guarded:
+            guard("AfterVerification", self.session, self.calls)
         shown = raw if len(raw) <= DISPLAY_LIMIT else raw[:DISPLAY_LIMIT//2] + b"\n[... middle of test output omitted ...]\n" + raw[-DISPLAY_LIMIT//2:]
         state = " (timed out)" if timed_out else " (output limit reached)" if limit.is_set() else ""
         text = f"Test exit {proc.returncode}{state}\n{shown.decode('utf-8', errors='replace')}"
