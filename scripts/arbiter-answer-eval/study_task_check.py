@@ -34,6 +34,23 @@ those paths applied in reverse, and ``base_commit`` is then omitted. The same
 function (``starting_tree``) is what a session's starting copy must be built
 with.
 
+Most often one behavior is taken out of the newest commit by hand, because
+whole commits rarely reverse cleanly: ``"start_edits": [{"path": ..., "find":
+..., "replace": ...}]`` (each ``find`` must occur exactly once) and
+``"start_delete": [paths]`` are applied to ``solution_commit`` to make the base
+copy. The repository's existing tests for that behavior are then the check:
+they are deleted from the starting copy when the check is hidden, and laid
+back from the solution commit for grading.
+
+A test-writing task has no solution to compare with. Its check is
+``{"kind": "mutation", "selectors": [...], "mutants": [{"id", "path", "find",
+"replace"}], "profile": {...}}``: after a session the solver's new tests must
+pass on its own copy and at least one must fail under every mutant (a
+single planted fault). The proof here is that the task is fair: the
+repository's existing tests named by ``selectors`` pass on the starting copy
+and still pass under every mutant, so only tests the solver adds can catch
+them.
+
 ``overlay`` entries copy ``file`` (relative to the task file) to ``path`` in
 the checkout; an entry with ``"from": "solution"`` instead takes ``path`` from
 the solution commit. ``visible`` says whether the session also starts with the
@@ -92,11 +109,36 @@ def checkout(repo: pathlib.Path, commit: str, session: pathlib.Path, revert: dic
     return work
 
 
+def as_file(data: bytes, text: str) -> bytes:
+    """Edit text in the line-ending style of the file it is applied to."""
+    lines = text.encode("utf-8").replace(bytes([13, 10]), bytes([10]))
+    return lines.replace(bytes([10]), bytes([13, 10])) if bytes([13, 10]) in data else lines
+
+
 def starting_tree(repo: pathlib.Path, task: dict, session: pathlib.Path) -> pathlib.Path:
     """The tree a session of this task starts from, before any visible check or start overlay."""
     if task.get("revert"):
         return checkout(repo, task["solution_commit"], session, task["revert"])
-    return checkout(repo, task["base_commit"], session)
+    if not (task.get("start_edits") or task.get("start_delete")):
+        # A test-writing task may start from the newest commit as it is.
+        return checkout(repo, task.get("base_commit") or task["solution_commit"], session)
+    work = checkout(repo, task["solution_commit"], session)
+    for edit in task.get("start_edits", []):
+        target = (work / edit["path"]).resolve()
+        if not target.is_relative_to(work.resolve()):
+            raise ValueError(f"start edit escapes the checkout: {edit['path']}")
+        # Bytes, so the file's own line endings and encoding mark survive the edit.
+        data = target.read_bytes()
+        find, replace = (as_file(data, edit[key]) for key in ("find", "replace"))
+        if data.count(find) != 1:
+            raise ValueError(f"start edit text occurs {data.count(find)} times in {edit['path']}, not once")
+        target.write_bytes(data.replace(find, replace))
+    for name in task.get("start_delete", []):
+        target = (work / name).resolve()
+        if not target.is_relative_to(work.resolve()) or not target.is_file():
+            raise ValueError(f"start delete is not a file in the checkout: {name}")
+        target.unlink()
+    return work
 
 
 def overlay(task_file: pathlib.Path, task: dict, repo: pathlib.Path, work: pathlib.Path) -> list[dict]:
@@ -122,6 +164,38 @@ def run(session: pathlib.Path, task: dict) -> dict:
     return {"passed": not result["isError"], "tail": text[-1200:]}
 
 
+def prove_mutation(args, task: dict) -> int:
+    """Existing tests pass on the starting copy and under each mutant, one mutant at a time."""
+    session = args.work / "base"
+    session.mkdir()
+    work = starting_tree(args.repo, task, session)
+    outcomes = {"start": run(session, task)}
+    print(f"{task['id']} start: {'PASS' if outcomes['start']['passed'] else 'FAIL'}")
+    for mutant in task["check"]["mutants"]:
+        target = work / mutant["path"]
+        original = target.read_bytes()
+        find, replace = (as_file(original, mutant[key]) for key in ("find", "replace"))
+        if original.count(find) != 1:
+            raise ValueError(f"mutant {mutant['id']} text occurs {original.count(find)} times, not once")
+        target.write_bytes(original.replace(find, replace))
+        try:
+            outcomes[mutant["id"]] = run(session, task)
+        finally:
+            target.write_bytes(original)
+        print(f"{task['id']} mutant {mutant['id']}: {'survives' if outcomes[mutant['id']]['passed'] else 'CAUGHT or broken'}")
+    sound = all(outcome["passed"] for outcome in outcomes.values())
+    proof = {"schema": "airk.private.study-task-proof/1", "task": task["id"], "kind": "mutation", "sound": sound,
+             "task_sha256": hashlib.sha256(args.task.read_bytes()).hexdigest(), **outcomes}
+    (args.task.parent / f"{args.task.stem}.check-proof.json").write_text(json.dumps(proof, indent=1) + "\n",
+                                                                         encoding="utf-8", newline="\n")
+    if not sound:
+        for name, outcome in outcomes.items():
+            if not outcome["passed"]:
+                print(f"--- {name} output tail\n{outcome['tail']}")
+        print("NOT SOUND: existing tests must pass on the starting copy and under every mutant")
+    return 0 if sound else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--task", required=True, type=pathlib.Path)
@@ -133,11 +207,13 @@ def main(argv: list[str] | None = None) -> int:
     if task.get("schema") != SCHEMA:
         raise SystemExit(f"not a {SCHEMA} file")
     args.work.mkdir(parents=True)
+    if task["check"].get("kind") == "mutation":
+        return prove_mutation(args, task)
     outcomes = {}
     for name in ("base", "solution"):
         session = args.work / name
         session.mkdir()
-        commit = task["solution_commit"] if name == "solution" or task.get("revert") else task["base_commit"]
+        commit = task.get("base_commit") if name == "base" else task["solution_commit"]
         work = starting_tree(args.repo, task, session) if name == "base" else checkout(args.repo, commit, session)
         laid = overlay(args.task, task, args.repo, work)
         outcomes[name] = {"commit": commit, "overlay": laid, **run(session, task)}

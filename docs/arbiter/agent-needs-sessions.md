@@ -724,3 +724,45 @@ Lesson recorded for every later proof: a check that "passes" on the
 starting code can mean the test was skipped or the starting code was
 never changed. The proof step exists to catch exactly that, and did,
 twice.
+
+### 11.15 `askthefiles`' eight Egret tasks are written (28 November 2026)
+
+**How most tasks are now formed.** Whole commits rarely reverse cleanly
+against today's code: 4 of 14 candidates in `askthefiles`, 2 of 33 in
+`ServiceWire`, 12 of 77 in `munarium`, 10 of 191 in `bookbuilder`. So a
+task usually starts from the head commit with one behavior taken out by a
+small hand-written edit (`start_edits`, `start_delete`). The repository's
+own existing tests for that behavior are the check. When the check is
+hidden, those tests are deleted from the starting copy and laid back from
+head for grading. History still chooses the behavior; the edit is by
+hand.
+
+| Slot | Kind | Width | Area | Check | State |
+| --- | --- | --- | --- | --- | --- |
+| E1 | Bug fix, failing test visible | narrow | Identity and multi-factor rules | One existing test | Proven |
+| E2 | Small change to a named method | narrow | Identity and multi-factor rules | An existing test class | Proven |
+| E3 | Feature | broad | Page addresses | An existing test class | Proven |
+| E4 | Change whose rule is only in a document | broad | Knowledge catalog and cited originals | An existing test class | Proven |
+| E5 | Write tests for existing behavior | broad | Licensing rules | Four planted faults | Proven fair |
+| E6 | Trace the checks before a cited original is returned | broad research | Knowledge catalog and cited originals | Rubric of 8 facts, 5 essential | Written |
+| E7 | Where a rule is decided and enforced | narrow research | Identity and multi-factor rules | Rubric of 4 facts | Written |
+| E8 | Two-step change | broad | Identity and multi-factor rules | Two existing test classes | Proven |
+
+**Test-writing tasks, proven fair.** `study_task_check.py` now proves a
+planted-fault task: the repository's existing tests pass on the starting
+copy and still pass under each planted fault, one at a time, so only tests
+the solver adds can catch them. Both such tasks pass: `askthefiles-E5`
+(four faults in the license rules) and `servicewire-E5` (four changed
+type codes). Grading a session against the faults is a separate step,
+still to write.
+
+Limits of these eight:
+
+- E3 changes one file. It is broad in its rule, not in the files touched.
+- E1, E2, E7 and E8 share one source file. That is by design, for seeing
+  repeated facts within an area, but it is a narrow slice of the
+  repository.
+- Several checks need the test database, so it must be up for those
+  sessions and their grading.
+
+Count so far: 16 of 32 Egret tasks. `munarium` and `bookbuilder` remain.
