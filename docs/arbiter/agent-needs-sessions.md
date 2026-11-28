@@ -13,7 +13,7 @@ change sections 3, 4.3 and 8.
    repositories, and take the eight measurements of
    [section 5.6](back-to-rust.md#56-measurements-the-paid-sessions-must-produce).
 2. Test by hand the leading candidate of
-   [section 6.10](back-to-rust.md#610-the-leading-candidate-two-tools-a-skill-and-a-map-that-stays-fresh):
+   [section 6.10](back-to-rust.md#610-the-proposed-design-for-full-review-hooks-a-session-map-and-two-tools):
    a map that is always present, two tools, and what a stale map costs.
 
 ## 2. Budget and series

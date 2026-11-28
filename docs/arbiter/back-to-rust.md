@@ -1,13 +1,37 @@
 # Back to Rust: what the prototype taught, what an agent actually needs, and how to find out
 
 Written 28 November 2026 at the user's request, after the single-Arbiter
-end-to-end comparison, and revised the same day after the user's direction
-and a review of Codex's discussion of what a coding agent lacks. This is
-analysis and a proposed plan. Nothing here is decided or built. It draws on
-the [research record](topical-index-research.md), the
+end-to-end comparison, and reorganized the same day once the evidence
+study had run and the user had accepted a design. It draws on the
+[research record](topical-index-research.md), the
 [handoff](topical-index-handoff.md), the
-[kernel loop page](gather-context-loop.md), the kernel and index contracts,
-and the two private result files of series `E2E-single-r1`.
+[kernel loop page](gather-context-loop.md), the kernel and index
+contracts, the study pages ([study](agent-needs-study.md),
+[sources](agent-needs-sources.md), [sessions](agent-needs-sessions.md))
+and the user's hook pages ([survey](agent-hooks.md),
+[event map](agent-hooks-map.md)).
+
+**Where things stand.** The study is done through two paid series. The
+design of section 6.10 and its 28 answers are accepted by the user. The
+implementation plan is section 10 and is proposed: no product code has
+been changed, and nothing is built until the user says go.
+
+### How this document is organized
+
+Section numbers are kept as they were, because other pages link to them.
+
+| Part | Sections | What it holds | Status |
+| --- | --- | --- | --- |
+| Why the direction changed | 1 to 4 | Summary; the experiment levers; why the prototype misleads; the question we should have asked | Record. Current |
+| Evidence | 5 | The study: transcripts, sources, paid series Egret and Firefly | Done; results in 5.5 and 5.7 |
+| Design | 6 | The review (6.1 to 6.9), the accepted design (6.10), the three clients' hooks (6.11) | 6.10 and 6.11 are current and accepted. 6.1 to 6.9 are the reasoning that led there |
+| Set aside | 7, 9 | The policy value and runbooks | Superseded by 6.10; kept as record |
+| Index | 8 | Topical against lexical index | Conclusion stands: the lexical index stays |
+| Plan | 10 | The phased implementation plan for the accepted design | **Proposed; awaits the user's go** |
+| Decisions and limits | 11, 12 | What is settled; what this analysis cannot claim | Current |
+| Checklist | 13 | Every task, done or not | Kept up to date |
+
+To review the plan, read section 1, section 6.10 and section 10.
 
 ## 1. Summary
 
@@ -35,17 +59,11 @@ and the two private result files of series `E2E-single-r1`.
 5. **The Python prototype is a poor stand-in for the product** (section 3).
    Its numbers compare rules with each other. They do not predict product
    cost, latency or agent behavior.
-6. **The plan now has three stages, in this order.**
-   - *Study* (section 5): gather evidence of what a coding agent does, where
-     it loses turns and why it fails. Existing transcripts, new Sonnet
-     sessions with ordinary tools only under a $200 budget, and deep online
-     research. This step is crucial; nothing after it starts without it.
-   - *Design review* (section 6): set what AIRK can do against what the
-     evidence says it should do, and redesign the MCP tools where they fall
-     short, while AIRK stays a search and answer tool for people.
-   - *Rust work* (sections 7 to 10): a policy value and JSON runbooks for
-     experimenting inside the product, then only the features the study
-     supports.
+6. **The work went in three stages.** *Study* (section 5) and *design
+   review* (section 6) are done. The third stage is no longer a policy
+   value and runbooks for experimenting on Gather Context (sections 7 and
+   9, set aside); it is the phased plan of section 10 for the accepted
+   design.
 7. **Keep the lexical index.** Add the topical map as a derived view and
    read-only live reads beside it (section 8).
 8. **The solution may not be a retrieval tool.** The interventions that
@@ -56,26 +74,28 @@ and the two private result files of series `E2E-single-r1`.
    from sessions, and structure-aware search and read. This is speculation.
    The paid sessions are shaped to measure the ceiling of each (section
    5.6).
-9. **The proposed design is hooks, a session map and two tools** (section
-   6.10, revised after Egret for full review). AIRK is called by the
-   client at six points in a session and adds short facts without the
-   agent having to choose a tool: first of all, which tests cover what was
-   just edited and how to run only those. A map of the repository is
-   injected at session start and written nowhere in the repository. Two
-   small MCP tools, `find` and `related`, replace the seven. People keep
-   Explorer, Workbench and the CLI on the same engine. The section ends
-   with 28 questions that need answers first.
-10. **Egret, the first paid series, is in and awaits review** (section
-    5.7). 56 unaided sessions on 28 tasks in four repositories, with tests
-    and project guidance, cost $11.81. The agent was correct almost every
-    time. With tests available, verification cost more than discovery (52
-    against 42 percent of a coding session), and the agent did not know
-    which tests cover its change: 27 of 93 test runs ran everything. For
-    small coding tasks discovery was already short; sequential reading
-    showed in research tasks. One figure was inflated by a flaw in our own
-    test tool. Measured again with concise test output (series Firefly,
-    20 sessions, $3.77), verification is 37 percent and discovery 47, and
-    the concise output alone cut the cost of a session by 16 percent.
+9. **The accepted design is hooks, a session map and two tools** (section
+   6.10; accepted by the user on 28 November 2026 with all 28 of its
+   questions answered). AIRK is called by the client at six points in a
+   session and adds short facts without the agent having to choose a
+   tool: first of all, which tests cover what was just edited and how to
+   run only those. A map of the repository is injected at session start
+   and written nowhere in the repository. Two small MCP tools, `find_code`
+   and `related_code`, replace the seven. People keep Explorer, Workbench
+   and the CLI on the same engine.
+10. **Two paid series are in** (section 5.7). Egret: 56 unaided sessions
+    on 28 tasks in four repositories, with tests and project guidance,
+    $11.81. The agent was correct almost every time, and it did not know
+    which tests cover its change: 27 of 93 test runs ran everything.
+    Firefly: 20 sessions with concise test output, $3.77. A coding
+    session's cost is discovery 47 percent, writing 16 and verification
+    37, and concise output alone cut the cost of a session by 16 percent.
+    Study spend is $15.65 of $200.
+11. **The plan is eight phases** (section 10): prove the idea by hand and
+    probe delivery; the test facts for every indexed language; hooks on
+    Claude Code; the session map; the two tools; the same facts for
+    people; Codex and Copilot; qualification of a 1.9 candidate on
+    Windows. Four gates stop for the user. Section 13 is the checklist.
 
 ## 2. Inventory of experiment levers
 
@@ -1037,8 +1057,8 @@ Revised 28 November 2026 after the Egret and Firefly results (section 5.7)
 and the user's direction that day. It replaces the earlier version of this
 section, which leaned on a generated file in the repository and a skill.
 **Nothing here is built.** The design and the answers to its 28 open
-questions were accepted by the user on 28 November 2026; building waits
-for a rewritten implementation plan and the user's go. Section 6.11 holds
+questions were accepted by the user on 28 November 2026; building follows
+the plan of section 10 and waits for the user's go. Section 6.11 holds
 the comparison of the three clients' hook documentation that this section
 relies on.
 
@@ -1219,7 +1239,7 @@ programming language the indexer supports, and the hook path must keep a
 session so that the same facts are not supplied again on repeated searches.
 
 What exists today is a first reading from the index contract, module
-names and constants; the code paths were not traced.
+names and constants. Section 10.2 corrects it from a survey of the code.
 
 | # | Capability | Today | Accepted proposal |
 | --- | --- | --- | --- |
@@ -1326,8 +1346,8 @@ Rules for the catalog:
 - Verification order follows use: C#, Rust, Python and TypeScript first
   (the study repositories), then Go, Java and the other large ecosystems,
   each with one real project.
-- The catalog is data, so correcting an entry is not a code change. It is
-  a natural section of the runbook (section 9).
+- The catalog is one data file compiled into the product, so correcting
+  an entry is a data change with a test, not new logic (section 10.3).
 
 **5 and 8. The session record and the hook adapter, session-aware.**
 
@@ -1510,7 +1530,7 @@ About proving it:
 28. Is one acting model enough, or must Codex and Copilot be measured
     before their adapters are built?
 
-#### Proposed answers, for the user's review
+#### Accepted answers
 
 On 28 November 2026 the user asked for the recommendation to be applied to
 every open question and set out for review. The user reviewed them the
@@ -1522,8 +1542,7 @@ means examining each cloned repository, with tests run only where a
 toolchain is already installed; and the product never runs tests while
 the evaluation on the study repositories still does, to learn which tests
 truly cover a change. Acceptance settles the design. It is not a go to
-build: the implementation plan (section 10) predates this design and has
-to be rewritten and approved first. The numbers match the questions above.
+build: the implementation plan is section 10 and awaits the user's go. The numbers match the questions above.
 
 *About the clients. These cannot be settled by discussion; the proposed
 answer is how each will be found out.*
@@ -1719,12 +1738,18 @@ What this means for the implementation:
    start after compaction; and whether hooks run in headless mode and in
    untrusted folders.
 
-Decisions this adds to section 11: where hook configuration may be
-written (user level only, or also a repository file for Copilot's cloud
-agent), and whether AIRK may install and update that configuration itself
-through `airkctl agents connect`, as it does the MCP entry today.
+Both decisions this raised are settled (section 6.10, questions 16 and
+17): hook configuration is written at user level only, with no repository
+file for Copilot's cloud agent, and `airkctl agents connect` must install
+it together with the MCP entry.
 
 ## 7. Porting the best of the prototype, with levers
+
+> **Superseded, 28 November 2026.** This section planned a policy value
+> for experimenting on Gather Context in Rust. The accepted design
+> (section 6.10) retires Gather Context as a passage-returning call, so
+> this work is not scheduled. It is kept as the record of what the
+> prototype held. The plan is section 10.
 
 ### 7.1 What is already in Rust
 
@@ -1782,6 +1807,11 @@ rejected.
   result can always be tied to the settings that produced it.
 
 ## 8. Topical index: replace the lexical index, or add to it
+
+> **Status, 28 November 2026.** The conclusion stands and is part of the
+> accepted design: the lexical index stays. Of section 8.4, live
+> confirmation of locations is in the plan (section 10, phase 2); the
+> derived topical tables are not scheduled.
 
 ### 8.1 What the two hold
 
@@ -1853,6 +1883,11 @@ No. Four reasons.
   read-only to indexing and retrieval.
 
 ## 9. Runbooks: changing behavior without rebuilding
+
+> **Superseded, 28 November 2026.** Runbooks were the instrument for
+> tuning Gather Context and the seven tools. With that surface dropped
+> they are not scheduled. One idea survives in another form: the test-run
+> catalog is data, not logic (section 10.3). Kept as record.
 
 ### 9.1 What a runbook is
 
@@ -2016,103 +2051,363 @@ The point is to iterate inside the compiled program on real indexes:
   an agent.
 - The service picks up a changed runbook on the next request. No restart.
 
-## 10. Implementation plan
+## 10. Implementation plan for the accepted design
 
-Three stages. A stage does not start until the user has reviewed the one
-before it.
+Rewritten 28 November 2026 at the user's request, after the design of
+section 6.10 and its 28 answers were accepted. It replaces the three-stage
+plan that stood here (study, design review, policy value and runbooks).
+The study and the design review are done and recorded in sections 5 and 6.
+**This plan is proposed. Nothing in it starts until the user says go.**
 
-### 10.1 Stage 1: study (section 5)
+### 10.1 What is built, and what done means
+
+For the 1.9 release, on Windows first:
+
+| # | Deliverable | Reaches | Section |
+| --- | --- | --- | --- |
+| D1 | A code-to-test map and a test-run catalog, for every language the indexer lists | Hooks, tools, CLI, Explorer | 6.10, capabilities 1 and 2 |
+| D2 | Hooks on six events, behind one adapter command, with a session record in the service | Claude Code first, then Codex and Copilot | 6.10, capabilities 5, 6 and 8 |
+| D3 | A session map generated from the index, sized by rule, injected at session and sub-agent start | The same three clients | 6.10, capability 3 |
+| D4 | Two MCP tools, `find_code` and `related_code`; the seven present tools leave the MCP surface | Agents | 6.10, capabilities 4 and 7 |
+| D5 | The same facts for people: tests for a symbol, what belongs with a file, the map, what a session was given | CLI, Explorer, Workbench | 6.10, "What stays for people" |
+| D6 | `airkctl agents connect` installs the hook configuration with the MCP entry; `disconnect` removes both; a status command shows both | All three clients | 6.10, question 16 |
+
+Done, for 1.9, means all of the following, each with a receipt:
+
+1. On tasks with tests, sessions with AIRK cost less than the same-time
+   control at one price, with no more failed checks. The goal is 15
+   percent; an uneven gain is still a win and is reported task by task
+   (question 26).
+2. Runs of every test at once are at least halved and failed test runs are
+   lower than the control's.
+3. The fixed charge of offering AIRK is measured and reported, cold and
+   cached: the two tool definitions (target under about 600 tokens
+   together) and each injection.
+4. Nothing that looks like a prompt or an instruction is written into an
+   indexed repository, and no test is ever run by the product.
+5. A folder AIRK does not index gets an answer of "nothing" within 50
+   milliseconds, and every hook fails open.
+6. The checks of the validation matrix for the changed surfaces pass on
+   Windows, and the read-parity rule holds for the new operations across
+   CLI, Explorer, Workbench and MCP.
+
+### 10.2 Where it lands in the code
+
+From a read-only survey of the workspace on 28 November 2026. It corrects
+the capability table of section 6.10, which was written from contracts.
+Line numbers are as surveyed and will drift.
+
+| Need | What exists | What is missing | Owner for the new work |
+| --- | --- | --- | --- |
+| The list of languages | One registry, `AdapterRegistry::baseline().descriptors()` in `crates/airk-ingest/src/adapters/registry.rs`; languages are plain strings, about a hundred descriptors counting data and document formats | Nothing; a conformance test can iterate it | Test in `airk-ingest` |
+| Code facts | `Fact` and `CodeEvidence` in `airk-core`; kinds emitted by syntax extraction: definition, import, key, call, exception_handler, inherits. Selectors by fact name, fact kind, edge source and edge target. Readers: `facts_page_with_options` (definitions), `outline`, `Kernel::relationships` (callers and callees), `references_page` (occurrences, lexical) | No fact for a plain use of a name; no notion of a test or of a file's role (only a path priority used for ordering) | Derived in `airk-kernel` from existing facts and indexed text |
+| Build files | Written evidence from MSBuild (project and package references, target frameworks), CMake targets, Make targets, compose services, `package.json` scripts and dependencies, `Cargo.toml`, `pyproject.toml`, Gradle, Bazel | No classification of a test project or a test framework; CMake `add_test` is not captured | Classification by the catalog, in `airk-kernel` |
+| A step after publication | Every publication passes `CurrentUpdater::apply_plain` in `airk-kernel/src/current/update.rs`; a post-commit drain already runs in `current/indexing.rs`. Derived data is kept in the `resources` table under a closed list of keys | A place for the map; a new resource key is a change to a persisted format | First in memory, keyed by the publication token (no format change); stored later by contract decision |
+| The read path | MCP bridge, `OpenBackend`, `open_reads::response` in the service, project worker over local IPC, `AirkServer` handlers in `airk-mcp/src/lib.rs`, then the kernel. CLI, Explorer, Workbench and Admin converge on `airk_frontend::tool_call` and the same handlers | The two new operations | Handlers beside the existing ones; kernel entries in a new module |
+| What is offered on MCP | `MCP_TOOLS` in `airk-core/src/tool_names.rs`, pinned by tests there and in `airk-cli/tests/mcp.rs`, `airk-cli/tests/combined_reads.rs` and `airk-mcp/src/remote/combined_tests.rs` | — | Change the list and its pins together |
+| Folder to index | `WorkspaceDefaults::matching(path)` picks the longest stored folder containing a path, from a per-user defaults file. Index source folders are listed (`CatalogListing.sources[].canonical_path`) but only for display | A function from any path to the index whose source folder contains it; worktrees | `airk-core/src/agent_scope.rs`, used by the service |
+| Live confirmation | `verify_saved_source` in `airk-ingest/src/source_read.rs` hashes a whole live file against the saved digest | A read of a live range; capabilities report no live fallback today | `airk-ingest/src/source_read.rs`, read-only, inside registered roots |
+| `airkctl agents` | `connect` and `remove` in `crates/airkctl/src/agents/`, for Claude Code, Codex and VS Code Copilot, at project or user level; merges into JSONC and TOML, repairs its own entry, refuses a foreign one, removes only what it recognizes | Hook entries; Copilot CLI's hook folder | The same module and its `config/CONTRACT.md` |
+| A short command reaching the service | `airkctl` over same-user IPC (named pipe on Windows), `ControlMethod::ToolsCall` | A control method for a hook event | `airk-ipc` control methods, `airkctl`, service dispatch |
+| State for a session | The service holds per-connection scope leases (`AgentPlane`, 300 seconds idle) and per-MCP-session status | A record keyed by the client's session identifier | New module under `airk-service/src/service_runtime/` |
+| The local model | `NativeController::focus_rank` in `airk-kernel/src/arbiter.rs`; whether a model is resident is queryable (`resident_eligibilities`) | — | Used as is, only when resident |
+| Explorer and Workbench | `packages/vscode/src`; every read goes through `airkctl tools call` | Views for the new facts | `packages/vscode`, after the native operations exist |
+| Generated outputs | Tool-name fixture, help content, CLI help and reference, UI pilot cases, contract schemas and TypeScript types, Explorer catalog and help manifest, each with a write switch (CONTRIBUTING, "Agent command reference") | — | Regenerated in the phase that changes the catalog |
+
+No new crate is needed. The work is new modules inside owning crates.
+
+### 10.3 Choices this plan makes, for review with it
+
+These follow from the accepted design and the survey. Each is a
+recommendation; say so if any should change.
+
+1. **One native operation set, four callers.** The kernel gets one module,
+   `airk-kernel/src/agent_assist/`, with five lookups: `covering_tests`,
+   `find`, `related`, `session_map` and `locate_folder`. Hooks, the two MCP
+   tools, the CLI and Explorer all call these. A hook addition and a tool
+   reply for the same question are the same facts in the same form.
+2. **The hook adapter is a subcommand of `airkctl`,** `airkctl hook
+   <client> <event>`. It reads the client's JSON on standard input, sends
+   one request over the existing same-user IPC, and prints what the client
+   expects. No new process stays resident, in line with the one-resident-
+   process rule. Its command line never changes between versions, which is
+   what Codex's hash-bound trust needs.
+3. **The 50-millisecond answer is measured before it is promised.** It
+   includes starting `airkctl` and one IPC round trip. If the native build
+   cannot meet it, the service keeps a small list of indexed folders in
+   AIRK's own state folder and the adapter reads that list without calling
+   the service. That fallback is built only if the measurement requires
+   it.
+4. **Tests are recognized by catalog patterns over what is already
+   indexed,** not by a new extraction fact: path and file-name
+   conventions, definition names and syntax kinds, imports of a test
+   framework, and marker patterns (an attribute, a macro, a call) matched
+   in the indexed text of candidate files. This keeps the index format and
+   its digest inputs unchanged for the first version, as question 24
+   requires.
+5. **A reference from a test to code** is a call edge from a test
+   definition to the symbol, an import of its module, or an occurrence of
+   its name inside a test definition's range. The first is the strongest
+   evidence, the last the weakest, and each link says which it rests on.
+6. **The catalog is one data file compiled into the product,** owned by
+   `airk-core` beside its Rust types, with an entry for every registry
+   descriptor. Correcting an entry is a data change with a test.
+7. **The map is generated when an index publishes and held in memory,**
+   keyed by the publication token, and regenerated on first use after a
+   service restart. It is not stored in the index in 1.9.
+8. **A worktree is served by the index of its main checkout,** found
+   through the worktree's `.git` file, and every location is confirmed
+   against the worktree's own files before it is sent.
+9. **The seven operations stay in the native catalog** for the CLI,
+   Explorer and Workbench. Only the list offered on MCP changes.
+10. **The agent manual and any skill text that `airkctl agents connect`
+    places in an agent's context are removed** from the agent path, since
+    the design has no skill. Help for people stays.
+
+### 10.4 Phases
+
+Each phase lists its work, the contract decisions to record before code,
+its checks and its exit. Paid series continue the animal names: Gecko,
+Heron, Ibis.
+
+#### Phase 0: prove the idea by hand, and probe delivery
+
+No product code. Study tools only, in `scripts/arbiter-answer-eval/`.
 
 | Step | Work | Done when |
 | --- | --- | --- |
-| 1a | Transcript coding tool and the Part A analysis of existing sessions | Late-fact table and failure list written; cost split by discovery, writing and verification |
-| 1b | Online research | `agent-needs-sources.md` with traced citations |
-| 1c | Task set and harness for unaided Sonnet sessions; consent for any new private repository | Tasks, checks and scoring frozen before any run |
-| 1d | Tranche 1, then review; tranche 2, then review | Spend within ceilings; findings added |
-| 1e | Tranche 3: hand-supplied facts on fresh matched tasks | Predicted behavior change seen or not seen, per fact |
-| 1f | Study report | `agent-needs-study.md` reviewed by the user |
+| 0.1 | Delivery probe on Claude Code with a harmless marker: do user-level and project-level hooks run headless and in a folder the client does not trust; does added context reach the model at session start, at sub-agent start and after a tool; do tool hooks fire inside a sub-agent; what happens on a deliberate timeout; what the addition does to the prompt cache | Each answer recorded with the receipt. A few cents |
+| 0.2 | Sixteen harder tasks (question 27): twelve changes of several files stated as a user would state them, from the three repositories whose tests run cleanly, and four tracing questions. Hidden checks proven as before. The two rubrics found wrong in Egret are corrected | Every task has a proof file; tasks frozen |
+| 0.3 | For each study repository, by hand and by the rules of section 6.10: a session map at the size the rule gives, and for each task's likely edits the covering tests and the command to run only those | Files under the campaign folder, never in a repository |
+| 0.4 | Series **Gecko**: three arms (control; map; map and covering tests after an edit), three sessions for each task in each arm. Delivered through a real hook script if 0.1 allows, otherwise through the harness's prompt prefix | Results by task: cost at one price, checks, test runs of everything, failed runs, injected tokens |
 
-Steps 1a and 1b cost no agent credits and start first.
+- **Spend:** one session of each arm is run first to measure the price of
+  a larger task. Ceiling for the series $70, enforced by the series
+  runner.
+- **Exit, gate A (stops for the user):** the results are written into
+  section 5 for review. If the map and the covering tests do not lower
+  cost with correctness held, the phases below are reconsidered before
+  more is built.
 
-### 10.2 Stage 2: design review (section 6)
+#### Phase 1: the test facts, for every language
+
+Costs no agent credits. Its steps may start while Gecko runs.
+
+| Step | Work | Owner |
+| --- | --- | --- |
+| 1.1 | Catalog types and data file: for each descriptor, the test frameworks; how a test is recognized; what marks a test project; the runner and its selectors for a file, a class and a test; flags; trust level. "No test convention known" is a valid entry | `airk-core` (new module `test_catalog`) |
+| 1.2 | Conformance test: every descriptor of the registry has a catalog entry | `airk-ingest` |
+| 1.3 | Test recognition and file roles (source, test, configuration, document) as a view derived when an index is opened | `airk-kernel/src/agent_assist/` |
+| 1.4 | The code-to-test map as a derived view: links by reference and by naming and layout, each with its evidence and a confidence; "no link" where static reading cannot see | The same |
+| 1.5 | The command for a set of tests: the repository's own script, task or CI entry first, then the catalog; no command where AIRK cannot tell; preconditions only where the repository states them | The same |
+| 1.6 | `covering_tests` as a native operation, reachable from `airkctl tools call`; a first feature for people and the instrument for the measurements below | `airk-mcp` handler, `airk-frontend`, `airkctl` |
+| 1.7 | Accuracy by running, in the study harness only: on the four study repositories, of the tests that fail when a change is taken out, the share the map names, and how many it names that do not matter | `scripts/arbiter-answer-eval/` |
+| 1.8 | Verification by reading, for every language: one well-known public repository for each language family, cloned shallow under the campaign folder; the catalog's recognition finds its tests, its markers find its test projects, and its commands match the repository's own documentation and CI | The same, with a results table in this document |
+
+- **Contract decisions first:** the reply shape of `covering_tests`
+  (`airk.agent.tests/1`) and the catalog's schema, in the owning
+  `CONTRACT.md` files, with Rust-emitted semantic cases.
+- **Disk:** the clones are private inputs. Free bytes on D:, the
+  estimated size of the shallow clones and the 200 GiB floor are recorded
+  before the first clone, one representative clone is measured first, and
+  the clones are removed after their results are retained.
+- **Checks:** unit tests with literal expectations for recognition and
+  linking on small fixtures in each of the first five languages; the
+  conformance test; scoped Clippy and tests for the touched crates;
+  read-parity for the new operation.
+- **Exit, gate B:** on the study repositories the map names at least
+  three quarters of the failing tests and no more than ten for a change
+  (question 9), or the shortfall is reported by language with its cause.
+  Every language family has a verification row: verified, consistent, or
+  catalog alone.
+
+#### Phase 2: hooks on Claude Code, with covering tests after an edit
+
+| Step | Work | Owner |
+| --- | --- | --- |
+| 2.1 | `locate_folder`: a path to the index whose source folder contains it, worktrees included; "not indexed" as a fast, ordinary answer | `airk-core/src/agent_scope.rs`, service |
+| 2.2 | The session record: keyed on client, session identifier and sub-agent identifier; working state in memory for one hour; the supplied-facts list for 24 hours with a small file in AIRK's state folder; caps on count and size; ends when the client reports the session ended | New module under `airk-service/src/service_runtime/` |
+| 2.3 | One hook operation with exhaustive dispatch over the six events and a neutral event form; budgets for a request and a session; nothing supplied twice; nothing the agent has already read | The same module, calling `agent_assist` |
+| 2.4 | A control method for a hook event, and `airkctl hook <client> <event>`; the Claude Code translation of input and output; time limits; fail open on any error, timeout or unreachable service | `airk-ipc`, `airkctl` |
+| 2.5 | After an edit: the covering tests and the command, once for each changed area, confirmed against the live files | `agent_assist`, live range read in `airk-ingest/src/source_read.rs` |
+| 2.6 | `airkctl agents connect` writes the Claude Code hook entries with the MCP entry and shows what it writes; `disconnect` removes both; `status` shows both; a per-user list of folders where AIRK stays silent | `crates/airkctl/src/agents/` |
+| 2.7 | `airkctl` lists and clears tracked sessions and shows what a session was given | `airkctl`, service |
+
+- **Contract decisions first:** the neutral hook event and reply
+  (`airk.agent.hook/1`); the supplied-facts state file as a new state
+  format; the hook entries `airkctl` owns in each client's configuration.
+- **Checks:** decision tests with an injected clock for retention, caps,
+  budgets and "never twice"; adapter tests on recorded client inputs with
+  literal expected outputs; fail-open tests with the service stopped and
+  with a forced timeout; connect, repair, refuse-foreign and disconnect
+  on real configuration files in a temporary profile; the 50-millisecond
+  measurement on the native build.
+- **Paid check, series Heron, part 1:** control against AIRK hooks on the
+  Gecko tasks, covering tests only. Ceiling $25.
+- **Exit:** hooks deliver in real headless sessions; timings are within
+  the limits of section 6.10 or the limits are restated from the
+  measurement.
+
+#### Phase 3: the session map
+
+| Step | Work | Owner |
+| --- | --- | --- |
+| 3.1 | The generator: fixed order of parts, the size rule of section 6.10, entries chosen by dependence, then size, then path, cuts stated; built from structure only, with no free text copied from repository files | `agent_assist` |
+| 3.2 | Generation after a publication commits, held in memory by publication token | `airk-kernel/src/current/`, through an owning hook, not a branch in generic indexing |
+| 3.3 | Session start and sub-agent start add the map; a smaller map by sub-agent type; the `compact` source adds it again; before compaction the record marks earlier additions as possibly forgotten | Session module |
+| 3.4 | People can see the map: `airkctl` and Explorer show the current map of an index | `airkctl`, `packages/vscode` |
+
+- **Checks:** the same index gives the same map byte for byte; the budget
+  holds for each size class; a fixture repository whose files contain
+  instruction-like text yields a map with none of it.
+- **Paid check, series Heron, part 2:** adds the map arm, and compares two
+  map sizes on the same tasks. Ceiling $20.
+- **Exit, gate C (stops for the user):** Heron's results, task by task,
+  against the goal of 10.1.
+
+#### Phase 4: the two tools, and the seven leave MCP
+
+| Step | Work | Owner |
+| --- | --- | --- |
+| 4.1 | `find_code`: definition first, then uses, then text; each result with the range of its enclosing definition, the file's role, a count of uses and its tests | `agent_assist`, handler in `airk-mcp` |
+| 4.2 | `related_code` for a change and for a trace: locations with roles from edge kinds; a candidate edge sent as fact only when the called name has one definition in scope; the covering tests and command; what changed since the session began | The same |
+| 4.3 | Optional reranking with the local model, only when it is resident and the candidate set is large enough for order to matter; ordered by rule otherwise | `agent_assist`, through `NativeController` |
+| 4.4 | After a search or a read on tracing work, the after-tool hook offers two to four related locations, sparingly | Session module |
+| 4.5 | `MCP_TOOLS` becomes the two tools; pins, fixtures, help content, schemas, TypeScript types and the Explorer catalog are regenerated; the agent manual and skill text leave the agent path | `airk-core/src/tool_names.rs` and the generated outputs of 10.2 |
+| 4.6 | The surface is measured: tokens of the two definitions and of each injection, cold and cached | Study harness |
+
+- **Contract decisions first:** `airk.agent.find/1` and
+  `airk.agent.related/1`, with their time limits and typed errors, in the
+  MCP contract; the change to `MCP_TOOLS` recorded with the user's
+  decision of question 22.
+- **Checks:** literal expected results on fixture indexes; live
+  confirmation tests (an edited file is re-located or dropped); the
+  5- and 15-second limits under load; read-parity across CLI, Explorer,
+  Workbench and MCP for both operations through real transports.
+
+#### Phase 5: the same facts for people
+
+| Step | Work | Owner |
+| --- | --- | --- |
+| 5.1 | CLI: tests for a symbol or a file, what belongs with a file, the map, sessions | `airkctl`, CLI reference regenerated |
+| 5.2 | Explorer and Workbench: the same four views, through `airkctl tools call` as every read goes today | `packages/vscode` |
+
+- **Checks:** type check, behavior tests and regenerated assets for the
+  extension; parity comparisons on full results.
+
+#### Phase 6: Codex and Copilot
 
 | Step | Work | Done when |
 | --- | --- | --- |
-| 2a | Check each assumption in section 6.1 against the study | Each marked kept, changed or dropped, with evidence |
-| 2b | For each supported fact, establish whether the Rust index can produce it today, cheaply | Capability table corrected from live code, not from contracts |
-| 2c | Propose the tool set and reply forms for agents and for people | `agent-surface-review.md` |
-| 2d | User decisions on contracts, wire shapes and surface | Recorded in the owning CONTRACT files |
+| 6.1 | Delivery probe on each client, as in 0.1, covering the gaps listed in section 6.11 | Each answer recorded; known limits written down |
+| 6.2 | Adapter translations for Codex and for Copilot (CLI and VS Code); the installed configuration raises Codex's output cap to the largest map budget | Recorded-input tests pass |
+| 6.3 | `airkctl agents connect` writes each client's hook entries at user level; nothing in the repository | Real-file tests pass |
+| 6.4 | Copilot's general-purpose sub-agent, which emits no start event, documented as a known limit | In the README and the known-issues page |
 
-### 10.3 Stage 3: Rust
+No paid series on these clients for 1.9 (question 28). The probes show
+delivery, not benefit.
 
-The instrument comes first, then only what stage 2 approved.
+#### Phase 7: qualify the 1.9 candidate
 
-| Step | Work | Check |
+| Step | Work |
+| --- | --- |
+| 7.1 | Series **Ibis**: the whole product (hooks, map, two tools) against the same-time control on the Gecko tasks and on the Egret tasks that have tests. Ceiling $45 |
+| 7.2 | The validation matrix rows for every changed surface; final workspace gate on Windows |
+| 7.3 | README, documentation index, release notes and Marketplace text checked against the changes; native and extension versions synchronized; a new patch number for each installer built |
+| 7.4 | Results written into this document and the ledger |
+
+- **Exit, gate D (stops for the user):** the Windows results review, with
+  the acceptance list of 10.1 marked item by item. Push, PR, merge and
+  publication each need the user's word.
+
+### 10.5 Order, and where the work stops
+
+| Phase | Depends on | Paid | Stops for the user |
+| --- | --- | --- | --- |
+| 0 | Nothing | Gecko, up to $70 | Gate A |
+| 1 | Nothing; runs beside phase 0 | None | Reports at gate B, does not wait |
+| 2 | 0.1, 1, gate A | Heron part 1, up to $25 | No |
+| 3 | 2 | Heron part 2, up to $20 | Gate C |
+| 4 | 1, 2 | None | No |
+| 5 | 1, 3, 4 | None | No |
+| 6 | 2, 3 | Probes, under $5 | No |
+| 7 | All | Ibis, up to $45 | Gate D |
+
+- **Budget.** $15.65 of $200 is spent. The ceilings above sum to $165,
+  leaving about $19 in reserve. They are estimates from Egret's prices
+  for small tasks; the first sessions of Gecko measure a larger task, and
+  the ceilings are restated from that before the series runs. If the
+  restated total would pass $200, the work stops and the user is asked.
+- **One deliverable in integration at a time,** closed with its review,
+  checks and local commit before the next. Phase 1 beside phase 0 is the
+  one planned overlap, since phase 0 is sessions and phase 1 is code.
+- **One Cargo owner for the Windows target.** Mechanical moves are
+  separate commits from behavior changes.
+
+### 10.6 Risks, and what each would change
+
+| Risk | Sign | Response |
 | --- | --- | --- |
-| 3a | `GatherPolicy` in `airk-core`. Move the loop's constants and `GatheringRules` into its defaults. Mechanical only. | Retained fixtures reply byte-identically. Clippy and the loop tests pass. |
-| 3b | Runbook loader: parse, validate, layers, digest in receipts, `airkctl runbook check/explain/diff`. | Unit tests with literal expected policies. A bad runbook falls back and reports. |
-| 3c | `airkctl gather replay` with `--trace`, scoring by the section 4 measure, and `airkctl tools surface`. | Replays the study's recorded sessions on real indexes. Surface bytes reported. |
-| 3d | Scope attributes and the derived topical tables, in memory. | Attributes for the study's repositories match a hand-written expectation. |
-| 3e | The features stage 2 approved, each behind a lever, default off, one commit each. | Default replay unchanged; with the lever on, the predicted change appears in replay. |
-| 3f | Live-read lane, if approved. | An edited file's passage shows the new bytes and says so. Denied paths are never opened. |
-| 3g | Tool surface from the runbook, if approved. | Catalog fixtures regenerate unchanged from the built-in runbook. |
-| 3h | With the user's word: one paid series on unseen tasks, AIRK against ordinary tools. | Session-start charge, tool use, turns, cost at one price and final correctness reported separately. |
+| Hooks do not run headless or in an untrusted folder | Probe 0.1 | Gecko delivers through the prompt prefix; the study prepares a trusted folder, as it did for guidance. The product is unaffected, since real use is interactive |
+| A static code-to-test map is too inaccurate in some languages | Gate B | Ship those languages as "catalog alone", naming tests without a command; do not claim more |
+| Recognizing tests from indexed text is too slow when an index opens | Phase 1 timings | Build the view lazily by project, then move it into the index under the contract decision of question 24 |
+| Starting `airkctl` for every hook costs more than the limits | Phase 2 measurement | The folder list of choice 3; if still too slow, the limits are restated to the user, not hidden |
+| The agent ignores the facts it is given | Gecko, Heron | The predicted behavior (fewer runs of everything) is measured apart from cost, so this shows early |
+| Added context breaks the prompt cache and costs more than it saves | Probe 0.1, Gecko | Additions are placed where the client appends them; if the cache still breaks, additions are limited to session start and after edits |
+| Removing the seven tools breaks a pinned test or generated file we did not list | Phase 4 | The pins found in the survey are changed together; a clean compile and Clippy find the rest |
+| Codex or Copilot behaves differently from its documentation | Phase 6 probes | The client ships with its limits documented, or waits for 2.0 |
 
-Steps 3a to 3c change no behavior. They may be brought forward during
-stage 1 if the user wants the instrument ready, since they do not depend on
-the study's findings. Everything from 3d on waits for stage 2.
+### 10.7 Not in 1.9, with the reason
 
-The Arbiter file-scoring step and stack-specific layers (sections 7.2 and
-9.2) are not scheduled. They return only if the study shows file choice,
-or stack-specific knowledge, removes agent work.
+These are accepted parts of the design that this plan places after the
+1.9 candidate. Each stays tracked here. **Say so if any must be in 1.9.**
 
-## 11. Decisions needed from the user
+| Item | Reason |
+| --- | --- |
+| The map carrying what earlier sessions found late (question 21) | It needs sessions with the product to exist first; the session record of phase 2 collects the counts, and the map part is added once there is data to judge it |
+| Links from observed test runs (code-to-test evidence of the third kind) | The same |
+| The code-to-test map stored in the index (question 24) | Waits for gate B and a recorded contract decision; the derived view serves 1.9 |
+| Paid measurement on Codex, Copilot and other acting models (question 28) | The user placed it with 2.0 |
+| Linux and macOS qualification | The standing assignment stops at the Windows results review |
+| Context added before a tool or at prompt submission (question 5) | No use is proposed yet; the two events are observed only |
 
-For the study:
+Withdrawn, not deferred: the policy value and runbooks (sections 7 and 9),
+replacing the lexical index (section 8.2), and the Python prototype.
 
-1. Confirm the $200 ceiling covers all three tranches and the reserve, or
-   whether hand-supplied-fact sessions (tranche 3) are funded separately.
-2. Confirm consent to send task text, source and test output from
-   `askthefiles` and `ServiceWire` to Anthropic through the user's
-   Claude account, as was given for `bookbuilder` and `munarium`. The user
-   named the repositories for the paid sessions on 28 November 2026;
-   the launcher's approval review has asked for this in explicit words
-   before.
-3. Whether the online research may run as a multi-agent deep-research task
-   (faster, more credits) or as a single-session search (slower, cheaper).
-4. Whether steps 3a to 3c may proceed during the study.
-5. Whether the paid sessions load each repository's own guidance files, as
-   normal use does. Earlier sessions probably did not.
+### 10.8 Needed before the work starts
 
-For the design review, when it is reached:
+1. **The user's go.** Acceptance of the design was not a go, and approval
+   of this plan is not one either.
+2. **The standing assignment updated.** `CLAUDE.md`, `AGENTS.md` and
+   `docs/agent-current-work.md` still name the Answer loop and FP16
+   completion plan as the current assignment and reserve model-assisted
+   work to OpenAI models. If this plan becomes the assignment, those
+   lines need the user's wording, in both files identically.
+3. **Consent for the public clones** of phase 1.8 and for sending the new
+   task text of phase 0.2 from the named study repositories, as before.
+4. **Any change to the choices of 10.3 or the deferrals of 10.7.**
 
-6. The questions for the user in section 6.10 (numbers 15 to 25): hook
-   adapters, who installs hook configuration, a repository hook file for
-   Copilot's cloud agent, the session record, learning from sessions, the
-   change from seven tools to two and its contracts, and whether running
-   tests is ever in scope. The earlier question of writing a map into a
-   repository's guidance files is withdrawn: the user directed on 28
-   November 2026 that nothing resembling a prompt be written there.
-7. Whether AIRK may take on work outside retrieval, each a line the
-   project has drawn so far: orchestrating a local scout model; running
-   tests or a sandbox; sitting between the agent and its model to manage
-   context; watching agent sessions to learn from them; shipping as a
-   plug-in or hook inside a client. The standing rules forbid unapproved
-   agent orchestration, so each needs an explicit decision. The rule
-   against sidecars was removed by the user on 28 November 2026, which
-   settles the hook adapter (section 6.10, question 15).
-8. Whether the MCP tool set, names and reply forms may change again, down
-   to the two tools of section 6.10.
-9. Whether AIRK may answer verification questions (which tests, how to run
-   them), which is new ground for the product.
-10. Keep the lexical index and add the topical map as a derived in-memory
-    view (recommended), or commission the replacement in section 8.2.
-11. Allow read-only live reads of indexed source files at request time, with
-    the rules in section 8.4.
-12. Whether tool descriptions may come from a runbook, and whether a release
-    build may load a non-built-in runbook only by explicit setting.
-13. How the session-start charge is counted: a cold prefix every session,
-    or written once an hour and read cheaply after, as in real use.
+## 11. Decisions: what is settled
+
+The questions this section once listed are answered. The record:
+
+| Earlier question | Outcome |
+| --- | --- |
+| The $200 ceiling and what it covers | Stands. $15.65 spent; section 10.5 allots the rest |
+| Consent to send task text and source from the named repositories | Given for bookbuilder, munarium, askthefiles and ServiceWire. airk was dropped from the study |
+| How the online research runs | Done; recorded in `agent-needs-sources.md` |
+| Whether the policy value and runbook steps may proceed during the study | Withdrawn with sections 7 and 9 |
+| Whether sessions load each repository's guidance | They did, in a trusted folder (session plan, section 11.4) |
+| The questions of section 6.10 | All 28 answered and accepted, 28 November 2026 |
+| Work outside retrieval | Hook adapters: yes, the sidecar rule was removed. Running tests: no. Watching sessions to learn from them: yes within the limits of question 21. A local scout model and sitting between the agent and its model: not proposed; the rule against unapproved agent orchestration stands |
+| Whether the MCP tool set may change to two tools | Yes; the seven are dropped outright |
+| Whether AIRK may answer verification questions | Yes; it is the first thing built |
+| Lexical index | Kept |
+| Read-only live reads | Accepted as live confirmation of locations (capability 7) |
+| Tool descriptions from a runbook | Withdrawn with section 9 |
+| How the session-start charge is counted | Both ways, cold and cached, in every report |
+
+What remains open is listed in section 10.8.
 
 ## 12. Limits of this analysis
 
@@ -2121,7 +2416,7 @@ For the design review, when it is reached:
   agents and tasks, mostly preprints.
 - Measurements 2 to 4 in section 5.6 depend on judging what the agent
   "used". They will be approximate.
-- Section 6.10 is a design to review, not a result. Its account of the
+- Section 6.10 is an accepted design, not a result. Its account of the
   clients comes from their documentation (section 6.11); no hook has been
   run. The two tools' value is argued from sessions in which no tool was
   offered.
@@ -2131,7 +2426,9 @@ For the design review, when it is reached:
 - The account of what agents need (section 4) rests on a few sessions and
   on reasoning. It is the hypothesis the study tests, not a finding.
 - The capability table (section 6.2) was written from contracts, module
-  lists and constants, not from tracing code paths. Step 2b corrects it.
+  lists and constants, not from tracing code paths. Section 10.2 corrects
+  it from a survey by a read-only sub-agent, whose file and function names
+  were not each opened again by the author.
 - The lever effects in section 2 come from two repositories, twenty
   development tasks and one acting model. Many were measured on one task.
 - The outside sources (section 5.5) are nearly all preprints. Four were
@@ -2139,4 +2436,124 @@ For the design review, when it is reached:
   from a reader's summary. None was reproduced.
 - The transcript findings come from two repositories, twenty tasks and one
   model, and most of those sessions had no tests.
-- No code was changed and nothing was run to produce this document.
+- No product code was changed. What ran is the study: its tools are in
+  `scripts/arbiter-answer-eval/` and its sessions in the session plan.
+- The spend ceilings of section 10.5 are estimates from the price of small
+  tasks. The price of a larger task has not been measured.
+- Section 10 has not been reviewed by anyone but its author.
+
+## 13. Checklist
+
+Added 28 November 2026 at the user's request. One line for each task of
+this document, in order. A checked box means done and recorded; the
+section or step named holds the detail. Update this list as work closes.
+
+### Study (section 5)
+
+- [x] Inventory of the experiment levers (section 2)
+- [x] Transcript coding tools and the analysis of existing sessions (5.1)
+- [x] Online research, with sources and five corrections recorded (5.3)
+- [x] Study report (`agent-needs-study.md`)
+- [x] Session harness: task files, proofs, grading, series runner
+- [x] Headless guidance probe and trusted-folder check
+- [x] Task set for four repositories, each task proven (28 tasks)
+- [x] Series Egret: 56 sessions, $11.81 (5.7)
+- [x] Series Firefly: 20 sessions with concise test output, $3.77 (5.7)
+- [ ] Correct the two rubrics found wrong in Egret (askthefiles-E7, servicewire-E6)
+- [ ] Remove about 20 GB of series build output after review
+
+### Design (section 6)
+
+- [x] Design review against the evidence (6.1 to 6.9)
+- [x] Hook documentation compared for the three clients (6.11)
+- [x] Design proposed: hooks, session map, two tools (6.10)
+- [x] Eight capabilities accepted with the user's three modifications
+- [x] Sidecar rule removed from `CLAUDE.md` and `AGENTS.md`
+- [x] Session retention decided
+- [x] All 28 questions answered and accepted
+- [x] Time limits and the map-size rule set
+- [x] Implementation plan rewritten for the accepted design (section 10)
+- [ ] The user's review of section 10, with its choices (10.3) and deferrals (10.7)
+- [ ] The user's go
+- [ ] Standing assignment updated in `CLAUDE.md`, `AGENTS.md` and `docs/agent-current-work.md`
+
+### Phase 0: prove the idea by hand, and probe delivery
+
+- [ ] 0.1 Delivery probe on Claude Code
+- [ ] 0.2 Sixteen harder tasks with proven hidden checks
+- [ ] 0.3 Hand-written maps and covering-test facts for the study repositories
+- [ ] 0.4 Series Gecko, three arms
+- [ ] Gate A: results in section 5, reviewed by the user
+
+### Phase 1: the test facts, for every language
+
+- [ ] Contract decisions recorded: `airk.agent.tests/1`, catalog schema
+- [ ] 1.1 Catalog types and data file
+- [ ] 1.2 Conformance test over the language registry
+- [ ] 1.3 Test recognition and file roles
+- [ ] 1.4 Code-to-test map as a derived view
+- [ ] 1.5 Test commands, the repository's own way first
+- [ ] 1.6 `covering_tests` native operation, reachable from the CLI
+- [ ] 1.7 Accuracy by running, on the four study repositories
+- [ ] 1.8 Verification by reading, one public repository for each language family
+- [ ] Gate B: accuracy and verification table reported
+
+### Phase 2: hooks on Claude Code
+
+- [ ] Contract decisions recorded: `airk.agent.hook/1`, supplied-facts state file, owned hook entries
+- [ ] 2.1 Folder-to-index lookup, worktrees included
+- [ ] 2.2 Session record with retention and caps
+- [ ] 2.3 One hook operation over the six events, with budgets and no repeats
+- [ ] 2.4 Control method and `airkctl hook`, Claude Code translation, fail open
+- [ ] 2.5 Covering tests and command after an edit, confirmed live
+- [ ] 2.6 `airkctl agents connect`, `disconnect` and `status` handle hook entries; silent-folder list
+- [ ] 2.7 `airkctl` lists and clears sessions
+- [ ] The 50-millisecond "not indexed" answer measured on the native build
+- [ ] Series Heron, part 1
+
+### Phase 3: the session map
+
+- [ ] 3.1 Map generator with the size rule
+- [ ] 3.2 Generation after publication, held by publication token
+- [ ] 3.3 Session start, sub-agent start and `compact` handling
+- [ ] 3.4 The map shown in the CLI and Explorer
+- [ ] Series Heron, part 2
+- [ ] Gate C: Heron reviewed by the user
+
+### Phase 4: the two tools
+
+- [ ] Contract decisions recorded: `airk.agent.find/1`, `airk.agent.related/1`, the `MCP_TOOLS` change
+- [ ] 4.1 `find_code`
+- [ ] 4.2 `related_code`, for a change and for a trace
+- [ ] 4.3 Optional reranking when the model is resident
+- [ ] 4.4 Related locations after a search or a read
+- [ ] 4.5 The seven tools leave MCP; pins and generated outputs regenerated; manual and skill text removed from the agent path
+- [ ] 4.6 Surface tokens measured, cold and cached
+
+### Phase 5: the same facts for people
+
+- [ ] 5.1 CLI commands and reference
+- [ ] 5.2 Explorer and Workbench views
+
+### Phase 6: Codex and Copilot
+
+- [ ] 6.1 Delivery probe on each client
+- [ ] 6.2 Adapter translations
+- [ ] 6.3 Hook entries installed at user level
+- [ ] 6.4 Known limits documented
+
+### Phase 7: qualify the 1.9 candidate
+
+- [ ] 7.1 Series Ibis
+- [ ] 7.2 Validation matrix and final workspace gate on Windows
+- [ ] 7.3 Documentation, versions and installer build
+- [ ] 7.4 Results recorded
+- [ ] Gate D: Windows results review by the user
+
+### After 1.9 (section 10.7)
+
+- [ ] The map carries what earlier sessions found late
+- [ ] Code-to-test links from observed test runs
+- [ ] The code-to-test map stored in the index, by contract decision
+- [ ] Paid measurement on Codex, Copilot and other acting models
+- [ ] Linux and macOS qualification
