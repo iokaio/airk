@@ -389,25 +389,37 @@ skill. No repository content was sent. Reported cost $0.038 in total.
 `CLAUDE.md` did not reach the model under any flag combination tried. No
 flag in the harness is the cause.
 
-**Not established: why.** One candidate remains. The client's own records
-list `D:\code\Github\airk` as a trusted workspace and do not list the
-probe folder. If headless mode skips project guidance in an untrusted
-folder, every session folder the harness creates would be skipped the
-same way. The documentation read for this plan does not say. The check is
-one more call from a trusted folder; it was not run because the probe had
-reached its stated cost.
+**Follow-up call G, from a trusted folder.** With the user's word, one
+more call ran from `D:\code\Github\airk`, which the client's records
+list as a trusted workspace, with the same near-empty flags as call E. The
+model returned the first heading of that folder's `CLAUDE.md`. Reported
+cost $0.029; probe total $0.067. So guidance does load in headless mode,
+and the difference between this call and calls E and F is the folder.
+
+**Cause, as far as it is established.** Headless mode delivered project
+guidance in a folder the client records as trusted and did not in a new
+folder it has no record of. Workspace trust is the likely rule. Two
+things are still not separated: the earlier harness sessions ran in new
+folders *and* with `--setting-sources ""`, so either alone may be enough
+to block loading; and whether a folder under a trusted parent inherits
+trust was not tested. How a folder becomes trusted without the
+interactive prompt is not documented in what was read, and changing the
+client's trust records by hand is a security setting that stays with the
+user.
 
 **What this means for the plan.**
 
-- Until the cause is found, guidance cannot be assumed to load in study
-  sessions, and the always-present map of section 6.10 cannot be delivered
-  through `CLAUDE.md` in the harness.
+- Every study session runs in a newly created folder, which the client
+  does not trust, so repository guidance will not load there by itself.
+  The always-present map of section 6.10 cannot be delivered through
+  `CLAUDE.md` in the harness as it stands.
 - A route that does not depend on it exists and is under the harness's
   control: put the guidance and the map into the session's system prompt
   with `--append-system-prompt`, which the harness already sets. That
   delivers the same text at the same point. It is a stand-in for how a
   client loads guidance, and the study must say so.
-- The same question matters for the product: if a real user's headless or
-  automated runs skip guidance, a map delivered only through `CLAUDE.md`
-  would be absent exactly there. The server's own instructions text and a
+- The same rule matters for the product: a fresh clone, a build agent or
+  any folder the user has not opened interactively would skip guidance,
+  and a map delivered only through `CLAUDE.md` would be absent exactly
+  there. The server's own instructions text and a
   session-start hook do not have that dependency.
