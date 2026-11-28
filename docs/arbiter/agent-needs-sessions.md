@@ -9,7 +9,7 @@ change sections 3, 4.3 and 8.
 
 ## 1. What the sessions are for
 
-1. Watch what an unaided agent does on realistic work in five
+1. Watch what an unaided agent does on realistic work in four
    repositories, and take the eight measurements of
    [section 5.6](back-to-rust.md#56-measurements-the-paid-sessions-must-produce).
 2. Test by hand the leading candidate of
@@ -23,16 +23,16 @@ ceiling is reached, whatever is left to run.
 
 | Series | Tranche | Sessions planned | Expected cost | Ceiling |
 | --- | --- | ---: | ---: | ---: |
-| Pilot (part of Egret) | 1 | 5 | under $2 | within Egret |
-| Egret | 1, breadth | 80 | $10 to $30 | $40 |
+| Pilot (part of Egret) | 1 | 4 | under $2 | within Egret |
+| Egret | 1, breadth | 64 | $8 to $25 | $40 |
 | Firefly | 2, depth | 60 | $8 to $25 | $60 |
-| Gecko | 3, hand-supplied help | 160 | $20 to $55 | $60 |
+| Gecko | 3, hand-supplied help | 128 | $15 to $45 | $60 |
 | Reserve | reruns after harness faults | | | $40 |
 
 Expected costs assume $0.10 to $0.35 a session. Sessions so far cost
-$0.05 to $0.25 without tests in the larger repositories; `airk` and
-`bookbuilder` are bigger than anything run before, so the first five
-pilot sessions set the real figure. If the pilot shows more than $0.60 a
+$0.05 to $0.25 without tests; sessions with tests and with guidance
+loaded have not been run in this form, so the first four pilot sessions
+set the real figure. If the pilot shows more than $0.60 a
 session, the counts below are cut before Egret starts and the user is
 told.
 
@@ -97,7 +97,7 @@ so that repeated facts and failures within a repository can be seen.
 | 7 | Where is one thing set or decided | narrow research | Lookup |
 | 8 | Two-step change: the second step depends on the first edit | broad | Whether earlier reading goes stale |
 
-40 tasks in all. Two repeats each: 80 sessions.
+32 tasks in all. Two repeats each: 64 sessions.
 
 ### 4.3 Repository notes
 
@@ -106,7 +106,6 @@ so that repeated facts and failures within a repository can be seen.
 | `bookbuilder` | 8,250 | C#, TypeScript, Vue | `dotnet test`, front-end test runner | Used before; new tasks only |
 | `munarium` | 1,038 | Rust, Python, Java | `cargo test`, `pytest` | Used before; new tasks only |
 | `askthefiles` | 839 | C#, Razor, PowerShell | `dotnet test` | New |
-| `airk` | 10,966 | Python, Rust, TypeScript | `cargo nextest`, `pytest`, extension tests | New. Largest. See below |
 | `ServiceWire` | 161 | C# | `dotnet test` | New. Smallest. No guidance file |
 
 - **Rust builds.** A cold Cargo build is slow and large. Rust coding tasks
@@ -114,23 +113,21 @@ so that repeated facts and failures within a repository can be seen.
   warm target. Sessions that run Cargo go one at a time, one owner per
   target, per the standing rules. Disk is measured before the series and
   the D: floor is kept.
-- **`airk`.** Its own `CLAUDE.md` asks for identity checks through a
-  shell that these sessions do not have. The file is loaded as it is,
-  since that is normal use, and what the agent does about it is recorded.
-  Tasks avoid the model-identity-hashed sources.
+- **`airk` is not in the study.** The user removed it on 28 November 2026
+  as too large and too volatile.
 - **`ServiceWire`** has no guidance file. It is the natural test of a
   map with nothing else beside it.
 - **Test profiles.** Each repository gets a small profile saying which
-  commands the test tool may run. Writing and checking the five profiles
+  commands the test tool may run. Writing and checking the four profiles
   is preparation work and costs nothing.
 
 ## 5. Egret: breadth
 
-- **Design.** 40 tasks, two repeats, ordinary tools with tests. Arms: one.
+- **Design.** 32 tasks, two repeats, ordinary tools with tests. Arms: one.
 - **Pilot first.** One task from each repository, one session each. It
   checks that guidance files load, the test tool works in each
   repository, receipts and transcripts are complete, and what a session
-  costs. Faults are fixed before the other 75 sessions.
+  costs. Faults are fixed before the other 60 sessions.
 - **Coding of each session,** by `session_study.py`, extended before the
   series with rules written down in advance:
 
@@ -143,7 +140,7 @@ so that repeated facts and failures within a repository can be seen.
   | 5 | Late facts and failure causes that recur within a repository's area |
   | 6 | Verification cost split: choosing tests, running, reading results, repairing; whether the first run was the right tests |
 
-- **Stop rule.** If the first repeat of all 40 tasks shows no late fact or
+- **Stop rule.** If the first repeat of all 32 tasks shows no late fact or
   failure cause that the second repeat could add to, the second repeat is
   run only for the tasks with the most avoidable work.
 - **Output.** A table of late facts by kind and repository; the cost split
@@ -169,9 +166,9 @@ so that repeated facts and failures within a repository can be seen.
 
 ### 7.1 Design
 
-20 fresh tasks, four a repository: two broad coding, one narrow coding,
+16 fresh tasks, four a repository: two broad coding, one narrow coding,
 one research. None is a task from Egret or Firefly. Four arms, two
-repeats: 160 sessions. Arms run interleaved.
+repeats: 128 sessions. Arms run interleaved.
 
 | Arm | What the agent has | What it answers |
 | --- | --- | --- |
@@ -240,7 +237,7 @@ have changed them. That is the expected rewrite rate.
 | D about the same as B | The map tolerates drift; regeneration can be coarse |
 
 With two repeats and twofold variance, a difference under about 15
-percent on a single task means nothing. Results are read across the 20
+percent on a single task means nothing. Results are read across the 16
 tasks and by kind, and reported with their spread.
 
 ## 8. Preparation, in order
@@ -249,26 +246,26 @@ All free. Each is done before the series it serves.
 
 1. Verify how the harness loads guidance files; change it to match normal
    use; confirm in a dry run.
-2. Write and check the five test profiles. Measure disk and build times
+2. Write and check the four test profiles. Measure disk and build times
    for the Rust repositories.
-3. Draw the 40 Egret tasks from history, with checks and rubrics. Freeze
+3. Draw the 32 Egret tasks from history, with checks and rubrics. Freeze
    them.
 4. Extend `session_study.py` for measurements 1 to 6 and write the coding
    rules down.
-5. Pilot: five sessions. Fix faults. Report the cost a session.
+5. Pilot: four sessions. Fix faults. Report the cost a session.
 6. Egret, then its report.
 7. Firefly, then its report.
-8. Write the five maps and the five stale maps. Run the rewrite-rate
+8. Write the four maps and the four stale maps. Run the rewrite-rate
    check.
 9. Build the stand-in `find` and `related` server and its reply script,
    with tests.
-10. Draw the 20 Gecko tasks, with checks and rubrics. Freeze them.
+10. Draw the 16 Gecko tasks, with checks and rubrics. Freeze them.
 11. Gecko, then the study report.
 
 ## 9. What the user must decide before any session
 
 1. Consent, in explicit words, to send task text, source and test output
-   from `askthefiles`, `airk` and `ServiceWire` to Anthropic through the
+   from `askthefiles` and `ServiceWire` to Anthropic through the
    user's Claude account, as given before for `bookbuilder` and
    `munarium`.
 2. Go for the pilot and Egret. Firefly and Gecko each wait for the
@@ -279,8 +276,8 @@ All free. Each is done before the series it serves.
 ## 10. Limits
 
 - The session test tool does not yet run .NET or Rust tests (section
-  11.2). Until it does, coding tasks in four of the five repositories
-  cannot have test access.
+  11.2). Until it does, coding tasks in the .NET and Rust parts of all
+  four repositories cannot have test access.
 
 - One acting model and one client. Nothing here says how another agent
   behaves.
@@ -333,7 +330,7 @@ under `clients/python/tests/` (written for `munarium`'s Python client),
 and a fixed set of contract cases for one `bookbuilder` front-end module.
 Its time limit is 120 seconds.
 
-What the five repositories need:
+What the four repositories need:
 
 | Repository | Tests found | Runner needed |
 | --- | --- | --- |
@@ -341,7 +338,6 @@ What the five repositories need:
 | `ServiceWire` | 7 .NET test and integration projects | `dotnet test` with a filter |
 | `bookbuilder` | 4 .NET test projects; 421 front-end test files | `dotnet test`; the front-end runner by file |
 | `munarium` | 27 Cargo packages, 49 Rust integration test files; 32 pytest files; 1 .NET test project | `cargo test` by package and test name; pytest; `dotnet test` |
-| `airk` | 21 Cargo packages, 97 Rust integration test files; 603 pytest files; 151 extension test files | `cargo nextest` by package and test; pytest; the extension runner |
 
 Work to do, free:
 
@@ -373,3 +369,45 @@ Work to do, free:
 - **Interpretation of earlier results.** The baseline and every series so
   far ran without repository guidance and, mostly, without tests. The
   study record says so already for tests; it now applies to guidance too.
+
+### 11.4 Probe of guidance loading in headless mode (28 November 2026)
+
+Run with the user's word. Five one-turn calls in a synthetic folder under
+the session's scratch area, holding a made-up `CLAUDE.md` with a marker
+line, an imported file, a parent `CLAUDE.md`, an `AGENTS.md` and a project
+skill. No repository content was sent. Reported cost $0.038 in total.
+
+| Call | Flags | Markers the model reported |
+| --- | --- | --- |
+| B | Harness flags, with `--setting-sources project` | None |
+| C | As B, with the system prompt appended instead of replaced | None |
+| D | As C, with the parent session's environment variables removed and skills not disabled | None. The project skill was listed in the session's start record |
+| E | Almost no flags: model, one tool, turn limit | None |
+| F | As E, asked directly what the project notes say | "NO-NOTES" |
+
+**Result.** In headless mode here, client 2.1.330, the project's
+`CLAUDE.md` did not reach the model under any flag combination tried. No
+flag in the harness is the cause.
+
+**Not established: why.** One candidate remains. The client's own records
+list `D:\code\Github\airk` as a trusted workspace and do not list the
+probe folder. If headless mode skips project guidance in an untrusted
+folder, every session folder the harness creates would be skipped the
+same way. The documentation read for this plan does not say. The check is
+one more call from a trusted folder; it was not run because the probe had
+reached its stated cost.
+
+**What this means for the plan.**
+
+- Until the cause is found, guidance cannot be assumed to load in study
+  sessions, and the always-present map of section 6.10 cannot be delivered
+  through `CLAUDE.md` in the harness.
+- A route that does not depend on it exists and is under the harness's
+  control: put the guidance and the map into the session's system prompt
+  with `--append-system-prompt`, which the harness already sets. That
+  delivers the same text at the same point. It is a stand-in for how a
+  client loads guidance, and the study must say so.
+- The same question matters for the product: if a real user's headless or
+  automated runs skip guidance, a map delivered only through `CLAUDE.md`
+  would be absent exactly there. The server's own instructions text and a
+  session-start hook do not have that dependency.

@@ -114,9 +114,10 @@ Dragonfly repair sessions.
 ## Part B: new unaided sessions
 
 Not started. Planned in [agent-needs-sessions.md](agent-needs-sessions.md):
-series Egret (breadth, 80 sessions), Firefly (depth, 60) and Gecko
-(hand-supplied help in four arms, 160), under the $200 ceiling. Needs the
-user's consent for `askthefiles`, `airk` and `ServiceWire`, and a go.
+series Egret (breadth, 64 sessions), Firefly (depth, 60) and Gecko
+(hand-supplied help in four arms, 128), under the $200 ceiling, across
+`bookbuilder`, `munarium`, `askthefiles` and `ServiceWire`. Needs the
+user's consent for `askthefiles` and `ServiceWire`, and a go.
 
 ## Part C: online research
 

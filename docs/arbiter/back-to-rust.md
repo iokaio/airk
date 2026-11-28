@@ -302,7 +302,7 @@ plan (series, tasks, arms, preparation) is in
 
   | Tranche | Ceiling | Purpose |
   | --- | --- | --- |
-  | 1 | $40 | Breadth: new tasks across all five repositories, tests available in the session |
+  | 1 | $40 | Breadth: new tasks across all four repositories, tests available in the session |
   | 2 | $60 | Depth: the task kinds where tranche 1 found the most avoidable work, with repeats |
   | 3 | $60 | Hand-supplied help on fresh matched tasks: a hand-written map, the map with two stand-in tools, and a deliberately stale map (section 6.10) |
   | Reserve | $40 | Reruns after harness faults; unspent if not needed |
@@ -314,7 +314,7 @@ plan (series, tasks, arms, preparation) is in
   from a failing test, changes that cross several files, changes that need
   a product decision found only in documents, and work after an edit has
   made earlier findings stale.
-- **Repositories** (set by the user, 28 November 2026). Five local
+- **Repositories** (set by the user, 28 November 2026). Four local
   checkouts under `D:\code\Github`, each used from a frozen snapshot:
 
   | Repository | Tracked files | In earlier experiments |
@@ -322,16 +322,13 @@ plan (series, tasks, arms, preparation) is in
   | `bookbuilder` | 8,250 | Yes |
   | `munarium` | 1,038 | Yes |
   | `askthefiles` | 839 | No |
-  | `airk` | 10,966 | No |
   | `ServiceWire` | 161 | No |
 
-  The three additions give sizes from 161 to almost 11,000 files and tasks
-  the earlier rules were never tuned on. Tasks are spread across all five;
+  The two additions give sizes from 161 to 8,250 files and tasks the
+  earlier rules were never tuned on. Tasks are spread across all four;
   findings are reported per repository as well as together. `airk` was
-  dropped from the earlier evaluation, with a direction not to index it
-  again. These sessions are unaided and index nothing, so that direction
-  is not touched; it would need revisiting before any later AIRK arm on
-  this repository.
+  on the list at first and the user removed it the same day as too large
+  and too volatile.
 - **What is recorded.** Turns, tool sequence, bytes entering context by
   tool, cost at one price, time, final correctness by independent check,
   and the Part A coding.
@@ -1229,9 +1226,9 @@ For the study:
 1. Confirm the $200 ceiling covers all three tranches and the reserve, or
    whether hand-supplied-fact sessions (tranche 3) are funded separately.
 2. Confirm consent to send task text, source and test output from
-   `askthefiles`, `airk` and `ServiceWire` to Anthropic through the user's
+   `askthefiles` and `ServiceWire` to Anthropic through the user's
    Claude account, as was given for `bookbuilder` and `munarium`. The user
-   named the five repositories for the paid sessions on 28 November 2026;
+   named the repositories for the paid sessions on 28 November 2026;
    the launcher's approval review has asked for this in explicit words
    before.
 3. Whether the online research may run as a multi-agent deep-research task
