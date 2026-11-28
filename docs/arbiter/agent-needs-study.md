@@ -5,7 +5,7 @@ This page holds the findings as they land. Outside sources are in
 [agent-needs-sources.md](agent-needs-sources.md).
 
 **State on 28 November 2026:** Part A (existing transcripts) has a first
-result. Part C (online research) has a first pass. Part B (new paid
+result. Part C (online research) has a second pass, with the sources read. Part B (new paid
 sessions) has not started and waits on the user's consent for the three
 added repositories.
 
@@ -115,4 +115,17 @@ model settings recorded (finding 8).
 
 ## Part C: online research
 
-First pass recorded in [agent-needs-sources.md](agent-needs-sources.md).
+Second pass recorded in [agent-needs-sources.md](agent-needs-sources.md),
+with the sources read and five first-pass errors corrected. What it adds
+to Part A:
+
+- Others also find that a strong agent usually reaches the right code and
+  fails in the change or its verification, and that agents read many times
+  more files than they need.
+- A structural tool offered to Claude Code was called in 42 percent of
+  trials despite an instruction. Adoption limits a separate tool's value.
+- Giving the agent a code-to-test map helped; instructing it to test did
+  not, and in one study made things worse.
+- Time spent before the first edit goes with success, so shortening
+  discovery must be checked against correctness every time.
+- Identical runs vary about twofold on average, which fits finding 8.
