@@ -87,10 +87,16 @@ def profile(path):
             raise ValueError("Invalid or repeated package")
         if not MANIFEST.fullmatch(data.get("manifest", "Cargo.toml")):
             raise ValueError("Invalid workspace manifest path")
-        target = Path(data.get("target_dir", ""))
-        if not target.is_absolute() or not target.is_dir():
-            raise ValueError("Provide an existing absolute target_dir outside the session")
-        data = dict(data, target_dir=str(target.resolve()))
+        features = data.get("features", [])
+        if not isinstance(features, list) or len(features) > 8 or any(
+                not isinstance(item, str) or not PACKAGE.fullmatch(item) for item in features):
+            raise ValueError("features must be up to 8 plain Cargo feature names")
+        # The build folder belongs to one checkout. Cargo names a workspace package by its path inside
+        # the workspace, so two copies of a repository sharing a folder look identical to it, and a
+        # copy whose files are older than the last build runs the other copy's binary.
+        if data.get("target_dir", "session") != "session":
+            raise ValueError('target_dir must be "session": each checkout builds in its own folder')
+        data = dict(data, target_dir="session")
     else:
         raise ValueError("Unknown verification profile")
     extra = data.get("env", {})
@@ -159,8 +165,11 @@ class Server:
                  "node-cases": "public Node contract cases",
                  "dotnet-test": "the listed .NET test projects, or project::Name to run tests whose full name contains Name,",
                  "cargo-test": "the listed Rust packages, or package::name to run tests whose path contains name,"}[data["kind"]]
-        if data["kind"] == "cargo-test" and Path(data["target_dir"]).is_relative_to(self.session):
-            raise ValueError("The cargo target directory must be outside the editable session")
+        if data["kind"] == "cargo-test":
+            # Beside the editable checkout, never inside it, and never shared with another checkout.
+            target = self.session / "cargo-target"
+            target.mkdir(exist_ok=True)
+            self.data = dict(data, target_dir=str(target))
         self.tool = {"name": "run_tests", "description": f"Run {label} on your current checkout. Omit selectors to run all configured checks. "
                      + "Available: " + ", ".join(choices),
                      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
@@ -200,6 +209,9 @@ class Server:
                 cache = os.environ.get("NUGET_PACKAGES") or str(Path(os.environ.get("USERPROFILE", "")) / ".nuget" / "packages")
                 argv = [exe, "test", str((self.work / unit).resolve()), "--nologo", "--verbosity", "quiet",
                         f"-p:RestoreSources={cache}", "-consoleLoggerParameters:ErrorsOnly;NoSummary",
+                        # Quiet the build, not the tests: a failing test's message and stack are what the
+                        # caller needs.
+                        "--logger", "console;verbosity=normal",
                         # Leave no compiler or build server running after the call: a lingering one
                         # holds files in the session and outlives the run.
                         "-p:UseSharedCompilation=false", "-nodeReuse:false"]
@@ -208,7 +220,10 @@ class Server:
             else:
                 manifest = (self.work / self.data.get("manifest", "Cargo.toml")).resolve()
                 argv = [exe, "test", "--offline", "--manifest-path", str(manifest), "--target-dir", self.data["target_dir"],
-                        "-p", unit, "--", *names]
+                        "-p", unit,
+                        # Features are the profile author's choice, for tests behind a non-default feature.
+                        *(["--features", ",".join(self.data["features"])] if self.data.get("features") else []),
+                        "--", *names]
         elif kind == "pytest":
             argv = [exe, "-I", "-B", str(HERE / "session_verify_pytest.py")]
             payload = selected

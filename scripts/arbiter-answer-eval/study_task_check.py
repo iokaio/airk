@@ -118,11 +118,13 @@ def as_file(data: bytes, text: str) -> bytes:
 def starting_tree(repo: pathlib.Path, task: dict, session: pathlib.Path) -> pathlib.Path:
     """The tree a session of this task starts from, before any visible check or start overlay."""
     if task.get("revert"):
-        return checkout(repo, task["solution_commit"], session, task["revert"])
-    if not (task.get("start_edits") or task.get("start_delete")):
+        # Hand edits may follow, for instance to remove a changelog entry that describes the fix.
+        work = checkout(repo, task["solution_commit"], session, task["revert"])
+    elif not (task.get("start_edits") or task.get("start_delete")):
         # A test-writing task may start from the newest commit as it is.
         return checkout(repo, task.get("base_commit") or task["solution_commit"], session)
-    work = checkout(repo, task["solution_commit"], session)
+    else:
+        work = checkout(repo, task["solution_commit"], session)
     for edit in task.get("start_edits", []):
         target = (work / edit["path"]).resolve()
         if not target.is_relative_to(work.resolve()):

@@ -58,7 +58,7 @@ class VerificationTest(unittest.TestCase):
             good = load({"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["a/B.Tests.csproj"], "timeout": 600})
             self.assertEqual(good["timeout"], 600)
             self.assertEqual(load({"kind": "cargo-test", "runtime": str(cargo), "packages": ["api_types"],
-                                   "manifest": "server/Cargo.toml", "target_dir": str(target)})["timeout"], 120)
+                                   "manifest": "server/Cargo.toml"})["target_dir"], "session")
             with_env = load({"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["a/B.Tests.csproj"],
                              "env": {"EXAMPLE_TEST_DATABASE": "Host=127.0.0.1;Port=5"}})
             self.assertEqual(with_env["env"], {"EXAMPLE_TEST_DATABASE": "Host=127.0.0.1;Port=5"})
@@ -69,10 +69,10 @@ class VerificationTest(unittest.TestCase):
                         {"kind": "dotnet-test", "runtime": str(dotnet), "projects": []},
                         {"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["../B.csproj"]},
                         {"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["a/B.csproj"], "timeout": 901},
-                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a b"], "target_dir": str(target)},
-                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a"], "target_dir": "relative"},
-                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a"], "target_dir": str(target),
-                         "manifest": "../Cargo.toml"}):
+                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a b"]},
+                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a"], "target_dir": str(target)},
+                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a"], "features": ["bad feature"]},
+                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a"], "manifest": "../Cargo.toml"}):
                 with self.subTest(bad=bad), self.assertRaises(ValueError):
                     load(bad)
 
