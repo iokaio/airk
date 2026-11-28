@@ -56,12 +56,15 @@ and the two private result files of series `E2E-single-r1`.
    from sessions, and structure-aware search and read. This is speculation.
    The paid sessions are shaped to measure the ceiling of each (section
    5.6).
-9. **The leading candidate is two tools, a skill and a generated map**
-   (section 6.10). The map is always in context and holds only slow facts;
-   the two tools give live answers; instructions state facts and do not
-   command. The map is regenerated from the index and rewritten only when
-   its content changes. The paid sessions test it by hand before anything
-   is built ([session plan](agent-needs-sessions.md)).
+9. **The proposed design is hooks, a session map and two tools** (section
+   6.10, revised after Egret for full review). AIRK is called by the
+   client at six points in a session and adds short facts without the
+   agent having to choose a tool: first of all, which tests cover what was
+   just edited and how to run only those. A map of the repository is
+   injected at session start and written nowhere in the repository. Two
+   small MCP tools, `find` and `related`, replace the seven. People keep
+   Explorer, Workbench and the CLI on the same engine. The section ends
+   with 28 questions that need answers first.
 10. **Egret, the first paid series, is in and awaits review** (section
     5.7). 56 unaided sessions on 28 tasks in four repositories, with tests
     and project guidance, cost $11.81. The agent was correct almost every
@@ -948,7 +951,7 @@ Speculation. The paid sessions decide which parts survive.
 - **One or two tools, not seven.** Likely a "what belongs with this" call
   that returns a reading set with roles and tests, and little else. The
   rest stays in the CLI for people. Section 6.10 develops this, with the
-  skill, the always-present map and how they are kept fresh.
+  hooks and the session map beside it.
 - **Narrower reads.** The index knows where definitions start and end, so
   AIRK can offer the part of a file that matters. (Measurement 2.)
 - **Live bytes.** Reading current files at reply time answers the
@@ -1028,169 +1031,309 @@ What is not known:
   orchestration, running tests, sitting between the agent and its model.
   Each is a decision for the user (section 11).
 
-### 6.10 The leading candidate: two tools, a skill, and a map that stays fresh
+### 6.10 The proposed design, for full review: hooks, a session map and two tools
 
-The user's direction of 28 November 2026: explore one or two tools in
-place of seven, together with a skill and with instructions the agent
-always carries, so that the tool is likely to be used and the map is
-present regardless; and work out how the map and the instructions are
-kept current as files change. This section is the design to test. It is
-still a hypothesis.
+Revised 28 November 2026 after the Egret and Firefly results (section 5.7)
+and the user's direction that day. It replaces the earlier version of this
+section, which leaned on a generated file in the repository and a skill.
+**Nothing here is built or decided.** Section 6.11 holds the comparison of
+the three clients' hook documentation that this section relies on.
 
-#### The four parts
+#### What the user has directed
 
-| Part | What it is | When the agent sees it | Rough size |
-| --- | --- | --- | --- |
-| The map | A short, generated description of the repository | Always, at session start | 1,500 to 5,000 tokens; to be measured |
-| The pointer | A few lines in the project's guidance file | Always, at session start | Under 150 tokens |
-| The skill | When and how to use the tools, with examples | Its one-line description always; its body only when used | Description about 50 tokens |
-| Two tools | Live answers the map cannot hold | Definitions always; replies on call | To be measured; the aim is well under a fifth of today's 12,900 |
+1. AIRK stays useful to people through Explorer, Workbench and the CLI.
+2. For coding agents (Claude Code, Codex, GitHub Copilot) AIRK
+   specializes: hooks, and one or two MCP tools in place of seven.
+3. The map is injected at session start, not written to a file. Nothing
+   that looks like a prompt or an instruction is written into the user's
+   indexed repository. Hook configuration may be written.
+4. The two tools are **in addition to** hooks on six events:
+   `SessionStart`, `SubagentStart`, `PreToolUse`, `PostToolUse`,
+   `PreCompact` and `UserPromptSubmit`. They do not replace them.
 
-The map carries what is true for weeks. The tools carry what is true
-now. That split is what keeps the always-present part stable.
+#### The evidence the design answers
 
-#### The two tools
-
-Working names. Seven become two; the CLI keeps all seven for people.
-
-1. **`find`**: search that is better than grep, so it is used out of
-   habit. Input: a name, phrase or pattern, and optionally a path filter.
-   Each hit returns path and line, the range of the enclosing definition,
-   the file's role, how many places use it with the first few, and the
-   tests that cover it. It replaces `search_passages`, `find_definition`
-   and `find_identifier_occurrences`.
-2. **`related`**: what belongs with this. Input: a file, a symbol, or a
-   one-line statement of the change. It returns a reading set of five to
-   ten locations, each with its role (the rule, where it is applied, what
-   calls it, the test), the ranges worth reading, and how to run the
-   covering tests here. It also says what changed in those files since the
-   session began. It replaces `gather_context`.
-
-`read_indexed_range`, `outline_file` and `list_indexed_files` leave the
-agent surface. The agent has its own read, and the ranges it needs now
-arrive inside the two replies.
-
-Both replies are short lists of locations, built to be read in parallel
-with the agent's own read tool. Passages are not returned by default.
-
-#### Getting the map and the tools used
-
-Published work and our own results agree on two points: a tool the agent
-must choose is often not chosen, and telling the agent how to work lowers
-results. So the design leans on presence and information.
-
-- **The map is not a tool call.** It is in context before the first
-  turn. Adoption cannot fail.
-- **The pointer states facts.** "This repository has an AIRK map below.
-  `find` returns each hit with its enclosing definition and its tests;
-  `related` returns what to read together for a change." It does not say
-  "you must".
-- **The map advertises the tools where they add something.** A component
-  line can end "call structure: `related <entry point>`". The agent meets
-  the tool at the moment it is relevant.
-- **The skill holds the detail.** Examples and edge cases stay out of the
-  always-loaded text.
-- **`find` must earn its use.** If its first reply is not plainly more
-  useful than grep's, the agent will not come back.
-
-How each client is told, to be confirmed per client:
-
-| Route | Loaded | Freshness | Reach |
-| --- | --- | --- | --- |
-| The MCP server's own instructions text | By the client at connect | Generated for each connection from the current index | Any MCP client; size limits vary and AIRK's is 512 bytes today |
-| A generated map file referenced from `CLAUDE.md` or `AGENTS.md` | By the client at session start | As of the last regeneration | Any client that reads a guidance file. Set aside on 28 November 2026 in favor of the session-start hook (section 6.11) |
-| A session-start hook that prints the map | By the client at session start | Generated at that moment | Claude Code; others differ |
-| The skill body | Only when the agent opens the skill | Shipped with AIRK | Clients with skills |
-
-The first and third routes need no file in the repository and are fresh
-by construction. The second works everywhere and needs the freshness
-machinery below. The likely answer is the server instructions for a short
-pointer and the map file or hook for the map itself.
-
-One thing to verify first: the evaluation harness starts sessions with
-project settings off, so the repositories' own `CLAUDE.md` and
-`AGENTS.md` were probably never loaded in any session so far. Normal use
-loads them. The paid sessions must run the way people run agents, or the
-map route cannot be tested at all.
-
-#### What the map holds
-
-Only facts that change slowly, in a fixed order, so the text is stable:
-
-1. What the repository is, in two lines.
-2. How to build and how to run tests, per project, with the selector for
-   one test.
-3. Where tests live and how they are named against the code.
-4. The main components, one line each, with their entry points.
-5. Conventions and traps learned from earlier sessions (section 6.9 item
-   4), each one line.
-6. Where product decisions and contracts are written.
-
-Not in the map: file lists, line numbers, call sites, anything a single
-commit changes. Those come from the tools.
-
-#### Keeping the map and the instructions fresh
-
-Three clocks run at different speeds.
-
-| What | Changes when | How it is kept current |
-| --- | --- | --- |
-| The map | The repository's structure changes: a project added, a test command changed, a component moved | Regenerated from the index after each publication, but written only when its content differs |
-| The pointer and the skill | A new AIRK version changes a tool or its reply | Carry the AIRK version that wrote them; `airkctl agents connect` and the service compare and refresh |
-| What the agent learned earlier in a session | The agent or the user edits files | Tool replies read live bytes and state what changed since the session began |
-
-Rules for regeneration:
-
-- **Generated, never hand-edited.** The map is rebuilt from the index and
-  from recorded session lessons. A person corrects it by fixing its
-  inputs or adding a line to a small overrides file.
-- **Deterministic.** The same index gives the same bytes. No dates, no
-  counts that drift.
-- **Written only on a real change.** A digest of the content is kept. If
-  the new map has the same digest, nothing is written. This matters for
-  cost as well as for noise: the agent's prompt cache is keyed on its
-  opening text, and every change to the map costs each user one cache
-  write of the map's size.
-- **Changes are coarse.** Because the map holds only slow facts, most
-  commits change nothing in it. That is the test of whether a fact
-  belongs in the map.
-- **A managed block.** In a guidance file AIRK owns only the text between
-  its two markers and never touches the rest. The user enables this
-  explicitly, per repository. The source tree is otherwise still
-  read-only to AIRK.
-- **Staleness is detectable.** The map states the publication it was
-  built from. Every tool reply states the current one. If they differ in
-  a way that touches the map, the reply says which map lines are out of
-  date.
-- **Within a session the map does not change.** Clients load guidance
-  once. Mid-session freshness is the tools' job, not the map's.
-
-Instructions go stale in a different way: they describe tools. They are
-generated from the same source as the tool definitions, so a build cannot
-ship a pointer or a skill that names a tool or a field that no longer
-exists. A check in the build compares them.
-
-#### What must be learned before building it
-
-| Question | Where it is answered |
+| Observation (section 5.7 unless noted) | What the design does about it |
 | --- | --- |
-| Does a map at session start reduce read waves and cost with correctness held? | Tranche 3, arm B |
-| Does the agent use `find` and `related` when the pointer and map mention them? How often, and on which tasks? | Tranche 3, arm C |
-| How much does a stale map hurt? | Tranche 3, arm D |
-| What do the map and two definitions cost at session start, cold and cached? | Tranche 3, arms B and C, from token categories |
-| Which map lines were actually used? | Transcript coding of arm B |
-| How often would the map have changed over a repository's recent history? | Free: regenerate a hand-written map's facts across past commits |
+| The agent is already correct: 57 of 60 coding sessions, 16 of 16 research answers | Aim at cost and time. Guard correctness; do not expect to raise it on tasks like these |
+| Verification is 37 percent of a coding session | Tell the agent which tests cover its change and how to run only those |
+| A third of test runs ran everything; three in ten failed | The same, delivered at the moment of the edit or the test run |
+| Concise test output alone cut cost 16 percent | Every AIRK reply and addition is short by default |
+| A tool the agent must choose is rarely chosen (1 session in 4 here; 42 percent in one outside study) | Deliver through hooks, which need no choice |
+| Seven tool definitions and a skill cost about 12,900 tokens a cold session | Two small tool definitions, no skill body in context |
+| Discovery is short on small changes (1.5 read waves) and sequential on tracing work (4 waves, 10 files) | Related-files help is for tracing and larger changes, and is offered, not pushed, on small ones |
+| 30 percent of files read are never used | Point at ranges and roles; do not add text the agent did not ask for |
+| The same files are found late again and again in one repository (44 files) | The map carries what earlier sessions kept having to find |
+| Project guidance does not load in a folder the client does not trust (section 11.4 of the session plan) | Do not depend on guidance files |
 
-The session plan is in
-[agent-needs-sessions.md](agent-needs-sessions.md).
+#### The three parts
+
+| Part | What it is | Reaches the agent | Cost in context |
+| --- | --- | --- | --- |
+| Hooks | AIRK is called by the client at six points in a session | Without the agent choosing | Only what AIRK adds, and nothing when it has nothing useful |
+| The session map | A short description of the repository, generated from the index | Injected by the session-start and sub-agent-start hooks | Under about 2,000 tokens, once a session |
+| Two MCP tools | `find` and `related` | When the agent asks | Two small definitions always present; replies on call |
+
+No skill is proposed. The pilot of the earlier skill raised tool use and
+lowered correctness, and a skill is one more thing to keep in step.
+
+#### What AIRK does at each hook
+
+One shared operation behind small adapters, one for each client, as the
+user's [hooks survey](agent-hooks.md) and [event map](agent-hooks-map.md)
+propose. A session record held by the AIRK service ties the events
+together: the working folder and its index, the task as last stated, what
+AIRK has already supplied, the files the agent has read and edited, and a
+budget.
+
+| Event | AIRK does | Adds to context |
+| --- | --- | --- |
+| `SessionStart` | Resolves the working folder to an index. Starts the session record. Handles every source the client reports, including `compact`, when the map is added again | The session map. Nothing, returned at once, when the folder is not indexed |
+| `SubagentStart` | Starts a record for the sub-agent under its parent | A smaller map chosen by the agent's type: components and entry points for one that explores, how to test for one that changes code |
+| `UserPromptSubmit` | Records the task and the names, paths and constraints in it. Resets the per-request budget | Nothing in the first version |
+| `PreToolUse` | Notes the intended operation and prepares the lookup, so the answer after the tool is fast | Nothing in the first version. Never denies and never rewrites arguments |
+| `PostToolUse` | After an edit: looks up the tests that cover what changed. After a search or a read on tracing work: looks up the related files. After a test run: nothing, since the result speaks for itself | After an edit, once for each changed area: the covering tests and the command to run only those. After a search or read: at most two to four related locations, each with its role. Often nothing |
+| `PreCompact` | Saves the session record outside the conversation | Nothing. The map returns through `SessionStart` with source `compact` where the client does that |
+
+Rules for anything a hook adds:
+
+- **Short.** A session map under about 2,000 tokens. An addition after a
+  tool of 200 to 400 tokens at most, with two to four references.
+- **Each reference says why.** "`X.Tests.cs:90-125` covers the empty-input
+  case of what you edited", not a list of paths.
+- **Never twice.** The session record suppresses what was already given.
+- **Cheap to decline.** "Nothing to add" is the usual and correct answer.
+- **Fast and fail open.** A time limit well inside the client's (Copilot
+  allows 30 seconds). On a miss, a stale index or an error, AIRK adds
+  nothing and the session goes on untouched.
+- **Bound to the live files.** An addition names the working folder's
+  current files and is checked against them. A reference AIRK cannot
+  confirm is left out.
+- **Facts, not instructions.** Additions state what is so. They never tell
+  the agent how to work. Both a skill here and a test-first instruction in
+  published work lowered results.
+- **Built from structure, not from prose.** The map and the additions are
+  assembled from what the index knows (definitions, references, test
+  layout, project files). Free text from repository files is not copied
+  into them, so a file cannot plant instructions in what AIRK injects.
+
+#### The session map
+
+Generated from the index when a publication completes, kept ready, and
+handed over at session start. It is never written into the repository.
+
+What it holds, in a fixed order:
+
+1. What the repository is, in two lines, and its main projects.
+2. **How to test.** For each project: the command, how to run one class
+   or one test, and what a test needs (a database, a feature, a fixture).
+3. Where tests live and how they map to code.
+4. The main components and their entry points, one line each.
+5. Files that earlier sessions kept finding late in this repository, with
+   their role, once that record exists.
+6. That `find` and `related` exist, in one line each, stated as fact.
+
+Not in it: file listings, line numbers, anything one commit changes, any
+instruction.
+
+People can see it: Explorer and the CLI show the current map for an
+index, and each session's record says what was injected.
+
+#### The two MCP tools
+
+They replace `gather_context`, `search_passages`, `find_definition`,
+`find_identifier_occurrences`, `read_indexed_range`, `outline_file` and
+`list_indexed_files` on the agent surface. The CLI, Workbench and Explorer
+keep everything those seven do. The names are working names.
+
+Design rules for both, from the evidence:
+
+- A reply is a short list of locations with roles, built to be read in
+  parallel with the agent's own read tool. No passages unless asked.
+- Concise by default, with a `detail` option, and a hard cap on size.
+- Every location carries the range of its enclosing definition, so the
+  agent reads the part and not the file.
+- Scope is the connection's, as today. The agent never chooses it.
+- Each reply states the index revision it describes and names any cited
+  file that has changed since.
+- Typed, short errors. "Not indexed" and "nothing found" are answers, not
+  failures.
+
+**Tool 1: `find`** — where something is, with what a plain search does not
+give.
+
+| | |
+| --- | --- |
+| Use it when | The agent has a name or a phrase and wants the places that matter, not every line that matches |
+| Input | `query` (a name, a dotted name, or a phrase); optional `kind` (`definition`, `uses`, `text`; default: definition first, then uses, then text); optional `path` filter; optional `limit` (default 8); optional `detail` |
+| Each result | Path and line; the range of the enclosing definition; the file's role (source, test, configuration, document); for a definition, how many places use it and the first few; the tests that cover it, when known |
+| Also returns | The total number of matches when the list is cut, and the index revision |
+| Replaces | `search_passages`, `find_definition`, `find_identifier_occurrences`, `outline_file`, `list_indexed_files` |
+| Why an agent would prefer it to grep | One call gives the definition, its users and its tests, which today take a search, a read and one or two more searches |
+
+**Tool 2: `related`** — what belongs with this, for a change or a trace.
+
+| | |
+| --- | --- |
+| Use it when | The agent is about to change something, or must follow how something works across files |
+| Input | `target`: a path, a `path:line`, or a symbol; or `change`: one or two sentences saying what is to be changed. Optional `purpose` (`change` or `trace`; default `change`); optional `detail` |
+| Returns for `change` | Five to ten locations, each with its role: the definition, what calls it, what it calls that matters, the configuration or registration that selects it, the document that states its rule when one is indexed. Then the tests that cover the target and the exact command to run only those |
+| Returns for `trace` | The path through the code in order, entry point to outcome, each step with its file, range and a one-line role |
+| Also returns | What in those files changed since the session began, and the index revision |
+| Replaces | `gather_context`, `read_indexed_range` |
+| Why an agent would use it | It turns a chain of read, search, read into one parallel read. The one Gather session that saved money did exactly this |
+
+What the two tools are not: they do not run tests, do not answer
+questions in prose, do not return whole files, and do not take a scope.
+
+Target for the surface: both definitions together under about 600 tokens,
+against about 12,900 today for seven tools and a skill. To be measured.
+
+#### How hooks and tools divide the work
+
+| Need | Hook | Tool |
+| --- | --- | --- |
+| Orientation at the start | Session map | None |
+| Which tests cover what I just edited | `PostToolUse` after the edit | `related`, if the agent asks before editing |
+| What belongs with this file | `PostToolUse` after a read, sparingly | `related` |
+| Where is this defined and used | None | `find` |
+| Trace how something works | None | `related` with `purpose: trace` |
+
+The same lookups serve both. A hook addition and a tool reply for the same
+question are the same facts in the same form.
+
+#### What AIRK must be able to do that it cannot do today
+
+| Capability | State today | Needed |
+| --- | --- | --- |
+| Code-to-test map | None | Which tests cover a symbol or file, from references in test files, naming and layout; checked against real test runs |
+| How to run tests | None | The command and selector for each project, from project files and build scripts |
+| Session map | None | Generated from the index for each publication |
+| Related set with roles | Call and use edges exist; results come back as passages | Locations with roles |
+| Session record | None | Kept by the service for each client session |
+| Working folder to index | Scope is configured on the MCP connection | Resolve a hook's working folder to an index, and say "not indexed" at once |
+| Live confirmation | Saved sources are compared with live bytes | Each cited range confirmed against the working folder before it is sent |
+| Hook adapters | None | One small command for each client that calls the running service |
+
+#### What stays for people
+
+- Explorer, Workbench and the CLI keep search and answer on the same
+  engine. The standing rule of one canonical implementation holds.
+- What is built for agents becomes a feature for people on the same
+  surfaces: the tests for a symbol, what belongs with a file, the
+  repository map, what changed.
+- The CLI keeps the seven operations. Only the agent surface shrinks.
+- The lexical index stays (section 8).
+
+#### Recommendations
+
+1. **Adopt this shape:** hooks first, the session map second, two tools
+   third, no skill.
+2. **Start with verification.** The first thing built is the code-to-test
+   map and the `PostToolUse` addition after an edit.
+3. **Test by hand before building.** One paid series with the help
+   supplied by hand (section 5.7, choices 3 and 4), on larger and vaguer
+   tasks, to see whether covering tests and a session map lower cost with
+   correctness held.
+4. **Probe delivery on each client before any design depends on it,** with
+   a harmless marker, as was done for guidance files.
+5. **Claude Code first, then Codex, then Copilot.** Claude Code documents
+   the most and is where our sessions run.
+6. **Keep the first version to observing and adding context.** No
+   denying, no rewriting of tool arguments, no replacing of results, no
+   running of tests.
+7. **Measure the surface.** Report the tokens of the two definitions and
+   of each injection, cold and cached, in every experiment.
+8. **Retire Gather Context as a passage-returning call, the reranking
+   model on the agent path, and the Python prototype.** None showed a paid
+   benefit.
+
+#### Questions that need answers before moving forward
+
+About the clients, to be settled by probes and reading (section 6.11 has
+what the documentation says):
+
+1. Does a Codex or Copilot sub-agent see context added at session start,
+   or only what its own start hook adds?
+2. Do tool hooks fire inside Codex and Copilot sub-agents, and do they
+   identify the sub-agent?
+3. Copilot's built-in general-purpose sub-agent emits no start event. Does
+   anything reach it?
+4. Does Copilot run session start again after compaction? If not, how is
+   the map restored?
+5. Can `PreToolUse` and `UserPromptSubmit` add context in each client, and
+   where does that context appear to the model?
+6. Do hooks run in headless mode and in a folder the client does not
+   trust, in each client?
+7. What does each client do when a hook is slow or fails? How long can
+   AIRK take before the user feels it?
+8. How does context added by a hook count against the prompt cache in
+   each client? Does a session-start addition break the cached prefix?
+
+About what AIRK can produce:
+
+9. How accurate can a code-to-test map be from static reading alone, in
+   C#, Rust, Python and TypeScript? What is the measure, and what accuracy
+   is enough to help more than it misleads?
+10. How does AIRK learn the right test command and selector for a project
+    without being told? Project files, build scripts and CI definitions
+    are candidates; none is tested.
+11. What does AIRK say when tests need something that is not running, as
+    with the database in `askthefiles`?
+12. Can a session map under 2,000 tokens say something useful about a
+    repository of 8,000 files?
+13. How are call edges that are only candidates presented, so that a
+    wrong edge does not send the agent to the wrong file?
+14. How fast is each lookup on a real index, against the time limits
+    above?
+
+About the product, for the user:
+
+15. May AIRK ship a hook adapter for each client? The standing rules
+    forbid unapproved sidecars and agent orchestration.
+16. May `airkctl agents connect` install and update hook configuration at
+    user level, as it writes the MCP entry today?
+17. Is a hook file inside the repository acceptable for Copilot's cloud
+    agent, which reads hooks from nowhere else? It is configuration, not
+    instructions.
+18. A user-level hook fires for every repository the user opens. Is that
+    acceptable, given that AIRK returns nothing for folders it does not
+    index?
+19. Codex ties trust to the hash of a hook, so each change to a hook
+    definition needs the user's approval again. Is one stable command
+    that calls the service the right answer?
+20. The session record holds the user's prompts and what the agent read.
+    Where is it kept, for how long, and can the user see and clear it?
+21. May the map carry what earlier sessions found late? That means
+    learning from sessions, with a person able to review what was learned.
+22. What happens to users of the seven tools? A period with both
+    surfaces, or a clean change with the CLI as the fallback?
+23. The two tools' names and reply shapes are new wire shapes. They need
+    a recorded contract decision before code.
+24. The code-to-test map is new stored index content. Is that a new index
+    format, with a rebuild of every index?
+25. Is running tests for the agent ever in scope, or does AIRK only say
+    which tests and how?
+
+About proving it:
+
+26. What result would count as success for the hand-supplied series? A
+    proposal: cost at one price at least 15 percent lower on tasks with
+    tests, with correctness not lower, and the predicted change in
+    behavior seen (fewer runs of everything, fewer failed runs).
+27. Where do larger and vaguer tasks come from, given that small
+    well-specified tasks leave little to save?
+28. Is one acting model enough, or must Codex and Copilot be measured
+    before their adapters are built?
 
 ### 6.11 Delivering the map by hook: what the three clients document
 
 The user's direction of 28 November 2026: prefer injecting the map at
 session start over writing it to a file, so that nothing resembling a
-prompt or instruction is written into the indexed repository. This
-replaces the generated file and managed block of section 6.10 as the
-primary route. The table is from each client's documentation as read on
+prompt or instruction is written into the indexed repository. The
+earlier draft of section 6.10 proposed a generated file and a managed
+block in the repository's guidance; section 6.10 as revised uses the hook
+route described here. The table is from each client's documentation as read on
 that date (Claude Code: hooks, sub-agents, memory and context-window
 pages; Codex: hooks and subagents pages; Copilot: hooks reference, the VS
 Code hooks page and the CLI hooks guide). **None of it has been run.**
@@ -1615,9 +1758,13 @@ For the study:
 
 For the design review, when it is reached:
 
-6. Whether AIRK may write a managed block and a generated map file into a
-   repository's guidance (`CLAUDE.md`, `AGENTS.md`), on explicit opt-in.
-   This is new: sources are otherwise read-only to AIRK.
+6. The questions for the user in section 6.10 (numbers 15 to 25): hook
+   adapters, who installs hook configuration, a repository hook file for
+   Copilot's cloud agent, the session record, learning from sessions, the
+   change from seven tools to two and its contracts, and whether running
+   tests is ever in scope. The earlier question of writing a map into a
+   repository's guidance files is withdrawn: the user directed on 28
+   November 2026 that nothing resembling a prompt be written there.
 7. Whether AIRK may take on work outside retrieval, each a line the
    project has drawn so far: orchestrating a local scout model; running
    tests or a sandbox; sitting between the agent and its model to manage
@@ -1644,8 +1791,10 @@ For the design review, when it is reached:
   agents and tasks, mostly preprints.
 - Measurements 2 to 4 in section 5.6 depend on judging what the agent
   "used". They will be approximate.
-- Section 6.10 is a design to test, not a result. How each client loads
-  guidance, server instructions and skills was not verified here.
+- Section 6.10 is a design to review, not a result. Its account of the
+  clients comes from their documentation (section 6.11); no hook has been
+  run. The two tools' value is argued from sessions in which no tool was
+  offered.
 - The E2E comparison is four pairs, one session each. The arithmetic on the
   session-start charge is exact; its cause is inferred from token
   categories.
