@@ -565,3 +565,22 @@ Preparation still to do, replacing section 11.7:
 5. Extend `session_study.py` for measurements 1 to 6, with the coding
    rules written down first.
 6. Run the test tool once through its checked-session guard, end to end.
+
+### 11.11 `munarium`'s Rust tests now run (28 November 2026)
+
+The user authorized fetching the missing crates. `cargo fetch --locked`
+on the clean copy's `server/Cargo.toml` took 23 s and added about 0.4 GB
+to the machine's Cargo cache (2.01 GB to 2.40 GB). Nothing in the user's
+checkout was touched.
+
+`cargo test --offline -p munarium-api-types` then ran through the session
+test tool: built cold and passed in 22.4 s (10 and 3 tests in its two
+test files), with 0.71 GB in the study's own target folder and no compiler
+left running. So the server workspace does build on Windows for this
+package, despite its toolchain file naming a Linux target.
+
+This supersedes the consequence stated in section 11.8: `munarium`'s Rust
+server can now supply coding tasks with tests. Still to measure: the cold
+and warm build of the larger packages (the server itself), before a task
+that needs them is accepted. Sessions that run Cargo share one target
+folder and so run one at a time.
