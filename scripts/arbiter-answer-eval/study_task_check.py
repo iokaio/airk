@@ -26,6 +26,14 @@ Task file (private, under the campaign folder), ``airk.private.study-task/1``::
                "selectors": ["src/Tests/Unit/X/X.csproj::CheckE1"],
                "profile": {"kind": "dotnet-test", "runtime": "...", "projects": ["src/Tests/Unit/X/X.csproj"]}}}
 
+A task may instead start from a newer commit with one change taken back out,
+which keeps old history usable when its own dependencies are no longer
+installed: ``"revert": {"commit": "<sha>", "paths": ["src/...", "tests/..."]}``
+makes the base copy from ``solution_commit`` with that commit's changes to
+those paths applied in reverse, and ``base_commit`` is then omitted. The same
+function (``starting_tree``) is what a session's starting copy must be built
+with.
+
 ``overlay`` entries copy ``file`` (relative to the task file) to ``path`` in
 the checkout; an entry with ``"from": "solution"`` instead takes ``path`` from
 the solution commit. ``visible`` says whether the session also starts with the
@@ -54,8 +62,9 @@ def git(repo: pathlib.Path, *arguments: str) -> bytes:
     return subprocess.run(["git", "-C", str(repo), *arguments], capture_output=True, check=True).stdout
 
 
-def checkout(repo: pathlib.Path, commit: str, session: pathlib.Path) -> pathlib.Path:
-    """A clean copy of the commit's tracked files at ``session/work``, with the tool's record folder."""
+def checkout(repo: pathlib.Path, commit: str, session: pathlib.Path, revert: dict | None = None) -> pathlib.Path:
+    """A clean copy of the commit's tracked files at ``session/work``, with the tool's record folder.
+    With ``revert``, that commit's changes to the named paths are then taken back out."""
     work = session / "work"
     work.mkdir(parents=True)
     (session / "verification").mkdir()
@@ -64,7 +73,21 @@ def checkout(repo: pathlib.Path, commit: str, session: pathlib.Path) -> pathlib.
         archive.write_bytes(git(repo, "archive", "--format=tar", commit))
         with tarfile.open(archive) as tar:
             tar.extractall(work, filter="data")
+        if revert:
+            patch = pathlib.Path(scratch) / "change.patch"
+            patch.write_bytes(git(repo, "diff", "--binary", f"{revert['commit']}~1", revert["commit"], "--", *revert["paths"]))
+            if not patch.stat().st_size:
+                raise ValueError("the commit to take back out changes none of the named paths")
+            subprocess.run(["git", "apply", "-R", "--ignore-whitespace", "--whitespace=nowarn", str(patch)],
+                           cwd=work, check=True, capture_output=True)
     return work
+
+
+def starting_tree(repo: pathlib.Path, task: dict, session: pathlib.Path) -> pathlib.Path:
+    """The tree a session of this task starts from, before any visible check or start overlay."""
+    if task.get("revert"):
+        return checkout(repo, task["solution_commit"], session, task["revert"])
+    return checkout(repo, task["base_commit"], session)
 
 
 def overlay(task_file: pathlib.Path, task: dict, repo: pathlib.Path, work: pathlib.Path) -> list[dict]:
@@ -102,10 +125,11 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"not a {SCHEMA} file")
     args.work.mkdir(parents=True)
     outcomes = {}
-    for name, commit in (("base", task["base_commit"]), ("solution", task["solution_commit"])):
+    for name in ("base", "solution"):
         session = args.work / name
         session.mkdir()
-        work = checkout(args.repo, commit, session)
+        commit = task["solution_commit"] if name == "solution" or task.get("revert") else task["base_commit"]
+        work = starting_tree(args.repo, task, session) if name == "base" else checkout(args.repo, commit, session)
         laid = overlay(args.task, task, args.repo, work)
         outcomes[name] = {"commit": commit, "overlay": laid, **run(session, task)}
         print(f"{task['id']} {name}: {'PASS' if outcomes[name]['passed'] else 'FAIL'}")

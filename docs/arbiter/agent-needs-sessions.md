@@ -638,3 +638,50 @@ Preparation still to do, replacing the list in section 11.10:
 5. Extend `session_study.py` for measurements 1 to 6, with the coding
    rules written down first.
 6. Run the test tool once through its checked-session guard, end to end.
+
+### 11.13 `askthefiles`: two obstacles (28 November 2026)
+
+**Older commits do not build offline.** A commit from September needs
+package versions of its time, and the machine's NuGet cache holds only
+the current ones, so the restore fails. Fetching old packages would be a
+download for every such commit.
+
+The answer adopted needs no download: a task may start from the current
+head with one change taken back out. `study_task_check.py` builds the
+base copy from the head commit and applies the chosen commit's changes to
+named paths in reverse (`"revert": {"commit": ..., "paths": [...]}`); the
+solution copy is the head itself. Everything then builds with what is
+installed. It works only where the old change still applies cleanly in
+reverse to today's code, which the proof shows case by case. The same
+function builds a session's starting copy. This also reopens older
+history in `ServiceWire`.
+
+**Most `askthefiles` tests need a database that is not running.** Of its
+342 tests, 111 are skipped here. They are marked to run only when
+`ASKTHEFILES_TEST_DATABASE` points at the project's isolated local
+PostgreSQL test service, defined in `deploy/compose.account-tests.yaml`
+(image `postgres:16`, bound to the loopback address only, data in memory).
+The first `askthefiles` task drawn, a change to how cited originals are
+authorized whose rule is written in a document, has its only test among
+the skipped ones. Its proof was correctly refused: the check "passed" on
+the starting code because the test did not run.
+
+About 100 tests in some 20 files need no database: email provider API,
+data connectors, scaffolding, help, canonical URLs, provider
+configuration, presentation intake and others.
+
+**Decision for the user.**
+
+- *Run the test database for the study.* Start the project's own compose
+  service while `askthefiles` sessions and proofs run, and pass its
+  connection setting to the test tool. All of the repository's tests
+  become usable, including the tasks closest to real work there. It needs
+  Docker running, the `postgres:16` image (a download if it is not already
+  present), a container alive for the duration, and the agent's test runs
+  then touch a local database. The container is stopped and removed when
+  the series ends.
+- *Stay with tests that need no database.* Nothing to start or download.
+  `askthefiles` tasks are then limited to the areas listed above, and the
+  document-rule task above is dropped.
+
+Docker 29.8.0 is installed; its service was not running when checked.
