@@ -1,5 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Model-callable, session-scoped verification for the end-to-end experiment."""
+"""Model-callable, session-scoped verification for the end-to-end experiment.
+
+Four profile kinds. ``pytest`` and ``node-cases`` run one repository's public
+checks inside a tight offline worker. ``dotnet-test`` and ``cargo-test``
+(added 28 November 2026 for the agent study, ``docs/arbiter/agent-needs-sessions.md``)
+run a repository's own .NET or Rust tests: the acting agent picks among the
+profile's listed projects or packages and may add a test-name filter, and never
+supplies command text. Those two kinds build and run the edited checkout's code
+under the launching account, as a developer's own test run would; they are not
+a sandbox.
+"""
 import argparse
 import hashlib
 import json
@@ -19,6 +29,18 @@ NAME = "mcp__verification__run_tests"
 RAW_LIMIT = 2 * 1024 * 1024
 DISPLAY_LIMIT = 48 * 1024
 TIMEOUT = 120
+MAX_TIMEOUT = 900
+PROJECT = re.compile(r"(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*[A-Za-z0-9_-][A-Za-z0-9_.-]*\.csproj")
+PACKAGE = re.compile(r"[A-Za-z0-9_-]+")
+MANIFEST = re.compile(r"(?:[A-Za-z0-9_-][A-Za-z0-9_.-]*/)*Cargo\.toml")
+DOTNET_FILTER = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")
+CARGO_FILTER = re.compile(r"[A-Za-z_][A-Za-z0-9_:]*")
+BUILD_KINDS = ("dotnet-test", "cargo-test")
+# What a compiler and test host need from the launching environment. No secrets are named here.
+BUILD_ENV = ("USERPROFILE", "HOMEDRIVE", "HOMEPATH", "APPDATA", "LOCALAPPDATA", "ProgramData", "ProgramFiles",
+             "ProgramFiles(x86)", "ProgramW6432", "CommonProgramFiles", "CommonProgramFiles(x86)", "PATHEXT",
+             "NUMBER_OF_PROCESSORS", "PROCESSOR_ARCHITECTURE", "OS", "DOTNET_ROOT", "NUGET_PACKAGES",
+             "CARGO_HOME", "RUSTUP_HOME", "RUSTUP_TOOLCHAIN", "VSINSTALLDIR", "VCINSTALLDIR")
 NODE_MODULE = re.compile(r"pro/src/WritingForgePro-ui/src/(?:[A-Za-z0-9_-]+/)*[A-Za-z0-9_-]+\.ts")
 
 
@@ -44,9 +66,30 @@ def profile(path):
                 raise ValueError("Invalid public Node case")
         if len({c["name"] for c in cases}) != len(cases):
             raise ValueError("Public Node cases must have distinct names")
+    elif data["kind"] == "dotnet-test":
+        projects = data.get("projects")
+        if executable.name.lower() not in ("dotnet.exe", "dotnet") or not isinstance(projects, list) or not projects:
+            raise ValueError("Provide the dotnet runtime and the listed test projects")
+        if any(not isinstance(item, str) or not PROJECT.fullmatch(item) for item in projects) or len(set(projects)) != len(projects):
+            raise ValueError("Invalid or repeated test project")
+    elif data["kind"] == "cargo-test":
+        packages = data.get("packages")
+        if executable.name.lower() not in ("cargo.exe", "cargo") or not isinstance(packages, list) or not packages:
+            raise ValueError("Provide the cargo runtime and the listed packages")
+        if any(not isinstance(item, str) or not PACKAGE.fullmatch(item) for item in packages) or len(set(packages)) != len(packages):
+            raise ValueError("Invalid or repeated package")
+        if not MANIFEST.fullmatch(data.get("manifest", "Cargo.toml")):
+            raise ValueError("Invalid workspace manifest path")
+        target = Path(data.get("target_dir", ""))
+        if not target.is_absolute() or not target.is_dir():
+            raise ValueError("Provide an existing absolute target_dir outside the session")
+        data = dict(data, target_dir=str(target.resolve()))
     else:
         raise ValueError("Unknown verification profile")
-    return dict(data, runtime=str(executable))
+    limit = data.get("timeout", TIMEOUT)
+    if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_TIMEOUT:
+        raise ValueError(f"timeout must be 1 to {MAX_TIMEOUT} seconds")
+    return dict(data, runtime=str(executable), timeout=limit)
 
 
 def selection(data, args):
@@ -63,6 +106,15 @@ def selection(data, args):
             if module not in data["modules"] or (sep and not re.fullmatch(r"(?:[A-Za-z_]\w*::)*[A-Za-z_]\w*(?:\[[^\x00-\x1f\\/:\]]+\])?", node)):
                 raise ValueError(f"Select a listed module or exact pytest node: {item}")
         return selected or list(data["modules"])
+    if data["kind"] in BUILD_KINDS:
+        units = data["projects"] if data["kind"] == "dotnet-test" else data["packages"]
+        pattern = DOTNET_FILTER if data["kind"] == "dotnet-test" else CARGO_FILTER
+        for item in selected:
+            unit, sep, name = item.partition("::")
+            if unit not in units or (sep and not pattern.fullmatch(name)):
+                raise ValueError(f"Select a listed {'project' if data['kind'] == 'dotnet-test' else 'package'}, "
+                                 f"optionally followed by :: and a test name: {item}")
+        return selected or list(units)
     names = [case["name"] for case in data["cases"]]
     if any(x not in names for x in selected):
         raise ValueError("Select a listed public contract case")
@@ -87,7 +139,12 @@ class Server:
         self.records.resolve(strict=True)
         self.calls = max((int(p.name) for p in self.records.iterdir() if p.is_dir() and p.name.isdigit()), default=0)
         choices = selection(data, {})
-        label = "public pytest modules or exact module::test node IDs" if data["kind"] == "pytest" else "public Node contract cases"
+        label = {"pytest": "public pytest modules or exact module::test node IDs",
+                 "node-cases": "public Node contract cases",
+                 "dotnet-test": "the listed .NET test projects, or project::Name to run tests whose full name contains Name,",
+                 "cargo-test": "the listed Rust packages, or package::name to run tests whose path contains name,"}[data["kind"]]
+        if data["kind"] == "cargo-test" and Path(data["target_dir"]).is_relative_to(self.session):
+            raise ValueError("The cargo target directory must be outside the editable session")
         self.tool = {"name": "run_tests", "description": f"Run {label} on your current checkout. Omit selectors to run all configured checks. "
                      + "Available: " + ", ".join(choices),
                      "inputSchema": {"type": "object", "additionalProperties": False, "properties": {
@@ -100,13 +157,37 @@ class Server:
         folder = self.records / str(self.calls)
         scratch = folder / "tmp"
         # Pass the actual source paths only to the worker. The acting agent selects tests, never argv.
-        paths = self.data["modules"] if self.data["kind"] == "pytest" else [self.data["module"]]
+        kind = self.data["kind"]
+        paths = (self.data["modules"] if kind == "pytest" else self.data["projects"] if kind == "dotnet-test"
+                 else [self.data.get("manifest", "Cargo.toml")] if kind == "cargo-test" else [self.data["module"]])
         for name in paths:
             path = self.work / name
             if path.exists() and not path.resolve().is_relative_to(self.work):
                 raise ValueError("Test input escapes the session checkout")
         exe = self.data["runtime"]
-        if self.data["kind"] == "pytest":
+        payload = None
+        if kind in BUILD_KINDS:
+            # One project or package a call keeps each run's output attributable; the first selector decides.
+            chosen = {}
+            for item in selected:
+                unit, _, name = item.partition("::")
+                chosen.setdefault(unit, []).append(name)
+            if len(chosen) != 1:
+                raise ValueError("Run one project or package a call; add ::name filters for several tests in it")
+            unit, names = next(iter(chosen.items()))
+            names = [name for name in names if name]
+            if kind == "dotnet-test":
+                # Restore from the machine's package cache only: a missing package fails here, never downloads.
+                cache = os.environ.get("NUGET_PACKAGES") or str(Path(os.environ.get("USERPROFILE", "")) / ".nuget" / "packages")
+                argv = [exe, "test", str((self.work / unit).resolve()), "--nologo", "--verbosity", "quiet",
+                        f"-p:RestoreSources={cache}", "-consoleLoggerParameters:ErrorsOnly;NoSummary"]
+                if names:
+                    argv += ["--filter", "|".join(f"FullyQualifiedName~{name}" for name in names)]
+            else:
+                manifest = (self.work / self.data.get("manifest", "Cargo.toml")).resolve()
+                argv = [exe, "test", "--offline", "--manifest-path", str(manifest), "--target-dir", self.data["target_dir"],
+                        "-p", unit, "--", *names]
+        elif kind == "pytest":
             argv = [exe, "-I", "-B", str(HERE / "session_verify_pytest.py")]
             payload = selected
         else:
@@ -119,6 +200,12 @@ class Server:
         env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "SystemDrive") if key in os.environ}
         env.update({"TEMP": str(scratch), "TMP": str(scratch), "TMPDIR": str(scratch),
                     "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "NO_COLOR": "1", "PATH": str(Path(exe).parent)})
+        if kind in BUILD_KINDS:
+            env.update({key: os.environ[key] for key in BUILD_ENV if key in os.environ})
+            system = Path(os.environ.get("SYSTEMROOT", r"C:\Windows"))
+            env["PATH"] = os.pathsep.join([str(Path(exe).parent), str(system / "System32"), str(system)])
+            env.update({"DOTNET_CLI_TELEMETRY_OPTOUT": "1", "DOTNET_NOLOGO": "1", "DOTNET_CLI_UI_LANGUAGE": "en",
+                        "CARGO_TERM_COLOR": "never", "CARGO_NET_OFFLINE": "true"})
         start = time.monotonic()
         proc = subprocess.Popen(argv, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                 cwd=self.work, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
@@ -138,11 +225,12 @@ class Server:
         timed_out = False
         try:
             try:
-                proc.stdin.write(json.dumps(payload, ensure_ascii=True).encode())
+                if payload is not None:
+                    proc.stdin.write(json.dumps(payload, ensure_ascii=True).encode())
                 proc.stdin.close()
             except BrokenPipeError:
                 pass
-            proc.wait(timeout=TIMEOUT)
+            proc.wait(timeout=self.data["timeout"])
         except subprocess.TimeoutExpired:
             timed_out = True
             common.kill_tree(proc.pid)

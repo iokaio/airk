@@ -23,6 +23,53 @@ class VerificationTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify.selection(profile, {"argv": ["other"]})
 
+    def test_build_kinds_accept_listed_units_and_name_filters_only(self):
+        # Expected values are literals, not read from the tool's own tables.
+        dotnet = {"kind": "dotnet-test", "projects": ["src/Tests/Unit.csproj", "src/Other/Other.Tests.csproj"]}
+        self.assertEqual(verify.selection(dotnet, {}), ["src/Tests/Unit.csproj", "src/Other/Other.Tests.csproj"])
+        self.assertEqual(verify.selection(dotnet, {"selectors": ["src/Tests/Unit.csproj::Namespace.Class.Method"]}),
+                         ["src/Tests/Unit.csproj::Namespace.Class.Method"])
+        for bad in ("src/Tests/Missing.csproj", "src/Tests/Unit.csproj::A|B", "src/Tests/Unit.csproj::a b",
+                    "src/Tests/Unit.csproj::--help", "--help", "../Unit.csproj"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify.selection(dotnet, {"selectors": [bad]})
+        cargo = {"kind": "cargo-test", "packages": ["munarium-server", "api_types"]}
+        self.assertEqual(verify.selection(cargo, {"selectors": ["api_types::reports::parses_window"]}),
+                         ["api_types::reports::parses_window"])
+        for bad in ("other", "api_types::-- --nocapture", "api_types::a b", "api_types::--exact"):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                verify.selection(cargo, {"selectors": [bad]})
+
+    def test_build_profiles_are_validated(self):
+        import tempfile
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            dotnet, cargo, other = root / "dotnet.exe", root / "cargo.exe", root / "python.exe"
+            for runtime in (dotnet, cargo, other):
+                runtime.write_bytes(b"")
+            target = root / "target"
+            target.mkdir()
+
+            def load(data):
+                path = root / "profile.json"
+                path.write_text(json.dumps(data), encoding="utf-8")
+                return verify.profile(path)
+
+            good = load({"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["a/B.Tests.csproj"], "timeout": 600})
+            self.assertEqual(good["timeout"], 600)
+            self.assertEqual(load({"kind": "cargo-test", "runtime": str(cargo), "packages": ["api_types"],
+                                   "manifest": "server/Cargo.toml", "target_dir": str(target)})["timeout"], 120)
+            for bad in ({"kind": "dotnet-test", "runtime": str(other), "projects": ["a/B.csproj"]},
+                        {"kind": "dotnet-test", "runtime": str(dotnet), "projects": []},
+                        {"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["../B.csproj"]},
+                        {"kind": "dotnet-test", "runtime": str(dotnet), "projects": ["a/B.csproj"], "timeout": 901},
+                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a b"], "target_dir": str(target)},
+                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a"], "target_dir": "relative"},
+                        {"kind": "cargo-test", "runtime": str(cargo), "packages": ["a"], "target_dir": str(target),
+                         "manifest": "../Cargo.toml"}):
+                with self.subTest(bad=bad), self.assertRaises(ValueError):
+                    load(bad)
+
     def test_access_is_identical_across_arms(self):
         for arm in ("tool", "live", "plain"):
             argv = runner.command("claude", "m", arm, Path("config.json"), 8, product=arm != "plain", verification=True)

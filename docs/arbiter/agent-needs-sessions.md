@@ -423,3 +423,72 @@ user.
   and a map delivered only through `CLAUDE.md` would be absent exactly
   there. The server's own instructions text and a
   session-start hook do not have that dependency.
+
+### 11.5 Test tool extended; first real run (28 November 2026)
+
+`session_verify.py` has two new profile kinds.
+
+| Kind | The profile lists | The agent may select | What runs |
+| --- | --- | --- | --- |
+| `dotnet-test` | Test projects (`.csproj` paths), the `dotnet` runtime, a time limit up to 900 s | A listed project, optionally `project::Name` to run tests whose full name contains `Name` | `dotnet test` on that project, packages restored from the machine's cache only, build output reduced to errors |
+| `cargo-test` | Packages, the workspace manifest, a target folder outside the session, the `cargo` runtime, a time limit | A listed package, optionally `package::name` | `cargo test --offline -p package` with that target folder |
+
+- The agent never supplies command text. Anything that is not a listed
+  project or package, or a filter outside letters, digits, underscore and
+  the separator, is refused. One project or package a call.
+- A missing package fails the run. Nothing is downloaded.
+- **These two kinds are not a sandbox.** They build and run the edited
+  checkout's code under the launching account, as a developer's own test
+  run does. The existing Python and front-end kinds keep their tight
+  workers. The difference is stated in the tool's source.
+- Unit tests: 5 pass (`test_session_verify.py`), including the new
+  selection and profile checks, with literal expected values.
+
+**Real run, .NET.** A clean copy of `ServiceWire` at its head commit, under
+the campaign folder. The unit test project built and ran through the
+tool: 72 tests (66 passed, 6 skipped) in 17.5 s cold, then 5 tests by name
+filter in 4.3 s with 712 bytes of output. Outputs owned by the human
+account; 15.8 MB on disk. The checked-session guard was stubbed for this
+run, so the tool's command and environment are proven and its guard path
+is as it was.
+
+**Not yet run for real.** The `cargo-test` kind: it needs a warm target
+folder for `munarium`, whose first build is long and large, and is
+scheduled with the disk measurement. The front-end tests of `bookbuilder`
+need installed packages in the session copy and have no kind yet.
+
+### 11.6 Task candidates from history (28 November 2026)
+
+`study_task_candidates.py` lists non-merge commits that changed source
+files together with test files, at most 25 such files, over the last 400
+commits. A candidate is "narrow" when it touched one or two source files.
+
+| Repository | Candidates | Narrow | Broad |
+| --- | ---: | ---: | ---: |
+| `ServiceWire` | 33 | 12 | 21 |
+| `askthefiles` | 14 | 4 | 10 |
+| `munarium` | 77 | 17 | 60 |
+| `bookbuilder` | 191 | 39 | 152 |
+
+- All four have enough for eight tasks. `askthefiles` is thin: 14
+  candidates, 4 narrow. Its research tasks and its two-step task do not
+  need a commit with tests, which leaves five coding tasks to find among
+  the 14.
+- Many commit subjects say little ("more fixes", "4.0.7"). The task
+  statement is written from the change itself, not from the subject.
+- The lists are private inputs under the campaign folder. Choosing the 32
+  tasks, writing their statements and freezing their checks is the next
+  step and is done by hand.
+
+### 11.7 Preparation still to do
+
+1. Run `cargo-test` for real on `munarium` with a warm target; measure
+   build time and disk.
+2. Profiles for `askthefiles`, `bookbuilder` and `munarium`, each checked
+   with a passing and a failing test.
+3. Choose and freeze the 32 Egret tasks with their checks and rubrics.
+4. Deliver repository guidance through the session's system prompt in the
+   harness (section 11.4), and record what was delivered in each receipt.
+5. Extend `session_study.py` for measurements 1 to 6, with the coding
+   rules written down first.
+6. Run the real tool through its checked-session guard once, end to end.

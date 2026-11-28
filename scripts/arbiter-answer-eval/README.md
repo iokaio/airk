@@ -1780,3 +1780,9 @@ After a settled prospective session, use `stage_blind_session.ps1 -Session SESSI
 ```text
 python -B session_study.py CAMPAIGN/agent-cost/baseline-sonnet-r1 --json NEW_RECORDS.json [--detail]
 ```
+
+### Session tests for .NET and Rust, and task candidates (agent study)
+
+`session_verify.py` profiles of kind `dotnet-test` and `cargo-test` give a study session a `run_tests` tool over a repository's own tests. A profile is JSON: `{"kind": "dotnet-test", "runtime": "<dotnet.exe>", "projects": ["src/Tests/Unit/X.Tests.csproj"], "timeout": 600}` or `{"kind": "cargo-test", "runtime": "<cargo.exe>", "packages": ["api_types"], "manifest": "server/Cargo.toml", "target_dir": "<absolute folder outside the session>", "timeout": 900}`. The agent selects a listed project or package, optionally followed by `::` and a test-name filter; it never supplies command text. .NET packages are restored from the machine's cache only and Cargo runs offline. These two kinds build and run the edited checkout under the launching account and are not a sandbox, unlike the `pytest` and `node-cases` kinds. Pass the profile with `agent_cost_run.py --verification PROFILE.json`.
+
+`study_task_candidates.py --repo FOLDER [--limit 400] [--max-files 25] [--json FILE]` lists non-merge commits that changed source together with tests, newest first, with the files touched and a narrow or broad label. A study task's snapshot is such a commit's parent and its independent check is the commit's own tests. The script reads Git history only; tasks are chosen and written by hand. Plan and record: `docs/arbiter/agent-needs-sessions.md`.
