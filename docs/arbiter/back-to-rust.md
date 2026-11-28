@@ -62,6 +62,15 @@ and the two private result files of series `E2E-single-r1`.
    command. The map is regenerated from the index and rewritten only when
    its content changes. The paid sessions test it by hand before anything
    is built ([session plan](agent-needs-sessions.md)).
+10. **Egret, the first paid series, is in and awaits review** (section
+    5.7). 56 unaided sessions on 28 tasks in four repositories, with tests
+    and project guidance, cost $11.81. The agent was correct almost every
+    time. With tests available, verification cost more than discovery (52
+    against 42 percent of a coding session), and the agent did not know
+    which tests cover its change: 27 of 93 test runs ran everything. For
+    small coding tasks discovery was already short; sequential reading
+    showed in research tasks. One figure is inflated by a flaw in our own
+    test tool and should be measured again.
 
 ## 2. Inventory of experiment levers
 
@@ -264,10 +273,12 @@ reviewed it. It has three parts. The first costs nothing and starts the
 others.
 
 **Progress on 28 November 2026.** Part A has a first result and Part C a
-second pass with the sources read. Part B has not started. Findings are in
-the [study record](agent-needs-study.md) and the
-[sources page](agent-needs-sources.md); section 5.5 below carries the
-points that change this plan.
+second pass with the sources read. Part B's first series, Egret, has run:
+56 sessions for $11.81. Findings are in the
+[study record](agent-needs-study.md) and the
+[sources page](agent-needs-sources.md); section 5.5 carries the earlier
+points that change this plan and **section 5.7 holds the Egret results,
+which await the user's review before any further action.**
 
 ### 5.1 Part A: the transcripts we already have
 
@@ -477,6 +488,199 @@ What this adds to the session design in section 5.2:
 - The orientation card and the enriched results for tranche 3 are written
   by hand from the repository, before the matched sessions, and never from
   a task's reference answer.
+
+### 5.7 Egret results, for review (28 November 2026)
+
+The first paid series of the study. **Nothing has been acted on.** Firefly,
+Gecko, the design review and all Rust work wait for the user's review of
+this section. Session plan and preparation record:
+[agent-needs-sessions.md](agent-needs-sessions.md). Measurement rules,
+fixed before the transcripts were read: section 12 of that page.
+
+**What ran.** 28 tasks in four repositories (`ServiceWire` 8,
+`askthefiles` 8, `munarium` 8, `bookbuilder` 4), two sessions each: 56
+sessions. Sonnet 5.5 in Claude Code 2.1.330, its ordinary file tools, a
+tool to run the repository's tests, and the repository's own guidance file
+placed before the task. No AIRK, no retrieval tools, no skill.
+
+**Spend.** $11.81 invoiced for the 56 sessions, the four pilot sessions
+included; $0.21 a session on average. With $0.07 of probe calls the study
+has spent $11.88 of its $200.
+
+#### Correctness
+
+| Task kind | Sessions | Passed | How checked |
+| --- | ---: | ---: | --- |
+| Bug fix, small change, feature, document rule, two-step | 34 | 34 | Hidden tests, each proven to fail on the starting code and pass on the real change |
+| Write tests | 6 | 5 | Planted faults; one session caught 2 of 3 |
+| Research | 16 | 16 | Rubric: 12 by a citation check, 4 by reading where the check or the rubric fell short |
+
+The unaided agent finished essentially everything correctly. Two rubrics
+were found wanting while judging: one listed too few places that enforce a
+rule, and one cited the older of two code paths where the agent correctly
+traced the current one.
+
+#### Where the cost went
+
+At one price, by round trip. "Discovery" is everything before the first
+edit; "verification" is everything from the first test run on.
+
+| Sessions | Count | Discovery | Writing | Verification | Final answer |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Coding, with tests and guidance | 40 | 42% | 6% | 52% | 0% |
+| Research, with guidance | 16 | 83% | 0% | none | 17% |
+| Earlier baseline, coding, no tests, no guidance | 44 | 73% | 27% | none | 0% |
+
+**With tests available, verification costs more than discovery.** The
+earlier picture, in which discovery was three quarters of a coding
+session, came from sessions that could not run tests.
+
+One caution on the 52 percent, in the next table's last row.
+
+#### How the agent verified
+
+40 sessions ran tests, 93 runs in all, 2.3 a session.
+
+| Observation | Count |
+| --- | ---: |
+| Test runs that selected nothing and so ran everything offered | 27 of 93 |
+| Test runs that failed | 30 of 93 |
+| Runs stopped by the output limit or the time limit | 9 |
+| Runs that failed to compile, in test files the agent itself had just written | 6 |
+| Coding sessions (not test-writing) in which the agent added a test file unasked | 10 of 34 |
+| First test run of the session passed | 26 of 40 |
+| Share of all tool output bytes that was test output | 22% |
+| Output of one passing test run, median | 7 KB; 31 KB in `askthefiles` |
+
+- **The agent does not know which tests cover its change.** It ran
+  everything, or picked test classes by their names: after an identity
+  change in `askthefiles` it ran account-flow, scaffold and help tests in
+  turn, each returning 30 to 50 KB.
+- **Running everything often fails for reasons unrelated to the task,**
+  such as the output limit, and that round trip is paid for.
+- **It writes its own tests and then repairs them.** Six runs were spent
+  on compile errors in tests the agent had just written.
+- **A flaw in our own test tool inflates these figures.** The setting
+  added to show failing tests' messages also lists every passing test, so
+  a passing run returns far more text than a developer would see. Test
+  output was 22 percent of all tool output. The 52 percent verification
+  share is therefore an upper reading. The tool should report a passing
+  run in a few lines, and the share should be measured again before it is
+  relied on. The direction of the finding does not depend on it: the
+  wasted and repeated runs are in the transcripts.
+
+#### How the agent read
+
+| Measure | Coding (40) | Research (16) |
+| --- | ---: | ---: |
+| Round trips, median | 6 | 7 |
+| Files read, median | 5 | 10.5 |
+| Read waves before the first edit, median | 1.5 | 4 |
+
+| Measure, all 56 sessions | Value |
+| --- | ---: |
+| Files read | 374 |
+| Of those, never used (not edited, not cited, not tested) | 111 (30%) |
+| Bytes read from unused files, share of bytes read | 18% |
+| Finding (searches and unused reads) against all search and read bytes | 37% |
+| Carried context that belonged to searches and unused reads | 35% |
+| Late facts (used files first read late) | 145 |
+
+Late facts by kind:
+
+| Kind | Coding sessions | Research sessions |
+| --- | ---: | ---: |
+| Dependency (another source file) | 14 | 89 |
+| Covering test | 16 | 4 |
+| Intent (a document) | 19 | 0 |
+| Build or run (project or configuration file) | 3 | 0 |
+
+- **For coding tasks of this size, discovery is already short.** A median
+  of 1.5 read waves and five files leaves little for a reading set to
+  save. In coding sessions the late facts were tests and documents as
+  often as source files.
+- **Research and tracing tasks are where reading is sequential:** four
+  waves, ten files, and 89 dependencies found late across 16 sessions.
+- **About a third of what is searched, read and then carried is never
+  used.** This is the room a narrower read or a context manager has. It is
+  smaller than the 8 to 12 times over-reading published for benchmark
+  agents.
+- **Late facts repeat within a repository.** 44 files were a late fact in
+  two or more sessions. In `askthefiles`, one registration file was found
+  late in four different tasks and the program's start-up file in three.
+
+#### By repository
+
+| Repository | Sessions | Cost at one price | Round trips, mean | Verification share | First test run passed |
+| --- | ---: | ---: | ---: | ---: | --- |
+| `ServiceWire` | 16 | $2.06 | 4.9 | 46% | 12 of 12 |
+| `munarium` | 16 | $3.08 | 6.1 | 36% | 12 of 12 |
+| `bookbuilder` | 8 | $2.52 | 9.5 | 49% | 0 of 4 |
+| `askthefiles` | 16 | $4.65 | 7.9 | 71% | 2 of 12 |
+
+Cost follows the test suite more than the code size: the two repositories
+with slow, large or environment-dependent tests cost the most.
+
+Narrow and broad tasks differed little (6.9 against 6.6 round trips).
+
+#### What this says about the plan
+
+Stated as readings for review, not decisions.
+
+1. **Verification is the first place to help.** Telling the agent which
+   tests cover the code it is changing, and how to run only those, attacks
+   the largest share of coding cost seen here and the behavior seen most
+   often: running everything, guessing, repairing its own tests. Outside
+   work found the same (a code-to-test map cut regressions by two thirds).
+   This moves the "verification answers" direction of section 6.3 and the
+   verification service of section 6.9 to the front.
+2. **A reading set matters for tracing and research, less for small
+   changes.** The two-tool design of section 6.10 keeps `related`, but its
+   test should be on tracing tasks and larger changes, not on the kind of
+   coding task used here.
+3. **The map should carry how to test.** Per project: the command, the
+   selector for one class or one test, which tests need what, and which
+   test classes cover which area. The pilot showed guidance changes what
+   the agent does.
+4. **Short tool output is worth real money.** A passing run in a few lines
+   instead of 30 KB is a saving with no retrieval in it. This applies to
+   anything AIRK returns.
+5. **Learned repository memory has a measured basis:** the same files are
+   found late again and again within a repository.
+6. **The unaided agent is correct here.** No help can raise correctness on
+   tasks like these; the gain can only be cost and time, and correctness
+   can only be lost. Harder tasks are needed to see failures.
+
+#### Limits
+
+- The tasks are small: a median of six round trips, and task statements
+  written with enough detail to make a hidden check fair, which itself
+  shortens discovery. Real requests are often vaguer.
+- 28 tasks, two sessions each, one model, one client. Single sessions vary
+  about twofold.
+- `bookbuilder`, the largest repository, supplied only four tasks.
+- The measurement rules are mechanical. "Used" is judged from edits, the
+  final answer and test selectors, and file kind from the path.
+- Guidance was placed before the task as a stand-in for how a client
+  loads it.
+- The test tool's output setting inflates verification cost by an amount
+  not yet measured.
+
+#### Choices for the user
+
+1. **Fix the test tool's output and measure again.** Re-run the 40 coding
+   sessions' tasks once with concise test output (about $8) to get a
+   trustworthy verification share. Recommended before anything is built on
+   that figure.
+2. **Firefly as planned, or revised.** The plan's depth series repeats the
+   tasks with the most avoidable work. On this evidence it should repeat
+   the verification-heavy and tracing tasks.
+3. **Gecko's arms.** The plan tests a hand-written map, the map with two
+   stand-in tools, and a stale map. On this evidence add an arm that gives
+   only the covering tests and how to run them, since that is the
+   narrowest test of the largest finding.
+4. **Harder tasks.** Add larger and vaguer tasks, so that there is
+   discovery to shorten and failure to prevent.
 
 ## 6. Design review: what AIRK can do against what it should do
 

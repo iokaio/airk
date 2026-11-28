@@ -113,11 +113,19 @@ Dragonfly repair sessions.
 
 ## Part B: new unaided sessions
 
-Not started. Planned in [agent-needs-sessions.md](agent-needs-sessions.md):
-series Egret (breadth, 64 sessions), Firefly (depth, 60) and Gecko
-(hand-supplied help in four arms, 128), under the $200 ceiling, across
-`bookbuilder`, `munarium`, `askthefiles` and `ServiceWire`. Needs the
-user's consent for `askthefiles` and `ServiceWire`, and a go.
+Planned in [agent-needs-sessions.md](agent-needs-sessions.md), across
+`bookbuilder`, `munarium`, `askthefiles` and `ServiceWire`, under the $200
+ceiling.
+
+**Egret has run** (28 November 2026): 28 tasks, two sessions each, 56
+sessions, $11.81. Results and their limits are in
+[back-to-rust.md section 5.7](back-to-rust.md#57-egret-results-for-review-28-november-2026),
+and they await the user's review. In brief: 34 of 34 coding sessions and
+16 of 16 research answers correct, 5 of 6 test-writing sessions; with
+tests available verification took 52 percent of a coding session's cost
+and discovery 42; 27 of 93 test runs ran everything; 30 percent of files
+read were never used; late facts in coding sessions were tests and
+documents as often as source files. Firefly and Gecko have not started.
 
 ## Part C: online research
 

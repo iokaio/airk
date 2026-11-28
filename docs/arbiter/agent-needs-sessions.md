@@ -926,3 +926,36 @@ Known weaknesses, stated in advance:
   fails is the agent reproducing the fault, not choosing the wrong test.
   Measurement 6's "first run passed" is read with the task kind.
 - Bytes are counted, not tokens.
+
+## 13. Egret: what ran
+
+Results are in
+[back-to-rust.md section 5.7](back-to-rust.md#57-egret-results-for-review-28-november-2026).
+This section records the run.
+
+- 28 November 2026, `study_series.py`, 28 tasks, 2 repeats, ceiling $40.
+  56 sessions logged, none failed to run, $11.81 by receipts. The four
+  pilot sessions are the first repeat of their tasks.
+- `askthefiles` test database up for the whole series and taken down
+  after; no build process or container left running.
+- Grading: `study_session.py grade` for coding and test-writing sessions.
+  Research answers: a citation check (same file, overlapping lines, with
+  the short names answers define for long paths) passed 12 outright; the
+  other four were read. Two used a citation form the check does not parse;
+  one named enforcement sites the rubric had not listed
+  (`askthefiles-E7`: authorization policies in the program's start-up
+  file); one traced the current wire path where the rubric cited the older
+  one (`servicewire-E6`). All four were judged correct, and both rubrics
+  need correcting before reuse.
+- One failure: `munarium-E5`, first repeat, caught two of three planted
+  faults.
+- Measurements: `session_measures.py` and `session_study.py`, outputs
+  beside the series (`measures.json`, `phases.json`).
+- Disk: the series folder is 16 GB, mostly per-session build output kept
+  for grading. It can be reduced to transcripts, receipts, patches and
+  grades once the user has reviewed the results. D: has 712 GB free
+  against the 200 GB floor.
+- **Fault to fix before the next series.** The test tool's .NET output
+  setting lists every passing test. A passing run returned a median of 7
+  KB and 31 KB in `askthefiles`. It should return a few lines when tests
+  pass and full detail only for failures.
