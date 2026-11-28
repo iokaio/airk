@@ -1459,6 +1459,8 @@ About the product, for the user:
     the service.
 16. May `airkctl agents connect` install and update hook configuration at
     user level, as it writes the MCP entry today?
+    **Answered, 28 November 2026: it must.** Connecting a client installs
+    the hooks and the MCP entry together.
 17. Is a hook file inside the repository acceptable for Copilot's cloud
     agent, which reads hooks from nowhere else? It is configuration, not
     instructions.
@@ -1500,8 +1502,8 @@ About proving it:
 
 On 28 November 2026 the user asked for the recommendation to be applied to
 every open question and set out for review. **Each answer below is
-proposed, not decided,** except 15 and 20, which the user settled
-earlier. The numbers match the questions above.
+proposed, not decided,** except 15, 16 and 20, which the user has
+settled. The numbers match the questions above.
 
 *About the clients. These cannot be settled by discussion; the proposed
 answer is how each will be found out.*
@@ -1534,7 +1536,7 @@ measurement.*
 | # | Question, in short | Proposed answer |
 | --- | --- | --- |
 | 15 | May AIRK ship hook adapters | **Decided: yes.** The sidecar rule was removed |
-| 16 | May `airkctl agents connect` install hook configuration | Yes, on four conditions: the user runs it for each client and sees what will be written first; one stable command line for each event, with all behavior behind it; AIRK changes only its own entries; `airkctl agents disconnect` removes them and a status command shows what is installed |
+| 16 | May `airkctl agents connect` install hook configuration | **Decided by the user, 28 November 2026: it must.** `airkctl agents connect` writes the hook configuration together with the MCP entry, in the one command, at user level. Kept from the proposal: the command shows what it writes; one stable command line for each event, with all behavior behind it; AIRK changes only its own entries; `airkctl agents disconnect` removes both and a status command shows what is installed |
 | 17 | A hook file in the repository for Copilot's cloud agent | No. The cloud agent runs on GitHub's machines and cannot reach an AIRK service on the user's computer, so the file would do nothing. Out of scope while AIRK is local. Nothing is written into the repository |
 | 18 | A user-level hook fires in every repository | Accept, with a "not indexed" answer in under 50 milliseconds, failing open, and a per-user list of folders where AIRK stays silent |
 | 19 | Codex ties trust to a hook's hash | One stable command at a path that does not change between AIRK versions, so the user approves it once |
