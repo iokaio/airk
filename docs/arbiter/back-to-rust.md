@@ -882,7 +882,8 @@ one that did was capped by adoption. Sources and their limits are on the
    changed the agent's own search and read steps. AIRK, as an MCP server,
    is a set of extra tools beside them.
    Documented hooks in several clients offer a way in; see
-   [agent-hooks.md](agent-hooks.md).
+   [agent-hooks.md](agent-hooks.md) and the event map in
+   [agent-hooks-map.md](agent-hooks-map.md).
 2. **The fixed charge.** Seven definitions and a skill are paid for before
    any benefit.
 3. **Adoption.** Natural use was 1 in 4 in the last comparison.
@@ -926,6 +927,24 @@ Speculation. The paid sessions decide which parts survive.
   (native tools; with AIRK tools; with automatic additions; with both) is
   the experiment to run once measurement 8 of section 5.6 shows that
   enriched results help when supplied by hand.
+  **Companion reference:** [agent-hooks-map.md](agent-hooks-map.md),
+  added by the user on 28 November 2026. It maps the ten lifecycle
+  purposes that Claude Code, Codex and GitHub Copilot share (session
+  start, prompt submitted, before and after a tool, permission request,
+  subagent start and finish, turn finishing, before compaction, session
+  end), says what AIRK could do at each, and notes where the clients
+  differ in what a hook may do in response. It proposes neutral AIRK
+  event names with per-client adapters, a separate list of response
+  capabilities (observe, add context, change arguments, deny, replace a
+  result, request continuation), and a first implementation on four
+  events: session started, prompt submitted, after tool execution and
+  before compaction. Like the first document, it compares documented
+  behavior and reports no run. Three of its events bear on other parts of
+  this plan: session start is one route for the always-present map of
+  section 6.10; after tool execution is where test results and searches
+  could be enriched, which Egret points to (section 5.7); and turn
+  finishing and session end are where the repository memory of section
+  6.9 would be recorded.
 - **One or two tools, not seven.** Likely a "what belongs with this" call
   that returns a reading set with roles and tests, and little else. The
   rest stays in the CLI for people. Section 6.10 develops this, with the
