@@ -207,6 +207,8 @@ def main(argv: list[str] | None = None) -> int:
                         help="project guidance (the repository's CLAUDE.md, or a study map) placed before the task; repeatable")
     parser.add_argument("--keep-work", action="store_true",
                         help="leave the session's working checkout in place afterwards, for grading against a hidden check")
+    parser.add_argument("--product-hooks", type=Path,
+                        help="JSON {airkctl, control}: install AIRK's own hook entries (airkctl hook claude-code) for this session")
     parser.add_argument("--study-hooks", type=Path,
                         help="Gecko hook config (study_hook.py): session-start map and/or covering tests after an edit")
     parser.add_argument("--research-frozen-index", type=Path, help="eligible-source receipt for four frozen final-text tasks")
@@ -377,6 +379,20 @@ def main(argv: list[str] | None = None) -> int:
         hooks.setdefault("SessionStart", []).append({"hooks": [{"type": "command", "command": hook, "timeout": 5}]})
         hooks.setdefault("PostToolUse", []).append({"matcher": "Edit|Write",
                                                     "hooks": [{"type": "command", "command": hook, "timeout": 10}]})
+    if args.product_hooks:
+        # The product's own entries (contract decision A7), pointed at the series' private service.
+        product = json.loads(args.product_hooks.read_text(encoding="utf-8"))
+        hook = " ".join(subprocess.list2cmdline([part]) for part in
+                        [Path(product["airkctl"]).as_posix(), "--service-runtime-dir", Path(product["control"]).as_posix(),
+                         "hook", "claude-code"])
+        hooks = settings.setdefault("hooks", {})
+        for event, matcher, timeout in (("SessionStart", None, 5), ("SubagentStart", None, 5), ("UserPromptSubmit", None, 3),
+                                        ("PreToolUse", "*", 3), ("PostToolUse", "*", 10), ("PreCompact", None, 3),
+                                        ("SessionEnd", None, 3)):
+            group = {"hooks": [{"type": "command", "command": hook, "timeout": timeout}]}
+            if matcher:
+                group["matcher"] = matcher
+            hooks.setdefault(event, []).append(group)
     if settings:
         argv_out.extend(["--settings", json.dumps(settings)])
     prompt = task["instruction"]

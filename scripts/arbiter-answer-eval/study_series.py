@@ -47,6 +47,29 @@ def run(command: list[str]) -> subprocess.CompletedProcess:
                           errors="replace")
 
 
+def prepare_indexed(args: argparse.Namespace, home: pathlib.Path, output: pathlib.Path, name: str) -> str | None:
+    """Make the session's checked working copy, then have the Heron fixture index it. None when ready."""
+    import time
+    guard = HERE / "checked_cost_fixture.ps1"
+    if not (output / "work").is_dir():
+        made = subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "Prepare", "-Session", str(output),
+                               "-Snapshot", str(home / "tree")], capture_output=True, text=True)
+        if made.returncode:
+            return f"prepare failed: {made.stderr.strip()[-300:]}"
+    request = args.heron_fixture / "requests" / f"{name}.json"
+    response = args.heron_fixture / "responses" / f"{name}.json"
+    if not response.is_file():
+        request.write_text(json.dumps({"root": str((output / "work").resolve()), "data": str((args.series / f"{name}.index-data").resolve()),
+                                       "label": name.replace(".", "-")}), encoding="utf-8")
+    deadline = time.monotonic() + 1500
+    while not response.is_file():
+        if time.monotonic() > deadline:
+            return "index request timed out"
+        time.sleep(2)
+    answer = json.loads(response.read_text(encoding="utf-8"))
+    return None if answer.get("ok") else f"index failed: {answer.get('error', '')[:300]}"
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--series", required=True, type=pathlib.Path)
@@ -62,6 +85,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--arms", nargs="+", default=["plain"],
                         help="plain (control), map (session-start map) or map-tests (map plus covering tests after an edit); "
                              "arms of one task and repeat run back to back")
+    parser.add_argument("--heron-fixture", type=pathlib.Path,
+                        help="folder of a running heron_fixture (airk-cli/tests/agent_hooks.rs), for the airk-hooks arm")
+    parser.add_argument("--airkctl", type=pathlib.Path, help="the airkctl built with the service under test, for airk-hooks")
     parser.add_argument("--maps", type=pathlib.Path, help="folder of hand-written maps, <repository>.md, for the map arms")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -90,7 +116,17 @@ def main(argv: list[str] | None = None) -> int:
             output = args.series / name
             receipt = output / "session.json"
             extra = []
-            if arm != "plain":
+            if arm == "airk-hooks":
+                # The session folder is prepared and indexed by the product service before the agent starts.
+                prepared = prepare_indexed(args, home, output, name)
+                if prepared is not None:
+                    print(f"{name}: {prepared}")
+                    return 1
+                hooks_file = args.series / f"{name}.product-hooks.json"
+                ready = json.loads((args.heron_fixture / "ready.json").read_text(encoding="utf-8"))
+                hooks_file.write_text(json.dumps({"airkctl": str(args.airkctl), "control": ready["control"]}), encoding="utf-8")
+                extra = ["--product-hooks", str(hooks_file), "--prepared-work"]
+            elif arm != "plain":
                 # The hook's own files sit beside the session folder, which the runner creates itself.
                 profile = home / "profile.json"
                 config = {"map": str((args.maps / f"{task['repository'].lower()}.md").resolve(strict=True)),

@@ -267,3 +267,71 @@ fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> R
     assert_eq!(removed, serde_json::json!({"model": "sonnet", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify"}]}]}}));
     Ok(())
 }
+
+/// Not a regression: the private service for the Heron series (back-to-rust.md Phase 2, paid
+/// check). Run with `AIRK_HERON_FIXTURE=<new folder>` and `-- --ignored --exact heron_fixture`.
+/// It starts a reviewed service, writes `ready.json` with its control folder, then for every
+/// `requests/<name>.json` (`{"root": ..., "data": ..., "label": ...}`) sets up and indexes that
+/// folder and writes `responses/<name>.json`, until `stop` appears; then it shuts the service down.
+#[test]
+#[ignore = "long-lived fixture for the Heron series"]
+fn heron_fixture() -> Result<()> {
+    use airk_core::service::JobKind;
+    let folder = std::path::PathBuf::from(std::env::var_os("AIRK_HERON_FIXTURE").context("AIRK_HERON_FIXTURE")?);
+    let seed = folder.join("seed");
+    let seed_data = folder.join("seed-data");
+    fs::create_dir_all(seed.join("src"))?;
+    fs::create_dir_all(&seed_data)?;
+    fs::create_dir_all(folder.join("requests"))?;
+    fs::create_dir_all(folder.join("responses"))?;
+    fs::write(seed.join("src/seed.py"), "def seed_value():\n    return 1\n")?;
+    let service = common::Service::reviewed(&seed, &seed_data, "default");
+    common::call(&seed, &seed_data, "default", &["index"])?;
+    fs::write(
+        folder.join("ready.json"),
+        serde_json::to_vec_pretty(&serde_json::json!({"control": service.control, "pid": std::process::id()}))?,
+    )?;
+    while !folder.join("stop").exists() {
+        let mut pending: Vec<_> = fs::read_dir(folder.join("requests"))?
+            .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+            .filter(|path| path.extension().is_some_and(|e| e == "json"))
+            .filter(|path| !folder.join("responses").join(path.file_name().unwrap()).exists())
+            .collect();
+        pending.sort();
+        for request in pending {
+            let started = std::time::Instant::now();
+            let outcome = (|| -> Result<serde_json::Value> {
+                let spec: serde_json::Value = serde_json::from_slice(&fs::read(&request)?)?;
+                let root = Path::new(spec["root"].as_str().context("root")?);
+                let data = Path::new(spec["data"].as_str().context("data")?);
+                let label = spec["label"].as_str().context("label")?;
+                fs::create_dir_all(data)?;
+                let project = service.additional_project(root, data, label)?;
+                let ControlResponse::Job { job } = service.request(ControlMethod::Enqueue {
+                    project: project.binding,
+                    caller: airk_kernel::service_broker::new_instance_id()?,
+                    key: service.key(),
+                    kind: JobKind::Index,
+                }) else {
+                    anyhow::bail!("index not accepted");
+                };
+                // The helper waits 90 s at a time and panics at its deadline; a larger folder takes
+                // longer, so wait again, up to 20 minutes.
+                let record = (0..13)
+                    .find_map(|_| {
+                        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| service.wait_outcome(job.id)))
+                            .ok()
+                            .filter(|record| record.outcome.is_some())
+                    })
+                    .context("index job did not finish within 20 minutes")?;
+                Ok(serde_json::json!({"ok": true, "binding": project.binding.to_string(),
+                    "outcome": format!("{:?}", record.outcome), "seconds": started.elapsed().as_secs_f64()}))
+            })()
+            .unwrap_or_else(|error| serde_json::json!({"ok": false, "error": format!("{error:#}")}));
+            fs::write(folder.join("responses").join(request.file_name().unwrap()), serde_json::to_vec_pretty(&outcome)?)?;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(300));
+    }
+    service.shutdown_reviewed()?;
+    Ok(())
+}
