@@ -2262,7 +2262,7 @@ Rewritten 28 November 2026 at the user's request, after the design of
 section 6.10 and its 28 answers were accepted. It replaces the three-stage
 plan that stood here (study, design review, policy value and runbooks).
 The study and the design review are done and recorded in sections 5 and 6.
-**This plan is proposed. Nothing in it starts until the user says go.**
+**The user said go for Phases 0, 1 and 2 on 28 November 2026.** Progress is in sections 5.8 and 5.9 and the checklist of section 13.
 
 ### 10.1 What is built, and what done means
 
@@ -2682,37 +2682,37 @@ section or step named holds the detail. Update this list as work closes.
 
 ### Phase 0: prove the idea by hand, and probe delivery
 
-- [ ] 0.1 Delivery probe on Claude Code
-- [ ] 0.2 Sixteen harder tasks with proven hidden checks
-- [ ] 0.3 Hand-written maps and covering-test facts for the study repositories
-- [ ] 0.4 Series Gecko, three arms
+- [x] 0.1 Delivery probe on Claude Code
+- [x] 0.2 Sixteen harder tasks with proven hidden checks
+- [x] 0.3 Hand-written maps and covering-test facts for the study repositories
+- [ ] 0.4 Series Gecko, three arms (running; price probe done, ceiling restated to $80)
 - [ ] Gate A: results in section 5, reviewed by the user
 
 ### Phase 1: the test facts, for every language
 
-- [ ] Contract decisions recorded: `airk.agent.tests/1`, catalog schema
-- [ ] 1.1 Catalog types and data file
-- [ ] 1.2 Conformance test over the language registry
-- [ ] 1.3 Test recognition and file roles
-- [ ] 1.4 Code-to-test map as a derived view
-- [ ] 1.5 Test commands, the repository's own way first
-- [ ] 1.6 `covering_tests` native operation, reachable from the CLI
-- [ ] 1.7 Accuracy by running, on the four study repositories
-- [ ] 1.8 Verification by reading, one public repository for each language family
-- [ ] Gate B: accuracy and verification table reported
+- [x] Contract decisions recorded: `airk.agent.tests/1`, catalog schema
+- [x] 1.1 Catalog types and data file
+- [x] 1.2 Conformance test over the language registry
+- [x] 1.3 Test recognition and file roles
+- [x] 1.4 Code-to-test map as a derived view
+- [x] 1.5 Test commands, the repository's own way first
+- [x] 1.6 `covering_tests` native operation, reachable from the CLI
+- [x] 1.7 Accuracy by running, on the four study repositories
+- [x] 1.8 Verification by reading, one public repository for each language family
+- [x] Gate B: accuracy and verification table reported
 
 ### Phase 2: hooks on Claude Code
 
-- [ ] Contract decisions recorded: `airk.agent.hook/1`, supplied-facts state file, owned hook entries
-- [ ] 2.1 Folder-to-index lookup, worktrees included
-- [ ] 2.2 Session record with retention and caps
-- [ ] 2.3 One hook operation over the six events, with budgets and no repeats
-- [ ] 2.4 Control method and `airkctl hook`, Claude Code translation, fail open
-- [ ] 2.5 Covering tests and command after an edit, confirmed live
-- [ ] 2.6 `airkctl agents connect`, `disconnect` and `status` handle hook entries; silent-folder list
-- [ ] 2.7 `airkctl` lists and clears sessions
-- [ ] The 50-millisecond "not indexed" answer measured on the native build
-- [ ] Series Heron, part 1
+- [x] Contract decisions recorded: `airk.agent.hook/1`, supplied-facts state file, owned hook entries
+- [x] 2.1 Folder-to-index lookup, worktrees included
+- [x] 2.2 Session record with retention and caps
+- [x] 2.3 One hook operation over the six events, with budgets and no repeats
+- [x] 2.4 Control method and `airkctl hook`, Claude Code translation, fail open
+- [x] 2.5 Covering tests and command after an edit, confirmed live
+- [x] 2.6 `airkctl agents connect`, `disconnect` and `status` handle hook entries; silent-folder list
+- [x] 2.7 `airkctl` lists and clears sessions
+- [x] The 50-millisecond "not indexed" answer measured on the native build
+- [ ] Series Heron, part 1 (harness and free smoke check done; waits for gate A)
 
 ### Phase 3: the session map
 
