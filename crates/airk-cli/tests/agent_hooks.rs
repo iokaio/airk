@@ -216,3 +216,54 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     assert_eq!(adapter(claude_edit(&cwd, &edited))?, (true, String::new()));
     Ok(())
 }
+
+/// `agents hooks install|status|remove` on a real settings file in a temporary Claude Code profile
+/// (decision A7): other settings and hooks survive, a second install changes nothing, and remove
+/// takes out only AIRK's groups.
+#[test]
+fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> Result<()> {
+    // The editor writes only where no other account may write (the user's real profile folder). A
+    // private base for tests is `AIRK_PRIVATE_CENSUS_BASE` (CONTRIBUTING, "Changes and fixtures").
+    let private = std::env::var_os("AIRK_PRIVATE_CENSUS_BASE");
+    let profile = match &private {
+        Some(base) => tempfile::tempdir_in(base)?,
+        None => tempfile::tempdir()?,
+    };
+    let control = tempfile::tempdir()?;
+    let settings = profile.path().join("settings.json");
+    fs::write(
+        &settings,
+        "{\n  \"model\": \"sonnet\",\n  \"hooks\": {\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"notify\"}]}]\n  }\n}\n",
+    )?;
+    let run = |action: &str| -> Result<serde_json::Value> {
+        let output = common::ctl::Ctl::new()
+            .env("CLAUDE_CONFIG_DIR", profile.path())
+            .args(["agents", "hooks", "--runtime-dir"])
+            .arg(control.path())
+            .arg(action)
+            .output()?;
+        anyhow::ensure!(output.status.success(), "{}", String::from_utf8_lossy(&output.stderr));
+        Ok(serde_json::from_slice(&output.stdout)?)
+    };
+    if private.is_none() {
+        // A shared temporary folder is refused, and the refusal changes nothing.
+        let before = fs::read_to_string(&settings)?;
+        assert!(run("install").is_err());
+        assert_eq!(fs::read_to_string(&settings)?, before);
+        return Ok(());
+    }
+    assert_eq!(run("install")?["changed"], true);
+    let installed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
+    assert_eq!(installed["model"], "sonnet");
+    assert_eq!(installed["hooks"]["Stop"][0]["hooks"][0]["command"], "notify");
+    assert!(installed["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
+        .as_str()
+        .is_some_and(|command| command.ends_with(" hook claude-code") && !command.contains('\\')));
+    assert_eq!(run("install")?["changed"], false);
+    let status = run("status")?;
+    assert!(status["events"].as_array().context("events")?.iter().all(|e| e["installed"] == true && e["current"] == true));
+    assert_eq!(run("remove")?["changed"], true);
+    let removed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
+    assert_eq!(removed, serde_json::json!({"model": "sonnet", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify"}]}]}}));
+    Ok(())
+}
