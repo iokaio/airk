@@ -1071,7 +1071,7 @@ the three clients' hook documentation that this section relies on.
 | Part | What it is | Reaches the agent | Cost in context |
 | --- | --- | --- | --- |
 | Hooks | AIRK is called by the client at six points in a session | Without the agent choosing | Only what AIRK adds, and nothing when it has nothing useful |
-| The session map | A short description of the repository, generated from the index | Injected by the session-start and sub-agent-start hooks | Under about 2,000 tokens, once a session |
+| The session map | A short description of the repository, generated from the index | Injected by the session-start and sub-agent-start hooks | 1,000 to 6,000 tokens by index size ("Map size" below), once a session |
 | Two MCP tools | `find` and `related` | When the agent asks | Two small definitions always present; replies on call |
 
 No skill is proposed. The pilot of the earlier skill raised tool use and
@@ -1097,15 +1097,17 @@ budget.
 
 Rules for anything a hook adds:
 
-- **Short.** A session map under about 2,000 tokens. An addition after a
-  tool of 200 to 400 tokens at most, with two to four references.
+- **Short.** A session map sized by rule from the index ("Map size"
+  below). An addition after a tool of 200 to 400 tokens at most, with two
+  to four references.
 - **Each reference says why.** "`X.Tests.cs:90-125` covers the empty-input
   case of what you edited", not a list of paths.
 - **Never twice.** The session record suppresses what was already given.
 - **Cheap to decline.** "Nothing to add" is the usual and correct answer.
-- **Fast and fail open.** A time limit well inside the client's (Copilot
-  allows 30 seconds). On a miss, a stale index or an error, AIRK adds
-  nothing and the session goes on untouched.
+- **Timed and fail open.** Each call has a limit set from measured times
+  ("Time limits" below), written into the hook configuration AIRK
+  installs. On a miss, a stale index or an error, AIRK adds nothing and
+  the session goes on untouched.
 - **Bound to the live files.** An addition names the working folder's
   current files and is checked against them. A reference AIRK cannot
   confirm is left out.
@@ -1143,8 +1145,12 @@ index, and each session's record says what was injected.
 
 They replace `gather_context`, `search_passages`, `find_definition`,
 `find_identifier_occurrences`, `read_indexed_range`, `outline_file` and
-`list_indexed_files` on the agent surface. The CLI, Workbench and Explorer
-keep everything those seven do. The names are working names.
+`list_indexed_files` on the agent surface. Those seven are dropped
+outright: nobody is using them and backward compatibility is off the
+table (user decision, 28 November 2026). The CLI, Workbench and Explorer
+keep what they do for people. The tools are written `find` and `related`
+in this section; the proposed final names are `find_code` and
+`related_code` (question 23).
 
 Design rules for both, from the evidence:
 
@@ -1241,8 +1247,10 @@ catalog of conventions.
      works for any language that has them.
   2. **Naming and layout.** A test file or test project paired with a
      source file or project by the conventions of its ecosystem.
-  3. **Recorded runs,** later: which tests were run after which edits,
-     when AIRK has seen that.
+  3. **Observed runs,** later: which tests the agent itself ran after
+     which edits, as seen by the after-tool hook. AIRK never runs a test:
+     indexing and hooks examine tests and catalog them (user decision, 28
+     November 2026).
 - *What makes a test a test* differs by language and framework: an
   attribute in C#, a `#[test]` item in Rust, a name prefix in Python and
   Go, a `describe`/`it` call in JavaScript, a class that extends a base in
@@ -1403,9 +1411,10 @@ carry the session's identity on every event.
    running of tests.
 7. **Measure the surface.** Report the tokens of the two definitions and
    of each injection, cold and cached, in every experiment.
-8. **Retire Gather Context as a passage-returning call, the reranking
-   model on the agent path, and the Python prototype.** None showed a paid
-   benefit.
+8. **Retire Gather Context as a passage-returning call and the Python
+   prototype.** Neither showed a paid benefit. The local reranking model
+   stays as an optional step within the time limits below, on the user's
+   direction, and whether it pays is measured.
 
 #### Questions that need answers before moving forward
 
@@ -1501,9 +1510,10 @@ About proving it:
 #### Proposed answers, for the user's review
 
 On 28 November 2026 the user asked for the recommendation to be applied to
-every open question and set out for review. **Each answer below is
-proposed, not decided,** except 15, 16 and 20, which the user has
-settled. The numbers match the questions above.
+every open question and set out for review. The user reviewed them the
+same day: 11, 15, 16, 20, 22, 26 and 28 are decided, and 7, 9, 10 and 12
+were changed on the user's direction. **The rest are proposed, not
+decided.** The numbers match the questions above.
 
 *About the clients. These cannot be settled by discussion; the proposed
 answer is how each will be found out.*
@@ -1516,7 +1526,7 @@ answer is how each will be found out.*
 | 4 | Does Copilot re-run session start after compaction | Probe. If it does not, re-add the map at the first tool event after a compaction that the before-compaction hook reported |
 | 5 | Can before-tool and prompt hooks add context | Not needed for the first version, which adds context only at session start, sub-agent start and after a tool. Probe when a use for them is proposed |
 | 6 | Do hooks run headless and in untrusted folders | Probe on Claude Code first, at once and for a few cents, with the marker method used for guidance files. The study harness depends on the answer |
-| 7 | What happens when a hook is slow or fails | Set AIRK's own limit at 2 seconds for session start and 1 second after a tool, far inside every client's. Measure each client's behavior on a deliberate timeout in the probe |
+| 7 | What happens when a hook is slow or fails | **Changed on the user's direction, 28 November 2026:** retrieval and local reranking take longer than one or two seconds, so the limits are set from what was measured (table "Time limits" below): 5 seconds at session and sub-agent start, 3 seconds after a tool when no model is used, 8 seconds after a tool when the local model reranks, 15 seconds for a `related_code` call and 5 for `find_code`. AIRK writes these limits into the hook configuration it installs. Each client's behavior on a deliberate timeout is measured in the probe |
 | 8 | Does injected context break the prompt cache | Measure in the probe, from token categories, as was done for the session-start charge in section 5.7 |
 
 *About what AIRK can produce. The proposed answer is a small build and a
@@ -1524,12 +1534,12 @@ measurement.*
 
 | # | Question, in short | Proposed answer |
 | --- | --- | --- |
-| 9 | How accurate is a static code-to-test map, per language | Build it first as a view derived from existing index facts, for C#, Rust, Python and TypeScript on the four study repositories. Measure: of the tests that fail when a change is taken out, what share does the map name, and how many does it name that do not matter. Proposed bar to ship a language as "verified": it names at least three quarters of the failing tests while naming no more than ten tests for a change. Other languages ship as "from the catalog", marked as such |
-| 10 | How is the catalog verified for forty languages | Verified before first release: C#, Rust, Python, TypeScript and JavaScript, on the study repositories. Next: Go, Java, Kotlin, C and C++, Ruby, PHP and Swift, one public project each. The rest carry catalog entries marked unverified, and AIRK names tests for them but gives a command only where the repository's own scripts supply one |
-| 11 | Tests that need something not running | Say what is needed only when the repository states it (a skip message, a setting read by the test, a compose file beside it). Never assume. Otherwise give the command without a claim about preconditions |
-| 12 | Is a 2,000-token map useful for a large repository | Generate maps for the four study repositories and test them by hand in the next paid series before building the generator into the product. For a large repository the map covers the top level and the projects under the working folder, not everything |
+| 9 | How accurate is a static code-to-test map, per language | **Changed on the user's direction, 28 November 2026: build it for every language AIRK can index,** not for four. First as a view derived from existing index facts. Accuracy is measured in two ways. Where a toolchain is installed and a repository's tests run (the study repositories), by running: of the tests that fail when a change is taken out, what share does the map name, and how many does it name that do not matter. For every language, by reading: on the public repository of question 10, does the map find the tests the repository has, and does it pair each sampled source file with the tests a reader would pair it with. Proposed bar for the first kind: at least three quarters of the failing tests named, and no more than ten named for a change |
+| 10 | How is the catalog verified for forty languages | **Changed on the user's direction, 28 November 2026: a well-known public repository is found for each language, cloned, and the catalog verified against it, for all of the languages.** For each: the catalog's rule for recognizing tests finds that repository's tests; its project markers find its test projects; and its runner command and selectors match what the repository's own documentation and CI definitions use. Clones are private inputs under the campaign folder, never committed, with the disk budget recorded first. Verification is by examining the repository, in line with question 11; tests are run only where a toolchain is already installed, as extra evidence |
+| 11 | Tests that need something not running | **Decided by the user, 28 November 2026: hook implementations and indexing do not run tests. They examine tests and catalog them.** AIRK therefore never learns a precondition by trying. It says what is needed only when the repository states it (a skip message, a setting read by the test, a compose file beside it), and otherwise gives the command without a claim about preconditions |
+| 12 | Is a 2,000-token map useful for a large repository | **Changed on the user's direction, 28 November 2026:** the map may be larger where the study shows it is needed, and its size is set by a deterministic rule for any index (table "Map size" below), not by a fixed figure. Maps for the study repositories are written by that rule and tested in the next paid series before the generator is built into the product |
 | 13 | Call edges that are only candidates | Send an edge as a fact only when the called name has one definition in scope. Otherwise leave it out of hook additions, and show it in tool replies marked as a candidate |
-| 14 | How fast are the lookups | Measure on the real indexes of the study repositories with the first build. Proposed limits: 50 milliseconds to answer "not indexed", 300 for a map already prepared, 500 for a covering-tests lookup |
+| 14 | How fast are the lookups | Measure on the real indexes of the study repositories with the first build, against the limits of question 7. One limit stays tight because it is paid in every repository the user opens: 50 milliseconds to answer "not indexed" |
 
 *For the user.*
 
@@ -1542,7 +1552,7 @@ measurement.*
 | 19 | Codex ties trust to a hook's hash | One stable command at a path that does not change between AIRK versions, so the user approves it once |
 | 20 | Session retention | **Decided:** one hour for working state in memory; 24 hours for the list of supplied facts |
 | 21 | May the map carry what earlier sessions found late | Yes, within limits: per repository, only counts of files found late and of test commands that failed, with no prompt text and no session identity; a fact enters the map after three sessions; shown in Explorer; clearable; one switch turns it off |
-| 22 | What happens to users of the seven tools | A clean change at one version, not both surfaces at once, since two surfaces would double the fixed cost. For one release a call to an old tool name returns a short typed error naming its replacement. The CLI keeps all seven |
+| 22 | What happens to users of the seven tools | **Decided by the user, 28 November 2026: drop them.** Nobody is using them and backward compatibility is off the table. The seven are removed from the MCP surface with no period of overlap and no replacement notice. The CLI keeps its operations for people |
 | 23 | Names and reply shapes of the two tools | Names `find_code` and `related_code`, since a bare `find` reads like the agent's own file search. Reply schemas `airk.agent.find/1` and `airk.agent.related/1`, owned in Rust and recorded in the MCP contract before code |
 | 24 | Is the code-to-test map a new index format | Two steps. First a view derived when an index is opened, with no format change, used to measure accuracy. Stored in the index only after it meets the bar of question 9, as a new format with a rebuild, by a recorded contract decision at that time |
 | 25 | Is running tests in scope | No. AIRK says which tests and how. Reconsider only if agents still run the wrong tests after being told |
@@ -1551,9 +1561,86 @@ measurement.*
 
 | # | Question, in short | Proposed answer |
 | --- | --- | --- |
-| 26 | What counts as success for the hand-supplied series | Cost at one price at least 15 percent lower than the same-time control on tasks with tests; no more failed checks than the control; and the predicted behavior seen: runs of everything at least halved and failed runs lower. Three sessions for each task in each arm. Injected tokens reported |
+| 26 | What counts as success for the hand-supplied series | **Decided by the user, 28 November 2026.** The goal is cost at one price at least 15 percent lower than the same-time control on tasks with tests, no more failed checks than the control, and the predicted behavior seen (runs of everything at least halved, failed runs lower). It is a goal, not a pass mark: a moderate improvement on some tasks and a large one on others counts as a win. Results are reported task by task so that an uneven gain is visible. Three sessions for each task in each arm. Injected tokens reported |
 | 27 | Where harder tasks come from | Twelve larger tasks from the three repositories whose tests run cleanly, each a change of several files, stated as a user would state it: the symptom or the wish, with no file or symbol named. Proven with hidden checks as before. Plus four tracing questions |
-| 28 | Is one acting model enough | For the hand-supplied series, yes: Sonnet in Claude Code. Before the Codex and Copilot adapters ship, a delivery probe and a ten-task confirmation on each, under a separate budget the user sets |
+| 28 | Is one acting model enough | **Decided by the user, 28 November 2026:** Sonnet is enough for this implementation and for a 1.9 release. A later 2.0 release will require more testing and refinement, which is where other models and clients are measured. Delivery probes on Codex and Copilot are still needed before their adapters are relied on, since those are about the client, not the model |
+
+#### Time limits
+
+Set from what this campaign measured, on the user's direction that one or
+two seconds is too short for retrieval with local reranking.
+
+| What was measured | Time |
+| --- | --- |
+| Local reranking model, 40 candidates, already loaded | 3.3 seconds median (2.3 to 4.3) |
+| The same model loading from disk | 15 seconds |
+| Gathering candidates without a model, Python prototype | 5.3 seconds mean |
+| The one live call with model in the Python prototype | 58 seconds |
+| The kernel's full loop with hundreds of judgments | 100 to 385 seconds |
+| Native index lookups | Milliseconds by design; not yet measured for these lookups |
+
+| Call | Limit | What fits inside it |
+| --- | --- | --- |
+| "Not indexed" answer, any hook | 50 milliseconds | A path lookup. Paid in every repository the user opens |
+| Session start, sub-agent start | 5 seconds | Resolving the folder and handing over a prepared map. No model |
+| After a tool, no model (covering tests after an edit) | 3 seconds | Index lookups and live confirmation |
+| After a tool, with reranking (related files after a search or read) | 8 seconds | Lookups, then reranking of at most 40 candidates on a loaded model |
+| `find_code` | 5 seconds | Lookups and live confirmation |
+| `related_code` | 15 seconds by default, with a caller deadline up to 30 | Lookups, reranking, live confirmation |
+
+Rules that go with them:
+
+- **The model is used only when it is already loaded.** A hook never
+  waits 15 seconds for a load. With the model cold, AIRK orders by rule
+  and starts the load for next time.
+- **Work starts before the tool finishes.** The before-tool hook starts
+  the lookup, so the after-tool hook mostly collects a result that is
+  ready.
+- **At the limit, AIRK adds nothing.** A late addition is dropped, not
+  delivered on a later event.
+- **A wait after every search is a cost to the user even when it is
+  within the limit.** Reranking after a tool is used only when the
+  candidate set is large enough for order to matter, and the time each
+  hook took is recorded in the session record so that the real delay can
+  be reported.
+- These limits are settings. They are to be measured on the native build
+  and tightened where the native lookups allow.
+
+This changes recommendation 8 above: the local reranking model is not
+retired from the agent path. It is an optional step inside these limits,
+and whether it pays is measured, as before.
+
+#### Map size
+
+The map's size is worked out from the index by a fixed rule, so the same
+index always gives the same map, byte for byte.
+
+| Index size (indexed source files) | Token budget |
+| --- | ---: |
+| Under 500 | 1,000 |
+| 500 to 4,999 | 2,500 |
+| 5,000 to 49,999 | 4,000 |
+| 50,000 and more | 6,000 |
+
+- **What fills the budget, in order,** each part taking what it needs
+  before the next: what the repository is; how to test, for each test
+  project; where tests live; components and entry points; files found
+  late in earlier sessions; the one line for each tool.
+- **How entries are chosen when not all fit.** Test projects and
+  components are ordered by how much else depends on them, then by size,
+  then by path, and taken in that order until the part's share is used.
+  Each cut is stated in the map ("12 more test projects not listed; ask
+  `find_code`").
+- **In a large repository the map is centered on the working folder:** its
+  own projects in full, the rest of the repository at the top level only.
+- **The figures are a first setting.** The next paid series compares maps
+  of different sizes on the same tasks; the table is changed from that
+  evidence, and the rule stays deterministic.
+- **Client limits.** Codex caps a hook's model-visible output near 2,500
+  tokens by default and offers a setting to raise it for a handler. The
+  configuration AIRK installs sets that limit to the largest budget.
+  Where a client cannot be raised, the map is cut by the same ordering to
+  what the client allows.
 
 ### 6.11 Delivering the map by hook: what the three clients document
 
@@ -1597,11 +1684,13 @@ What this means for the implementation:
    session-start hook runs again after compaction and must add the map
    back. For Copilot this is not documented, so the before-compaction hook
    and a check on the next tool event are the fallback.
-4. **Keep the map under about 2,000 tokens.** Codex caps a hook's
-   model-visible output near 2,500 tokens by default.
-5. **Answer fast and fail open.** Copilot allows 30 seconds and ignores a
-   hook that times out. The map is prepared when the index publishes, not
-   when the session starts.
+4. **Size the map by rule** (section 6.10, "Map size"). Codex caps a
+   hook's model-visible output near 2,500 tokens by default and has a
+   setting to raise it, which the installed configuration must set.
+5. **Answer within set limits and fail open** (section 6.10, "Time
+   limits"). Copilot's default is 30 seconds and it ignores a hook that
+   times out. The map is prepared when the index publishes, not when the
+   session starts.
 6. **Configuration lives at user level** for all three local clients, so
    nothing is written into the repository. Two consequences: the hook runs
    for every repository the user opens, so it must return nothing quickly
