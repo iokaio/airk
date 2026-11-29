@@ -109,3 +109,33 @@ The decision window identifies the last useful point for delivery. An unobserved
 | ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | N39 | Review usability, accessibility or localized copy | Rendered flow or accessibility-tree observation, before the finding | Use the active locale, accessible name, focus observation or measured layout for the claim. | A source string alone cannot prove clipping or focus order. | Open | Open | Open |
+
+## Fixture and held-out key tracking
+
+Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` holds public fixtures, `sealed/` holds keys). They are named here but not linked. A case’s implementer never authors its sealed key. Status as of 29 November 2026:
+
+| ID | Public fixture (author) | Sealed held-out key (author) | Repository | Status |
+| --- | --- | --- | --- | --- |
+| C2 | `C2-public-v1` (Copilot) | `C2-controls-v1` (Copilot) | munarium | Complete with exceptions; see the C2 row |
+| C3 | `C3-public-v1` (Copilot) | `C3-controls-v1` (Copilot) | askthefiles | Resolver integrated, not yet wired |
+| C7 | `C7-public-v1` (Grok) | `C7-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
+| C8 | `C8-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
+| N3 | `N3-fixture-copilot-1` (Copilot) | `N3-oracle-grok-1` (Grok) | munarium | Ready for implementation |
+| N6 | `N6-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
+| N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Ready for implementation |
+| N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
+| N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
+| N17 | `N17-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
+| N19 | `N19-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
+| N21 | `N21-fixture-grok-1` (Grok) | `N21-oracle-copilot-1` (Copilot) | munarium | Ready. The two-owner control is seeded only, because munarium's CODEOWNERS has a single owner |
+| N22 | `N22-fixture-grok-1` (Grok) | `N22-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
+| N24 | `N24-fixture-grok-1` (Grok) | Not started (Copilot) | munarium | Key pending |
+
+The 38 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
+
+## Study tracking
+
+| Study | Arms | Status | Budget |
+| --- | --- | --- | --- |
+| Integrated release study ([roadmap](product-roadmap.md#replay-integration-and-actor-evaluation)) | Ordinary AIRK and integrated Bearing, Sonnet | Not started. Waits for the release candidate | $300 Bearing study budget, $0 spent |
+| Post-completion Haiku benchmark ([roadmap](product-roadmap.md#post-completion-benchmark-can-airk-let-a-smaller-model-do-the-work)) | SN (Sonnet, no AIRK), HN (Haiku, no AIRK), HB (Haiku with Bearing), with screening for gap tasks | Not started. Runs after the release study | Same $300 budget |

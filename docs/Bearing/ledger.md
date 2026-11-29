@@ -576,3 +576,13 @@ How it runs:
 - **Budget:** paid from the . If it runs short, the sample shrinks by stratum.
 
 The earlier two narrower designs are superseded.
+
+**Documentation sync (user direction).** "When we change the plan like that you MUST update the documents in the docs/Bearing/ folder to reflect these decisions and track the work." Every Bearing document was checked against today's decisions and updated:
+
+- **`product-roadmap.md`:** Phase 0 and 2 checklist statuses (0A, 0B, 0R and 2A–2C complete or complete with exceptions; status lines on 0G, 0C, 0E and 2D); the comparison scope now names the Haiku benchmark's no-AIRK arms; the estimate's spending text.
+- **`subscription-dispatch.md`:** spending policy for each seat, the separate \ study budget, check 6 and the quota rule.
+- **`parallel-execution.md`:** up to three Codex workers with their own targets, and a new *Changes since approval* table.
+- **`coverage.md`:** new fixture and held-out key tracking table, and a study tracking table.
+- **`charter.md`:** the Haiku benchmark question.
+
+Rule from now on: every plan change updates the owning `docs/Bearing` document in the same commit as its ledger entry.
