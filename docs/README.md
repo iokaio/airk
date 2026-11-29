@@ -418,7 +418,7 @@ The [Windows build/editor guide](windows-local-build.md) describes pair builds, 
 - [Native process ownership and provider cleanup](service-processes.md)
 - [MCP response modes, minimal navigation and fact result keys](mcp-response-modes.md)
 - [Indexed call candidates, read retries and physical repacks](service-retrieval.md)
-- [Retained indexed changes and `index-current` validation](service-change-retention.md)
+- [Retained indexed changes and `index-current` validation](service-change-retention.md) (retired 29 November 2026)
 - [Service storage ownership](service-storage-ownership.md) — separate 1.4 quota, staging, lifecycle and recovery ownership, with one durable registry authority per data root.
 - [Fenced cached service source freshness](service-freshness.md) Includes unavailable-source reasons and retained reads.
 - [Service-owned saved-source watching and reconciliation](service-source-watching.md)

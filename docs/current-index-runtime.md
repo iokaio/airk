@@ -91,7 +91,7 @@ From 1.3.0, source batches persist pending semantic work without running inferen
 
 The first batch targets 32 changed files or two seconds of scan time. Each successful batch doubles the count target up to 4,096; the 64 MiB source-byte trigger remains. Later scan intervals are four times the previous publication duration, clamped to 2-30 seconds, to amortize expensive transactions. These are checked between captured artifacts; extraction and publication can take longer than the interval.
 
-`airk_changes` validates current remembered citations/handles and reports freshness independently. A noncurrent baseline is `baseline_unavailable`; there is no complete observed-change history. Historical suggestions report unavailable. The unreleased source removes the unsupported `airk_history` MCP endpoint; published 1.2.4 helpers still list it. Capabilities advertise history/checkpoints as unsupported; the extension exposes no historical controls.
+`airk_changes` (retired 29 November 2026) validated current remembered citations/handles; AIRK keeps no observed-change history. The unreleased source removes the unsupported `airk_history` MCP endpoint; published 1.2.4 helpers still list it. Capabilities advertise history/checkpoints as unsupported; the extension exposes no historical controls.
 
 ## Recovery and cleanup
 

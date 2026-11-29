@@ -102,7 +102,6 @@ For a relationship investigation, a returned type/impl ID may provide bounded as
 - [airkctl agents list](#airkctl-agents-list)
 - [airkctl agents remove](#airkctl-agents-remove)
 - [airkctl agents repair](#airkctl-agents-repair)
-- [airkctl changes](#airkctl-changes)
 - [airkctl code-facts](#airkctl-code-facts)
 - [airkctl configure](#airkctl-configure)
 - [airkctl context](#airkctl-context)
@@ -264,18 +263,6 @@ Usage: airkctl agents repair [OPTIONS]
 ```
 
 **Implementation:** [manage.rs](../crates/airkctl/src/agents/manage.rs). **Tests:** [agents/config/tests.rs](../crates/airkctl/src/agents/config/tests.rs). Full options: [parser reference](cli-reference.md#airkctl-agents-repair).
-
-## airkctl changes
-
-**Purpose:** Report indexed changes since a revision token: added, modified and removed files, symbols and documents
-
-**Behavior and developer use:** Consume all continuation pages before advancing the retained revision baseline. index-current describes the publication, not a live-file check; unavailable retained history is an explicit gap.
-
-```text
-Usage: airkctl changes [OPTIONS]
-```
-
-**Implementation:** [evidence.rs](../crates/airkctl/src/evidence.rs). Full options: [parser reference](cli-reference.md#airkctl-changes).
 
 ## airkctl code-facts
 

@@ -172,7 +172,6 @@ Since split Phase 4 the CLI is `airkctl`; the aliases below keep their names and
 | imports | `/imports` | `airkctl imports` |
 | code_facts | `/code-facts` | `airkctl code-facts` |
 | document_facts | `/facts` | `airkctl facts` |
-| changes | `/changes` | `airkctl changes` |
 | context | `/context` | `airkctl context` |
 | relationships | `/relationships` | `airkctl relationships` |
 | status | `/status` | `airkctl status` |
