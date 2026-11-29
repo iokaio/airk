@@ -22559,3 +22559,30 @@ behavior, correctness and cost remain missing.
 | Synthetic Notebook | 75 / 75 | Both |
 
 All rows had zero delivered extra bytes. The calculation uses one LF and a complete second bullet from the frozen witness. Natural exact-method coverage would rise from 0/4 to 1/4, with file coverage unchanged at 2/4. Private receipts and the named tests are linked in the [plan's retrospective table](../arbiter/back-to-rust.md#retrospective-second-location-under-bounded-clues). The calculation made no model calls or changes to the eligibility rule.
+
+#### Windows gate 7.2 — same-incarnation historical baseline unavailable
+
+The workspace run failed the historical assertion in
+`airk-cli::changes_v2::four_conditional_reads_and_remembered_paths_preserve_exact_identity`.
+The same executable reproduced it on a short private path. A diagnostic-only
+assertion then showed the same incarnation `7d08026bd3d022e1606faa772a6ad1cf`
+at generations 5 and 7, with every coverage floor `unsupported` through 7.
+The exact-current request and all four conditional evidence reads passed before
+the historical assertion failed. Reindex returned success and a new token.
+
+Receipts under `study/heron/qualification-final-workspace/` are
+`20261129T094342886Z-windows-workspace-all-features-tests-limited-links.json`,
+`20261129T095306760Z-changes-v2-short-private-root.json` (SHA-256
+`e064175ea05d0912ed779db00c9bd93a0171f933be8ba5d0be58404bdbdd8951`)
+and `20261129T095529407Z-changes-v2-outcome-diagnostic.json` (SHA-256
+`caaadfb945b46339a3942bb5576309bbb007bf3b3b184fba84849ac69373240d`).
+They retain the exact executable, arguments, working directory, environment,
+elapsed time, owner and output logs.
+
+The plain writer supplies `Batch.change = None`; the map reader returns
+absence for `RecentChanges`. The 24 November indexing plan identifies this
+missing port. The CLI and MCP historical positive assertions remain in place.
+Gate 7.2 requires review of the existing-store change-row mapping and older
+database compatibility before implementing the port. The plan records the
+transaction, coverage, scope and qualification requirements.
+[Phase 7 gate](../arbiter/back-to-rust.md#windows-gate-72--retained-indexed-changes)

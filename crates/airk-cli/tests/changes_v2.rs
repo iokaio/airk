@@ -111,7 +111,11 @@ fn four_conditional_reads_and_remembered_paths_preserve_exact_identity() -> Resu
         &["changes", "--since", token, "--path", "weather.py"],
     )?;
     assert_ne!(changed["to"], token);
-    assert_eq!(changed["baseline_status"], "verified");
+    assert_eq!(
+        changed["baseline_status"], "verified",
+        "retained baseline {token}, current {}, coverage {}",
+        changed["to"], changed["coverage"]
+    );
     assert!(!changed["changes"].as_array().unwrap().is_empty());
     assert_eq!(changed["validations"][0]["outcome"], "index-current");
     Ok(())

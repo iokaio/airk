@@ -3149,6 +3149,37 @@ delivery, not benefit.
   the acceptance list of 10.1 marked item by item. Push, PR, merge and
   publication each need the user's word.
 
+#### Windows gate 7.2 — retained indexed changes
+
+The all-feature workspace run on 29 November stopped at the CLI conditional
+evidence test. In the same run, all four conditional reads correctly returned
+`not_modified` for identical evidence. A current-token changes request verified
+its baseline and returned an empty delta. After the file edit and successful
+index operation, the same index incarnation advanced from generation 5 to 7.
+The previous token returned `baseline_unavailable`. Each coverage floor was
+`unsupported` through generation 7. The failed historical assertion reproduced
+in isolation at a short private path and again with token/coverage diagnostics.
+
+The active plain writer passes no change record to its SQL batch. The current
+reader consequently serves the absent-history view. The indexing performance
+plan already assigns this port to the plain store. CLI, kernel and MCP still
+owe their positive retained-window behavior. Gate 7.2 remains open.
+[Original port](../indexing/performance-plan.md#open-work-in-order-for-the-next-session) ·
+[Public behavior](../service-change-retention.md)
+
+**Storage decision for review.** Keep the existing SQLite store and public
+revision tokens. Specify how the existing parent tokens, timestamps, event
+bodies, digests and five coverage floors map to its change rows. Record each
+source change or known empty publication in the same SQL transaction as
+the new sequence, including vector and maintenance publications. Apply the
+public 64-publication, 24-hour, 10,000-record and 16 MiB limits, with complete
+group eviction. Read through the selected snapshot and enforce source scope
+on both endpoints. An existing database starts its provable window at its
+first newly recorded parent. Older or discontinuous history remains explicitly
+unavailable. Review the on-disk mapping and reopening behavior before writing
+it. Qualify the existing kernel, CLI and MCP positive controls alongside
+expiry, gaps, corruption and foreign/forked baseline refusals.
+
 ### 10.5 Order, and where the work stops
 
 | Phase | Depends on | Paid | Stops for the user |
