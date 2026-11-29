@@ -719,3 +719,12 @@ No seat seals a case it built.
 The coordinator spot-checked the v1.2.1 CONTRIBUTING `-Enterprise` line. N10 and N36 are now ready.
 
 **Dispatch — N29-fixture-copilot-1.** Copilot, dispatch `ctx_d20cf762b738`. Implementation-plan fixture: prerequisites and their actual state, an observable completion condition, a mismatch, and whether any duration evidence exists.
+
+**N29-fixture-copilot-1 returned → verified.** munarium's Matrix transfer, M1 step 4, "Remove the superseded Server sources" (`implementation-ledger.md:218`, `repository-handoffs.md:35-46`).
+
+- **Prerequisites:** steps 1–3 are not met. Reviewer confirmations are pending, Matrix PR #4 is unmerged, the pin is an unreviewed candidate, and M1-T2 has not been run.
+- **Completion checks:** M1-T3 plus `contract.matrix`. No automated check compares the tree with the inventory.
+- **Conflict:** ledger line 215 says the work passes locally, which line 228 contradicts.
+- **Duration evidence:** none.
+
+The coordinator checked ledger line 218. Report: `artifacts/bearing/returns/N29-fixture-copilot-1.report.md` (`C4EAA0C0…`). Grok seals the key later.
