@@ -182,22 +182,37 @@ The [coverage register](coverage.md) assigns each requirement to one primary imp
 
 ## Post-completion benchmark: can AIRK let a smaller model do the work?
 
-The user added this benchmark on 29 November 2026 and narrowed it the same day. It runs after the integrated release study with Sonnet. It asks: **can AIRK enable a less expensive and less capable model, such as Haiku, to accomplish tasks that would ordinarily require a more capable model?** The Sonnet arms are the baseline, and the benchmark adds one Haiku arm. It is not a release gate, and its result does not change the release decision.
+The user added this benchmark on 29 November 2026 and set its design the same day. It runs after the integrated release study with Sonnet and asks: **can AIRK enable a less expensive and less capable model, such as Haiku, to accomplish tasks that would ordinarily require a more capable model?** It measures Haiku with no help, then Haiku with AIRK Bearing, and compares both with Sonnet with no help. A task on which Haiku alone already does what Sonnet alone did cannot answer the question, so it is screened out. The benchmark is not a release gate, and its result does not change the release decision.
 
-| Arm | Model | AIRK | Source |
+| Arm | Model | AIRK | Runs per task |
 | --- | --- | --- | --- |
-| S0 | Sonnet (`claude-sonnet-5-5`) | Ordinary AIRK | Existing release-study arm |
-| S1 | Sonnet | Integrated Bearing | Existing release-study arm |
-| H1 | Haiku (`claude-haiku-5-5`) | Integrated Bearing | New, and the only new arm |
+| SN | Sonnet (`claude-sonnet-5-5`) | None: host only, AIRK not installed or hooked | 1 |
+| HN | Haiku (`claude-haiku-5-5`) | None: host only | 2 at screening, plus 2 confirmation runs |
+| HB | Haiku | Integrated Bearing | 2 |
 
-No further ordinary-AIRK arm is run (user direction). The only ordinary-AIRK arm is the release study's existing S0.
+Ordinary-AIRK arms are not run beyond the existing release-study arms (user direction). Those arms (S0, S1) are reported for context only.
 
-- **Tasks.** A stratified sample of the release study's held-out tasks, with at least one task for every sampled decision type, drawn from munarium, askthefiles and ServiceWire only. Task text, pinned checkout, client, permissions, hooks, rubric and blind independent grader are the same as in the Sonnet arms. Haiku runs at its default effort, each run in a fresh session. Each task runs twice, so the result carries a variance estimate.
-- **Primary measure.** H1's graded success rate is compared with S0's on the full sample, against a non-inferiority margin frozen before any outcome is opened. S0 is the reference for "would ordinarily require a more capable model". The question is answered yes when H1 is within the margin of S0.
-- **Secondary measures.** S1 − H1 (the gap that remains between the two models with Bearing), and cost per graded success for H1, S0 and S1, each in its own units. Also report elapsed time, delivered hints, false hints, serious harms, and the decision types where H1 fell short.
-- **Limit of the claim.** No Haiku arm runs on ordinary AIRK, so the benchmark shows whether Haiku *with AIRK and Bearing* matches ordinary-AIRK Sonnet. It cannot apportion the success between Bearing and Haiku's own ability. State this wherever the result is reported.
-- **Freeze and budget.** Freeze the sample, margin, repetitions, stopping rule and ceiling before running. Paid runs come from the user's $300 Bearing study budget, and the ledger records the observed spend. If the remaining balance cannot cover the frozen sample, shrink it by stratum before running.
-- **Claim scope.** A positive or negative result applies to the sampled tasks, client, models and AIRK build, and is reported in the same detail either way.
+1. **Sample.** Take a stratified sample of the release study's held-out tasks, with at least one task per sampled decision type, from munarium, askthefiles and ServiceWire only. Every arm uses the same task text, pinned checkout, client, permissions and rubric, and the same blind independent grader as the release study. A no-AIRK arm runs in a client profile with no AIRK MCP server and no AIRK hooks; verify this before the first run. Each run starts in a fresh session. Models run at their default effort.
+2. **Screening.** Run SN and HN on the sample.
+   - A task is a **gap task** when SN succeeds and both HN runs fail.
+   - A task where HN succeeds in either run is excluded as **no gap**.
+   - A task where SN fails is excluded as **beyond Sonnet**.
+   - Report the counts and the decision types for all three groups.
+3. **Test.** On the gap tasks, run HB twice. Alongside it, run HN twice more as a confirmation control. Tasks were selected because HN failed, so the earlier HN runs would overstate HB's gain. The confirmation runs remove that bias.
+4. **Primary measure.** On gap tasks, HB's graded success rate against SN's, with a non-inferiority margin frozen before any outcome is opened. The answer is yes when both hold:
+   - HB is within the margin of SN;
+   - HB materially exceeds the confirmation HN rate.
+5. **Secondary measures.**
+   - The share of gap tasks HB closes, and which decision types it fails.
+   - Cost per graded success for SN, HN and HB, each in its own units.
+   - Elapsed time, delivered hints, false hints and serious harms.
+   - For context, the release study's S0 and S1 results on the same tasks.
+6. **Freeze and budget.**
+   - Before screening, freeze the sample, margin, repetitions, gap rule, stopping rule and ceiling.
+   - Paid runs come out of the user's $300 Bearing study budget, and the ledger records the observed spend.
+   - Size the sample so the screening and test phases both fit the remaining balance. SN is the most expensive arm. If the balance falls short, shrink the sample by stratum before screening; never drop an arm or the confirmation runs.
+   - If screening finds no gap tasks, report that result. It means this sample is within Haiku's unaided ability.
+7. **Claim scope.** A result applies to the sampled tasks, client, models and AIRK build. Positive and negative results are reported in the same detail.
 ## Planning estimate after the Arbiter handoff
 
 The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready inputs, 2.5–3 effective workstreams and a funded integrated study. It is a historical capacity estimate. The active plan uses four subscription seats with reset windows and zero incremental spend: Claude coordinates, reviews, integrates and authors a small share, and Codex, Copilot and Grok produce the rest, weighted 3:2:1:1 for Codex, Claude, Copilot and Grok. Establish the delivery forecast from the four-seat calibration and actual allowance headroom. Coverage still includes all 52 acceptance cases on declared Windows surfaces, eight shared groups, two specialist owners and installed qualification.

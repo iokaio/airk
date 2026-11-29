@@ -558,3 +558,21 @@ Each item has a bad and a good edit. The coordinator checked lines 37-38 and 46.
 - **Budget:** paid from the ; if the balance is short, the sample shrinks by stratum and no arm is dropped. Not a release gate.
 
 **Haiku benchmark narrowed (user).** "We don't need to test 'ordinary AIRK' anywhere beyond what we already have." Arm H0 (Haiku on ordinary AIRK) is removed. H1 (Haiku with Bearing) is the only new arm, compared with the release study's S0 and S1. The primary measure is H1 non-inferior to S0. A stated limit now applies: without H0, the result cannot apportion a Haiku success between Bearing and Haiku's own ability.
+
+**Haiku benchmark corrected (user).** The user wrote: "We do need to measure what Haiku can do alone (no AIRK assistance at all), then with AIRK Bearing, and compare that to the Sonnet results. If Haiku alone accomplishes what Sonnet alone did, the test case is of no use to us." The user then chose **Add Sonnet with no AIRK**.
+
+The benchmark now has three arms on the sample:
+
+- **SN:** Sonnet, no AIRK.
+- **HN:** Haiku, no AIRK.
+- **HB:** Haiku, integrated Bearing.
+
+How it runs:
+
+- **Screening:** a gap task is one where SN succeeds and both HN runs fail. Tasks with no gap, or beyond Sonnet, are excluded and counted.
+- **Test:** on gap tasks, HB runs twice beside two fresh HN confirmation runs.
+- **Primary measure:** HB is non-inferior to SN, and HB materially exceeds confirmation HN.
+- **Ordinary AIRK:** S0 and S1 are context only; no new ordinary-AIRK arms.
+- **Budget:** paid from the . If it runs short, the sample shrinks by stratum.
+
+The earlier two narrower designs are superseded.
