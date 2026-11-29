@@ -54,7 +54,7 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     write(
         root.path(),
         "src/App/Widget.cs",
-        "namespace App;\npublic sealed class WidgetBuilder\n{\n    public int Make() => 1;\n}\n",
+        "namespace App;\npublic sealed class WidgetBuilder\n{\n    public static int Make() => 1;\n}\n",
     )?;
     write(
         root.path(),
@@ -64,7 +64,7 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     write(
         root.path(),
         "tests/App.Tests/WidgetTests.cs",
-        "using Xunit;\nnamespace App.Tests;\npublic class WidgetTests\n{\n    [Fact]\n    public void MakesOne()\n    {\n        Assert.Equal(1, new WidgetBuilder().Make());\n    }\n}\n",
+        "using Xunit;\nusing App;\nnamespace App.Tests;\npublic class WidgetTests\n{\n    [Fact]\n    public void MakesOne()\n    {\n        Assert.Equal(1, WidgetBuilder.Make());\n    }\n}\n",
     )?;
     write(
         root.path(),
@@ -127,7 +127,7 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     assert_eq!(
         first.add.as_deref(),
         Some(
-            "Tests that cover src/App/Widget.cs (AIRK index):\n- tests/App.Tests/WidgetTests.cs: MakesOne uses Make, WidgetBuilder\n\
+            "Tests that cover src/App/Widget.cs (AIRK index):\n- tests/App.Tests/WidgetTests.cs: MakesOne uses Make\n\
              Run MakesOne: dotnet test tests/App.Tests/App.Tests.csproj --filter FullyQualifiedName=App.Tests.WidgetTests.MakesOne"
         )
     );
@@ -379,58 +379,25 @@ fn covering_hook_replays_read_search_and_edit_without_resupplying_known_facts() 
     let known_file = "tests/Notebook.Tests/BookmarkTests.cs";
     let fresh_file = "tests/Notebook.Tests/MarginTests.cs";
     const PROJECT: &str = "tests/Notebook.Tests/Notebook.Tests.csproj";
-    const KNOWN: &str = r#"using Xunit;
-namespace Notebook.Tests;
-public class BookmarkTests
-{
-    [Fact]
-    public void KeepsBookmark()
-    {
-        Assert.Equal(1, new PageCursor().AdvancePage());
-    }
-    [Fact]
-    public void RestoresPlace()
-    {
-        Assert.Equal(1, new PageCursor().AdvancePage());
-    }
-}
-"#;
-    const FRESH: &str = r#"using Xunit;
-namespace Notebook.Tests;
-public class MarginTests
-{
-    [Fact]
-    public void FindsMargin()
-    {
-        Assert.Equal(1, new PageCursor().AdvancePage());
-    }
-    [Fact]
-    public void FindsMarginNotes()
-    {
-        Assert.Equal(2, 1 + 1);
-    }
-}
-"#;
-    write(
-        root.path(),
-        target,
-        "namespace Notebook;\npublic sealed class PageCursor\n{\n    public int AdvancePage() => 1;\n}\n",
-    )?;
+    const KNOWN: &str = include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/BookmarkTests.cs");
+    const FRESH: &str = include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/MarginTests.cs");
+    const SOURCE: &str = include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/src/Notebook/PageCursor.cs");
+    write(root.path(), target, SOURCE)?;
     write(
         root.path(),
         "src/Notebook/Notebook.csproj",
-        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
+        include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/src/Notebook/Notebook.csproj"),
     )?;
     write(
         root.path(),
         PROJECT,
-        r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="xunit" Version="2.9.3"/><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0"/><ProjectReference Include="../../src/Notebook/Notebook.csproj"/></ItemGroup></Project>"#,
+        include_str!("../../../scripts/arbiter-answer-eval/fixtures/cover-ranking/tree/tests/Notebook.Tests/Notebook.Tests.csproj"),
     )?;
     write(root.path(), known_file, KNOWN)?;
     write(root.path(), fresh_file, FRESH)?;
     let service = common::Service::reviewed(root.path(), state.path(), "default");
     common::call(root.path(), state.path(), "default", &["index"])?;
-    // Replay the cover-only arm. Read and search still record observations but do not emit related facts.
+    // Disable other prompt facts so each assertion observes covering behavior alone.
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
     let current = service.request(ControlMethod::AgentSettings {
         section: String::new(),
@@ -466,16 +433,7 @@ public class MarginTests
     let known = format!("{cwd}/{known_file}");
     let fresh = format!("{cwd}/{fresh_file}");
     let edited = format!("{cwd}/{target}");
-    let call = |session: &str,
-                tool: &str,
-                input: serde_json::Value,
-                response: Option<serde_json::Value>|
-     -> Result<Option<String>> {
-        let mut event = json!({"cwd": cwd, "session_id": session, "hook_event_name":"PostToolUse",
-            "tool_name":tool,"tool_input":input});
-        if let Some(response) = response {
-            event["tool_response"] = response;
-        }
+    let adapter = |event: serde_json::Value| -> Result<Option<String>> {
         let output = common::ctl::Ctl::new()
             .args(["--service-runtime-dir", control, "hook", "claude-code"])
             .input(serde_json::to_vec(&event)?)
@@ -500,12 +458,23 @@ public class MarginTests
                 .to_owned(),
         ))
     };
+    let call = |session: &str,
+                tool: &str,
+                input: serde_json::Value,
+                response: Option<serde_json::Value>| {
+        let mut event = json!({"cwd": cwd, "session_id": session, "hook_event_name":"PostToolUse",
+            "tool_name":tool,"tool_input":input});
+        if let Some(response) = response {
+            event["tool_response"] = response;
+        }
+        adapter(event)
+    };
     let read = |session: &str,
                 path: &str,
                 source: &str,
                 start: usize,
                 count: usize|
-     -> Result<()> {
+     -> Result<Option<String>> {
         let content = source
             .lines()
             .skip(start - 1)
@@ -520,8 +489,7 @@ public class MarginTests
                 json!({"type":"text","file":{"filePath":path, "startLine":start,"numLines":count,
                 "totalLines":source.lines().count(),"content":content}}),
             ),
-        )?;
-        Ok(())
+        )
     };
     let edit = |session: &str| {
         call(
@@ -592,6 +560,55 @@ public class MarginTests
         }
     };
 
+    // Two known method bodies leave only the direct call by FindsMargin eligible.
+    // The source Read itself must supply its location before the next search is issued.
+    let early = "replay-first-source-read";
+    assert_eq!(read(early, &known, KNOWN, 1, KNOWN.lines().count())?, None);
+    assert_eq!(
+        read(early, &edited, SOURCE, 5, 1)?,
+        None,
+        "unrelated member"
+    );
+    assert_eq!(
+        call(early, "Read", json!({"file_path":edited}), None)?,
+        None
+    );
+    assert_eq!(
+        call(
+            early,
+            "Read",
+            json!({"file_path":edited}),
+            Some(json!({"is_error":true,"error":"read failed"}))
+        )?,
+        None
+    );
+    assert_eq!(
+        read(early, &edited, &SOURCE.replace("=> 1", "=> 7"), 4, 1)?,
+        None,
+        "stale returned bytes"
+    );
+    let first_read =
+        read(early, &edited, SOURCE, 4, 1)?.context("representative test on the source Read")?;
+    assert_eq!(
+        first_read,
+        format!(
+            "Representative test for {target} (AIRK index):\n- {fresh_file}:9: FindsMargin uses AdvancePage"
+        )
+    );
+    assert_eq!(read(early, &edited, SOURCE, 4, 1)?, None, "repeated read");
+    assert_eq!(
+        call(
+            early,
+            "Grep",
+            json!({"pattern":"AdvancePage","path":cwd,"output_mode":"files_with_matches"}),
+            Some(json!({"mode":"files_with_matches","filenames":[fresh],"numFiles":1}))
+        )?,
+        None
+    );
+    let after_read = edit(early)?.context("edit still adds new exact commands")?;
+    assert_delivery(&after_read, &[], &[0, 1, 2]);
+    assert_eq!(edit(early)?, None);
+
     let recorded = "replay-recorded";
     read(recorded, &known, KNOWN, 1, KNOWN.lines().count())?;
     call(
@@ -607,13 +624,13 @@ public class MarginTests
     // Seeing only a declaration leaves its relationship unknown. A returned matching source line
     // from another method establishes that method's link. An absent or failed result adds nothing.
     let partial = "replay-partial";
-    read(partial, &known, KNOWN, 6, 1)?;
+    read(partial, &known, KNOWN, 7, 1)?;
     call(
         partial,
         "Grep",
         json!({"pattern":"AdvancePage","path":known,"output_mode":"content"}),
         Some(
-            json!({"mode":"content","content":format!("{known}:13:        Assert.Equal(1, new PageCursor().AdvancePage());"),"filenames":[]}),
+            json!({"mode":"content","content":format!("{known}:14:        Assert.Equal(1, PageCursor.AdvancePage());"),"filenames":[]}),
         ),
     )?;
     call(partial, "Read", json!({"file_path":fresh}), None)?;
@@ -627,9 +644,9 @@ public class MarginTests
     call(
         partial,
         "Read",
-        json!({"file_path":fresh, "offset":8, "limit":1}),
+        json!({"file_path":fresh, "offset":9, "limit":1}),
         Some(
-            json!({"type":"text","file":{"filePath":fresh,"startLine":8,"numLines":1,
+            json!({"type":"text","file":{"filePath":fresh,"startLine":9,"numLines":1,
             "totalLines":FRESH.lines().count(),"content":"        Assert.True(true);"}}),
         ),
     )?;
@@ -643,6 +660,11 @@ public class MarginTests
     let all_known = "replay-all-known";
     read(all_known, &known, KNOWN, 1, KNOWN.lines().count())?;
     read(all_known, &fresh, FRESH, 1, FRESH.lines().count())?;
+    assert_eq!(
+        read(all_known, &edited, SOURCE, 4, 1)?,
+        None,
+        "all direct relationships known"
+    );
     let commands_only = edit(all_known)?.context("exact commands are independently useful")?;
     assert!(
         !commands_only.contains("Tests that cover"),
@@ -654,7 +676,215 @@ public class MarginTests
         None,
         "previously delivered commands must be silent"
     );
+    check_prompt_ranking(
+        &service,
+        |session, prompt| {
+            assert_eq!(
+                adapter(
+                    json!({"cwd":cwd, "session_id":session, "hook_event_name":"UserPromptSubmit", "prompt":prompt})
+                )?,
+                None
+            );
+            Ok(())
+        },
+        |session| read(session, &edited, SOURCE, 4, 1),
+        |session| read(session, &known, KNOWN, 1, KNOWN.lines().count()),
+    )?;
+
+    // Disabling only onRead preserves edit-time delivery in a new session.
+    let ControlResponse::AgentSettings { document } =
+        service.request(ControlMethod::AgentSettings {
+            section: String::new(),
+        })
+    else {
+        anyhow::bail!("missing onRead settings")
+    };
+    let changed = service.request(ControlMethod::AgentSettingsApply {
+        request: SettingsApply {
+            expected_revision: document.revision,
+            section: String::new(),
+            changes: vec![SettingChange {
+                key: "hooks.covering.onRead".into(),
+                value: Some(false.into()),
+            }],
+            restore_all: false,
+            remove_section: false,
+        },
+    });
+    anyhow::ensure!(
+        matches!(changed, ControlResponse::AgentSettings { .. }),
+        "onRead toggle refused"
+    );
+    let edit_only = "replay-edit-only";
+    assert_eq!(read(edit_only, &edited, SOURCE, 4, 1)?, None);
+    assert_delivery(
+        &edit(edit_only)?.context("edit-only relationships")?,
+        &[0, 1, 2],
+        &[0, 1, 2],
+    );
     service.shutdown_reviewed()?;
+    Ok(())
+}
+
+fn check_prompt_ranking(
+    service: &common::Service,
+    submit: impl Fn(&str, &str) -> Result<()>,
+    read_source: impl Fn(&str) -> Result<Option<String>>,
+    read_bookmarks: impl Fn(&str) -> Result<Option<String>>,
+) -> Result<()> {
+    use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
+    use serde_json::json;
+
+    // Exact source locations are independent of the ranker. The fourth xUnit method
+    // FindsMarginNotes shares the name prefix but makes no call to AdvancePage.
+    const ROWS: [&str; 3] = [
+        "- tests/Notebook.Tests/BookmarkTests.cs:9: KeepsBookmark uses AdvancePage",
+        "- tests/Notebook.Tests/BookmarkTests.cs:14: RestoresPlace uses AdvancePage",
+        "- tests/Notebook.Tests/MarginTests.cs:9: FindsMargin uses AdvancePage",
+    ];
+    let initial_candidates = std::cell::OnceCell::new();
+    let select = |session: &str, prompts: &[&str], mode: &str, multiple: bool| -> Result<usize> {
+        for prompt in prompts {
+            submit(session, prompt)?;
+        }
+        let text = read_source(session)?.context("ranked Read returned no representative")?;
+        let row = text
+            .strip_prefix("Representative test for src/Notebook/PageCursor.cs (AIRK index):\n")
+            .context("missing representative Read header")?;
+        let selected = ROWS
+            .iter()
+            .position(|candidate| *candidate == row)
+            .with_context(|| format!("unproved or extra representative: {text}"))?;
+        let trace = std::fs::read_to_string(service.control.join("agent-trace.jsonl"))?;
+        let receipt = trace
+            .lines()
+            .rev()
+            .map(serde_json::from_str::<serde_json::Value>)
+            .collect::<serde_json::Result<Vec<_>>>()?
+            .into_iter()
+            .find(|entry| {
+                entry["session"] == session
+                    && entry["bytes"].as_u64().is_some_and(|bytes| bytes > 0)
+            })
+            .context("missing native ranked Read timing receipt")?;
+        assert_eq!(receipt["bytes"].as_u64(), Some(text.len() as u64));
+        if multiple {
+            let audits = receipt["ranking"]
+                .as_array()
+                .context("missing private rank evidence")?;
+            assert_eq!(audits.len(), 1, "{receipt}");
+            let audit = &audits[0];
+            let candidates: Vec<String> = serde_json::from_value(audit["candidates"].clone())?;
+            let ordered: Vec<String> = serde_json::from_value(audit["ordered"].clone())?;
+            assert_eq!(candidates.len(), 3);
+            assert_eq!(
+                initial_candidates.get_or_init(|| candidates.clone()),
+                &candidates
+            );
+            let set = |values: &[String]| {
+                values
+                    .iter()
+                    .cloned()
+                    .collect::<std::collections::BTreeSet<_>>()
+            };
+            assert_eq!(set(&candidates).len(), 3);
+            assert_eq!(set(&ordered), set(&candidates));
+            assert_eq!(ordered.len(), 3);
+            assert_eq!(
+                audit["selected"].as_str(),
+                ordered.first().map(String::as_str)
+            );
+            assert_eq!(audit["mode"], mode);
+            assert_eq!(
+                audit["source"],
+                if mode == "off" { "off" } else { "literal" }
+            );
+            assert!(
+                audit["model"].is_null(),
+                "fallback claimed model work: {audit}"
+            );
+            if mode == "qwen" && session.ends_with("-margin") {
+                assert_eq!(audit["reason"], "model_gate_closed");
+            }
+        }
+        anyhow::ensure!(
+            receipt["elapsed_ms"].as_u64().is_some_and(|ms| ms <= 3000),
+            "hook exceeded the configured after-tool budget: {receipt}"
+        );
+        Ok(selected)
+    };
+    let mut baseline = None;
+    for mode in ["off", "literal", "qwen"] {
+        let ControlResponse::AgentSettings { document } =
+            service.request(ControlMethod::AgentSettings {
+                section: String::new(),
+            })
+        else {
+            anyhow::bail!("missing prompt ranking settings")
+        };
+        let changes = [
+            ("hooks.prompt.ranking", json!(mode)),
+            ("hooks.prompt.useNames", json!(false)),
+            // Require deterministic fallback even on a host with resident weights.
+            ("model.hook", json!(false)),
+            ("hooks.deadlineMs.afterTool", json!(3000)),
+            ("trace.level", json!("summary")),
+        ]
+        .into_iter()
+        .map(|(key, value)| SettingChange {
+            key: key.into(),
+            value: Some(value),
+        })
+        .collect();
+        let configured = service.request(ControlMethod::AgentSettingsApply {
+            request: SettingsApply {
+                expected_revision: document.revision,
+                section: String::new(),
+                changes,
+                restore_all: false,
+                remove_section: false,
+            },
+        });
+        anyhow::ensure!(
+            matches!(configured, ControlResponse::AgentSettings { .. }),
+            "ranking profile {mode} refused: {}",
+            serde_json::to_string(&configured)?
+        );
+        let pick = |suffix: &str, prompts: &[&str]| {
+            select(&format!("ranking-{mode}-{suffix}"), prompts, mode, true)
+        };
+        let ordinary = pick("no-clue", &[])?;
+        assert_eq!(ordinary, *baseline.get_or_insert(ordinary));
+        assert_eq!(pick("ambiguous", &["Inspect AdvancePage."])?, ordinary);
+        let restored = pick("restore", &["Inspect RestoresPlace."])?;
+        let margin = pick("margin", &["Inspect FindsMargin."])?;
+        if mode == "off" {
+            assert_eq!((restored, margin), (ordinary, ordinary));
+        } else {
+            assert_eq!(
+                (restored, margin),
+                (1, 2),
+                "distinct verified calls selected by {mode}"
+            );
+            assert_eq!(
+                pick(
+                    "replacement",
+                    &["Inspect FindsMargin.", "Inspect RestoresPlace."]
+                )?,
+                1
+            );
+            assert_eq!(
+                pick("cleared", &["Inspect RestoresPlace.", "Thanks."])?,
+                ordinary
+            );
+        }
+        let single = format!("ranking-{mode}-one-candidate");
+        assert_eq!(read_bookmarks(&single)?, None);
+        assert_eq!(
+            select(&single, &["Inspect RestoresPlace."], mode, false)?,
+            2
+        );
+    }
     Ok(())
 }
 
@@ -701,21 +931,30 @@ fn heron_profiles(
     };
     let mut revision = document.revision;
     let mut profiles = std::collections::BTreeMap::new();
-    for (name, map, scale) in [
-        ("cover-only", false, 1.0),
-        ("small-map", true, 0.5),
-        ("default-map", true, 1.0),
+    for (name, map, scale, on_read, ranking) in [
+        ("cover-only", false, 1.0, true, None),
+        ("edit-only", false, 1.0, false, None),
+        ("small-map", true, 0.5, true, None),
+        ("default-map", true, 1.0, true, None),
+        ("ranking-off", false, 1.0, true, Some("off")),
+        ("ranking-literal", false, 1.0, true, Some("literal")),
+        ("ranking-qwen", false, 1.0, true, Some("qwen")),
+        ("study-no4b", false, 1.0, true, Some("literal")),
+        ("study-4b", false, 1.0, true, Some("literal")),
     ] {
         let changes = [
             ("hooks.facts.map", json!(map)),
             ("hooks.facts.subagentMap", json!(map)),
             ("hooks.facts.coveringTests", json!(true)),
+            ("hooks.covering.onRead", json!(on_read)),
             ("hooks.facts.related", json!(false)),
             ("hooks.prompt.useNames", json!(false)),
             ("map.budget.scale", json!(scale)),
             ("trace.label", json!(name)),
         ]
         .into_iter()
+        .chain(ranking.map(|mode| ("hooks.prompt.ranking", json!(mode))))
+        .chain(ranking.map(|_| ("model.hooksOnCpu", json!(true))))
         .map(|(key, value)| SettingChange {
             key: key.into(),
             value: Some(value),
@@ -745,6 +984,9 @@ fn heron_profiles(
                 && settings.fact_map == map
                 && settings.fact_subagent_map == map
                 && settings.fact_covering
+                && settings.covering_on_read == on_read
+                && settings.prompt_ranking == ranking.unwrap_or("off")
+                && (ranking.is_none() || settings.model_hook && settings.model_hooks_on_cpu)
                 && !settings.fact_related
                 && !settings.prompt_use_names
                 && settings.map_budget_scale == scale,
@@ -754,7 +996,10 @@ fn heron_profiles(
             name.into(),
             json!({"profile": name, "settings_digest": resolved.digest,
             "map_enabled": settings.fact_map, "map_budget_scale": settings.map_budget_scale,
-            "trace_level": settings.trace_level, "covering_enabled": settings.fact_covering, "related_enabled": settings.fact_related}),
+            "trace_level": settings.trace_level, "covering_enabled": settings.fact_covering,
+            "covering_on_read": settings.covering_on_read, "related_enabled": settings.fact_related,
+            "prompt_ranking": settings.prompt_ranking, "prompt_use_names": settings.prompt_use_names,
+            "model_hook": settings.model_hook, "model_hooks_on_cpu": settings.model_hooks_on_cpu}),
         );
     }
     Ok(profiles)
@@ -850,7 +1095,10 @@ fn heron_fixture() -> Result<()> {
         seed.join("src/seed.py"),
         "def seed_value():\n    return 1\n",
     )?;
-    let service = common::Service::reviewed(&seed, &seed_data, "default");
+    let service = match std::env::var_os("AIRK_STUDY_4B_HOST") {
+        Some(host) => common::Service::private_study_host(Path::new(&host), &seed, &seed_data)?,
+        None => common::Service::reviewed(&seed, &seed_data, "default"),
+    };
     let profiles = heron_profiles(&service)?;
     let revision = heron_index(&service, &service.project)?;
     write_heron_receipt(

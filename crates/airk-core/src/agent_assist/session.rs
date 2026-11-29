@@ -11,7 +11,7 @@
 //! prompt text and no file content; 24 hours after the last event, kept in a
 //! small state file). Both end at once when the client reports the session
 //! ended. Caps apply as well as time; the oldest sessions go first.
-use super::hook::{HookClient, Observation};
+use super::hook::{HookClient, Observation, PromptClues};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -78,6 +78,8 @@ pub struct Working {
     observation_lines: usize,
     /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
     pub names: BTreeSet<String>,
+    /// Bounded clues from the current prompt, kept in working memory only.
+    pub clues: PromptClues,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,6 +159,9 @@ impl Sessions {
         if let Some(record) = self.records.get_mut(key) {
             record.request_additions = 0;
             record.request_bytes = 0;
+            if let Some(working) = record.working.as_mut() {
+                working.clues = PromptClues::default();
+            }
         }
     }
 
@@ -275,6 +280,12 @@ impl Sessions {
                     }
                 }
             }
+        }
+    }
+
+    pub fn set_clues(&mut self, key: &SessionKey, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.clues.clone_from(clues);
         }
     }
 

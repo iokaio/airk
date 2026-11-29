@@ -13,13 +13,13 @@
 mod covering;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
-    hook::{HookEvent, HookEventKind, HookReason, HookReply, SettingsStamp, ToolKind},
+    hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
     locate::{self, IndexRoot},
     map::{MAP_SCHEMA, MapFocus},
     session::{Decision, PersistedSessions, Policy, SessionKey, SessionSummary, Sessions},
     settings::{self, AssistSettings},
 };
-use covering::covering_after_edit;
+use covering::covering_after_tool;
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
 
@@ -190,11 +190,12 @@ struct Outcome {
     resolved: Option<settings::Resolved>,
     /// In shadow mode, the text that would have been added.
     shadowed: Option<String>,
+    ranking: Vec<Value>,
 }
 
 impl Outcome {
     fn plain(reply: HookReply) -> Self {
-        Self { reply, resolved: None, shadowed: None }
+        Self { reply, resolved: None, shadowed: None, ranking: Vec::new() }
     }
 }
 
@@ -229,6 +230,11 @@ fn trace(
         "digest": resolved.digest,
         "label": resolved.settings.trace_label,
     });
+    if !outcome.ranking.is_empty() {
+        let mut ranking=outcome.ranking.clone();
+        if added.is_none(){for item in &mut ranking {item["selected"]=Value::Null;}}
+        record["ranking"]=Value::Array(ranking);
+    }
     if level == "full"
         && let Some(text) = added
     {
@@ -321,17 +327,41 @@ fn prefetch_key(key: &SessionKey, tool: &str, arguments: &Map<String, Value>) ->
 /// Most prefetched reads held at once; the oldest are dropped.
 const MAX_PREFETCH: usize = 64;
 
+/// Resolve the index and working root identically for prompt settings and generated hints.
+async fn hook_folder(state: &State, cwd: &str) -> anyhow::Result<Option<(locate::Located, String)>> {
+    let roots: Vec<IndexRoot> = open_reads::catalog_sources(state).await?.into_iter()
+        .map(|(index, root)| IndexRoot { index, root })
+        .collect();
+    if let Some(folder) = locate::locate(&roots, cwd, case_insensitive()) {
+        let root = folder.root.clone();
+        return Ok(Some((folder, root)));
+    }
+    Ok(worktree(cwd).and_then(|(top, main)| {
+        locate::locate(&roots, &main, case_insensitive()).map(|folder| (folder, top))
+    }))
+}
+
 async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome> {
     event.validate()?;
     let control = state.control_root.clone();
     let key = SessionKey { client: event.client, session: event.session.clone(), agent: event.agent.clone() };
     let now = seconds();
     let profile = event.profile.as_deref();
-    let first = settings::resolve(profile, None);
+    let is_prompt = matches!(&event.event, HookEventKind::UserPromptSubmit { .. });
+    let prompt_folder = if is_prompt {
+        hook_folder(state, &event.cwd).await.ok().flatten()
+    } else {
+        None
+    };
+    let first = settings::resolve(profile, prompt_folder.as_ref().map(|(folder, _)| folder.root.as_str()));
     let s = first.settings.clone();
     let policy = hook_policy(&s);
-    let plain = |reply: HookReply| Ok(Outcome { reply, resolved: Some(first.clone()), shadowed: None });
+    let plain = |reply: HookReply| Ok(Outcome { reply, resolved: Some(first.clone()), shadowed: None, ranking: Vec::new() });
     if !event_enabled(&s, &event.event) {
+        if is_prompt {
+            let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+            hooks.sessions.set_clues(&key, &Default::default());
+        }
         return plain(HookReply::nothing(HookReason::Disabled));
     }
     // Session bookkeeping that needs no index: prompts, compaction and the end of a session.
@@ -356,9 +386,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 }
                 return plain(HookReply::nothing(HookReason::Observed));
             }
-            HookEventKind::UserPromptSubmit { names } => {
+            HookEventKind::UserPromptSubmit { names, clues } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
                 hooks.sessions.prompt(&key);
+                if prompt_folder.is_some() && s.prompt_ranking != "off" {
+                    hooks.sessions.set_clues(&key, clues);
+                }
                 if s.prompt_use_names {
                     hooks.sessions.note_names(&policy, &key, names);
                 }
@@ -388,24 +421,8 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     if locate::silenced(&silent_folders(&control), &event.cwd, case_insensitive()) {
         return plain(HookReply::nothing(HookReason::Silenced));
     }
-    let listing = open_reads::catalog_sources(state).await?;
-    let roots: Vec<IndexRoot> = listing
-        .into_iter()
-        .map(|(index, root)| IndexRoot { index, root })
-        .collect();
-    // The working tree the agent edits: an indexed folder itself, or a Git worktree of one, which is
-    // served by its main checkout's index and confirmed against its own files (decision A6).
-    let (folder, working_root) = match locate::locate(&roots, &event.cwd, case_insensitive()) {
-        Some(folder) => {
-            let root = folder.root.clone();
-            (folder, root)
-        }
-        None => match worktree(&event.cwd).and_then(|(top, main)| {
-            locate::locate(&roots, &main, case_insensitive()).map(|folder| (folder, top))
-        }) {
-            Some(found) => found,
-            None => return plain(HookReply::nothing(HookReason::NotIndexed)),
-        },
+    let Some((folder, working_root)) = hook_folder(state, &event.cwd).await? else {
+        return plain(HookReply::nothing(HookReason::NotIndexed));
     };
     // The settings of this repository (its `[repository:PATH]` section) for the facts themselves.
     let resolved = settings::resolve(profile, Some(&folder.root));
@@ -419,6 +436,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         profile: event.profile.clone(),
         wording: Wording::of(&s),
         model: model_allowed(state, &s),
+        ranking: std::sync::Mutex::new(Vec::new()),
     };
     let reply = match &event.event {
         // Session start and sub-agent start: the session map, once a record (decision A8).
@@ -443,10 +461,15 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         HookEventKind::PreToolUse { tool, paths } => {
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
             prefetch(&cx, *tool, &folder.index, &inside);
+            if (*tool == ToolKind::Edit || (*tool == ToolKind::Read && s.covering_on_read)) && s.fact_covering
+                && let Some(target) = inside.first() {
+                covering::prefetch_ranking(&cx, &folder.index, &working_root, target);
+            }
             HookReply::nothing(HookReason::Observed)
         }
         HookEventKind::PostToolUse { tool, paths } => {
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
+            let mut returned = Vec::new();
             if !event.observations.is_empty() || *tool == ToolKind::Edit {
                 let mut hooks = state
                     .agent_hooks
@@ -462,6 +485,9 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     {
                         let mut item = item.clone();
                         item.path = path;
+                        if *tool == ToolKind::Read && !item.line_sha256.is_empty() {
+                            returned.push(item.clone());
+                        }
                         hooks
                             .sessions
                             .note_observation(&policy, &key, &working_root, item);
@@ -469,15 +495,16 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 }
             }
             let folder = locate::Located { root: working_root, ..folder };
-            after_tool(&cx, *tool, &folder, &inside).await?
+            after_tool(&cx, *tool, &folder, &inside, &returned).await?
         }
         _ => HookReply::nothing(HookReason::Observed),
     };
+    let ranking = cx.ranking.into_inner().unwrap_or_default();
     // Shadow mode: everything was decided and recorded, but nothing reaches the session.
     if s.shadow && reply.reason == HookReason::Added {
-        return Ok(Outcome { shadowed: reply.add, reply: HookReply::nothing(HookReason::Shadow), resolved: Some(resolved) });
+        return Ok(Outcome { shadowed: reply.add, reply: HookReply::nothing(HookReason::Shadow), resolved: Some(resolved), ranking });
     }
-    Ok(Outcome { reply, resolved: Some(resolved), shadowed: None })
+    Ok(Outcome { reply, resolved: Some(resolved), shadowed: None, ranking })
 }
 
 /// What one answer needs after the folder is located.
@@ -491,6 +518,7 @@ struct Context<'a> {
     wording: Wording,
     /// Whether a hook may use the local model now (`model.hook`, `model.hooksOnCpu`, `model.hooksYield`).
     model: bool,
+    ranking: std::sync::Mutex<Vec<Value>>,
 }
 
 /// `model.hook`, then the Arbiter's own gate: busy or CPU-only stages are skipped as the settings say.
@@ -563,8 +591,16 @@ fn prefetch(cx: &Context<'_>, tool: ToolKind, index: &str, inside: &[String]) {
     let Some(relative) = inside.first() else { return };
     let Some((name, arguments)) = after_tool_read(cx, tool, relative) else { return };
     let id = prefetch_key(cx.key, name, &arguments);
+    start_prefetch(cx,index,name,arguments,id);
+}
+
+fn start_prefetch(cx: &Context<'_>, index: &str, name: &str, arguments: Map<String,Value>, id:String) {
     let state = cx.state.clone();
     let call = open_call(index, name, arguments);
+    spawn_prefetch(cx,id,async move { open_reads::response(&state,call).await });
+}
+
+fn spawn_prefetch(cx: &Context<'_>, id:String, job: impl std::future::Future<Output=airk_core::service::ControlResponse> + Send + 'static) {
     let Ok(mut hooks) = cx.state.agent_hooks.lock() else { return };
     if hooks.prefetched.contains_key(&id) {
         return;
@@ -575,7 +611,7 @@ fn prefetch(cx: &Context<'_>, tool: ToolKind, index: &str, inside: &[String]) {
             handle.abort();
         }
     }
-    hooks.prefetched.insert(id, tokio::spawn(async move { open_reads::response(&state, call).await }));
+    hooks.prefetched.insert(id, tokio::spawn(job));
 }
 
 fn open_call(index: &str, tool: &str, arguments: Map<String, Value>) -> open_reads::OpenCall {
@@ -610,13 +646,23 @@ async fn read_within(
     }
 }
 
-async fn after_tool(cx: &Context<'_>, tool: ToolKind, folder: &locate::Located, inside: &[String]) -> anyhow::Result<HookReply> {
+async fn after_tool(
+    cx: &Context<'_>,
+    tool: ToolKind,
+    folder: &locate::Located,
+    inside: &[String],
+    returned: &[Observation],
+) -> anyhow::Result<HookReply> {
     let s = cx.s;
     match tool {
         ToolKind::Read | ToolKind::Search => {
             // After a search or a read on tracing work, a few related locations (decision A13).
             let (tracing, expired) = {
-                let mut hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+                let mut hooks = cx
+                    .state
+                    .agent_hooks
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
                 let policy = hooks.policy.clone();
                 if tool == ToolKind::Read {
                     hooks.sessions.note_paths(&policy, cx.key, inside, &[]);
@@ -626,7 +672,8 @@ async fn after_tool(cx: &Context<'_>, tool: ToolKind, folder: &locate::Located, 
                     record
                         .and_then(|record| record.working.as_ref())
                         .is_some_and(|working| {
-                            working.read.len() >= settings::usize_of(s.related_tracing_reads) && working.edited.is_empty()
+                            working.read.len() >= settings::usize_of(s.related_tracing_reads)
+                                && working.edited.is_empty()
                         }),
                     record.is_some_and(|record| record.expired),
                 )
@@ -636,23 +683,51 @@ async fn after_tool(cx: &Context<'_>, tool: ToolKind, folder: &locate::Located, 
                 "search" => tool == ToolKind::Search,
                 _ => true,
             };
+            // Coverage may help immediately on a source Read. Leave the tracing fallback
+            // the remaining wall-clock allowance when there is no representative to return.
+            let deadline = tokio::time::Instant::now()
+                + std::time::Duration::from_millis(if cx.model {
+                    s.deadline_after_tool_model_ms
+                } else {
+                    s.deadline_after_tool_ms
+                });
+            if s.fact_covering
+                && s.covering_on_read
+                && !returned.is_empty()
+                && !(expired && s.expired_stricter)
+            {
+                let reply = covering_after_tool(cx, folder, inside, Some(returned)).await?;
+                if matches!(reply.reason, HookReason::Added | HookReason::BudgetSpent) {
+                    return Ok(reply);
+                }
+            }
             if !s.fact_related || !wanted {
                 return Ok(HookReply::nothing(HookReason::Disabled));
             }
             if !tracing || inside.is_empty() || (expired && s.expired_stricter) {
-                return Ok(HookReply::nothing(if tool == ToolKind::Read { HookReason::Observed } else { HookReason::NothingToAdd }));
+                return Ok(HookReply::nothing(if tool == ToolKind::Read {
+                    HookReason::Observed
+                } else {
+                    HookReason::NothingToAdd
+                }));
             }
-            related_after_read(cx, folder, inside).await
+            tokio::time::timeout_at(deadline, related_after_read(cx, folder, inside))
+                .await
+                .unwrap_or_else(|_| Ok(HookReply::nothing(HookReason::Late)))
         }
         ToolKind::Other => Ok(HookReply::nothing(HookReason::NothingToAdd)),
         ToolKind::Edit => {
             if !s.fact_covering {
-                let mut hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+                let mut hooks = cx
+                    .state
+                    .agent_hooks
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
                 let policy = hooks.policy.clone();
                 hooks.sessions.note_paths(&policy, cx.key, &[], inside);
                 return Ok(HookReply::nothing(HookReason::Disabled));
             }
-            covering_after_edit(cx, folder, inside).await
+            covering_after_tool(cx, folder, inside, None).await
         }
     }
 }

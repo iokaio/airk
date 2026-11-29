@@ -134,9 +134,7 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         "SubagentStart" => HookEventKind::SubagentStart {
             agent_type: text("agent_type"),
         },
-        "UserPromptSubmit" => HookEventKind::UserPromptSubmit {
-            names: prompt_names(input.get("prompt").and_then(Value::as_str).unwrap_or("")),
-        },
+        "UserPromptSubmit" => prompt_event(input.get("prompt").and_then(Value::as_str).unwrap_or("")),
         "PreToolUse" => {
             let tool = tool()?;
             HookEventKind::PreToolUse {
@@ -206,9 +204,7 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
         "SubagentStart" => HookEventKind::SubagentStart {
             agent_type: text("agentType").or_else(|| text("agentName")),
         },
-        "UserPromptSubmit" => HookEventKind::UserPromptSubmit {
-            names: prompt_names(input.get("prompt").and_then(Value::as_str).unwrap_or("")),
-        },
+        "UserPromptSubmit" => prompt_event(input.get("prompt").and_then(Value::as_str).unwrap_or("")),
         "PreToolUse" => {
             let tool = tool()?;
             HookEventKind::PreToolUse {
@@ -251,27 +247,9 @@ pub(crate) fn translate(
     }
 }
 
-/// Identifiers and paths in a prompt, never the prompt itself (decision A14): words with a `/`, a
-/// `.`, `_`, `::` or an inner capital, at most the event's bound. The service uses them only when
-/// `hooks.prompt.useNames` is on.
-pub(crate) fn prompt_names(prompt: &str) -> Vec<String> {
-    use airk_core::agent_assist::hook::{MAX_PROMPT_NAME_BYTES, MAX_PROMPT_NAMES};
-    let mut names: Vec<String> = Vec::new();
-    for word in prompt.split(|c: char| c.is_whitespace() || "`'\"()[]{}<>,;!?".contains(c)) {
-        let word = word.trim_matches(|c: char| c == '.' || c == ':');
-        let inner_capital = word.chars().skip(1).any(char::is_uppercase) && word.chars().any(char::is_lowercase);
-        let shaped = word.contains('/') || word.contains('_') || word.contains("::") || word.contains('.') || inner_capital;
-        if word.len() < 3 || word.len() > MAX_PROMPT_NAME_BYTES || !shaped || word.contains("://") {
-            continue;
-        }
-        if !names.iter().any(|n| n == word) {
-            names.push(word.to_owned());
-        }
-        if names.len() == MAX_PROMPT_NAMES {
-            break;
-        }
-    }
-    names
+fn prompt_event(prompt: &str) -> HookEventKind {
+    let (names, clues) = airk_core::agent_assist::hook::extract_prompt(prompt);
+    HookEventKind::UserPromptSubmit { names, clues }
 }
 
 /// The session's settings profile from `AIRK_ASSIST_PROFILE`, when it is a valid name.

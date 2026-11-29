@@ -29,6 +29,8 @@ pub type Authority = Arc<dyn Fn(&ScopeBinding) -> bool + Send + Sync>;
 mod lane;
 pub use lane::{LaneKey, enrollment_task};
 pub struct ScoreRequest {
+    /// Refuse under the queue lock if any accepted job is already queued or running.
+    pub only_if_idle: bool,
     pub worker: Incarnation,
     pub scope: ScopeBinding,
     pub task: Task,
@@ -1164,6 +1166,7 @@ impl Handle {
         #[cfg(feature = "test-support")] observer: Option<execution_observer::Observer>,
     ) -> Result<PendingScore> {
         let ScoreRequest {
+            only_if_idle,
             worker,
             scope,
             task,
@@ -1198,6 +1201,10 @@ impl Handle {
         ensure!(
             !queue.closed && !self.0.closing.load(Ordering::Acquire),
             "Arbiter admission closed"
+        );
+        ensure!(
+            !only_if_idle || (queue.running_index.is_none() && queue.jobs.is_empty()),
+            "Arbiter lane already in use"
         );
         ensure!(
             lane::admits(

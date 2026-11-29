@@ -1153,6 +1153,144 @@ locations, subject to confirmation against the worktree. It does not change the
 registered source for that index. Test the real write-to-searchable-publication
 path separately from the frozen, watch-disabled Heron sessions.
 
+The retained G1 replay against cbbfffd4 returned 855 bytes after the first edit
+and 610 after the next edit of the same file, compared with 859 and zero in the
+original exchange. The second addition moved on to another four ranked files.
+None of the four Dispose rows in the first addition established a call to
+TcpChannel.Dispose. For example, the interop helper disposes a process. Keep
+this failed replay as evidence of both the timing and precision problems. The
+next candidate must stay silent on an unchanged truncated selection and
+distinguish a directly referenced source member from a shared identifier.
+
+#### First-read treatment and same-binary control
+
+The ServiceWire G1 exchange establishes a concrete timing opportunity. The first
+search returned five test filenames. The next assistant message requested three
+production-file reads and a glob. Its read of TcpChannel.cs preceded the search
+that found the CreateSocket call in IssueRegressionTests.cs. Only the following
+assistant message opened that test. A hint on the source read could influence
+that later search, while calls already issued in the same batch would still run.
+
+For a successful source read, offer one representative test whose reference to the
+read code can be verified against current files. A shared method name such as
+Dispose does not establish the receiver. A failed read or a range outside the
+relevant definition supplies no evidence. Respect isolation, prior exposure and
+the session budget. Remember the delivered relationship across subsequent reads
+and edits. A precise test command can still be useful after the edit.
+
+Use the existing settings file and Admin settings surface. The covering-tests
+master switch controls this feature, and `hooks.covering.onRead` controls early
+delivery independently. Its default is true. At false, covering tests remain an
+edit-time feature. Leave watcher policy and user profiles as configured.
+
+Replay the same recorded tool calls twice on the same revised binary and frozen
+source, holding the map off and toggling only first-read delivery. Retain the
+actual text per event, the order of the target read, subsequent search and edit,
+the observation of the two relevant test bodies, and the first and repeated edit
+results. The frozen replay demonstrates delivery. Use subsequent matched actor
+runs to measure search decisions, code correctness, trips and cost. The historical
+edit-only run and each new treatment retain their own identity and billing.
+
+#### Prompt clues and the resident Qwen comparison
+
+The earlier prompt event extracted code-like names and paths. The optional
+`hooks.prompt.useNames` setting gave matching related locations priority.
+The original and renewed timing controls keep that behavior off. The user
+approved an additional comparison using the same set of verified candidates.
+
+1. At prompt submission, extract bounded task clues locally. Carry explicit
+   code identifiers, useful error or symptom terms and recognizable constraints
+   in session working memory. Replace these clues on the next prompt. Avoid
+   storing the prompt, quoted secrets, credentials or free-form instructions
+   in service state, model traces or persistent hook receipts.
+2. Add `hooks.prompt.ranking` with `off` (default), `literal` and `qwen` modes.
+   Off retains the deterministic candidate order. Literal ranks existing
+   verified candidates by matching task clues. Qwen may reorder those same
+   candidates when the configured local reranker is already resident, eligible
+   for the request, and has completed within the hook's time allowance.
+   Prompt submission and tool delivery do not wait for model loading.
+   With no useful clues, fewer than two eligible candidates, a busy or absent
+   model, or a missed deadline, use the deterministic fallback. Neither ranker
+   can create a relationship or widen index scope.
+3. Qualify all three modes on identical verified candidates and a fresh session
+   per case. Include a plausible distractor, a renamed or unverified target,
+   a changed prompt and a single-candidate control. Report the candidate IDs,
+   order, selected item, deterministic fallback reason, actual model execution,
+   added UTF-8 bytes and elapsed time. Verify a real resident positive case
+   separately from absent, late and busy cases. The ServiceWire G1 replay
+   measures timing; if it has only one verified candidate, it cannot establish
+   a ranking improvement. Record the authenticated model ID and device. The
+   native result must come from the current service and candidate. Evaluate
+   this design using fresh runs on the same binary and verified candidates.
+4. Compare agent choices, later searches, correctness and cost on eligible
+   matched tasks using separate treatment identities and the existing Heron
+   spending limits. Keep the main early-versus-late and map-size comparisons
+   fixed. Record exact additional text for paid arms as well as tests run.
+   Report what a replay proves separately from what the agent actually did.
+
+#### Primary test: does prompt intent make the delivered hint more useful?
+
+Use the current implementation, fresh results and the authenticated local
+Qwen3-Reranker-4B checkpoint. The primary comparison is the same retrieval and
+hook **with 4B versus without 4B**. The native Focus 0.6B qualification is
+separate. It does not establish that 4B ran. Prior passage rankings play no
+part in choosing candidates, judging results or estimating treatment effects.
+
+- Freeze the prompt, source publication, current file/range, eligible verified
+  references, available literal clues, hint size, client and ordinary tool result.
+  Compare the non-model ordering with 4B reranking those exact candidates using
+  the current prompt clues. Neither arm may invent a reference. Record the
+  deterministic literal baseline; include an offline control with task clues
+  withheld from 4B to distinguish prompt signal from the model's ordering alone.
+- Use contrasting prompts whose useful next tests differ on the same source.
+  Include a clue expressed as a symptom rather than an identifier. Seal expected
+  locations independently before observing either ranking. Keep a one-candidate
+  case as a delivery control and exclude it from the ranking comparison.
+- For each arm record the ranked IDs, actual selected reference, exact decoded
+  text added to the tool result, first relevant search/read, task outcome,
+  elapsed time, model identity and execution receipt. Record missed deadlines
+  and fallback. A run in which 4B never influenced an eligible ranking cannot
+  demonstrate 4B-assisted delivery. Equal orders with verified inference remain
+  valid measured ties.
+- Keep fresh scored-candidate replays separate from paired agent runs. Observe
+  behavior on genuinely delivered hints for the latter. Retain all charges
+  within Heron's shared limits and disclose unmatched runs, exclusions, ties
+  and losses. Mask arm identity during independent answer grading.
+
+#### Frozen-passage 4B results, 29 November 2026 UTC
+
+Four diagnostic prompts asked about different behavior on the same ServiceWire source read.
+Each saw the same six source-checked candidate methods in two test files. Case a17, the
+predeclared paired actor task, concerned a failed first call after replacing the service
+at the same address. The independent method, file and answer criteria were sealed before
+scoring, along with one opposite-intent partner for each prompt. The ranker received only
+the prompt and candidate passages.
+
+| Input used for ordering | Correct top method | Correct top file |
+|---|---:|---:|
+| Frozen candidate list in its input order | 0/4 | 2/4 |
+| 4B with the full question | 2/4 | 3/4 |
+| 4B with the same neutral question for every case | 1/4 | 2/4 |
+| 4B with the paired opposite question | 0/4 | 1/4 |
+
+There were no top-score ties. The full question selected the exact timestamp and
+host-configuration tests. On a17 it moved the first result from the correct interop file
+to the wrong unit-test file. For the compressed cross-version request it kept the correct
+file but chose the plain-request test. Across the secondary controls, the full prompt
+selected the expected method in both Notebook cases. The neutral prompt did so in one.
+The single-candidate control and the existing Munarium coding prompt earned the same
+method credit under all their measured orderings. The Notebook assertions provide
+little behavioral differentiation, so those two cases carry less weight.
+
+The authenticated local Qwen3-Reranker-4B ran 68 prompt–passage judgments on the RTX
+A6000 with 8-bit weights and float16 computation. No inputs clipped. The instance
+recorded 2.547 seconds of model work. Opposite-intent grading reused measured scores
+only for identical ordered passages. The frozen list is a file-input baseline. Live
+retrieval order, the actual bounded clues, literal ranking, emitted bytes, wait time
+and actor choices still require their own receipts. This result establishes an offline
+change in relevance and does not establish a product default or a cost saving. The
+private receipt hashes and checkpoint revision are in the campaign ledger.
+
 #### Other duplicate-context cases found in the hook review
 
 | Sequence | Evidence and follow-up |
@@ -1513,7 +1651,7 @@ budget.
 | `SubagentStart` | Starts a record for the sub-agent under its parent | A smaller map chosen by the agent's type: components and entry points for one that explores, how to test for one that changes code |
 | `UserPromptSubmit` | Records the task and the names, paths and constraints in it. Resets the per-request budget | Nothing in the first version |
 | `PreToolUse` | Notes the intended operation and prepares the lookup, so the answer after the tool is fast | Nothing in the first version. Never denies and never rewrites arguments |
-| `PostToolUse` | After an edit: looks up the tests that cover what changed. After a search or a read on tracing work: looks up the related files. After a test run: nothing, since the result speaks for itself | After an edit, once for each changed area: the covering tests and the command to run only those. After a search or read: at most two to four related locations, each with its role. Often nothing |
+| `PostToolUse` | On a successful source read, check whether a test directly references the code in the returned range. On an edit, check for new coverage and a runnable selector. Tracing reads and searches can also find related locations. | Before the next assistant decision, offer one verified representative test with its path, method and location. After an edit, offer still-useful relationships or exact commands within the session budget. |
 | `PreCompact` | Saves the session record outside the conversation | Nothing. The map returns through `SessionStart` with source `compact` where the client does that |
 
 Rules for anything a hook adds:
@@ -1621,6 +1759,7 @@ against about 12,900 today for seven tools and a skill. To be measured.
 | Need | Hook | Tool |
 | --- | --- | --- |
 | Orientation at the start | Session map | None |
+| Which test should I inspect before deciding how to edit | First relevant successful source read, with `hooks.covering.onRead` enabled | `related_code` when the agent asks |
 | Which tests cover what I just edited | `PostToolUse` after the edit | `related`, if the agent asks before editing |
 | What belongs with this file | `PostToolUse` after a read, sparingly | `related` |
 | Where is this defined and used | None | `find` |

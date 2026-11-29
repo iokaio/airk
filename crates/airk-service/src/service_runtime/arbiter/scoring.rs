@@ -130,6 +130,7 @@ impl StageOwner {
                 self.score_request(
                     &handle,
                     ScoreRequest {
+                        only_if_idle: false,
                         worker: request.worker.worker,
                         scope: request.scope.clone(),
                         task: Task::ContextNextRead,

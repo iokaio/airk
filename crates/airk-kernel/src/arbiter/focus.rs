@@ -314,11 +314,25 @@ impl crate::Kernel {
     pub(crate) fn focus_search_with_metadata(
         &self,
         query: &SearchQuery,
-        mut response: SearchResponse,
+        response: SearchResponse,
         metadata_bytes: usize,
     ) -> Result<SearchResponse> {
+        self.focus_candidates(query, response, metadata_bytes, false)
+    }
+
+    /// Only authenticated source windows already verified by the hook lookup enter here.
+    pub(crate) fn focus_verified_hooks(
+        &self, query: &SearchQuery, response: SearchResponse,
+    ) -> Result<SearchResponse> {
+        self.focus_candidates(query, response, 0, true)
+    }
+
+    fn focus_candidates(
+        &self, query: &SearchQuery, mut response: SearchResponse, metadata_bytes: usize,
+        resident_only: bool,
+    ) -> Result<SearchResponse> {
         if response.focus.is_some()
-            || response
+            || !resident_only && response
                 .execution
                 .as_ref()
                 .is_none_or(|execution| execution.served_mode == ServedMode::Lexical)
@@ -606,6 +620,9 @@ impl crate::Kernel {
         {
             score_count -= 1;
         }
+        if resident_only && (score_count < 2 || score_count != response.hits.len()) {
+            return Ok(response);
+        }
         if score_count == 0 {
             return notice(
                 response,
@@ -661,6 +678,7 @@ impl crate::Kernel {
             );
         }
         let request = NativeFocusRequest {
+            resident_only,
             read_attempt: attempt,
             parent_budget: parent,
             worker: context.worker,

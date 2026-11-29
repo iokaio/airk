@@ -53,7 +53,12 @@ impl StageOwner {
         // claims the stage afterwards sees it in flight (or this call sees the
         // stage not Ready).
         #[cfg(feature = "local-inference")]
-        let _model_use = self.begin_model_use(supervisor).await?;
+        let _model_use = if request.resident_only {
+            let Some(guard) = super::idle::try_resident_use(&self.lifecycle)? else { return Ok(None) };
+            guard
+        } else {
+            self.begin_model_use(supervisor).await?
+        };
         let application = self.application(
             request.worker,
             request.authority,
@@ -213,6 +218,7 @@ impl StageOwner {
                     self.score_request(
                         &handle,
                         ScoreRequest {
+                        only_if_idle: request.resident_only,
                             worker: request.worker.worker,
                             scope: request.scope.clone(),
                             task: Task::FocusRank,

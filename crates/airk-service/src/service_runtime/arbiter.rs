@@ -151,17 +151,53 @@ impl Owner {
     }
     #[cfg(feature = "local-inference")]
     pub(super) fn hook_model_gate(&self, on_cpu_allowed: bool, yield_busy: bool) -> bool {
-        let Ok(status) = self.focus.status() else {
-            return false;
-        };
-        if yield_busy && (status.running > 0 || status.queued > 0) {
-            return false;
-        }
-        !(!on_cpu_allowed
-            && self.focus.current_device_configuration().is_ok_and(|document| {
-                document.focus.device_policy == airk_core::arbiter::device::DevicePolicy::Cpu
-            }))
+        self.hook_resident(yield_busy).is_some_and(|(_, cpu)| on_cpu_allowed || !cpu)
     }
+
+    #[cfg(feature = "local-inference")]
+    fn hook_resident(&self, yield_busy: bool) -> Option<(airk_core::identity::Sha256Digest, bool)> {
+        use airk_kernel::arbiter::device_runtime::NativeConfiguration;
+        let configuration = self.focus.read_configuration().ok()?;
+        let selected = configuration.selected_profile(Stage::Focus)?;
+        let (availability, profile, queued, running, cpu) = match configuration {
+            NativeConfiguration::Device { document, selected } => {
+                let status = self.focus.device_stage_status(&document).ok()?;
+                let cpu = selected.get(&Stage::Focus)?.device_execution.is_none();
+                (status.availability, status.active_profile, status.queued, status.running, cpu)
+            }
+            NativeConfiguration::Legacy(_) => {
+                let status = self.focus.status().ok()?;
+                (status.availability, status.active_profile, status.queued, status.running, true)
+            }
+        };
+        (availability == Availability::Ready && profile == Some(selected)
+            && !(yield_busy && (running > 0 || queued > 0))).then_some((selected, cpu))
+    }
+    /// A cached score remains eligible only for its original, still resident Focus profile.
+    pub(super) fn hook_ranking_identity_matches(&self, ranking: &airk_core::agent_assist::HookRanking) -> bool {
+        #[cfg(not(feature = "local-inference"))]
+        { let _ = ranking; false }
+        #[cfg(feature = "local-inference")]
+        {
+            let matches = || -> Result<bool> {
+                let current = self.focus.read_configuration()?;
+                let resident = self.hook_resident(false);
+                let id = &ranking.identity;
+                let scope = &ranking.scope;
+                if resident.map(|(profile, _)| profile) != Some(id.profile)
+                    || current.revision() != scope.configuration_revision || current.catalog() != scope.catalog
+                    || current.installation() != scope.installation || current.selected_profile(Stage::Focus) != Some(id.profile)
+                    || !current.eligible_for(Stage::Focus, scope.index_id, Task::FocusRank) {
+                    return Ok(false);
+                }
+                let profile = self.focus.profile_description(id.profile)?;
+                Ok(profile.advice_runtime()? == id.runtime && profile.compiler == id.compiler
+                    && profile.calibration == id.calibration && profile.task_policies.get(&Task::FocusRank) == Some(&id.task_policy))
+            };
+            matches().unwrap_or(false)
+        }
+    }
+
     fn stage(&self, stage: Stage) -> &StageOwner {
         match stage {
             Stage::Focus => &self.focus,

@@ -48,13 +48,13 @@ pub fn xunit_method_selectors(source: &str, names: &[String]) -> BTreeMap<String
     matches.into_values().flatten().collect()
 }
 
-fn field_name<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
+pub(super) fn field_name<'a>(node: Node<'_>, source: &'a str) -> Option<&'a str> {
     node.child_by_field_name("name")?
         .utf8_text(source.as_bytes())
         .ok()
 }
 
-fn plain_name(name: &str) -> bool {
+pub(super) fn plain_name(name: &str) -> bool {
     let mut bytes = name.bytes();
     bytes
         .next()
@@ -62,14 +62,14 @@ fn plain_name(name: &str) -> bool {
         && bytes.all(|c| c.is_ascii_alphanumeric() || c == b'_')
 }
 
-fn has_modifier(node: Node<'_>, source: &str, modifier: &str) -> bool {
+pub(super) fn has_modifier(node: Node<'_>, source: &str, modifier: &str) -> bool {
     let mut walk = node.walk();
     node.named_children(&mut walk).any(|child| {
         child.kind() == "modifier" && child.utf8_text(source.as_bytes()).ok() == Some(modifier)
     })
 }
 
-fn selector(
+pub(super) fn selector(
     method: Node<'_>,
     name: &str,
     source: &str,

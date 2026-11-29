@@ -22223,3 +22223,43 @@ Heron candidate freeze, 28 November local time. The original Windows batch settl
 Heron measurement controls. The frozen predecessor receipts are pinned and included in renewed part-one admission. Fifteen model-free harness regressions passed. The exact-text exporter passed three controls and recovered all 859 bytes of the original ServiceWire G1 addition with SHA-256 e8e9638a0152dac070beb368d7d730923621b8c6ac689622fb8ed1ae535fb799. The historical replay checked 15 completed tools including nine read bodies, 98 numbered search rows and both edit preimages. The export reports raw client additions separately for each arm and records absent, empty and failed callbacks. No new paid actor was used for these checks. The checked Windows repository preflight passed for 11,035 public files.
 
 Revised covering-hook Windows checks. Scoped adapter, session and xUnit selectors passed 31/31 (995 filtered). Integrated no-default-features checks passed 57/60 (2,810 filtered). Three fixture startups required embedded inference. With local-inference, provisioned static ORT r7 and authenticated FP16 assets, the native group passed 18/18 (49 filtered), including the synthetic hook replay, per-relationship and command checks, stale/partial/missing results, the linked selector tests and the real filesystem watcher write-to-search journey. Synthetic xUnit selector control: four distinct discovered tests, three exact selectors each selected 1/1, the historical substring pattern also ran the unrelated sibling. Adapter MSBuild props were required to discover the fixture tests. Private receipts: study/heron/qualification-observations-r2 and hs1/selector-control.json. All native checks used the single warm Phase 6 Windows target, offline and incremental. The retained private before/after exchange and renewed billed comparisons use a separate sealed native fixture.
+
+
+### 29 November 2026 UTC — Heron 4B frozen-passage relevance
+
+The verified Windows human was `TYAI\tdotn`, SID ending in `-1002`. The checked
+same-human campaign preserved the original G1 and failed r2 receipts. Before model
+use, the study froze four real ServiceWire counterbalanced prompts on six proposed
+candidates in two files, two Notebook controls, a single-candidate control and the
+original Munarium G2 coding prompt. Independent gold was stored outside both scorer
+and actor inputs. The predeclared paid diagnostic case was a17.
+
+Under the private `answer-eval-r1/study/heron/` root the retained SHA-256 identities are:
+
+| Receipt | SHA-256 |
+|---|---|
+| `ranking-4b-freeze-r1/scorer/score-inputs.json` | `60c59b0fb16230fb497ad3aeab3bbeceb72225404dbeb1e90433956b531ecc86` |
+| `ranking-4b-freeze-r1/actor/prompts.json` | `d030fe9e2fb50980f162b823bfe57b647215bb70c545a398b2f7a16aedcbde6b` |
+| `ranking-4b-freeze-r1/judge/gold.json` | `a9ccbc1cf8e1c804d34b35f43fd94cfd518451ec46c4031a52ca92bf05644567` |
+| `ranking-4b-current-r2/scores.json` | `53eb73eb15efdffcc57ecc918c4bac9fe1e95d5648e39ae2839652872217c9a7` |
+| `ranking-4b-freeze-r1/judge/offline-graded.json` | `0155370a0d98522f6029d139616d99ccae8bbc4546bcfba843ce275d4ee158ab` |
+
+Authenticated local `Qwen/Qwen3-Reranker-4B`, revision
+`22e683669bc0f0bd69640a1354a6d0aebcfeede5`, ran on the NVIDIA RTX A6000 with
+8-bit weights and float16 computation. Eight tasks × two actual prompts produced
+68 fresh prompt–passage scores with zero clipping. The instance recorded 2.547
+seconds and 8,528,227,328 peak GPU bytes. The maintained scorer
+`heron_score_intents.py` made full and neutral calls. The independent
+`hook_rank_study.py offline` authenticated the prompt hashes, passage hashes,
+candidate IDs, ordering and finite scores before joining the frozen gold. Opposite
+grades reuse the paired prompt's actual scores on identical candidates. Equal
+highest scores would share credit. No ties occurred.
+
+Primary top-method/top-file credit out of four was 0/2 in frozen input order, 2/3
+with full prompts, 1/2 with the neutral prompt and 0/1 with opposite prompts. On
+predeclared a17 the full prompt worsened file selection. See the case-level
+interpretation in back-to-rust §5.11. None of these rows measured the native
+bounded-clue extraction, literal order, resident hook wait, injected bytes, actor
+trip count, correctness or spend. Next executable comparison is the matched
+same-publication live capture using all actual retrieved candidates and exact clue
+strings, followed by independent actor grading if the accepted matched run closes.

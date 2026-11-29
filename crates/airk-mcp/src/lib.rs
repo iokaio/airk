@@ -17,6 +17,7 @@ mod execution;
 mod search_repair;
 mod lifecycle;
 pub mod read_attempt;
+pub mod hook_rank_permit;
 mod readiness;
 pub mod response;
 mod tool_catalog;
@@ -498,6 +499,10 @@ pub struct CoveringTestsArgs {
     #[serde(default)]
     #[schemars(skip)]
     pub assist_hook: Option<bool>,
+    /// Bounded prompt clues for resident Focus prefetch. Not an advertised tool argument.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_rank_permit: Option<String>,
     /// Collection-relative indexed path of the code under test, never an absolute path.
     pub path: String,
     /// One name the file defines, to narrow the links to that symbol.
@@ -1510,7 +1515,13 @@ impl AirkServer {
         let (profile, hook) = (args.assist_profile, args.assist_hook);
         self.execute_response(UsageOperation::CoveringTests, args.response, move |kernel| {
             let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
-            airk_kernel::with_assist(resolved, caller, || kernel.covering_tests(&target))
+            airk_kernel::with_assist(resolved, caller, || {
+                let mut reply = kernel.covering_tests(&target)?;
+                if let Some(query) = args.assist_rank_permit.as_deref().and_then(|permit| hook_rank_permit::consume(permit, &reply)) {
+                    kernel.rank_hook_tests(&mut reply, &query);
+                }
+                Ok(reply)
+            })
         })
         .await
     }

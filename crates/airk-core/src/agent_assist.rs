@@ -9,6 +9,7 @@
 use serde::{Deserialize, Serialize};
 
 pub mod hook;
+mod prompt;
 pub mod locate;
 pub mod map;
 pub mod session;
@@ -74,6 +75,17 @@ pub struct TestWitness {
     pub line: usize,
 }
 
+/// A qualified call from an attributed test to a particular indexed source member.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VerifiedReference {
+    pub test: String,
+    pub symbol: String,
+    pub line: usize,
+    pub source_start: usize,
+    pub source_end: usize,
+}
+
 /// One test file that covers the target, with the names it uses and the tests inside it that use them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -89,6 +101,8 @@ pub struct TestLink {
     /// Hook evidence for checking whether a returned line already showed this particular relationship.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub witnesses: Vec<TestWitness>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub verified_references: Vec<VerifiedReference>,
     /// SHA-256 of the indexed test file for each hook link, including links without line witnesses.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub content_hash: Option<String>,
@@ -131,12 +145,45 @@ pub struct TestCommand {
     pub preconditions: Vec<String>,
 }
 
+/// One canonical, verified hook candidate; text and prompt clues never enter the audit record.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct RankedHookCandidate {
+    pub path: String,
+    pub test: String,
+    pub symbol: String,
+    pub line: usize,
+    pub test_hash: String,
+}
+
+/// A complete, measured resident Focus run over precisely these source-backed candidates.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HookRanking {
+    pub candidates: Vec<RankedHookCandidate>,
+    pub ranked: Vec<usize>,
+    pub identity: crate::arbiter::FocusIdentity,
+    pub input_digest: crate::identity::Sha256Digest,
+    pub native_original_order: Vec<crate::identity::Sha256Digest>,
+    pub native_ranked_order: Vec<crate::identity::Sha256Digest>,
+    pub inference_us: u64,
+    pub publication: String,
+    pub scope: crate::arbiter::ScopeBinding,
+}
+
 /// The `covering_tests` reply (`airk.agent.tests/1`).
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CoveringTests {
     pub schema: String,
     pub target: TestsTarget,
+    /// Indexed source digest for a hook to verify a source-read observation in the working copy.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target_hash: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_publication: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hook_ranking: Option<HookRanking>,
     pub role: FileRole,
     pub language: String,
     /// Catalog entry of the target's language.

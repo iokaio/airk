@@ -8,6 +8,36 @@ use airk_core::agent_assist::hook::{
 use serde_json::json;
 
 #[test]
+fn prompt_event_rejects_sensitive_legacy_names_and_accepts_an_older_empty_prompt() {
+    let event = translate_claude(&json!({
+        "hook_event_name":"UserPromptSubmit", "session_id":"s1", "cwd":"D:/work",
+        "prompt":"Fix the timeout in src/net/SocketFactory.cs"
+    }))
+    .unwrap();
+    event.validate().unwrap();
+    let mut value = serde_json::to_value(event).unwrap();
+    assert_eq!(
+        value["event"]["clues"]["identifiers"],
+        json!(["src/net/SocketFactory.cs"])
+    );
+    assert!(!value.to_string().contains("Fix the timeout"));
+    for secret in [
+        "C:/private/ApiFile.cs",
+        "gho_AccountValue",
+        "sk_live_PaymentId",
+        "xoxp-WorkspaceName",
+    ] {
+        value["event"]["names"] = json!([secret]);
+        let event: airk_core::agent_assist::hook::HookEvent =
+            serde_json::from_value(value.clone()).unwrap();
+        assert!(event.validate().is_err());
+    }
+    value["event"] = json!({"kind":"user_prompt_submit"});
+    let old: airk_core::agent_assist::hook::HookEvent = serde_json::from_value(value).unwrap();
+    old.validate().unwrap();
+}
+
+#[test]
 fn observed_results_record_returned_bounds_and_no_source_text() {
     let mut event = json!({"session_id":"s","cwd":"D:/work","hook_event_name":"PostToolUse",
         "tool_name":"Read","tool_input":{"file_path":"other","offset":1,"limit":300},

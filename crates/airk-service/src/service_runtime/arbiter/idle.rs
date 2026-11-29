@@ -111,6 +111,17 @@ pub(super) struct UseStart {
     pub(super) reload: Option<Sha256Digest>,
 }
 
+/// Claim a Ready stage under the same lock as idle unload, preserving any cold reload marker.
+pub(super) fn try_resident_use(shared: &Arc<Mutex<lifecycle::State>>) -> Result<Option<UseGuard>> {
+    let mut state = shared.lock().map_err(|_| anyhow::anyhow!("Arbiter lifecycle unavailable"))?;
+    if state.busy || state.stopping || state.idle.in_flight != 0 || state.phase != Availability::Ready || state.idle.unloaded.is_some() {
+        return Ok(None);
+    }
+    state.idle.in_flight = state.idle.in_flight.checked_add(1).context("Arbiter call count exhausted")?;
+    state.idle.last_use = Instant::now();
+    Ok(Some(UseGuard { shared: Arc::downgrade(shared) }))
+}
+
 pub(super) fn begin_use(shared: &Arc<Mutex<lifecycle::State>>) -> Result<UseStart> {
     let mut state = shared
         .lock()
@@ -421,6 +432,22 @@ mod tests {
         shared.lock().unwrap().phase = Availability::Ready;
         restore_marker(&shared, manifest);
         assert_eq!(shared.lock().unwrap().idle.unloaded, None);
+        Ok(())
+    }
+
+    #[test]
+    fn hook_claim_refuses_competing_calls_and_does_not_consume_cold_reload() -> Result<()> {
+        let profile: Sha256Digest = "45".repeat(32).parse()?;
+        let shared = ready_stage(profile);
+        let guard = try_resident_use(&shared)?.unwrap();
+        assert!(try_resident_use(&shared)?.is_none());
+        assert_eq!(shared.lock().unwrap().idle.in_flight, 1);
+        drop(guard);
+        { let mut state = shared.lock().unwrap(); state.phase = Availability::Disabled; state.idle.unloaded = Some(profile); }
+        assert!(try_resident_use(&shared)?.is_none());
+        let state = shared.lock().unwrap();
+        assert_eq!(state.idle.in_flight, 0);
+        assert_eq!(state.idle.unloaded, Some(profile));
         Ok(())
     }
 

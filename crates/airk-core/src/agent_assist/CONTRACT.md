@@ -65,6 +65,20 @@ Rules:
   indexed source. A literal file selector may instead carry `whole_file: true` for
   an explicitly file-level recommendation. Omit ambiguous or broader commands. Explicit covering-test
   requests retain their existing file-level command shapes.
+- A hook reply may carry the source file's indexed SHA-256 as `target_hash`.
+  A link's optional `verified_references` list (up to 32) records the
+  attributed test, target member `symbol`, one-based test call `line`, and
+  the target member's inclusive `source_start` and `source_end`. For C#
+  xUnit, this requires a parsed direct call on an explicitly named type,
+  a matching namespace and a unique indexed static member in the target
+  file. For pytest, a top-level test can directly call a unique, undecorated
+  module function imported from the test project's regular sibling `src`
+  package. The test must explicitly prepend that directory and leave the
+  import binding unshadowed. Qualified module calls also require an
+  unambiguous package export. Verified pytest calls can carry the catalog's
+  exact `file::test` selector. Dynamic dispatch, indirect helper calls,
+  unproven import roots and ambiguous names leave that evidence absent.
+  A lexical witness alone cannot establish a source-read recommendation.
 - Evidence strength: a use inside a test definition is `reference`; a use
   elsewhere in a test file is `mention`; a paired file name with no use is
   `naming`. Confidence is `high` for a reference with two or more names used
@@ -407,6 +421,25 @@ definition, then callers and callees with facts before candidates, then
 configuration, then documents, each by path and line. The reply's `order`
 says which applied.
 
+### Resident Focus ranking for verified hook recommendations
+
+With `hooks.prompt.ranking=qwen` and `model.hook` enabled, a pre-tool
+covering read may rank two to sixteen verified test recommendations for one
+source member. The service issues a single-use in-process permit bound to
+the target path, source digest, publication and bounded prompt clues. The
+native Focus compiler receives the authenticated test method windows and
+the clues. The service uses a finished result only for the original scope,
+publication, matching candidates and still-resident profile. Partial, tied,
+cold, busy and late results leave the deterministic order in place.
+
+The internal `NativeFocusRequest.resident_only` flag defaults to false and
+is omitted for ordinary reads. For a hook, both the lifecycle owner and the
+queue refuse competing work without acquiring a reload. `hook_ranking`
+carries the actual Focus profile identity, native input and candidate IDs,
+measured inference time, the original and ranked native digest orders and the complete permutation. Source and prompt
+text are excluded from this field. Ordinary tool clients cannot mint a
+permit or enable a ranking by supplying private arguments.
+
 ## Decision A13: the agent surface becomes the two tools
 
 The user's decision on question 22 (28 November 2026): the seven tools
@@ -495,6 +528,30 @@ value of the section. Refusals: `settings_revision_changed`,
 The Admin page is the "Agent settings" view of the Agents destination, with
 Restore Default on each row and Restore All Defaults for a section. Explorer
 has no settings editor.
+
+The flag `hooks.facts.coveringTests` controls all covering-test additions.
+With that flag enabled, `hooks.covering.onRead` (default true) offers at
+most one previously unseen relationship on a successful source read whose
+returned lines establish the relevant definition. Read hints contain no run
+command. `hooks.covering.includeCommand` controls commands after an edit.
+The existing file and section formats accept either flag independently.
+An older settings file inherits the new flag's compiled default.
+
+The independent setting `hooks.prompt.ranking` accepts `off` (the default),
+`literal` and `qwen`. The last two modes may rank the existing verified
+read-hint candidates using clues for the current prompt. The local Qwen path
+requires an eligible resident reranker and a result within the hook deadline.
+`hooks.prompt.useNames` separately controls the older related-location preference.
+
+A4 prompt events may include a `clues` object beside the existing `names`.
+Each of `identifiers`, `errors`, `symptoms` and `constraints` holds at most eight
+values. Identifiers are bounded code-shaped names or relative paths. Errors
+are recognized codes or standard phrases. Symptoms, constraints and the optional
+task intent use a closed vocabulary. Adapters omit unsupported input, credential
+contexts and arbitrarily quoted values. The service validates the fields, keeps
+them only in transient session working state when ranking is enabled and clears
+previous clues at the next prompt. The default retains the original ordering.
+The state file and hook traces omit prompt clues. No model runs on submission.
 
 **Receipts.** Every hook reply, `find_code`, `related_code`,
 `covering_tests` and session map reply carries `settings`

@@ -135,6 +135,7 @@ fn request_fixture(
     };
     let admission = resources.reuse_optional(&reservation, Some(8 << 30))?;
     Ok(ScoreRequest {
+        only_if_idle: false,
         worker: shared.service,
         scope: ScopeBinding {
             installation: Sha256Digest::from_bytes([2; 32]),
@@ -194,6 +195,11 @@ fn per_index_capacity_includes_the_actual_running_request() -> Result<()> {
         });
     handle.configure(configuration)?;
     shared.queue.lock().unwrap().running_index = Some((first.scope.index_id, LaneKey::default()));
+    let mut hook = request_fixture(&shared, &resources, 11)?;
+    hook.only_if_idle = true;
+    let Err(busy) = handle.score(hook) else { anyhow::bail!("busy rank job was admitted") };
+    assert!(busy.is::<AdmissionRefused>());
+    assert!(shared.queue.lock().unwrap().jobs.is_empty());
     let _accepted = handle.score(first)?;
     let Err(refused) = handle.score(request_fixture(&shared, &resources, 11)?) else {
         anyhow::bail!(

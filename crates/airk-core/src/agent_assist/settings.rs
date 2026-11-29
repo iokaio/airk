@@ -230,7 +230,7 @@ settings! {
 
     fact_map: bool = true, "hooks.facts.map", "Hook facts", Limit::Flag, false, "Add the session map at session start.";
     fact_subagent_map: bool = true, "hooks.facts.subagentMap", "Hook facts", Limit::Flag, false, "Add the focused map at sub-agent start.";
-    fact_covering: bool = true, "hooks.facts.coveringTests", "Hook facts", Limit::Flag, false, "Add the covering tests after an edit.";
+    fact_covering: bool = true, "hooks.facts.coveringTests", "Hook facts", Limit::Flag, false, "Offer covering tests after reads and edits.";
     fact_related: bool = true, "hooks.facts.related", "Hook facts", Limit::Flag, false, "Add related locations after reads or searches on tracing work.";
 
     budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
@@ -248,7 +248,8 @@ settings! {
     related_max: u64 = 4, "hooks.related.max", "Hook related locations", Limit::Int(1, 10), false, "Most related locations in one addition.";
     related_skip_read: bool = true, "hooks.related.skipRead", "Hook related locations", Limit::Flag, false, "Leave out files the agent has already read.";
 
-    covering_include_command: bool = true, "hooks.covering.includeCommand", "Hook covering tests", Limit::Flag, false, "Add the command that runs only those tests.";
+    covering_on_read: bool = true, "hooks.covering.onRead", "Hook covering tests", Limit::Flag, false, "Offer one covering test on a successful read of relevant source.";
+    covering_include_command: bool = true, "hooks.covering.includeCommand", "Hook covering tests", Limit::Flag, false, "After an edit, include commands that select the suggested tests.";
     covering_max_tests: u64 = 4, "hooks.covering.maxTests", "Hook covering tests", Limit::Int(1, 20), false, "Most test files named in one addition.";
     covering_working_folder_only: bool = true, "hooks.covering.workingFolderOnly", "Hook covering tests", Limit::Flag, false, "Name only test files present in the session's working folder.";
 
@@ -257,6 +258,7 @@ settings! {
     wording_path_style: String = "plain".to_owned(), "hooks.wording.pathStyle", "Hook wording", Limit::OneOf(PATH_STYLES), false, "How paths are written in additions and the map.";
 
     expired_stricter: bool = true, "hooks.expired.stricter", "Hook behavior", Limit::Flag, false, "When a session's working state has expired, offer no related locations (covering tests still go).";
+    prompt_ranking: String = "off".into(), "hooks.prompt.ranking", "Hook behavior", Limit::OneOf(&["off", "literal", "qwen"]), false, "Rank verified read hints by current task clues: off keeps their order, literal matches terms, qwen uses an eligible resident local reranker.";
     prompt_use_names: bool = false, "hooks.prompt.useNames", "Hook behavior", Limit::Flag, false, "Keep names and paths from the user's prompt in the working state and rank related locations that match them first.";
     prefetch: bool = false, "hooks.prefetch", "Hook behavior", Limit::Flag, false, "Start the lookup at the before-tool event so the after-tool event collects a ready result.";
     shadow: bool = false, "hooks.shadow", "Hook behavior", Limit::Flag, false, "Work out every addition and record it in the trace, but add nothing to the session.";
@@ -1290,6 +1292,57 @@ mod tests {
         unique.sort();
         unique.dedup();
         assert_eq!(unique.len(), keys.len());
+    }
+
+    #[test]
+    fn read_covering_default_is_compatible_with_older_settings_and_profile_overrides() {
+        let (store, dir) = temp_store(
+            "read-covering",
+            Some(
+                r#"{
+                "hooks.covering.includeCommand": false,
+                "[profile:edit-only]": { "hooks.covering.onRead": false },
+                "[profile:no-cover]": { "hooks.facts.coveringTests": false }
+            }"#,
+            ),
+        );
+        let baseline = store.resolve(None, None).settings;
+        assert!(baseline.fact_covering && baseline.covering_on_read);
+        assert!(!baseline.covering_include_command);
+        let edit = store.resolve(Some("edit-only"), None).settings;
+        assert!(edit.fact_covering);
+        assert!(!edit.covering_on_read);
+        let none = store.resolve(Some("no-cover"), None).settings;
+        assert!(!none.fact_covering);
+        assert!(none.covering_on_read);
+        assert!(store.document("").problems.is_empty());
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn prompt_ranking_resolves_repository_and_profile_overrides_without_use_names() {
+        let (store, dir) = temp_store(
+            "rank-repo",
+            Some(
+                r#"{
+            "[repository:D:/work/on]": {"hooks.prompt.ranking":"literal"},
+            "[repository:D:/work/off]": {"hooks.prompt.ranking":"off"},
+            "[profile:local]": {"hooks.prompt.ranking":"qwen"}
+        }"#,
+            ),
+        );
+        let repo = store.resolve(None, Some("D:/work/on/src")).settings;
+        assert_eq!(repo.prompt_ranking, "literal");
+        assert!(!repo.prompt_use_names);
+        assert_eq!(store.resolve(None, None).settings.prompt_ranking, "off");
+        assert_eq!(
+            store
+                .resolve(Some("local"), Some("D:/work/off"))
+                .settings
+                .prompt_ranking,
+            "qwen"
+        );
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

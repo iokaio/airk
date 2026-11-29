@@ -9,6 +9,8 @@ use airk_core::{CodeEvidence, CodeSpan, DocumentLocation, EvidenceBasis, Fact};
 use std::path::Path;
 use tree_sitter::{Language, Node, Parser};
 
+pub mod csharp_references;
+pub mod python_references;
 mod xunit;
 pub use xunit::xunit_method_selectors;
 

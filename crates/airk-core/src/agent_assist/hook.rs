@@ -5,6 +5,7 @@
 //! the service; each adapter translates its client's input into this form and
 //! the reply back into its client's output. Contract: `CONTRACT.md` decision A4.
 use serde::{Deserialize, Serialize};
+pub use super::prompt::{extract_prompt, PromptClues};
 
 pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
 /// Bytes of context one addition after a tool may carry (about 400 tokens).
@@ -97,6 +98,8 @@ pub enum HookEventKind {
         /// when `hooks.prompt.useNames` is on (decision A14).
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         names: Vec<String>,
+        #[serde(default, skip_serializing_if = "PromptClues::is_empty")]
+        clues: PromptClues,
     },
     PreToolUse { tool: ToolKind, paths: Vec<String> },
     PostToolUse { tool: ToolKind, paths: Vec<String> },
@@ -283,11 +286,12 @@ impl HookEvent {
                 "hook event profile must be 1 to 64 letters, digits, '.', '_' or '-'"
             );
         }
-        if let HookEventKind::UserPromptSubmit { names } = &self.event {
+        if let HookEventKind::UserPromptSubmit { names, clues } = &self.event {
+            anyhow::ensure!(clues.valid(), "hook event prompt clues are invalid");
             anyhow::ensure!(names.len() <= MAX_PROMPT_NAMES, "hook event names too many prompt names");
             for name in names {
                 anyhow::ensure!(
-                    !name.is_empty() && name.len() <= MAX_PROMPT_NAME_BYTES && !name.chars().any(char::is_control),
+                    super::prompt::code_name(name),
                     "hook event prompt name out of bounds"
                 );
             }

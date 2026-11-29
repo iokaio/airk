@@ -413,11 +413,11 @@ Run airkctl map from the indexed folder (or with --root FOLDER). It prints the s
 
 ## tests-after-edit
 title: What does my agent get after it edits a file?
-words: covering tests, tests after edit, run tests, which tests, after edit, edit hook, test command, posttooluse, tests that cover
+words: covering tests, tests after edit, run tests, which tests, after edit, edit hook, test command, posttooluse, tests that cover, test hint after read
 
-After the agent edits a file inside an indexed folder, AIRK adds a short note (at most 1,600 bytes): up to four test files that cover the file, confirmed to exist in the working folder, why each covers it, and the commands that select only those tests. This comes from the covering-tests lookup, a static reading of the index.
+When the agent reads relevant source in an indexed folder, AIRK can suggest one test whose connection to the code is confirmed in the working copy. The read hint gives the relationship. After an edit AIRK can suggest additional covering tests and commands that select those tests. It checks session observations to avoid repeating relationships the agent has already seen. The default limit after an edit is four test files and 1,600 bytes.
 
-Nothing runs a test. The hook never denies a tool, rewrites arguments or replaces a result. It adds nothing when the folder is not indexed or is silenced, when no test is linked, or when the same fact was already given in the session. Settings: hooks.facts.coveringTests, hooks.covering.maxTests, hooks.covering.includeCommand and hooks.addition.maxBytes.
+Nothing runs a test. The hook never denies a tool, rewrites arguments or replaces a result. It adds nothing when the folder is not indexed or is silenced, when no test is linked, or when the same fact was already given in the session. Turn off hooks.facts.coveringTests to disable both kinds of suggestion. Turn off hooks.covering.onRead for edit-only suggestions. The default for both is on. hooks.prompt.ranking controls the order of verified read suggestions: off preserves the original order, literal matches bounded clues from the latest prompt, and qwen requests eligible local reranking. The service keeps clues only in session memory. hooks.covering.includeCommand controls commands after edits. hooks.covering.maxTests and hooks.addition.maxBytes set the limits.
 
 ## tests-cli
 title: How do I find the tests that cover a file or a symbol?
@@ -692,7 +692,7 @@ words: hook budget, hooks add too much, reduce hook output, hook size, hook byte
 
 - hooks.budget.perPrompt (6) and hooks.budget.perSession (60): additions between two prompts and in one session.
 - hooks.addition.maxBytes (1,600) and hooks.addition.maxBytesPerPrompt (8,000): size of one addition and of all additions between prompts, the map excluded.
-- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests and hooks.facts.related: turn one kind of addition off.
+- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests and hooks.facts.related: turn one kind of addition off. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.
 - hooks.covering.maxTests (4) and hooks.related.min (2) and max (4).
 - hooks.wording.style: terse (one line per fact) or full (a sentence saying why).
 - hooks.wording.factsPrefix: the label saying the text is facts, not instructions.

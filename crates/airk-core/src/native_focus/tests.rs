@@ -30,6 +30,7 @@ fn request() -> Result<NativeFocusRequest> {
     )?;
     let candidates = vec![candidate];
     Ok(NativeFocusRequest {
+        resident_only: false,
         read_attempt: ReadAttemptBudget {
             schema: 1,
             request_id: Incarnation::from_bytes([22; 16]),

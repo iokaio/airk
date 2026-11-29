@@ -25,7 +25,9 @@ use std::collections::{BTreeMap, BTreeSet};
 mod find;
 mod live;
 mod map;
+mod python;
 mod related;
+mod hook_ranking;
 
 /// Bytes of one test file's extracted text that are scanned.
 const MAX_TEST_BYTES: usize = 512 * 1024;
@@ -117,7 +119,12 @@ impl Kernel {
         let catalog = test_catalog::catalog();
         let mut reply = CoveringTests {
             schema: TESTS_SCHEMA.into(),
+            hook_publication: if matches!(caller(), Caller::Hook { .. }) {
+                Some(find::revision(&read)?)
+            } else { None },
+            hook_ranking: None,
             target: target.clone(),
+            target_hash: matches!(caller(), Caller::Hook { .. }).then(|| compact.content_hash.clone()),
             role,
             language: language.clone(),
             catalog_entry: String::new(),
@@ -257,6 +264,13 @@ impl Kernel {
             reply.more_links = links.len() - MAX_LINKS;
             links.truncate(MAX_LINKS);
         }
+        if matches!(caller(), Caller::Hook { .. }) && !links.is_empty() {
+            match entry.id.as_str() {
+                "dotnet" => self.verify_csharp_calls(&read, &compact, &symbols, &mut links)?,
+                "python" => python::verify(&read, &compact, &symbols, &mut links)?,
+                _ => {}
+            }
+        }
         reply.commands = self.commands(&read, entry, &links)?;
         if links.is_empty() {
             reply.note = Some(if symbols.is_empty() {
@@ -362,8 +376,44 @@ impl Kernel {
             content_hash: include_witnesses.then_some(artifact.content_hash),
             tests,
             witnesses,
+            verified_references: Vec::new(),
             framework: entry.framework_in(&framework_text).map(|f| f.id.clone()),
         }))
+    }
+
+    fn verify_csharp_calls(
+        &self,
+        read: &CurrentRead,
+        source: &airk_core::Artifact,
+        symbols: &BTreeSet<String>,
+        links: &mut [TestLink],
+    ) -> Result<()> {
+        use airk_ingest::syntax::csharp_references::{static_members, verified_calls};
+        let Some(text) = retained_text(read, source)? else { return Ok(()) };
+        let mut members = static_members(&text);
+        members.retain(|m| symbols.contains(&m.name));
+        let classes: BTreeSet<_> = members.iter().map(|m| m.class.clone()).collect();
+        for class in classes {
+            // An incomplete posting list or another declaration of the receiver's name cannot
+            // establish a unique indexed class. Keep the check bounded on common identifiers.
+            let page = read.lookup_paths(Lookup::FactName(&class), "", None, 16)?;
+            let mut unique = page.next_after.is_none() && page.paths.contains(&source.path);
+            for path in page.paths.iter().filter(|path| **path != source.path) {
+                if !unique { break; }
+                let other = self.current_artifact(read, path, false)?;
+                unique = !other.facts.iter().any(|f| f.kind == "definition" && f.name == class);
+            }
+            if !unique { members.retain(|m| m.class != class); }
+        }
+        if members.is_empty() { return Ok(()) }
+        for link in links {
+            if link.framework.as_deref() != Some("xunit") || link.tests.is_empty() { continue; }
+            let Some(file) = read.artifact(&link.path)? else { continue };
+            if let Some(text) = retained_text(read, &file)? {
+                link.verified_references = verified_calls(&text, &members, &link.tests);
+            }
+        }
+        Ok(())
     }
 
     /// One command per linked test file, from the catalog, filled with what the repository holds.
@@ -387,6 +437,8 @@ impl Kernel {
                 {
                     let artifact = self.current_artifact(read, &link.path, true)?;
                     out.extend(xunit_commands(link, &project.path, &artifact));
+                } else if entry.id == "python" && !link.verified_references.is_empty() {
+                    out.extend(python::commands(link, entry, project.as_ref()));
                 } else if let Some(command) = file_command(entry, link, project.as_ref()) {
                     out.push(command);
                 }
@@ -601,6 +653,14 @@ fn shell_argument(path: &str) -> Option<String> {
     } else {
         path.to_owned()
     })
+}
+
+fn retained_text(read: &CurrentRead, artifact: &airk_core::Artifact) -> Result<Option<String>> {
+    if artifact.bytes > MAX_TEST_BYTES || !read.retained_source_available(artifact) {
+        return Ok(None);
+    }
+    let bytes = read.read_retained_source_bounded(artifact, MAX_TEST_BYTES as u64)?;
+    Ok(String::from_utf8(bytes).ok())
 }
 
 struct Project {
