@@ -2725,12 +2725,12 @@ section or step named holds the detail. Update this list as work closes.
 
 ### Phase 4: the two tools
 
-- [ ] Contract decisions recorded: `airk.agent.find/1`, `airk.agent.related/1`, the `MCP_TOOLS` change
-- [ ] 4.1 `find_code`
-- [ ] 4.2 `related_code`, for a change and for a trace
-- [ ] 4.3 Optional reranking when the model is resident
-- [ ] 4.4 Related locations after a search or a read
-- [ ] 4.5 The seven tools leave MCP; pins and generated outputs regenerated; manual and skill text removed from the agent path
+- [x] Contract decisions recorded: `airk.agent.find/1`, `airk.agent.related/1`, the `MCP_TOOLS` change (decisions A9 to A13 in `airk-core/src/agent_assist/CONTRACT.md`)
+- [x] 4.1 `find_code`
+- [x] 4.2 `related_code`, for a change and for a trace
+- [x] 4.3 Optional reranking when the model is resident (through the canonical Focus path; not exercised with a resident model)
+- [x] 4.4 Related locations after a search or a read
+- [x] 4.5 The seven tools leave MCP; pins and generated outputs regenerated; MCP server instructions rewritten for the two tools; no product code installs a skill. The study-only `crates/airkctl/skills/airk-tools/SKILL.md` still names the seven tools and is left for the harness owner, since Gecko checks its digest
 - [ ] 4.6 Surface tokens measured, cold and cached
 
 ### Phase 5: the same facts for people

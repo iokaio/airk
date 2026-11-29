@@ -250,6 +250,30 @@ pub fn verify_saved_source(
     })
 }
 
+/// Read one live source file under a registered root, read-only and no-follow, for live
+/// confirmation of a location (`agent_assist/CONTRACT.md` decision A10). The locator rules are
+/// `verify_saved_source`'s; a file longer than `limit` is refused, never cut.
+pub fn read_live_source(root: &Path, relative: &Path, limit: usize) -> Result<Vec<u8>> {
+    let logical = relative.to_str().context("non-UTF-8 source locator")?;
+    ensure!(
+        root.is_absolute()
+            && !logical.is_empty()
+            && !logical.contains(['\\', ':', '\0'])
+            && !logical
+                .split('/')
+                .any(|part| matches!(part, "" | "." | ".."))
+            && relative
+                .components()
+                .all(|part| matches!(part, Component::Normal(_))),
+        "invalid source locator"
+    );
+    let path = root.join(relative);
+    require_nonarchive(&path)?;
+    let bytes = read(root, &path, limit, limit.saturating_add(1))?;
+    ensure!(bytes.len() <= limit, "live source exceeds byte limit");
+    Ok(bytes)
+}
+
 /// Capture an explicit administrative input using one authorized canonical path.
 /// Authorization runs before resolution and again on the exact resolved path
 /// passed to protected traversal; no subsequent resolution may redirect capture.

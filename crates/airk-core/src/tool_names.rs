@@ -23,19 +23,14 @@ pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 9] = [
     ("status", "index_status"),
 ];
 
-/// The public tools an MCP client sees and may call (user decision, 27
-/// November 2026): the core retrieval tools only. Every other operation
-/// stays in the CLI, Admin and Workbench; an MCP call to it is refused as
-/// an unknown tool, under its public or its native name.
-pub const MCP_TOOLS: [&str; 7] = [
-    "gather_context",
-    "search_passages",
-    "find_definition",
-    "find_identifier_occurrences",
-    "read_indexed_range",
-    "outline_file",
-    "list_indexed_files",
-];
+/// The public tools an MCP client sees and may call: the two agent tools
+/// (`agent_assist/CONTRACT.md` decision A13). The user's decision on
+/// question 22 of `docs/arbiter/back-to-rust.md` section 6.10 (28 November
+/// 2026) dropped the seven earlier retrieval tools from MCP outright. Every
+/// other operation, those seven included, stays in the CLI, Admin, Explorer
+/// and Workbench; an MCP call to it is refused as an unknown tool, under its
+/// public or its native name.
+pub const MCP_TOOLS: [&str; 2] = ["find_code", "related_code"];
 
 /// Whether an MCP client may see and call `name`: one of [`MCP_TOOLS`], or
 /// the native `airk_*` name of one. An old public name selects nothing.
@@ -111,7 +106,7 @@ mod tests {
             "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",
             "renamed": renamed,
             "mcp_tools": MCP_TOOLS,
-            "mcp_decision": "27 November 2026: MCP advertises and accepts only seven core retrieval tools; find_references renamed find_identifier_occurrences",
+            "mcp_decision": "28 November 2026 (question 22): MCP advertises and accepts only find_code and related_code; the seven earlier retrieval tools were dropped outright",
         });
         let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
         if std::env::var_os("AIRK_WRITE_PUBLIC_TOOL_NAMES").as_deref()
@@ -172,16 +167,11 @@ mod tests {
     }
 
     #[test]
-    fn mcp_offers_exactly_the_seven_core_retrieval_tools_under_either_spelling() {
-        // Literal list from the user's decision of 27 November 2026.
+    fn mcp_offers_exactly_the_two_agent_tools_under_either_spelling() {
+        // Literal list from the user's decision of 28 November 2026 (question 22).
         let kept = [
-            ("gather_context", "airk_answer"),
-            ("search_passages", "airk_search"),
-            ("find_definition", "airk_symbols"),
-            ("find_identifier_occurrences", "airk_references"),
-            ("read_indexed_range", "airk_read_file"),
-            ("outline_file", "airk_outline"),
-            ("list_indexed_files", "airk_list_files"),
+            ("find_code", "airk_find_code"),
+            ("related_code", "airk_related_code"),
         ];
         for (public, native) in kept {
             assert!(on_mcp(public), "{public}");
@@ -199,6 +189,11 @@ mod tests {
             // Removed the same day: the CLI keeps context, file_info and status.
             "read_around", "file_info", "index_status", "airk_context", "airk_file_info",
             "airk_status",
+            // Dropped on 28 November 2026 (question 22): the CLI keeps all seven.
+            "gather_context", "search_passages", "find_definition", "find_identifier_occurrences",
+            "read_indexed_range", "outline_file", "list_indexed_files", "airk_answer",
+            "airk_search", "airk_symbols", "airk_references", "airk_read_file", "airk_outline",
+            "airk_list_files", "covering_tests", "airk_covering_tests",
         ] {
             assert!(!on_mcp(gone), "{gone}");
         }

@@ -926,6 +926,9 @@ fn only_evidence_and_parse_catalogs_offer_explicit_verification_controls() {
                     | "airk_query_scope"
                     // Names tests and commands from index facts; it returns no source evidence to verify.
                     | "airk_covering_tests"
+                    // Confirm each location against the working files themselves (decision A10).
+                    | "airk_find_code"
+                    | "airk_related_code"
             ),
             "{}",
             tool.name

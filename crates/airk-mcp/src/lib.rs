@@ -458,6 +458,51 @@ pub struct CoveringTestsArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct FindCodeArgs {
+    #[serde(flatten)]
+    pub response: ResponseArgs,
+    /// A name, a dotted name, or a phrase.
+    pub query: String,
+    /// Only `definition`, `uses` or `text`; default: definitions, then uses, then text.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub kind: Option<airk_core::agent_assist::tools::FindKind>,
+    /// Indexed path prefix to look under.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Locations to return, 1..32 (default 8).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<usize>,
+    /// Adds each definition's syntax kind and signature.
+    #[serde(default)]
+    pub detail: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RelatedCodeArgs {
+    #[serde(flatten)]
+    pub response: ResponseArgs,
+    /// A path, a path:line, or a symbol. Give this or change.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub target: Option<String>,
+    /// One or two sentences saying what is to be changed. Give this or target.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub change: Option<String>,
+    /// `change` (default) or `trace`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub purpose: Option<airk_core::agent_assist::tools::Purpose>,
+    /// A revision from an earlier reply; files republished after it are listed in changed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<String>,
+    /// Time limit in milliseconds, 1..30000 (default 15000).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deadline_ms: Option<u64>,
+    #[serde(default)]
+    pub detail: bool,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct OutlineArgs {
     #[serde(flatten)]
     pub verification: response::VerificationArgs,
@@ -1377,6 +1422,53 @@ impl AirkServer {
         };
         self.execute_response(UsageOperation::CoveringTests, args.response, move |kernel| {
             kernel.covering_tests(&target)
+        })
+        .await
+    }
+
+    #[tool(
+        name = "airk_find_code",
+        description = "Where a name or phrase is in the indexed code: definitions first, then uses, then text. Each location has its path and line, the range of the enclosing definition to read, and the file's role; a definition adds how many places use it and its covering tests. Locations are checked against the working files.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn find_code(&self, Parameters(args): Parameters<FindCodeArgs>) -> CallToolResult {
+        let request = airk_core::agent_assist::tools::FindRequest {
+            query: args.query,
+            kind: args.kind,
+            path: args.path,
+            limit: args.limit,
+            detail: args.detail,
+        };
+        self.execute_response(UsageOperation::FindCode, args.response, move |kernel| {
+            kernel.find_code(&request)
+        })
+        .await
+    }
+
+    #[tool(
+        name = "airk_related_code",
+        description = "What belongs with a target or a described change: its definition, callers, callees, the configuration and documents that name it, each a range with a role and a one-line reason, then the tests that cover it and the command that runs only those. purpose=trace gives the call path in order instead. Calls with more than one possible definition are marked candidate.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn related_code(&self, Parameters(args): Parameters<RelatedCodeArgs>) -> CallToolResult {
+        let request = airk_core::agent_assist::tools::RelatedRequest {
+            target: args.target,
+            change: args.change,
+            purpose: args.purpose,
+            since: args.since,
+            deadline_ms: args.deadline_ms,
+            detail: args.detail,
+        };
+        self.execute_response(UsageOperation::RelatedCode, args.response, move |kernel| {
+            kernel.related_code(&request)
         })
         .await
     }

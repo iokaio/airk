@@ -179,15 +179,146 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<HookRepl
         .collect();
     let folder = locate::Located { root: working_root, ..folder };
     match tool {
-        ToolKind::Read => {
-            let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-            let policy = hooks.policy.clone();
-            hooks.sessions.note_paths(&policy, &key, &inside, &[]);
-            Ok(HookReply::nothing(HookReason::Observed))
+        ToolKind::Read | ToolKind::Search => {
+            // After a search or a read on tracing work, a few related locations (decision A13).
+            let tracing = {
+                let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+                let policy = hooks.policy.clone();
+                if *tool == ToolKind::Read {
+                    hooks.sessions.note_paths(&policy, &key, &inside, &[]);
+                }
+                hooks
+                    .sessions
+                    .get(&key)
+                    .and_then(|record| record.working.as_ref())
+                    .is_some_and(|working| working.read.len() >= TRACING_READS && working.edited.is_empty())
+            };
+            if !tracing || inside.is_empty() {
+                return Ok(HookReply::nothing(if *tool == ToolKind::Read { HookReason::Observed } else { HookReason::NothingToAdd }));
+            }
+            related_after_read(state, &control, &key, &folder, &inside, now).await
         }
-        ToolKind::Search | ToolKind::Other => Ok(HookReply::nothing(HookReason::NothingToAdd)),
+        ToolKind::Other => Ok(HookReply::nothing(HookReason::NothingToAdd)),
         ToolKind::Edit => covering_after_edit(state, &control, &key, &folder, &inside, now).await,
     }
+}
+
+/// Files the session must have read, with nothing edited, before reads count as tracing work.
+const TRACING_READS: usize = 3;
+/// Related locations one addition names (section 6.10: two to four).
+const MIN_RELATED: usize = 2;
+const MAX_RELATED: usize = 4;
+
+/// Related locations for a file just read or searched: facts only, confirmed in the working folder,
+/// never a file the session has already read, never one already supplied.
+async fn related_after_read(
+    state: &Arc<State>,
+    control: &Path,
+    key: &SessionKey,
+    folder: &locate::Located,
+    paths: &[String],
+    now: u64,
+) -> anyhow::Result<HookReply> {
+    let mut last_reason = HookReason::NothingToAdd;
+    for relative in paths.iter().take(2) {
+        let fact = format!("related:{relative}");
+        let decision = {
+            let hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+            hooks.sessions.decide(&hooks.policy, key, &fact)
+        };
+        match decision {
+            Decision::AlreadySupplied => {
+                last_reason = HookReason::AlreadySupplied;
+                continue;
+            }
+            Decision::BudgetSpent => return Ok(HookReply::nothing(HookReason::BudgetSpent)),
+            Decision::Supply => {}
+        }
+        let mut arguments = Map::new();
+        arguments.insert("target".into(), json!(relative));
+        let response = open_reads::response(
+            state,
+            open_reads::OpenCall {
+                index_names: vec![folder.index.clone()],
+                set_names: Vec::new(),
+                workspace: None,
+                configured_scope: None,
+                tool: "airk_related_code".into(),
+                arguments,
+                mode: airk_core::service::ToolResponseMode::Full,
+                client: airk_core::usage::ClientFamily::ClaudeCode,
+            },
+        )
+        .await;
+        let Some(reply) = tool_reply(&response, airk_core::agent_assist::tools::RELATED_SCHEMA) else { continue };
+        let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+        let policy = hooks.policy.clone();
+        let rendered = render_related(&reply, &folder.root, relative, &|path| hooks.sessions.has_read(key, path), &|id| {
+            hooks.sessions.decide(&policy, key, id) == Decision::Supply
+        });
+        if let Some((text, ids)) = rendered {
+            hooks.sessions.supplied(&policy, key, &fact, now);
+            for id in &ids {
+                hooks.sessions.supplied(&policy, key, id, now);
+            }
+            hooks.save(control);
+            return Ok(HookReply::added(text));
+        }
+    }
+    Ok(HookReply::nothing(last_reason))
+}
+
+/// Two to four related locations as statements of fact, or `None`. Each returned identifier is the
+/// session fact for one location (`related-at:<path>:<start>`).
+pub(super) fn render_related(
+    reply: &Value,
+    root: &str,
+    relative: &str,
+    already_read: &dyn Fn(&str) -> bool,
+    may_supply: &dyn Fn(&str) -> bool,
+) -> Option<(String, Vec<String>)> {
+    let mut lines = Vec::new();
+    let mut ids = Vec::new();
+    for location in reply.get("locations")?.as_array()? {
+        if lines.len() == MAX_RELATED {
+            break;
+        }
+        let path = location.get("path")?.as_str()?;
+        let role = location.get("role").and_then(Value::as_str).unwrap_or("");
+        // Facts only (question 13), never the file just read, a definition of it, or a file already read.
+        if location.get("basis").and_then(Value::as_str) != Some("fact")
+            || role == "definition"
+            || path == relative
+            || already_read(path)
+            || !Path::new(root).join(path).is_file()
+        {
+            continue;
+        }
+        let range = location.get("range")?;
+        let (start, end) = (range.get("start")?.as_u64()?, range.get("end")?.as_u64()?);
+        let id = format!("related-at:{path}:{start}");
+        if !may_supply(&id) {
+            continue;
+        }
+        let why = location.get("why").and_then(Value::as_str).unwrap_or(role);
+        lines.push(format!("- {path}:{start}-{end} ({role}): {why}"));
+        ids.push(id);
+    }
+    if lines.len() < MIN_RELATED {
+        return None;
+    }
+    let mut text = format!("Related to {relative} (AIRK index):\n{}", lines.join("\n"));
+    if text.len() > MAX_TOOL_ADDITION_BYTES {
+        let mut cut = MAX_TOOL_ADDITION_BYTES;
+        while !text.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        text.truncate(cut);
+        if let Some(line) = text.rfind('\n') {
+            text.truncate(line);
+        }
+    }
+    Some((text, ids))
 }
 
 async fn covering_after_edit(
@@ -235,7 +366,7 @@ async fn covering_after_edit(
             },
         )
         .await;
-        let Some(reply) = covering_reply(&response) else { continue };
+        let Some(reply) = tool_reply(&response, airk_core::agent_assist::TESTS_SCHEMA) else { continue };
         if let Some(text) = render(&reply, &folder.root, relative) {
             parts.push(text);
             let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
@@ -262,14 +393,14 @@ async fn covering_after_edit(
     Ok(HookReply::added(text))
 }
 
-/// The `airk.agent.tests/1` object inside a tool envelope, wherever the scoped reply put it.
-fn covering_reply(response: &airk_core::service::ControlResponse) -> Option<Value> {
+/// The reply object of `schema` inside a tool envelope, wherever the scoped reply put it.
+fn tool_reply(response: &airk_core::service::ControlResponse, schema: &str) -> Option<Value> {
     let airk_core::service::ControlResponse::ToolResult { result } = response else { return None };
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
         return None;
     }
     let text = result.get("content")?.as_array()?.iter().find_map(|part| part.get("text")?.as_str())?;
-    find_schema(&serde_json::from_str::<Value>(text).ok()?, airk_core::agent_assist::TESTS_SCHEMA).cloned()
+    find_schema(&serde_json::from_str::<Value>(text).ok()?, schema).cloned()
 }
 
 fn find_schema<'a>(value: &'a Value, schema: &str) -> Option<&'a Value> {
@@ -352,8 +483,44 @@ pub(super) fn sessions(state: &Arc<State>, clear: Option<Option<(String, String)
 
 #[cfg(test)]
 mod tests {
-    use super::render;
+    use super::{render, render_related};
     use serde_json::json;
+
+    #[test]
+    fn related_locations_are_facts_present_in_the_working_folder_and_not_yet_read() {
+        let root = tempfile::tempdir().unwrap();
+        for path in ["src/lib.rs", "src/price.rs", "src/read.rs", "config/app.toml"] {
+            std::fs::create_dir_all(root.path().join(path).parent().unwrap()).unwrap();
+            std::fs::write(root.path().join(path), "x").unwrap();
+        }
+        let location = |path: &str, start: u64, role: &str, basis: &str, why: &str| {
+            json!({"path": path, "range": {"start": start, "end": start + 2}, "role": role, "basis": basis, "why": why})
+        };
+        let reply = json!({
+            "schema": "airk.agent.related/1",
+            "locations": [
+                location("src/price.rs", 5, "definition", "fact", "defines apply_tax"),
+                location("src/lib.rs", 2, "caller", "fact", "checkout calls apply_tax"),
+                location("src/legacy.rs", 1, "callee", "fact", "gone from the working folder"),
+                location("src/other.rs", 1, "callee", "candidate", "one of 2 definitions"),
+                location("src/read.rs", 9, "caller", "fact", "already read"),
+                location("config/app.toml", 1, "configuration", "fact", "names apply_tax"),
+            ]
+        });
+        let root = root.path().to_str().unwrap();
+        let (text, ids) = render_related(&reply, root, "src/price.rs", &|p| p == "src/read.rs", &|_| true).unwrap();
+        assert_eq!(
+            text,
+            "Related to src/price.rs (AIRK index):\n- src/lib.rs:2-4 (caller): checkout calls apply_tax\n\
+             - config/app.toml:1-3 (configuration): names apply_tax"
+        );
+        assert_eq!(ids, ["related-at:src/lib.rs:2", "related-at:config/app.toml:1"]);
+        // Once supplied, a location is not offered again, and one alone is not worth adding.
+        assert_eq!(
+            render_related(&reply, root, "src/price.rs", &|p| p == "src/read.rs", &|id| id != "related-at:src/lib.rs:2"),
+            None
+        );
+    }
 
     #[test]
     fn an_addition_names_only_test_files_present_in_the_working_folder() {

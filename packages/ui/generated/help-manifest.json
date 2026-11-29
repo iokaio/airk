@@ -1170,7 +1170,7 @@
         "tools"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# MCP tool discovery and arguments\n\nUse airk_help with tool set to an exact tool name to read its actual description and input schema. The public unified catalog uses unprefixed names and can vary with the connection's authority. airkctl tools list and airkctl tools help TOOL expose the actual native catalog; known airk_ compatibility aliases remain callable. The evidence names below describe those compatibility aliases; use their unprefixed counterparts on the unified MCP connection. Required fields, defaults and supported enum values come from the running tool catalog.\nairk_list_files discovers indexed paths. airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts. airk_file_info explains extraction and coordinates. airk_outline, airk_symbols and airk_code_facts navigate code. airk_imports, airk_references and airk_relationships supply explicitly limited dependency/occurrence evidence. airk_document_facts finds structured and prose facts. airk_changes validates remembered evidence. airk_capabilities reports supported adapters. airk_status reports index/runtime/work observations. airk_help explains usage.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected."
+      "body": "# MCP tool discovery and arguments\n\nUse airk_help with tool set to an exact tool name to read its actual description and input schema. The public unified catalog uses unprefixed names and can vary with the connection's authority. airkctl tools list and airkctl tools help TOOL expose the actual native catalog; known airk_ compatibility aliases remain callable. Since 28 November 2026 an MCP connection offers only find_code and related_code (definitions, uses and covering tests; related locations, callers, callees and the command that runs only the covering tests); the evidence operations named below are reached with airkctl tools call, Explorer and Workbench. Required fields, defaults and supported enum values come from the running tool catalog.\nairk_list_files discovers indexed paths. airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts. airk_file_info explains extraction and coordinates. airk_outline, airk_symbols and airk_code_facts navigate code. airk_imports, airk_references and airk_relationships supply explicitly limited dependency/occurrence evidence. airk_document_facts finds structured and prose facts. airk_changes validates remembered evidence. airk_capabilities reports supported adapters. airk_status reports index/runtime/work observations. airk_help explains usage.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected."
     },
     {
       "id": "engine.tool-selection",
@@ -2801,6 +2801,78 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Use when you need the tests that cover an indexed file, or one symbol it defines, and how to run only those. Returns test files with their evidence (a test that uses the code, a test file that names it, or a test file paired by name), the tests inside them that use it, and a command for each project from the test-run catalog with its trust level. Static reading only: tests that reach code through HTTP or reflection are not seen, and the reply says when there is no link or no command. Runs nothing.",
+      "inputSchema": {
+        "$defs": {
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Collection-relative indexed path of the code under test, never an absolute path.",
+            "type": "string"
+          },
+          "project": {
+            "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          },
+          "symbol": {
+            "description": "One name the file defines, to narrow the links to that symbol.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "covering_tests"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Troubleshoot AIRK: full published coverage, runtime versions and process identities, scoped job/queue state, worker progress, source watcher and sampled waits. The MCP frontend adds configured query_concurrency from admission. Read-only; may be slower and larger than index_status. Use index_status for routine readiness checks. response_mode=full detail is always included; does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
@@ -3146,6 +3218,112 @@
         "type": "object"
       },
       "name": "file_info"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Where a name or phrase is in the indexed code: definitions first, then uses, then text. Each location has its path and line, the range of the enclosing definition to read, and the file's role; a definition adds how many places use it and its covering tests. Locations are checked against the working files.",
+      "inputSchema": {
+        "$defs": {
+          "FindKind": {
+            "description": "What a `find_code` location matched.",
+            "enum": [
+              "definition",
+              "uses",
+              "text"
+            ],
+            "type": "string"
+          },
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "default": false,
+            "description": "Adds each definition's syntax kind and signature.",
+            "type": "boolean"
+          },
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FindKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only `definition`, `uses` or `text`; default: definitions, then uses, then text."
+          },
+          "limit": {
+            "description": "Locations to return, 1..32 (default 8).",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "Indexed path prefix to look under.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project": {
+            "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "query": {
+            "description": "A name, a dotted name, or a phrase.",
+            "type": "string"
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "find_code"
     },
     {
       "annotations": {
@@ -4289,6 +4467,116 @@
         "type": "object"
       },
       "name": "find_identifier_occurrences"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "What belongs with a target or a described change: its definition, callers, callees, the configuration and documents that name it, each a range with a role and a one-line reason, then the tests that cover it and the command that runs only those. purpose=trace gives the call path in order instead. Calls with more than one possible definition are marked candidate.",
+      "inputSchema": {
+        "$defs": {
+          "Purpose": {
+            "enum": [
+              "change",
+              "trace"
+            ],
+            "type": "string"
+          },
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "description": "One or two sentences saying what is to be changed. Give this or target.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deadline_ms": {
+            "description": "Time limit in milliseconds, 1..30000 (default 15000).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "detail": {
+            "default": false,
+            "type": "boolean"
+          },
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Purpose"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`change` (default) or `trace`."
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          },
+          "since": {
+            "description": "A revision from an earlier reply; files republished after it are listed in changed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "description": "A path, a path:line, or a symbol. Give this or change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "related_code"
     },
     {
       "annotations": {
@@ -6855,6 +7143,73 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "Use when you need the tests that cover an indexed file, or one symbol it defines, and how to run only those. Returns test files with their evidence (a test that uses the code, a test file that names it, or a test file paired by name), the tests inside them that use it, and a command for each project from the test-run catalog with its trust level. Static reading only: tests that reach code through HTTP or reflection are not seen, and the reply says when there is no link or no command. Runs nothing.",
+      "inputSchema": {
+        "$defs": {
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "path": {
+            "description": "Collection-relative indexed path of the code under test, never an absolute path.",
+            "type": "string"
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          },
+          "symbol": {
+            "description": "One name the file defines, to narrow the links to that symbol.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "path"
+        ],
+        "type": "object"
+      },
+      "name": "airk_covering_tests"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Troubleshoot AIRK: full published coverage, runtime versions and process identities, scoped job/queue state, worker progress, source watcher and sampled waits. The MCP frontend adds configured query_concurrency from admission. Read-only; may be slower and larger than airk_status. Use airk_status for routine readiness checks. response_mode=full detail is always included; does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
@@ -7185,6 +7540,107 @@
         "type": "object"
       },
       "name": "airk_file_info"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "Where a name or phrase is in the indexed code: definitions first, then uses, then text. Each location has its path and line, the range of the enclosing definition to read, and the file's role; a definition adds how many places use it and its covering tests. Locations are checked against the working files.",
+      "inputSchema": {
+        "$defs": {
+          "FindKind": {
+            "description": "What a `find_code` location matched.",
+            "enum": [
+              "definition",
+              "uses",
+              "text"
+            ],
+            "type": "string"
+          },
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "detail": {
+            "default": false,
+            "description": "Adds each definition's syntax kind and signature.",
+            "type": "boolean"
+          },
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "kind": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/FindKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only `definition`, `uses` or `text`; default: definitions, then uses, then text."
+          },
+          "limit": {
+            "description": "Locations to return, 1..32 (default 8).",
+            "format": "uint",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "path": {
+            "description": "Indexed path prefix to look under.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query": {
+            "description": "A name, a dotted name, or a phrase.",
+            "type": "string"
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "type": "object"
+      },
+      "name": "airk_find_code"
     },
     {
       "annotations": {
@@ -8267,6 +8723,111 @@
         "type": "object"
       },
       "name": "airk_references"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
+      "description": "What belongs with a target or a described change: its definition, callers, callees, the configuration and documents that name it, each a range with a role and a one-line reason, then the tests that cover it and the command that runs only those. purpose=trace gives the call path in order instead. Calls with more than one possible definition are marked candidate.",
+      "inputSchema": {
+        "$defs": {
+          "Purpose": {
+            "enum": [
+              "change",
+              "trace"
+            ],
+            "type": "string"
+          },
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "change": {
+            "description": "One or two sentences saying what is to be changed. Give this or target.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "deadline_ms": {
+            "description": "Time limit in milliseconds, 1..30000 (default 15000).",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "detail": {
+            "default": false,
+            "type": "boolean"
+          },
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "purpose": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/Purpose"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "`change` (default) or `trace`."
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          },
+          "since": {
+            "description": "A revision from an earlier reply; files republished after it are listed in changed.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target": {
+            "description": "A path, a path:line, or a symbol. Give this or change.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "name": "airk_related_code"
     },
     {
       "annotations": {
@@ -9961,6 +10522,73 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
+        "description": "Use when you need the tests that cover an indexed file, or one symbol it defines, and how to run only those. Returns test files with their evidence (a test that uses the code, a test file that names it, or a test file paired by name), the tests inside them that use it, and a command for each project from the test-run catalog with its trust level. Static reading only: tests that reach code through HTTP or reflection are not seen, and the reply says when there is no link or no command. Runs nothing.",
+        "inputSchema": {
+          "$defs": {
+            "ResponseMode": {
+              "enum": [
+                "terse",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "include_status": {
+              "default": false,
+              "description": "Include current freshness/readiness even when unchanged on this connection.",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "Collection-relative indexed path of the code under test, never an absolute path.",
+              "type": "string"
+            },
+            "reply_detail": {
+              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+              "enum": [
+                "lean",
+                "rich",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "response_mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResponseMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            },
+            "symbol": {
+              "description": "One name the file defines, to narrow the links to that symbol.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "airk_covering_tests"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "Troubleshoot AIRK: full published coverage, runtime versions and process identities, scoped job/queue state, worker progress, source watcher and sampled waits. The MCP frontend adds configured query_concurrency from admission. Read-only; may be slower and larger than airk_status. Use airk_status for routine readiness checks. response_mode=full detail is always included; does not start indexing or repair.",
         "inputSchema": {
           "$defs": {
@@ -10291,6 +10919,107 @@
           "type": "object"
         },
         "name": "airk_file_info"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Where a name or phrase is in the indexed code: definitions first, then uses, then text. Each location has its path and line, the range of the enclosing definition to read, and the file's role; a definition adds how many places use it and its covering tests. Locations are checked against the working files.",
+        "inputSchema": {
+          "$defs": {
+            "FindKind": {
+              "description": "What a `find_code` location matched.",
+              "enum": [
+                "definition",
+                "uses",
+                "text"
+              ],
+              "type": "string"
+            },
+            "ResponseMode": {
+              "enum": [
+                "terse",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "default": false,
+              "description": "Adds each definition's syntax kind and signature.",
+              "type": "boolean"
+            },
+            "include_status": {
+              "default": false,
+              "description": "Include current freshness/readiness even when unchanged on this connection.",
+              "type": "boolean"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FindKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only `definition`, `uses` or `text`; default: definitions, then uses, then text."
+            },
+            "limit": {
+              "description": "Locations to return, 1..32 (default 8).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "Indexed path prefix to look under.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "query": {
+              "description": "A name, a dotted name, or a phrase.",
+              "type": "string"
+            },
+            "reply_detail": {
+              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+              "enum": [
+                "lean",
+                "rich",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "response_mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResponseMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "airk_find_code"
       },
       {
         "annotations": {
@@ -11373,6 +12102,111 @@
           "type": "object"
         },
         "name": "airk_references"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "What belongs with a target or a described change: its definition, callers, callees, the configuration and documents that name it, each a range with a role and a one-line reason, then the tests that cover it and the command that runs only those. purpose=trace gives the call path in order instead. Calls with more than one possible definition are marked candidate.",
+        "inputSchema": {
+          "$defs": {
+            "Purpose": {
+              "enum": [
+                "change",
+                "trace"
+              ],
+              "type": "string"
+            },
+            "ResponseMode": {
+              "enum": [
+                "terse",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "description": "One or two sentences saying what is to be changed. Give this or target.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deadline_ms": {
+              "description": "Time limit in milliseconds, 1..30000 (default 15000).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "detail": {
+              "default": false,
+              "type": "boolean"
+            },
+            "include_status": {
+              "default": false,
+              "description": "Include current freshness/readiness even when unchanged on this connection.",
+              "type": "boolean"
+            },
+            "purpose": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Purpose"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`change` (default) or `trace`."
+            },
+            "reply_detail": {
+              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+              "enum": [
+                "lean",
+                "rich",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "response_mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResponseMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            },
+            "since": {
+              "description": "A revision from an earlier reply; files republished after it are listed in changed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "description": "A path, a path:line, or a symbol. Give this or change.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "airk_related_code"
       },
       {
         "annotations": {
@@ -12888,6 +13722,78 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
+        "description": "Use when you need the tests that cover an indexed file, or one symbol it defines, and how to run only those. Returns test files with their evidence (a test that uses the code, a test file that names it, or a test file paired by name), the tests inside them that use it, and a command for each project from the test-run catalog with its trust level. Static reading only: tests that reach code through HTTP or reflection are not seen, and the reply says when there is no link or no command. Runs nothing.",
+        "inputSchema": {
+          "$defs": {
+            "ResponseMode": {
+              "enum": [
+                "terse",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "include_status": {
+              "default": false,
+              "description": "Include current freshness/readiness even when unchanged on this connection.",
+              "type": "boolean"
+            },
+            "path": {
+              "description": "Collection-relative indexed path of the code under test, never an absolute path.",
+              "type": "string"
+            },
+            "project": {
+              "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "reply_detail": {
+              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+              "enum": [
+                "lean",
+                "rich",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "response_mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResponseMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            },
+            "symbol": {
+              "description": "One name the file defines, to narrow the links to that symbol.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "path"
+          ],
+          "type": "object"
+        },
+        "name": "covering_tests"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "Troubleshoot AIRK: full published coverage, runtime versions and process identities, scoped job/queue state, worker progress, source watcher and sampled waits. The MCP frontend adds configured query_concurrency from admission. Read-only; may be slower and larger than index_status. Use index_status for routine readiness checks. response_mode=full detail is always included; does not start indexing or repair.",
         "inputSchema": {
           "$defs": {
@@ -13233,6 +14139,112 @@
           "type": "object"
         },
         "name": "file_info"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "Where a name or phrase is in the indexed code: definitions first, then uses, then text. Each location has its path and line, the range of the enclosing definition to read, and the file's role; a definition adds how many places use it and its covering tests. Locations are checked against the working files.",
+        "inputSchema": {
+          "$defs": {
+            "FindKind": {
+              "description": "What a `find_code` location matched.",
+              "enum": [
+                "definition",
+                "uses",
+                "text"
+              ],
+              "type": "string"
+            },
+            "ResponseMode": {
+              "enum": [
+                "terse",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "detail": {
+              "default": false,
+              "description": "Adds each definition's syntax kind and signature.",
+              "type": "boolean"
+            },
+            "include_status": {
+              "default": false,
+              "description": "Include current freshness/readiness even when unchanged on this connection.",
+              "type": "boolean"
+            },
+            "kind": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/FindKind"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Only `definition`, `uses` or `text`; default: definitions, then uses, then text."
+            },
+            "limit": {
+              "description": "Locations to return, 1..32 (default 8).",
+              "format": "uint",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "path": {
+              "description": "Indexed path prefix to look under.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "project": {
+              "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "query": {
+              "description": "A name, a dotted name, or a phrase.",
+              "type": "string"
+            },
+            "reply_detail": {
+              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+              "enum": [
+                "lean",
+                "rich",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "response_mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResponseMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            }
+          },
+          "required": [
+            "query"
+          ],
+          "type": "object"
+        },
+        "name": "find_code"
       },
       {
         "annotations": {
@@ -14376,6 +15388,116 @@
           "type": "object"
         },
         "name": "find_identifier_occurrences"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "What belongs with a target or a described change: its definition, callers, callees, the configuration and documents that name it, each a range with a role and a one-line reason, then the tests that cover it and the command that runs only those. purpose=trace gives the call path in order instead. Calls with more than one possible definition are marked candidate.",
+        "inputSchema": {
+          "$defs": {
+            "Purpose": {
+              "enum": [
+                "change",
+                "trace"
+              ],
+              "type": "string"
+            },
+            "ResponseMode": {
+              "enum": [
+                "terse",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "change": {
+              "description": "One or two sentences saying what is to be changed. Give this or target.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "deadline_ms": {
+              "description": "Time limit in milliseconds, 1..30000 (default 15000).",
+              "format": "uint64",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "detail": {
+              "default": false,
+              "type": "boolean"
+            },
+            "include_status": {
+              "default": false,
+              "description": "Include current freshness/readiness even when unchanged on this connection.",
+              "type": "boolean"
+            },
+            "project": {
+              "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "purpose": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/Purpose"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "`change` (default) or `trace`."
+            },
+            "reply_detail": {
+              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+              "enum": [
+                "lean",
+                "rich",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "response_mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResponseMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            },
+            "since": {
+              "description": "A revision from an earlier reply; files republished after it are listed in changed.",
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target": {
+              "description": "A path, a path:line, or a symbol. Give this or change.",
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "type": "object"
+        },
+        "name": "related_code"
       },
       {
         "annotations": {
@@ -16049,7 +17171,7 @@
       },
       {
         "id": "tools",
-        "text": "Use airk_help with tool set to an exact tool name to read its actual description and input schema. The public unified catalog uses unprefixed names and can vary with the connection's authority. airkctl tools list and airkctl tools help TOOL expose the actual native catalog; known airk_ compatibility aliases remain callable. The evidence names below describe those compatibility aliases; use their unprefixed counterparts on the unified MCP connection. Required fields, defaults and supported enum values come from the running tool catalog.\nairk_list_files discovers indexed paths. airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts. airk_file_info explains extraction and coordinates. airk_outline, airk_symbols and airk_code_facts navigate code. airk_imports, airk_references and airk_relationships supply explicitly limited dependency/occurrence evidence. airk_document_facts finds structured and prose facts. airk_changes validates remembered evidence. airk_capabilities reports supported adapters. airk_status reports index/runtime/work observations. airk_help explains usage.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected.",
+        "text": "Use airk_help with tool set to an exact tool name to read its actual description and input schema. The public unified catalog uses unprefixed names and can vary with the connection's authority. airkctl tools list and airkctl tools help TOOL expose the actual native catalog; known airk_ compatibility aliases remain callable. Since 28 November 2026 an MCP connection offers only find_code and related_code (definitions, uses and covering tests; related locations, callers, callees and the command that runs only the covering tests); the evidence operations named below are reached with airkctl tools call, Explorer and Workbench. Required fields, defaults and supported enum values come from the running tool catalog.\nairk_list_files discovers indexed paths. airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts. airk_file_info explains extraction and coordinates. airk_outline, airk_symbols and airk_code_facts navigate code. airk_imports, airk_references and airk_relationships supply explicitly limited dependency/occurrence evidence. airk_document_facts finds structured and prose facts. airk_changes validates remembered evidence. airk_capabilities reports supported adapters. airk_status reports index/runtime/work observations. airk_help explains usage.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected.",
         "title": "MCP tool discovery and arguments"
       },
       {

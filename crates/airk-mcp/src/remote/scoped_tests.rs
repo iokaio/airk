@@ -129,10 +129,10 @@ async fn actual_remote_and_cli_boundaries_preserve_typed_retry_and_unknown_dispa
         backend.mode.store(mode, Ordering::SeqCst);
         let before = backend.calls.load(Ordering::SeqCst);
         let mcp = client
-            .call_tool(CallToolRequestParams::new("airk_symbols"))
+            .call_tool(CallToolRequestParams::new("airk_find_code"))
             .await?;
         let cli =
-            call_observed(backend.as_ref(), "airk_symbols".into(), Default::default()).await?;
+            call_observed(backend.as_ref(), "airk_find_code".into(), Default::default()).await?;
         // The SDK's default client negotiates 2025-11-25. Only its complete
         // protocol discriminator differs from a direct constructor result.
         let mut expected = rmcp::model::ServerResult::CallToolResult(serde_json::from_value(cli)?);

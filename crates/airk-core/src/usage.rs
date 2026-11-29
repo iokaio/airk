@@ -89,6 +89,9 @@ pub enum UsageOperation {
     /// `airk_covering_tests` (agent assistance, `agent_assist/CONTRACT.md`). Appended last so the
     /// existing variants keep their order in reports.
     CoveringTests,
+    /// `airk_find_code` and `airk_related_code`, the two agent tools (decisions A9 and A10).
+    FindCode,
+    RelatedCode,
 }
 
 impl UsageOperation {

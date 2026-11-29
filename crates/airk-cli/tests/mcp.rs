@@ -166,18 +166,10 @@ fn assert_query_scope_metadata_tool(tools: &[Value], name: &str, transport_proje
     }
 }
 
-/// The tokenless local agent session's `tools/list` (user decisions of 27
-/// November 2026): only the seven core retrieval tools. Independently listed.
+/// The tokenless local agent session's `tools/list` (user decision of 28
+/// November 2026, question 22): only the two agent tools. Independently listed.
 fn assert_local_mcp_catalog_names(tools: &[Value]) {
-    let expected = [
-        "find_definition",
-        "find_identifier_occurrences",
-        "gather_context",
-        "list_indexed_files",
-        "outline_file",
-        "read_indexed_range",
-        "search_passages",
-    ];
+    let expected = ["find_code", "related_code"];
     let mut actual = tools
         .iter()
         .map(|tool| tool["name"].as_str().expect("public tool name"))
@@ -1132,7 +1124,7 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
     session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"response-mode-fixture","version":"1"}}}))?;
     let initialized = session.receive(1)?;
     let instructions = initialized["result"]["instructions"].as_str().unwrap();
-    assert!(instructions.len() <= 512 && instructions.contains("response_mode=full"));
+    assert!(instructions.len() <= 512 && instructions.contains("find_code"));
     session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     // MCP offers no help tool (27 November 2026): `Session::call` asserts the
     // MCP refusal under either negotiated protocol and returns the CLI's
@@ -1169,73 +1161,44 @@ fn default_terse_https_supports_full_and_requested_status_without_changing_revis
     fallback.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     let fallback_refused = fallback.call(2, "help", invalid_help)?;
     assert_eq!(fallback_refused["result"]["isError"], true);
-    drop(fallback);    let mut values: Vec<Value> = Vec::new();
+    drop(fallback);
+    // The agent surface (decision A13): find_code over the default terse HTTPS
+    // session. Full mode and a status request change neither the revision nor
+    // the locations, and the reply carries no readiness envelope to repeat.
+    let mut values: Vec<Value> = Vec::new();
     for (id, args) in [
-        (2, json!({"query":"response_fixture","mode":"lexical"})),
-        (3, json!({"query":"response_fixture","mode":"lexical"})),
-        (
-            4,
-            json!({"query":"response_fixture","mode":"lexical","response_mode":"full"}),
-        ),
-        (
-            5,
-            json!({"query":"response_fixture","mode":"lexical","include_status":true}),
-        ),
+        (2, json!({"query":"response_fixture"})),
+        (3, json!({"query":"response_fixture"})),
+        (4, json!({"query":"response_fixture","response_mode":"full"})),
+        (5, json!({"query":"response_fixture","include_status":true})),
     ] {
-        let response = session.read_retry(id, "airk_search", args)?;
+        let response = session.read_retry(id, "find_code", args)?;
         anyhow::ensure!(response["result"]["isError"] != true, "{response}");
-        let mut value = serde_json::from_str::<Value>(
+        values.push(serde_json::from_str::<Value>(
             response["result"]["content"][0]["text"].as_str().unwrap(),
-        )?;
-        if id == 3 {
-            // Freshness observations can settle after the index job completes
-            // without changing its publication. Only unchanged status is omitted.
-            let mut prior = values[0]["freshness"].clone();
-            let deadline = std::time::Instant::now() + Duration::from_secs(5);
-            let mut next_id = 6;
-            while let Some(freshness) = value.get("freshness") {
-                let mut before = prior.clone();
-                let mut after = freshness.clone();
-                before.as_object_mut().unwrap().remove("observed_unix_ms");
-                after.as_object_mut().unwrap().remove("observed_unix_ms");
-                assert_ne!(before, after, "unchanged freshness was repeated");
-                assert_eq!(
-                    value["publication"]["token"],
-                    values[0]["publication"]["token"]
-                );
-                assert_eq!(value["hits"], values[0]["hits"]);
-                prior = freshness.clone();
-                anyhow::ensure!(
-                    std::time::Instant::now() < deadline,
-                    "freshness observations never settled: {value}"
-                );
-                let response = session.read_retry(
-                    next_id,
-                    "airk_search",
-                    json!({"query":"response_fixture","mode":"lexical"}),
-                )?;
-                anyhow::ensure!(response["result"]["isError"] != true, "{response}");
-                value = serde_json::from_str(
-                    response["result"]["content"][0]["text"].as_str().unwrap(),
-                )?;
-                next_id += 1;
+        )?);
+    }
+    let body = |value: &Value| -> Value {
+        // The reply may sit inside a scoped envelope; find it by its schema.
+        fn find(value: &Value) -> Option<&Value> {
+            match value {
+                Value::Object(map) if map.get("schema") == Some(&json!("airk.agent.find/1")) => Some(value),
+                Value::Object(map) => map.values().find_map(find),
+                Value::Array(items) => items.iter().find_map(find),
+                _ => None,
             }
         }
-        values.push(value);
-    }
-    assert!(values[0].get("generation").is_none());
-    assert!(values[0].get("freshness").is_some());
-    assert!(values[1].get("freshness").is_none());
-    assert!(values[2]["publication"]["generation"].is_u64());
-    assert!(values[3].get("freshness").is_some());
+        find(value).cloned().unwrap_or(Value::Null)
+    };
+    let first = body(&values[0]);
+    assert_eq!(first["results"][0]["path"], "one.rs", "{first}");
+    assert_eq!(first["results"][0]["kind"], "definition", "{first}");
     for value in &values[1..] {
-        assert_eq!(
-            value["publication"]["token"],
-            values[0]["publication"]["token"]
-        );
-        assert_eq!(value["hits"], values[0]["hits"]);
-    }
-    Ok(())
+        let reply = body(value);
+        assert_eq!(reply["revision"], first["revision"], "{value}");
+        assert_eq!(reply["results"], first["results"], "{value}");
+        assert!(reply.get("freshness").is_none(), "{value}");
+    }    Ok(())
 }
 
 #[test]
@@ -1433,6 +1396,91 @@ fn durable_key_reads_match_cli_and_mcp_and_reject_filter_combinations() -> anyho
         let invalid = session.call(id + 10, tool, json!({(field):key,"name":"original"}))?;
         assert!(invalid["result"]["isError"] == true || invalid.get("error").is_some());
     }
+    Ok(())
+}
+
+/// The two agent tools (`agent_assist/CONTRACT.md` decisions A9, A10 and A13): HTTPS MCP, the
+/// open `tools call` that Explorer and Workbench use, and the scoped CLI session read the same
+/// complete replies; the seven earlier tools are refused on MCP and kept by the CLI.
+#[test]
+fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    let _service = common::Service::reviewed(root.path(), state.path(), "project-a");
+    fs::write(
+        root.path().join("tariff.py"),
+        "def apply_tariff(total):\n    return total + total // 10\n\n\ndef checkout(items):\n    return apply_tariff(sum(items))\n",
+    )?;
+    let cli = |args: &[&str]| -> anyhow::Result<Value> {
+        cli_call(root.path(), state.path(), "project-a", args)
+    };
+    cli(&["index"])?;
+    let mut session = Session::start(root.path(), state.path())?;
+    session.send(json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"agent-tools-parity-test","version":"1"}}}))?;
+    let initialized = session.receive(1)?;
+    let instructions = initialized["result"]["instructions"]
+        .as_str()
+        .expect("instructions");
+    assert!(instructions.starts_with("find_code returns where"), "{instructions}");
+    session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    session.wait_source_idle()?;
+    let payload = |result: Value| -> anyhow::Result<Value> {
+        anyhow::ensure!(
+            result["result"]["isError"] != true && result.get("error").is_none(),
+            "{result}"
+        );
+        Ok(serde_json::from_str(
+            result["result"]["content"][0]["text"]
+                .as_str()
+                .expect("tool JSON"),
+        )?)
+    };
+    let mut id = 2;
+    for (public, native, args, schema) in [
+        (
+            "find_code",
+            "airk_find_code",
+            json!({"query":"apply_tariff"}),
+            "airk.agent.find/1",
+        ),
+        (
+            "related_code",
+            "airk_related_code",
+            json!({"target":"apply_tariff"}),
+            "airk.agent.related/1",
+        ),
+    ] {
+        assert!(airk_core::tool_names::on_mcp(public));
+        let mut expected = payload(json!({"result": open_call(
+            root.path(),
+            state.path(),
+            "project-a",
+            native,
+            &args,
+        )?}))?;
+        let mut actual = payload(session.read_retry(id, public, args.clone())?)?;
+        id += 1;
+        common::read_retry::normalize_dated_readiness_pair(&mut expected, &mut actual, 1)?;
+        for value in [&mut expected, &mut actual] {
+            common::read_retry::evidence_for_comparison(value)?;
+        }
+        assert_eq!(expected, actual, "{public}: MCP and the open CLI read differ");
+        let text = actual.to_string();
+        assert!(text.contains(schema), "{public}: {text}");
+        assert!(text.contains("tariff.py"), "{public}: {text}");
+        // The reviewed scoped session reads the same reply body.
+        let scoped = scoped_tool_payload(root.path(), state.path(), "project-a", native, &args)?;
+        assert!(scoped.to_string().contains(schema), "{public}: {scoped}");
+    }
+    // Typed errors reach the agent intact.
+    let refused = session.call(id, "find_code", json!({"query":"apply_tariff","limit":0}))?;
+    id += 1;
+    assert_eq!(refused["result"]["isError"], true, "{refused}");
+    let body: Value = serde_json::from_str(refused["result"]["content"][0]["text"].as_str().unwrap())?;
+    assert_eq!(body["error"]["code"], "invalid_input", "{body}");
+    // An earlier tool is refused on MCP (`call` checks UNKNOWN_TOOL) and the CLI still answers it.
+    let kept = session.call(id, "find_definition", json!({"name":"apply_tariff"}))?;
+    assert_ne!(kept["result"]["isError"], true, "{kept}");
     Ok(())
 }
 
