@@ -443,7 +443,7 @@ async fn native_mcp_eof_joins_installer_wait_without_late_startup() -> Result<()
         let diagnostics = PathBuf::from(std::env::var_os("AIRK_NATIVE_EOF_DIAGNOSTIC_DIR")
             .context("AIRK_NATIVE_EOF_DIAGNOSTIC_DIR must name owned external diagnostics")?).join(mode);
         fs::create_dir(&diagnostics)?;
-        let stderr = OpenOptions::new().write(true).create_new(true)
+        let mut stderr = OpenOptions::new().write(true).create_new(true)
             .open(diagnostics.join("eof-child-stderr.log"))?;
         let mut command = tokio::process::Command::new(executable);
         command.arg("--service-install-dir").arg(&fixture.root).arg("--root").arg(&source);
@@ -451,9 +451,24 @@ async fn native_mcp_eof_joins_installer_wait_without_late_startup() -> Result<()
             command.arg("--data-dir").arg(&data).arg("--collection").arg(&registration.collection)
                 .arg("--service-project").arg(registration.binding.to_string());
         }
-        let mut child = command.arg("mcp")
+        let mut child = command.arg("mcp").env("AIRK_PROCESS_DIAGNOSTICS", "1")
             .stdin(std::process::Stdio::piped()).stdout(std::process::Stdio::piped())
-            .stderr(std::process::Stdio::from(stderr)).kill_on_drop(true).spawn()?;
+            .stderr(std::process::Stdio::piped()).kill_on_drop(true).spawn()?;
+        let mut diagnostic_lines = tokio::io::BufReader::new(child.stderr.take().context("child stderr missing")?).lines();
+        let (reached, contended) = tokio::sync::oneshot::channel();
+        let observer = tokio::spawn(async move {
+            use std::io::Write;
+            let mut reached = Some(reached);
+            while let Some(line) = diagnostic_lines.next_line().await? {
+                writeln!(stderr, "{line}")?;
+                if line == "AIRK service connection waiting for installer lock"
+                    && let Some(signal) = reached.take()
+                {
+                    let _ = signal.send(());
+                }
+            }
+            Ok::<(), std::io::Error>(())
+        });
         let exchange = async {
             let mut input = child.stdin.take().context("child input missing")?;
             let mut lines = tokio::io::BufReader::new(child.stdout.take().context("child output missing")?).lines();
@@ -463,7 +478,7 @@ async fn native_mcp_eof_joins_installer_wait_without_late_startup() -> Result<()
             input.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}\n").await?;
             let listed = tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await.context("EOF fixture catalog deadline")??.context("catalog missing")?;
             ensure!(serde_json::from_str::<serde_json::Value>(&listed)?["result"]["tools"].is_array(), "catalog unavailable while installer lock held");
-            input.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"help\",\"arguments\":{}}}\n").await?;
+            input.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"airk_help\",\"arguments\":{\"topic\":\"topics\"}}}\n").await?;
             let help = tokio::time::timeout(Duration::from_secs(10), lines.next_line()).await
                 .context("EOF fixture local help deadline")??.context("local help missing")?;
             let help: serde_json::Value = serde_json::from_str(&help)?;
@@ -471,16 +486,10 @@ async fn native_mcp_eof_joins_installer_wait_without_late_startup() -> Result<()
             ensure!(help["topics"].is_array(), "bundled help unavailable while lock held");
             ensure!(fs::read(&receipt).ok() == receipt_before && fs::read(&bootstrap).ok() == bootstrap_before,
                 "static initialization/catalog/help changed startup receipts");
-            input.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"arguments\":{}}}\n").await?;
-            let status = tokio::time::timeout(Duration::from_secs(15), lines.next_line())
-                .await.context("EOF fixture first native response deadline")??.context("first native deadline response missing")?;
-            fs::write(diagnostics.join("eof-first-status.json"), &status)?;
-            let status: serde_json::Value = serde_json::from_str(&status)?;
-            let value: serde_json::Value = serde_json::from_str(
-                status["result"]["content"][0]["text"].as_str().context("status content missing")?
-            )?;
-            ensure!(value["index_error"]["code"] == "status_timeout" && value["index_error"]["stage"] == "setup", "native request did not reach original setup deadline: {value}");
-            ensure!(value["publication"].is_null(), "deadline fabricated index publication");
+            input.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"tools/call\",\"params\":{\"name\":\"find_code\",\"arguments\":{\"query\":\"fixture\"}}}\n").await?;
+            tokio::time::timeout(Duration::from_secs(15), contended).await
+                .context("supported read did not contend on the held installer lock")?
+                .context("child exited before installer contention")?;
             input.shutdown().await?;
             drop(input);
             let status = tokio::time::timeout(Duration::from_secs(10), child.wait()).await.context("EOF fixture child drain deadline")??;
@@ -491,6 +500,8 @@ async fn native_mcp_eof_joins_installer_wait_without_late_startup() -> Result<()
             let _ = child.kill().await;
             let _ = child.wait().await;
         }
+        tokio::time::timeout(Duration::from_secs(10), observer).await
+            .context("EOF fixture diagnostic drain deadline")???;
         // The installer lock remains held through child exit and observations.
         ensure!(fs::read(&receipt).ok() == receipt_before, "EOF changed startup receipt");
         ensure!(fs::read(&bootstrap).ok() == bootstrap_before, "EOF changed bootstrap receipt");
@@ -554,7 +565,7 @@ async fn native_mcp_pending_health_eof_drains_without_late_startup() -> Result<(
             input.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"pending-eof-fixture\",\"version\":\"1\"}}}\n").await?;
             let initialized=tokio::time::timeout(Duration::from_secs(10),lines.next_line()).await??.context("pending EOF initialize missing")?;
             ensure!(serde_json::from_str::<serde_json::Value>(&initialized)?["result"].is_object(),"pending EOF initialize rejected");
-            input.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"status\",\"arguments\":{}}}\n").await?;
+            input.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"find_code\",\"arguments\":{\"query\":\"fixture\"}}}\n").await?;
             tokio::time::timeout(Duration::from_secs(8),began).await.context("pending EOF native setup did not submit Health before setup expiry")??;
             ensure!(child.try_wait()?.is_none(),"pending EOF child exited while Health held");
             ensure!((fs::read(&receipt).ok(),fs::read(&bootstrap).ok())==before,"pending Health already changed startup receipts");

@@ -212,11 +212,18 @@ impl OwnedInstallerAuthority {
         cancel.checkpoint()?;
         let lock = open_install_lock(&root)?;
         let deadline = std::time::Instant::now() + Duration::from_secs(60);
+        let mut first_contention = true;
         loop {
             cancel.checkpoint()?;
             match lock.try_lock() {
                 Ok(()) => return Ok(Self { root, lock }),
                 Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
+                    if std::mem::take(&mut first_contention)
+                        && std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").as_deref()
+                            == Some(std::ffi::OsStr::new("1"))
+                    {
+                        eprintln!("AIRK service connection waiting for installer lock");
+                    }
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 Err(error) => {
@@ -417,16 +424,19 @@ mod tests {
         let (input, mut output) = tokio::io::split(client);
         let mut lines = tokio::io::BufReader::new(input).lines();
         output.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}\n").await?;
-        let initialized = lines
-            .next_line()
-            .await?
+        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(10);
+        let initialized = tokio::time::timeout_at(deadline, lines.next_line())
+            .await
+            .context("SDK initialize deadline")??
             .context("initialize response missing")?;
         ensure!(
             serde_json::from_str::<serde_json::Value>(&initialized)?["result"].is_object(),
             "initialize failed"
         );
-        output.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"airk_search\",\"arguments\":{}}}\n").await?;
-        began.notified().await;
+        output.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"find_code\",\"arguments\":{\"query\":\"fixture\"}}}\n").await?;
+        tokio::time::timeout_at(deadline, began.notified())
+            .await
+            .context("supported tool did not enter the backend health probe")?;
         output.shutdown().await?;
         tokio::time::timeout(std::time::Duration::from_secs(1), closed.notified()).await?;
         assert!(
@@ -434,7 +444,9 @@ mod tests {
             "health is still blocked during SDK drain"
         );
         release.notify_one();
-        task.await??;
+        tokio::time::timeout_at(deadline, task)
+            .await
+            .context("SDK failed to drain the released health probe")???;
         assert!(!root.join(format!("startup-{identity}.json")).exists());
         assert!(!root.join("bootstrap.json").exists());
         Ok(())
