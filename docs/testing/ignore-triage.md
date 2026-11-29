@@ -14,6 +14,28 @@ historical observations. This exclusion is unresolved coverage, not a pass;
 its owner and expiry are recorded with the test and must remain visible in
 qualification results.
 
+## Split transport coverage for the former installer stdio cases
+
+The dated native rows below describe the pre-split `airk ... mcp` child.
+Split §5.1 made `airk` service-only. U110 sends MCP clients to the service's
+loopback HTTPS endpoint. There is no installed stdio child whose EOF closes
+installer admission. On 29 November both historical native invocations exited
+before initialization with the documented service-only command refusal.
+
+| Former duty | Current executable check |
+| --- | --- |
+| Refuse the retired service command without issuing client output | `airk-cli --test service_only`, `user_style_arguments_are_refused_and_name_airkctl` |
+| Close SDK input while health is pending and drain without writing startup receipts | `airk-installer --lib`, `actual_sdk_eof_during_health_prevents_startup_receipt` (SDK component, in-memory transport) |
+| Preserve accepted installer work and lock ownership across close | `airk-installer --lib`, `accepted_setup_is_joined_after_close_without_replay`, `closed_during_actual_health_boundary_writes_no_startup_receipt`, `owned_installer_file_moves_without_releasing_its_lock` |
+| Delete a live HTTPS session while another remains usable, then check service health | `airk-cli --test service_runtime`, `reviewed_https_discovery_and_evidence_preserve_native_contracts` (real service, TLS sockets and source read) |
+| Bound abandoned calls and release only the deleted session's reservation | `airk-mcp --lib`, `global_capacity_and_reserved_status_survive_abandoned_http_callers` and `session_budget_is_global_idle_bounded_and_delete_releases_only_its_own_reservation` (transport handler) |
+
+The two obsolete native tests were retired after the 29 November Windows
+run passed the current HTTPS, public refusal and HTTP handler selectors (4/4).
+The real HTTPS test used the candidate built by the test graph. The sealed
+historical attempts still record both pre-initialization failures. The separate
+SDK EOF component passed in the corrected installer run. [Split contract](../split/split-plan.md)
+
 ## Commands and qualification boundaries
 
 Ordinary `cargo nextest run --workspace --all-features --locked --profile ci` preserves ignores and the default exclusions.

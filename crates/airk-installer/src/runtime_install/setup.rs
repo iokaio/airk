@@ -212,18 +212,11 @@ impl OwnedInstallerAuthority {
         cancel.checkpoint()?;
         let lock = open_install_lock(&root)?;
         let deadline = std::time::Instant::now() + Duration::from_secs(60);
-        let mut first_contention = true;
         loop {
             cancel.checkpoint()?;
             match lock.try_lock() {
                 Ok(()) => return Ok(Self { root, lock }),
                 Err(std::fs::TryLockError::WouldBlock) if std::time::Instant::now() < deadline => {
-                    if std::mem::take(&mut first_contention)
-                        && std::env::var_os("AIRK_PROCESS_DIAGNOSTICS").as_deref()
-                            == Some(std::ffi::OsStr::new("1"))
-                    {
-                        eprintln!("AIRK service connection waiting for installer lock");
-                    }
                     std::thread::sleep(Duration::from_millis(50));
                 }
                 Err(error) => {

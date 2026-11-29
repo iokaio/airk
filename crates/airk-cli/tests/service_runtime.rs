@@ -2001,6 +2001,15 @@ fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
     Ok(())
 }
 fn probe_https_mcp(service: &common::Service) -> Result<()> {
+    let health_instance = || -> Result<_> {
+        let airk_core::service::ControlResponse::Health { observation } =
+            common::rpc(&service.control, airk_core::service::ControlMethod::Health)
+        else {
+            anyhow::bail!("fixture service did not return Health");
+        };
+        Ok(observation.instance)
+    };
+    let original_instance = health_instance()?;
     // U110: no credential; the session names the fixture's index per read.
     let mut session = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
     let initialized = session.request(1,"initialize", serde_json::json!({"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"airk-original-test","version":"1"}}))?;
@@ -2081,7 +2090,45 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
             && evidence.to_string().contains("cobalt harbor"),
         "HTTPS lost original evidence"
     );
+
+    // Both HTTP sessions share the service, not each other's transport lifetime.
+    let mut survivor = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+    let initialized = survivor.request(
+        1,
+        "initialize",
+        serde_json::json!({
+            "protocolVersion": "2025-11-25", "capabilities": {},
+            "clientInfo": {"name": "independent-session", "version": "1"}
+        }),
+    )?;
+    ensure!(
+        initialized["result"]["serverInfo"]["name"] == "airk",
+        "second HTTPS initialization failed"
+    );
+    survivor.send(serde_json::json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
     session.close()?;
+    survivor.fresh_tcp()?;
+    let catalog = survivor.request(2, "tools/list", serde_json::json!({}))?;
+    ensure!(
+        catalog["result"]["tools"]
+            .as_array()
+            .is_some_and(|tools| tools.iter().any(|t| t["name"] == "find_code")),
+        "closing one HTTPS session disturbed the other session"
+    );
+    let evidence = survivor.request(
+        3,
+        "tools/call",
+        serde_json::json!({"name":"find_code","arguments":query}),
+    )?;
+    ensure!(
+        evidence["result"]["isError"] != true && evidence.to_string().contains("original.txt"),
+        "surviving HTTPS session lost original source evidence"
+    );
+    survivor.close()?;
+    ensure!(
+        health_instance()? == original_instance,
+        "closing HTTPS sessions restarted the service"
+    );
     Ok(())
 }
 
