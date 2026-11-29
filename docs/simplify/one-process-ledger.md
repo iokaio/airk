@@ -22560,6 +22560,12 @@ behavior, correctness and cost remain missing.
 
 All rows had zero delivered extra bytes. The calculation uses one LF and a complete second bullet from the frozen witness. Natural exact-method coverage would rise from 0/4 to 1/4, with file coverage unchanged at 2/4. Private receipts and the named tests are linked in the [plan's retrospective table](../arbiter/back-to-rust.md#retrospective-second-location-under-bounded-clues). The calculation made no model calls or changes to the eligibility rule.
 
+#### Corrected split transport and map parity
+
+Signed ordinary product `e23b63f9` reproduced all four original paid startup additions on frozen ServiceWire G1 and Munarium T1, comparing actual UTF-8 hook results and original actor traces. Sizes were 1,318/1,318 and 4,993/5,584 bytes respectively. Verified temporary fixture cleanup reclaimed 162,082,816 physical bytes on D. The private parity receipt at `study/heron/map-parity-e23b63f9-r1/parity.json` has SHA-256 `f4774d95d87b8ef3cd95d30210be6250b9df535e6b8d1abbec7ac9633aeb3971`. This replay issued no actor requests.
+
+The [Windows qualification record](../arbiter/back-to-rust.md#windows-qualification-evidence-for-the-heron-candidate) records the corrected client, recovery and split transport checks, plus the unchanged pre-Phase-6 architecture failures. Final focused installer/CLI Clippy passed in 134.55 seconds. The current SDK EOF control passed 1/1. Signed test source `bc42a157` preserves the unsupported legacy failures and the tested current owners.
+
 #### Windows gate 7.2 — same-incarnation historical baseline unavailable
 
 The workspace run failed the historical assertion in

@@ -3157,6 +3157,10 @@ The complete workspace Cargo run recorded 5,553 passing tests, 313 failures and 
 
 The separate current-version service-client preflight used the matched 1.8.209 service and CLI. It passed in 275.52 seconds across three clients and six connections, with 16 indexed fixture files in each of two roots. The receipt verifies the three advertised tools, complete equivalent response content, published snapshot and shutdown. Optional Answer validation was outside this run. Receipts under the private qualification directory include `20261129T095758569Z-windows-workspace-all-features-complete-coverage.json` and `service-client-preflight-current.json` (SHA-256 `37c2d854ff147ade1b6cfcddea8857cf7b76a41921c430560f189b1cfa0d5c19`).
 
+The corrected client suites passed all 23 recovery controls and all eight affected CLI integration cases across scoped runs. Removing inherited Git variables in the child restored the original D8 positive on the unchanged binary; ordinary private profiles retain their manual procedure. The regenerated UI fixture passed both independent no-write projections across all 12 cases. The four current transport checks passed, including a real HTTPS connection that closed one session and read the source again through a surviving session. The legacy sealed stdio invocations both failed before initialization with the service-only CLI refusal. The [compatibility inventory](../testing/ignore-triage.md#split-transport-coverage-for-the-former-installer-stdio-cases) records each surviving duty and executable check. Final installer/CLI Clippy passed and the active SDK EOF check passed 1/1 (441 filtered).
+
+Repository checks passed over 11,076 files. The unchanged boundary checker reported the same two unreachable files and six module-cycle failures on both pre-Phase-6 `1b97e9d0` and the corrected tree. Private receipts include `bc42a157-workspace-consistency.json` and `boundary-baseline-comparison.json`. The historical workspace run remains failed and the retained-history gap remains open.
+
 #### Windows gate 7.2 — retained indexed changes
 
 The all-feature workspace run on 29 November stopped at the CLI conditional
