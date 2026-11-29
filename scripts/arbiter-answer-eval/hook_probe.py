@@ -65,9 +65,14 @@ def hook_main(args: argparse.Namespace) -> int:
     with Path(args.log).open("a", encoding="utf-8", newline="\n") as log:
         log.write(json.dumps({"event": args.event, "at": started, "slept": args.sleep, "input": data}) + "\n")
     text = MARKS.get(args.event)
+    if args.text_file:
+        # An exact recorded addition (surface_token_measurement.md): the bytes, nothing else.
+        text = Path(args.text_file).read_text(encoding="utf-8")
     if args.size:
         # A sized addition for the cache measurement: neutral filler lines.
         text = (text or "") + "\n" + "\n".join(f"PROBE-FILL line {n}: component c{n} lives in src/c{n}." for n in range(args.size))
+    if args.silent:
+        text = None
     if text and args.event in MARKS:
         print(json.dumps({"hookSpecificOutput": {"hookEventName": args.event, "additionalContext": text}}))
     return 0
@@ -91,6 +96,67 @@ def hooks_settings(log: Path, events: tuple[str, ...], sleep: dict[str, float] |
             group["matcher"] = "Read"
         hooks[event] = [group]
     return {"hooks": hooks}
+
+
+MEASURE_PROMPTS = {
+    "SessionStart": SIMPLE,
+    "PostToolUse": "Read notes.txt with the Read tool, then reply with the single word DONE.",
+}
+
+
+def measure_main(args: argparse.Namespace) -> int:
+    """Cold and cached provider usage with and without one exact addition at one event.
+
+    For each event the control (no addition) and the treatment (the exact text) each run twice
+    back to back: the first request is cold for the added span, the second warm. Every request's
+    usage is kept; deltas are treatment minus control per request position.
+    """
+    out = args.output.resolve()
+    out.mkdir(parents=False)
+    text = args.text_file.resolve(strict=True)
+    event = args.event
+    rows = {}
+    for arm in ("control", "treatment"):
+        for turn in ("cold", "warm"):
+            folder = out / f"{arm}-{turn}"
+            folder.mkdir()
+            log = folder / "hooks.jsonl"
+            settings = hooks_settings(log, (event,))
+            if arm == "treatment":
+                entry = settings["hooks"][event][0]["hooks"][0]
+                entry["command"] += " " + subprocess.list2cmdline(["--text-file", text.as_posix()])
+            else:
+                entry = settings["hooks"][event][0]["hooks"][0]
+                entry["command"] += " --size 0 --silent"
+            rows[f"{arm}-{turn}"] = run_call(f"{arm}-{turn}", folder, ["--setting-sources", ""],
+                                             MEASURE_PROMPTS[event], "Read", settings, None)
+    def counters(usage):
+        usage = usage or {}
+        creation = usage.get("cache_creation") or {}
+        return {"input": usage.get("input_tokens"), "cache_read": usage.get("cache_read_input_tokens"),
+                "cache_write": usage.get("cache_creation_input_tokens"),
+                "cache_write_1h": creation.get("ephemeral_1h_input_tokens"),
+                "cache_write_5m": creation.get("ephemeral_5m_input_tokens"), "output": usage.get("output_tokens")}
+    table = {}
+    for turn in ("cold", "warm"):
+        control = [counters(r["usage"]) for r in rows[f"control-{turn}"]["requests"]]
+        treatment = [counters(r["usage"]) for r in rows[f"treatment-{turn}"]["requests"]]
+        deltas = []
+        for position, (c, t) in enumerate(zip(control, treatment)):
+            deltas.append({"request": position, **{k: (t[k] - c[k]) if isinstance(t[k], int) and isinstance(c[k], int) else None
+                                                   for k in c}})
+        table[turn] = {"control": control, "treatment": treatment, "treatment_minus_control": deltas,
+                       "requests_match": len(control) == len(treatment)}
+    raw = text.read_bytes()
+    import hashlib
+    report = {"schema": "airk.private.surface-token-measurement/1", "event": event, "text": str(text),
+              "text_bytes": len(raw), "text_sha256": hashlib.sha256(raw).hexdigest(),
+              "delivered": {k: v["hook_events_delivered"] for k, v in rows.items()},
+              "table": table, "total_cost_usd": sum(r.get("cost_usd") or 0 for r in rows.values())}
+    (out / "measurement.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8", newline="\n")
+    print(json.dumps({"event": event, "bytes": len(raw), "cold": table["cold"]["treatment_minus_control"],
+                      "warm": table["warm"]["treatment_minus_control"], "cost": report["total_cost_usd"]}))
+    return 0
 
 
 def run_call(name: str, folder: Path, argv_extra: list[str], prompt: str, tools: str, settings: dict | None,
@@ -185,7 +251,15 @@ def main(argv: list[str] | None = None) -> int:
     hook.add_argument("--event", required=True)
     hook.add_argument("--sleep", type=float, default=0.0)
     hook.add_argument("--size", type=int, default=0)
+    hook.add_argument("--text-file", help="add this exact text instead of the event's marker")
+    hook.add_argument("--silent", action="store_true", help="log the event and add nothing (a measurement control)")
+    measure = sub.add_parser("measure")
+    measure.add_argument("--output", required=True, type=Path)
+    measure.add_argument("--event", required=True, choices=sorted(MEASURE_PROMPTS))
+    measure.add_argument("--text-file", required=True, type=Path)
     args = parser.parse_args(argv)
+    if args.cmd == "measure":
+        return measure_main(args)
     return hook_main(args) if args.cmd == "hook" else run_main(args)
 
 

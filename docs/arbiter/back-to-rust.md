@@ -3513,7 +3513,7 @@ section or step named holds the detail. Update this list as work closes.
 - [x] 4.3 Optional reranking when the model is resident (through the canonical Focus path; not exercised with a resident model)
 - [x] 4.4 Related locations after a search or a read
 - [x] 4.5 The seven tools leave MCP; pins and generated outputs regenerated; MCP server instructions rewritten for the two tools; no product code installs a skill. The study-only `crates/airkctl/skills/airk-tools/SKILL.md` still names the seven tools and is left for the harness owner, since Gecko checks its digest
-- [ ] 4.6 Surface tokens measured, cold and cached
+- [ ] 4.6 Surface tokens measured, cold and cached. **Hook additions measured 29 November 2026** (`hook_probe.py measure`, Claude Code headless, Sonnet 5.5, one replicate, $0.05): the exact 1,318-byte session map from an Ibis whole-product session adds **659 input tokens**, written to the one-hour cache in every new session, cold or warm; a 329-byte related-code addition after a Read adds **170 tokens** each time it is delivered, written at the next request. Totals are treatment minus control across all input counters; the cold map row moves tokens between read and write because the control warmed the shared prefix. Not measured: the three tool definitions (they need the MCP connection, moved to Bearing) and client request bodies. Private receipt `study/probes/surface-tokens-r1/*/measurement.json`
 
 ### Phase 5: the same facts for people
 

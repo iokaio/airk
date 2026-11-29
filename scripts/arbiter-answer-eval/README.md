@@ -1888,6 +1888,7 @@ Each Heron invocation passes the lesser of the remaining phase funds and the per
 
 For [back-to-rust.md](../../docs/arbiter/back-to-rust.md) sections 5.8 and 5.9.
 
+- `hook_probe.py measure --output <new folder> --event SessionStart|PostToolUse --text-file <exact addition>` runs a no-addition control and the exact addition at one event, each twice in a row (cold, then cached), and writes every request's provider usage and the treatment-minus-control deltas to `measurement.json` (section 4.6). A control hook still fires and logs, adding nothing.
 - `hook_probe.py run --output <new folder> [--calls A B C D]` probes Claude Code hook delivery in a synthetic folder with harmless markers: flag-level and project-level hooks, context at each event, sub-agents, a deliberate timeout and the prompt cache. `hook_probe.py hook ...` is the hook command the client runs.
 - `study_reversible_sources.py --repo <folder>` lists candidate commits whose source changes alone reverse at head (task drawing).
 - `study_task_check.py` now records, in each proof, the lines that say which tests failed (`summary`).
