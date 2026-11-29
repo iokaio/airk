@@ -20,6 +20,7 @@ import subprocess
 import sys
 import threading
 import time
+import xml.etree.ElementTree as ET
 
 import common
 import mcp_wrapper
@@ -153,6 +154,21 @@ def selection(data, args):
     return selected or names
 
 
+def dotnet_run_settings(project, exact, windows):
+    settings = ["RunConfiguration.TreatNoTestsAsError=true"] if exact else []
+    if windows and project.is_file():
+        try:
+            references = ET.parse(project).getroot().iterfind(".//{*}PackageReference")
+            xunit = any(ref.get("Include", "").casefold() == "xunit.runner.visualstudio" for ref in references)
+        except ET.ParseError:
+            xunit = False  # Let the normal build report the malformed project.
+        if xunit:
+            # The checkout is already isolated. The .NET Framework adapter otherwise builds a
+            # second shadow path under the verifier's long private TEMP and discovers zero tests.
+            return ["--", "RunConfiguration.TreatNoTestsAsError=true", "xUnit.ShadowCopy=false"]
+    return ["--", *settings] if settings else []
+
+
 def guard(mode, session, number=None):
     argv = ["pwsh", "-NoProfile", "-File", str(HERE / "checked_cost_fixture.ps1"),
             "-Mode", mode, "-Session", str(session)]
@@ -237,8 +253,7 @@ class Server:
                 if names:
                     predicate = "FullyQualifiedName=" if "allowed_selectors" in self.data else "FullyQualifiedName~"
                     argv += ["--filter", "|".join(f"{predicate}{name}" for name in names)]
-                if "allowed_selectors" in self.data:
-                    argv += ["--", "RunConfiguration.TreatNoTestsAsError=true"]
+                argv += dotnet_run_settings(self.work / unit, "allowed_selectors" in self.data, os.name == "nt")
             else:
                 manifest = (self.work / self.data.get("manifest", "Cargo.toml")).resolve()
                 argv = [exe, "test", "--offline", "--manifest-path", str(manifest), "--target-dir", self.data["target_dir"],

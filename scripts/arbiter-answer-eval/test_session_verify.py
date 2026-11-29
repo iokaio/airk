@@ -50,6 +50,20 @@ class VerificationTest(unittest.TestCase):
             with self.subTest(selector=selector), self.assertRaises(ValueError):
                 verify.selection(scoped, {"selectors": [selector]})
 
+    def test_windows_xunit_uses_original_test_assembly(self):
+        # Read a source project rather than running any framework or compiler.
+        from unittest.mock import Mock, patch
+        project = Mock()
+        project.is_file.return_value = True
+        xml = '<Project><ItemGroup><PackageReference Include="xunit.runner.visualstudio"/></ItemGroup></Project>'
+        with patch.object(verify.ET, "parse", return_value=verify.ET.ElementTree(verify.ET.fromstring(xml))):
+            self.assertEqual(verify.dotnet_run_settings(project, False, True),
+                             ["--", "RunConfiguration.TreatNoTestsAsError=true", "xUnit.ShadowCopy=false"])
+            self.assertEqual(verify.dotnet_run_settings(project, True, False),
+                             ["--", "RunConfiguration.TreatNoTestsAsError=true"])
+        with patch.object(verify.ET, "parse", return_value=verify.ET.ElementTree(verify.ET.fromstring("<Project/>"))):
+            self.assertEqual(verify.dotnet_run_settings(project, False, True), [])
+
     def test_build_profiles_are_validated(self):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:

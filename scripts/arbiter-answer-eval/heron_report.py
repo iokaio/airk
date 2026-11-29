@@ -53,6 +53,11 @@ def returned_outcomes(text):
     return counts
 
 
+def net48_loader_failure(text):
+    return ("could not load dependent assembly 'xunit.runner.utility.net452" in text.lower()
+            and ("No test matches" in text or "No test is available" in text))
+
+
 def sessions(series, verdicts):
     journal = series / "series.jsonl"
     seen = set()
@@ -72,6 +77,9 @@ def sessions(series, verdicts):
             raise ValueError(f"Transcript usage or round trips incomplete: {name}")
         runs = (receipt.get("verification") or {}).get("runs", [])
         calls = [call for turn in rounds for call in turn["calls"] if call["tool"].endswith("run_tests")]
+        failed_discoveries = sum(net48_loader_failure(call["result"]) for call in calls)
+        grade_discovery_failed = net48_loader_failure(grade.get("tail", ""))
+        affected = bool(failed_discoveries or grade_discovery_failed)
         summaries = [returned_outcomes(call["result"]) for call in calls]
         test_counts = Counter()
         for summary in summaries:
@@ -83,6 +91,9 @@ def sessions(series, verdicts):
             "series": series.name, "task": row["task"], "arm": row["arm"], "session": name,
             "kind": "tracing" if row["kind"] == "research" else "coding",
             "completed": receipt["completed"], "graded": judged or grade["graded"], "passed": verdicts.get(folder.resolve(), grade.get("passed")),
+            "infrastructure_affected": affected,
+            "infrastructure_subtype": "net48_xunit_discovery" if affected else None,
+            "actor_discovery_failures": failed_discoveries, "grade_discovery_failed": grade_discovery_failed,
             "round_trips": len(rounds), "wall_seconds": receipt["wall_seconds"],
             "billed_usd": receipt["cost_usd"],
             "common_usd": sum(session_study.price(turn["usage"]) for turn in rounds),
@@ -120,7 +131,8 @@ def report(series_paths, comparisons, judging=None):
         arms = {row["arm"] for row in group}
         if len(group) != len(arms):
             raise ValueError(f"Repeated arm: {series}/{task}/r{repeat}")
-        matched = arms == comparisons[series] and all(row["completed"] and row["graded"] for row in group)
+        matched = arms == comparisons[series] and all(
+            row["completed"] and row["graded"] and not row["infrastructure_affected"] for row in group)
         for row in group:
             row["matched"] = matched
             row["repeat"] = repeat
