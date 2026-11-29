@@ -1535,6 +1535,84 @@ These are source-review findings. The two ServiceWire transcripts above demonstr
 actual visible overlap. A retry after compaction may deliberately restore lost
 context; a new prompt alone does not establish that the agent forgot it.
 
+### 5.12 Phase 7 results (29 November 2026)
+
+Recorded for gate D, the Windows results review. Sonnet 5.5 in Claude Code,
+headless, every session at one price (input $2, output $10, cache read $0.10,
+cache write $4 per million tokens). Coding sessions are graded by hidden
+checks; tracing answers by an independent blinded judge against frozen
+rubrics, with arm identity kept in a separate mapping.
+
+#### Heron Part 1: covering tests alone
+
+Frozen build `7717f061`, rebuilt in a private target with the retained
+`airk.exe`; the free G1 replay reproduced the earlier hook text byte for byte
+before any paid session. Series `Heron-part1-r5` and its continuation `r6`
+(bookbuilder removed from the lineup partway through repeat 2), 11 tasks, two
+repeats, plain against `cover-only`.
+
+| Kind | Pairs | Passed, plain / cover-only | Cost at one price | Trips | Test runs | Runs of every test | Failed runs |
+| --- | ---: | --- | --- | --- | --- | --- | --- |
+| Coding | 14 | 14 / 14 | $4.01 / $3.76 (**−6.2%**) | 146 / 131 (−10.3%) | 30 / 27 | 15 / 13 | 11 / 8 |
+| Tracing | 8 | 8 / 8 | $3.16 / $3.03 (−4.1%) | 77 / 73 | — | — | — |
+
+Billed for the 44 sessions: $19.29. Phase 1 total with the two closed
+predecessors: $23.50 of the raised limit. The bookbuilder tracing pairs were
+run before the lineup change and stay in the table.
+
+#### Ibis: the whole product through hooks
+
+Built from `6a0cf7b1` (before 7.5), profile `whole-product`: session map at
+full budget, covering tests on read and after edit, related-code additions.
+The two MCP tools were not connected (the harness has no wiring for them; see
+below). 10 tasks without bookbuilder, one repeat, plain against
+`whole-product`, $8.36 billed under a $45 ceiling. Each paid session's hook
+delivery was confirmed against the service trace.
+
+| Kind | Pairs | Passed, plain / whole-product | Cost at one price | Trips | Test runs | Runs of every test | Failed runs |
+| --- | ---: | --- | --- | --- | --- | --- | --- |
+| Coding | 7 | 7 / 7 | $2.06 / $1.90 (**−7.9%**) | 74 / 63 (−15%) | 13 / 11 | 7 / 8 | 6 / 5 |
+| Tracing | 3 | 3 / 3 | $1.37 / $1.40 billed (+2.7%) | 25 / 27 | — | — | — |
+
+The tracing grades for Ibis were made by the judge, but its verdict files
+were not written: the write to the new folder was blocked by the permission
+check and awaits the user's word. Per session, whole-product added 1.8 to 8.8
+KB of hook text. Several related-code additions cited configuration lines
+(`.github/workflows`, `.gitignore`) that name a project rather than relate to
+the edited file; worth fixing before more related-code measurement.
+
+#### Acceptance list of section 10.1
+
+| # | Criterion | Result |
+| --- | --- | --- |
+| 1 | AIRK sessions cost less than the same-time control, no more failed checks; goal 15% | **Partly.** Cheaper with equal correctness in both series (−6.2% Heron coding, −7.9% Ibis coding); the 15% goal is not reached. Few pairs; single sessions vary about twofold |
+| 2 | Runs of every test at least halved; failed runs lower | **Not met for the first half.** 15 → 13 (Heron), 7 → 8 (Ibis). Failed runs are lower: 11 → 8 and 6 → 5 |
+| 3 | Cold and cached tokens for the definitions, the catalog and each injection | **Partly.** Map 659 tokens a session, related addition 170 each (step 4.6). The three tool definitions are not measured |
+| 4 | Nothing instruction-like written into an indexed repository; no test run by the product | **Met by the Phase 3 and Phase 2 checks** (planted instruction text stays out of the map; the product runs no tests). Not re-tested after 7.5 |
+| 5 | "Nothing" within 50 ms for an unindexed folder; every hook fails open | **Met by the Phase 2 measurement** on the native build |
+| 6 | Validation matrix on Windows; read parity for the new operations | **Under the local-candidate rule** (gate 7.2, 94.7%, failures listed); workspace Clippy passed after 7.5. Read parity for the new operations was not rerun after 7.5 |
+
+#### What these results say
+
+- Delivering facts through hooks lowers cost a little and does not hurt
+  correctness. It does not change the habit the design aimed at: the agent
+  still runs every test about as often. A fact that a covering test exists
+  is not enough; the next experiment should test the fact at the moment the
+  agent chooses its command (Bearing coding-playbook C1).
+- The whole product (map plus related code) did better than covering tests
+  alone on trips. Both effects are inside the noise of these sample sizes.
+
+#### Spend
+
+Study total after Phase 7: about $131 of the $300 limit (Heron Part 1 this
+session $19.29, Ibis $8.36, the token probe $0.05).
+
+### 5.12a Not done in the rescoped Phase 7
+
+- Ibis with the two MCP tools; their token cost (4.6); a full workspace test
+  run after 7.5; read parity after 7.5; the installer (withdrawn); the index
+  size before and after 7.5.
+
 ## 6. Design review: what AIRK can do against what it should do
 
 Before any kernel change, the evidence is set against AIRK as it is. The
@@ -3487,7 +3565,7 @@ section or step named holds the detail. Update this list as work closes.
 - [x] 2.6 `airkctl agents connect`, `disconnect` and `status` handle hook entries; silent-folder list
 - [x] 2.7 `airkctl` lists and clears sessions
 - [x] The 50-millisecond "not indexed" answer measured on the native build
-- [ ] Series Heron, part 1 (authorized on 28 November 2026; 11 of the original 16 tasks in each arm)
+- [x] Series Heron, part 1: 22 matched pairs, all passed (section 5.12)
 
 ### Phase 3: the session map
 
@@ -3530,9 +3608,9 @@ section or step named holds the detail. Update this list as work closes.
 
 ### Phase 7: qualify the 1.9 candidate
 
-- [ ] 7.1 Series Ibis
+- [x] 7.1 Series Ibis, hooks only, 29 November 2026 (section 5.12): 10 pairs, $8.36
 - [x] 7.2 Passed under the user's local-candidate rule, 29 November 2026: the full Windows run passed 5,553 of 5,866 tests run (94.7 percent); every one of the 313 failures is listed by cause in [known issues](knownissues.md#windows-workspace-tests-for-the-phase-7-candidate-gate-72). The run predates 7.5; workspace Clippy passed on the merged tree. No full rerun was made
 - [x] 7.3 Withdrawn by the user, 29 November 2026: no installer. Documentation and version consistency checked at 1.8.209
-- [ ] 7.4 Results recorded
+- [x] 7.4 Results recorded in section 5.12 and the ledger
 - [x] 7.5 Retained change history retired (merge `61c4904a`, 29 November 2026): store format 2 without the `changes` table, no `changes` operation, `airk_changes` tool, CLI command or change views, `related_code` without `since`; freshness is the existing SHA-256 live check. Workspace Clippy (all features, `-D warnings`) passed on the merged tree in 2 min 39 s. Scoped tests: every failure seen was already failing in the 29 November full run except a UI pilot fixture the regeneration had emptied, restored in `dae96048`. Kept, for `feat/bearing`: the old journal store's recent-changes component, still read by its integrity audit and registry rows (retire with the old store), and the trained Workbench intent class `changes`, which now maps to no supported operation. Index size before and after was not measured.
 - [ ] Gate D: Windows results review by the user
