@@ -599,3 +599,18 @@ The coordinator checked two facts: `interval_not_elapsed` is absent from `errors
 
 - **N17-oracle-grok-1:** Grok, dispatch `ctx_f1325805ceb6`, on a different passage.
 - **N24-oracle-copilot-1:** Copilot, dispatch `ctx_7d084acfb846`.
+
+**1A-parser-codex-1 returned → reviewed → integrated (`f31c6f05`).** The pure parser is `airk-core/src/agent_assist/receipt.rs` with `receipt/{cargo,tests}.rs`.
+
+- **Bounds:** they match the accepted proposal: 64 KiB output, 4 KiB per record, 1,024 records, 16 KiB observation, 16 targets, 32 named outcomes.
+- **Core path:** no unwrap, panic, file system or process use.
+- **Public types:** public for the airkctl adapter in part 2.
+- **Fixtures:** 15 hand-written libtest fixtures (Cargo and rustc 1.98.0).
+- **Other files changed:** the A4 `command_result/1` amendment in `CONTRACT.md`, and the 0E surface pin in the 0R proposal.
+- **Checks run by Codex (`target-codex`):** `cargo clippy -p airk-core --all-targets --no-default-features --locked --timings -- -D warnings` passed in 34.8 s. Nextest `test(agent_assist::receipt)` passed 15/15 in 57.5 s.
+- **Integration:** files are byte-identical to the worker's tree. The base `b448cf49` differs from `feat/bearing` only in documents.
+- **Unverified:** the exact Windows 2.1.330 Bash payload, the exit field, truncation and process attribution. A live capture confirms them in part 2.
+
+**N24-oracle-copilot-1 returned → sealed.** `artifacts/bearing/sealed/N24-oracle-copilot-1.report.md` (`2BC14DFD…`) has four controls: precise_order, cancellation_cause, no_order and window. The real formatter prints only UTC with a Z suffix, so there is no time-zone control.
+
+The register and roadmap 0E/1A status are updated.
