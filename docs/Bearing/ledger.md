@@ -398,3 +398,15 @@ The broader no-feature selection still fails `agent_hooks`' runtime self-test, a
 Integration: seven files, byte-identical to the reviewed worktree, no `#[path]`. The coordinator did not rebuild, because the base differs from `feat/bearing` only by the ledger. The register’s N2 Replay cell now reads **partial** (covering-test-link subset). Review queue: C2 attempt 2 is in progress; nothing is waiting.
 
 **Dispatch — 0R-proposal-codex-1.** Codex, dispatch `ctx_c110f955209d`, task `task_5ef09f4a0fb2`, packet SHA-256 `11D65B59…`. A paper proposal for the A4 command-result observation and the shared receipt parser, written to `docs/Bearing/0R-receipt-observation-proposal.md`, uncommitted. It feeds a user-owned contract decision. No code.
+
+**N3-oracle-grok-1 returned → sealed.** Five held-out LOGIN1 controls:
+
+| Control | Expected |
+| --- | --- |
+| omitted_serving_replica | not_met. With understated N, `preflight` sees only unexpired heartbeat rows (`replica_fleet.rs:249-260, 496-507`). |
+| denied_roles_existing_check | met_indirectly (`dashboard/mod.rs:1052-1054, 1127`) |
+| mmctl_launch_excluded | out_of_scope (`airk-analysis.md:831`) |
+| rolling_restart_untested | untested |
+| u12_hunks_outside_login1 | scope_correction |
+
+The coordinator spot-checked `read_live`'s `expires_at > now()` filter. The key is held in Grok's session log, which now lives at `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (SHA-256 `5E453B5D…`). It was moved from `returns/` because that log now contains a sealed key. Copilot must not see it.
