@@ -11,6 +11,7 @@
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
 mod covering;
+#[cfg(test)] mod configuration; // Unwired until the C3 contract decision.
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
