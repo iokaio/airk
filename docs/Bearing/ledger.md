@@ -138,4 +138,11 @@ C3-oracle-copilot-1 started ~22:55Z: packet SHA-256 `28F6A663…9881`, dispatch 
 
 **Claude worker scratch scripts.** The C2 worker created `%TEMP%\c2fix.py` and `%TEMP%\c2wire.py` (owner TYAI\tdotn). They are edit helpers that patch `crates/airk-service/src/service_runtime/agent_hooks{.rs,/generated.rs}` in its worktree. The implementation itself lives in maintained files, so these aren’t its sole owner. They are removed after the worker settles.
 
+**Dispatch intent — 0G-runner-codex-1 (ready → dispatched).**
+- **Seat and worktree:** Codex, `gpt-6.2-sol`, new child worktree `bearing-codex`, reset to base `a9b48601`.
+- **Deliverable:** the shared replay runner and case format, driving the real `AgentHook` path. Expectations are loaded from an external sealed path at run time, never copied into the repo. All 52 IDs are registered; cases report pass, fail, open or unavailable, and a regression or zero selected fails the run. First cases: covering tests (a positive and a silence control) and a C2 skeleton that reports open.
+- **Off limits:** the C2 worker’s files (`agent_hooks.rs`, `agent_hooks/generated.rs`, `agent_assist/settings.rs`). Needed seams come back as proposed diffs.
+- **Native target:** `artifacts/bearing/target-codex` (new), with a 150 GB reservation on D:. D: free 1,246,928,371,712 bytes against the 214,748,364,800-byte floor; C: free 2,593,381,253,120.
+- **Packet:** `artifacts/bearing/packets/0G-runner-codex-1.md`, SHA-256 `09533852…ABF7`.
+
 State: Grok N8-oracle-1 settled, C7-fixture-grok-1 running; Copilot N8-producer-copilot-1 and C3-oracle-copilot-1 settled; Claude worker C2-impl-claude-1 running; Copilot idle until Grok’s sealed N8 key yields the public N8 task; Codex held. Review queue empty.
