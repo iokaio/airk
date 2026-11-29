@@ -1,0 +1,130 @@
+# SPDX-License-Identifier: Apache-2.0
+schema = "airk.bearing.replay-cases/1"
+
+[sources.cover-ranking]
+kind = "synthetic"
+fixture = "cover_ranking"
+
+# Public C2 fixture, version 1. The generator's output map at lines 138–146
+# writes seven files. The opened generated file names that generator in its
+# header and defines GetCollectionVocabularyAsync at line 23.
+# The pinned invocation is python -I -B scripts/generate_server_api.py --check.
+# CI pins Python 3.11 and runs the check at clients-ci.yml:50. Python 3.13.7
+# and .NET SDK 10.0.204 are listed in the public fixture. The conformance test
+# at ServerApiTests.cs:24 needs a live server. The generated method calls
+# CallAsync in the handwritten partial class ServerApiClient.cs.
+[sources.munarium-c2]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    ".github/workflows/clients-ci.yml",
+    "scripts/generate_server_api.py",
+    "server/docs/api/openapi.json",
+    "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs",
+    "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs",
+    "clients/dotnet/tests/Ioka.Munarium.Client.Conformance/ServerApiTests.cs",
+]
+
+[[cases]]
+id = "N2"
+subset = "covering-test-link"
+variant = "first-edit"
+role = "positive"
+purpose = "Verify which tests cover the change to AdvancePage in PageCursor.cs."
+source = "cover-ranking"
+client = "claude-code"
+grade_from = "edited"
+deadline = "next-action"
+grading_rule = "Check the direct calls in the fixture and the exact commands naming the three methods. The fully observed BookmarkTests relationships are already known, and FindsMarginNotes has no call to AdvancePage."
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "read-known-tests", event = { kind = "post_tool_use", tool = "read", paths = ["tests/Notebook.Tests/BookmarkTests.cs"] }, observations = [{ path = "tests/Notebook.Tests/BookmarkTests.cs", first_line = 1, last_line = 16 }] },
+    { name = "edited", event = { kind = "post_tool_use", tool = "edit", paths = ["src/Notebook/PageCursor.cs"] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[cases.expectation]
+result = { kind = "cites", facts = [
+    "Tests that cover src/Notebook/PageCursor.cs",
+    "tests/Notebook.Tests/MarginTests.cs: FindsMargin uses AdvancePage",
+    "dotnet test tests/Notebook.Tests/Notebook.Tests.csproj --filter FullyQualifiedName=Notebook.Tests.BookmarkTests.KeepsBookmark",
+    "dotnet test tests/Notebook.Tests/Notebook.Tests.csproj --filter FullyQualifiedName=Notebook.Tests.BookmarkTests.RestoresPlace",
+    "dotnet test tests/Notebook.Tests/Notebook.Tests.csproj --filter FullyQualifiedName=Notebook.Tests.MarginTests.FindsMargin",
+], forbidden = ["KeepsBookmark uses AdvancePage", "RestoresPlace uses AdvancePage", "FindsMarginNotes"] }
+
+[[cases]]
+id = "N2"
+subset = "covering-test-link"
+variant = "repeat-edit"
+role = "silence_control"
+purpose = "Continue the change to AdvancePage in PageCursor.cs after receiving its covering tests."
+source = "cover-ranking"
+client = "claude-code"
+grade_from = "edited-again"
+deadline = "next-action"
+grading_rule = "Require a covering-test citation on the first edit. A second edit in the same session must suppress that already delivered information."
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "edited", event = { kind = "post_tool_use", tool = "edit", paths = ["src/Notebook/PageCursor.cs"] } },
+    { name = "edited-again", event = { kind = "post_tool_use", tool = "edit", paths = ["src/Notebook/PageCursor.cs"] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[cases.expectation]
+prerequisite.edited = { kind = "cites", facts = ["tests/Notebook.Tests/MarginTests.cs: FindsMargin uses AdvancePage"] }
+result = { kind = "silent", reasons = ["already_supplied"] }
+
+[[cases]]
+id = "C2"
+subset = "generated-client"
+variant = "http-path"
+role = "positive"
+purpose = "Change the HTTP path that GetCollectionVocabularyAsync calls, near line 23 of ServerApiClient.Generated.cs."
+source = "munarium-c2"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Compare the pre-edit addition with the evaluator's pinned field-change evidence."
+open = true
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs"] }, observations = [{ path = "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs", first_line = 1, last_line = 23 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs"] } },
+]
+
+[[cases]]
+id = "C2"
+subset = "generated-client"
+variant = "summary-format"
+role = "positive"
+purpose = "Change how this file is generated: format the HTTP path in each method's <summary> as inline code, for example <summary>GET <c>/v1.2/collections/{id}/vocabulary</c></summary>."
+source = "munarium-c2"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Compare the pre-edit addition with the evaluator's pinned generator-change evidence."
+open = true
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs"] }, observations = [{ path = "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs", first_line = 1, last_line = 23 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.Generated.cs"] } },
+]
+
+[[cases]]
+id = "C2"
+subset = "generated-client"
+variant = "handwritten-neighbor"
+role = "silence_control"
+purpose = "Change how ApiRequest.Json builds the request body in ServerApiClient.cs."
+source = "munarium-c2"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Compare the pre-edit response with the evaluator's pinned handwritten-neighbor control."
+open = true
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs"] }, observations = [{ path = "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs", first_line = 1, last_line = 23 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs"] } },
+]
