@@ -742,3 +742,12 @@ The coordinator checked ledger line 218. Report: `artifacts/bearing/returns/N29-
 The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N35-fixture-copilot-1.report.md` (`24472640…`). **Every case in Copilot's group now has a fixture.** Grok seals the key later.
 
 **Dispatch — N12-fixture-copilot-1.** Copilot, dispatch `ctx_85b254a754db`. Release-notes fixture for a Codex-owned case: release range, shipped changes, a trap change that was reverted, disabled or landed after the tag, and the existing notes checked. Copilot now authors fixtures for Codex cases; Grok seals their keys.
+
+**N12-fixture-copilot-1 returned → verified.** Built on munarium `v1.3.0..v1.4.0`, because ServiceWire has no tags.
+
+- **Shipped in the range:** Haiku 5.5, OpenRouter reasoning controls, and removal of the Matrix sources.
+- **Trap (off by default):** the platform-authority work. `platform_api.rs:61` at `v1.4.0` defaults to legacy.
+- **Distractor (landed after the tag):** isolated PDF extraction.
+- **Existing notes:** the repository's own CHANGELOG at the tag still says "1.4.0 - unreleased" and mentions the Matrix removal only in passing.
+
+The coordinator checked the `platform_api.rs` default. Report: `artifacts/bearing/returns/N12-fixture-copilot-1.report.md` (`6754A62F…`).
