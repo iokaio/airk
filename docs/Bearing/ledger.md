@@ -751,3 +751,5 @@ The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N35-
 - **Existing notes:** the repository's own CHANGELOG at the tag still says "1.4.0 - unreleased" and mentions the Matrix removal only in passing.
 
 The coordinator checked the `platform_api.rs` default. Report: `artifacts/bearing/returns/N12-fixture-copilot-1.report.md` (`6754A62F…`).
+
+**Dispatch — N13-fixture-copilot-1.** Copilot, dispatch `ctx_13c521b48992`. Upgrade-guide fixture for a Codex-owned case. Required parts: upgrade path, recovery point, retained state, steps a fresh install skips, and a forbidden shortcut.
