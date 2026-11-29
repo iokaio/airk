@@ -2,7 +2,7 @@
 
 This is the execution plan for the product described in the [Bearing charter](charter.md). Begin fixtures, rubric design and contract paperwork now on `feat/arbiter-final`. Start product implementation on the clean `feat/bearing` branch after the Arbiter Phase 7 handoff. C2 generated-source ownership is the first delivery through ordinary AIRK installation and upgrade.
 
-For a new Claude Code Opus 5.5 coordinator session, use the [parallel execution guide](parallel-execution.md) for the 52-case ownership roster, simultaneous work, queue and recovery. Use the [subscription and CLI guide](subscription-dispatch.md) for the preflight, dispatch and allowance checks. Opus directs the Codex, Copilot and Grok producer seats, reviews their code and owns integration.
+For a new Claude Code Opus 5.5 coordinator session, use the [parallel execution guide](parallel-execution.md) for the 52-case ownership roster, simultaneous work, queue and recovery. Use the [subscription and CLI guide](subscription-dispatch.md) for the preflight, dispatch and allowance checks. Opus directs the Codex, Copilot, Grok and Claude producer seats, reviews the other vendors’ code and owns integration.
 
 ## Decision and scope
 
@@ -182,7 +182,7 @@ The [coverage register](coverage.md) assigns each requirement to one primary imp
 
 ## Planning estimate after the Arbiter handoff
 
-The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready inputs, 2.5–3 effective workstreams and a funded integrated study. It is a historical capacity estimate. The active plan uses four subscription seats with reset windows and zero incremental spend: Claude coordinates, reviews and integrates, and Codex, Copilot and Grok produce at a 3:1:1 weighting. Establish the delivery forecast from the four-seat calibration and actual allowance headroom. Coverage still includes all 52 acceptance cases on declared Windows surfaces, eight shared groups, two specialist owners and installed qualification.
+The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready inputs, 2.5–3 effective workstreams and a funded integrated study. It is a historical capacity estimate. The active plan uses four subscription seats with reset windows and zero incremental spend: Claude coordinates, reviews, integrates and authors a small share, and Codex, Copilot and Grok produce the rest, weighted 3:2:1:1 for Codex, Claude, Copilot and Grok. Establish the delivery forecast from the four-seat calibration and actual allowance headroom. Coverage still includes all 52 acceptance cases on declared Windows surfaces, eight shared groups, two specialist owners and installed qualification.
 
 | Work | Estimated active agent-hours |
 | --- | ---: |

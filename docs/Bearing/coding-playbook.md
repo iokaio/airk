@@ -2,7 +2,7 @@
 
 C1–C10 are AIRK’s planned coding capabilities. Keep their identifiers stable in the roadmap and study receipts. C2 generated-source ownership ships first, C3 effective configuration follows, and C1 has a later receipt milestone. A released capability reaches supported clients through ordinary AIRK setup or upgrade. [Product charter](charter.md) · [Milestones and release checks](product-roadmap.md) Track replay, real-client delivery and directly observed actor outcomes for each ID in the [capability register](coverage.md).
 
-Use the [parallel execution guide](parallel-execution.md) for the named producer seat and independent fixture author. Opus reviews every seat’s code and integrates native changes.
+Use the [parallel execution guide](parallel-execution.md) for the named producer seat and independent fixture author. The guide names each seat’s reviewer. The Opus coordinator integrates native changes.
 
 ## Assessment and priorities
 

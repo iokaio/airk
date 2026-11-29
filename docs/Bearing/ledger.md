@@ -36,3 +36,9 @@ After commit `56b27f90`, the user stated that data transfer is authorized and th
 ## 29 November 2026 — Bearing ledger created
 
 The user asked for a Bearing ledger in `docs/Bearing/`. The five entries above were moved from the one-process ledger, which keeps a pointer to this file. The Bearing documents, the standing instructions and the current assignment now name this ledger. No worker was launched.
+
+## 29 November 2026 — Claude takes seven cases
+
+The user proposed that Claude Code Opus take some cases and accepted this split: Codex 27 IDs, Copilot 11, Grok 7 and Claude 7. Claude takes measurements and denominators (N25, N38, N40) and audience and disclosure (N5, N26) from Grok, and speaker attribution (N37) and rendered and runtime observations (N39) from Copilot. A separate Claude Code Opus 5.5 worker authors them in its own worktree, Codex reviews its changes, and the coordinator integrates without sealing or grading those cases. The worker starts after the calibration shows review headroom and borrows the integration native target under a recorded handover. The division of Claude’s two capacity units between coordination and authoring is an estimate; the calibration measures the review load.
+
+Planning checkpoint only. The [parallel execution guide](parallel-execution.md#primary-owner-of-every-capability), the dispatch guide, the standing instructions and the current assignment record the roster. No worker was launched; the user’s review of the plan is still pending.
