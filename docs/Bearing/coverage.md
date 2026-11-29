@@ -136,9 +136,10 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N30 | `N30-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
 | N31 | `N31-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
 | N34 | `N34-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
+| N35 | `N35-fixture-copilot-1` (Copilot) | Not started (Grok) | ServiceWire | Key pending |
 | N36 | `N36-fixture-grok-1` (Grok) | `keys-copilot-2` (Copilot) | ServiceWire | Ready for implementation |
 
-The 31 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
+The 30 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
 
 ## Study tracking
 

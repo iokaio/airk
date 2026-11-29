@@ -730,3 +730,13 @@ The coordinator spot-checked the v1.2.1 CONTRIBUTING `-Enterprise` line. N10 and
 The coordinator checked ledger line 218. Report: `artifacts/bearing/returns/N29-fixture-copilot-1.report.md` (`C4EAA0C0…`). Grok seals the key later.
 
 **Dispatch — N35-fixture-copilot-1.** Copilot, dispatch `ctx_a20305ce04f2`. A research-synthesis fixture: same-source groups versus independent evidence. Copilot may report a coverage gap and seed the statements instead. This is the last case in Copilot's group without a fixture.
+
+**N35-fixture-copilot-1 returned → verified.** ServiceWire's claims that 7.0.0 is faster than 6.0.1.
+
+- **One source (R1):** `README.md:103`, the `docs/performance.md` tables, `performance.svg` and `transports.svg`/`.md` all trace back to one BenchmarkDotNet run.
+- **Second measurement (R2):** a separate, undocumented "up to 2x" concurrency figure.
+- **Unattributed (R3):** a figure of 50% with v1 forced.
+- **Counterevidence:** the v2 frame cost, NpConn is slower, and .NET 4.8 TcpConn is at parity.
+- **Possibly stale:** the explanation of the connect mechanism at `performance.md:39` against `README:123`.
+
+The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N35-fixture-copilot-1.report.md` (`24472640…`). **Every case in Copilot's group now has a fixture.** Grok seals the key later.
