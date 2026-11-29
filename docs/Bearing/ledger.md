@@ -653,3 +653,12 @@ The register and roadmap 0E/1A status are updated.
 The coordinator checked the CI lines. Report: `artifacts/bearing/returns/N30-fixture-copilot-1.report.md` (`7B40D29D…`). Grok seals the key after N36. The register now lists 15 fixtured IDs.
 
 **Dispatch — N34-fixture-copilot-1.** Copilot, dispatch `ctx_b2730ea202d8`. Audit fixture: an obligation, the evidence that satisfies it, an exception with its expiry, and a control that is either unobserved or lapsed.
+
+**N34-fixture-copilot-1 returned → verified.** munarium `server/deny.toml`.
+
+- **Obligation:** the cargo-deny gate.
+- **Satisfying check:** CI job `cargo-deny` (`server-ci.yml:358-396`).
+- **Exception:** humantime RUSTSEC-2026-0542 (`deny.toml:146-169`). It is conditional and still in force.
+- **Control (unobserved):** no check covers the claim that munarium-store-objects passes no tenant-supplied duration strings. `implementation-ledger.md:228` conflicts with `deny.toml`.
+
+The coordinator checked the exception lines. Report: `artifacts/bearing/returns/N34-fixture-copilot-1.report.md` (`67319A47…`). Grok seals the key.
