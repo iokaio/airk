@@ -3,24 +3,15 @@
 use super::xunit::{field_name, has_modifier, plain_name, selector};
 use airk_core::agent_assist::VerifiedReference;
 use std::collections::{BTreeMap, BTreeSet};
-use tree_sitter::{Node, Parser, Tree};
+use tree_sitter::Node;
 
+#[derive(PartialEq, Eq)]
 pub struct SourceMember {
     pub class: String,
     namespace: String,
     pub name: String,
     start: usize,
     end: usize,
-}
-
-fn parse(source: &str) -> Option<Tree> {
-    let mut parser = Parser::new();
-    parser
-        .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
-        .ok()?;
-    parser
-        .parse(source, None)
-        .filter(|tree| !tree.root_node().has_error())
 }
 
 fn walk<'tree>(root: Node<'tree>, mut visit: impl FnMut(Node<'tree>)) {
@@ -65,11 +56,12 @@ fn namespace(class: Node<'_>, source: &str) -> Option<String> {
 /// Exclude overloads, generic or nested classes, partial declarations and instance members.
 /// A short method name alone never identifies its declaration.
 pub fn static_members(source: &str) -> Vec<SourceMember> {
-    let Some(tree) = parse(source) else {
-        return Vec::new();
-    };
+    super::csharp_proof::prove(source, members_in)
+}
+
+fn members_in(source: &str, root: Node<'_>) -> Vec<SourceMember> {
     let mut methods = BTreeMap::new();
-    walk(tree.root_node(), |method| {
+    walk(root, |method| {
         if method.kind() != "method_declaration" {
             return;
         }
@@ -142,10 +134,17 @@ pub fn verified_calls(
     members: &[SourceMember],
     tests: &[String],
 ) -> Vec<VerifiedReference> {
-    let Some(tree) = parse(source) else {
-        return Vec::new();
-    };
-    let root = tree.root_node();
+    super::csharp_proof::prove(source, |source, root| {
+        calls_in(source, root, members, tests)
+    })
+}
+
+fn calls_in(
+    source: &str,
+    root: Node<'_>,
+    members: &[SourceMember],
+    tests: &[String],
+) -> Vec<VerifiedReference> {
     let receiver_names: BTreeSet<&str> =
         members.iter().map(|member| member.class.as_str()).collect();
     let mut imports = BTreeSet::new();
@@ -263,5 +262,55 @@ mod tests {
         let overloaded =
             source.replace("public void Dispose()", "public static void Open(int port)");
         assert!(verified_calls(test, &static_members(&overloaded), &names).is_empty());
+    }
+    #[test]
+    fn conditional_property_recovery_preserves_only_independently_proven_test_calls() {
+        use crate::syntax::xunit_method_selectors;
+        let production = "namespace App; public class Relay { public static void Open() {} }";
+        let methods = static_members(production);
+        let test = r#"using App;
+using Xunit;
+namespace Checks;
+public class Suite {
+    private static string Configuration =>
+#if DEBUG
+        "Debug";
+#else
+        "Release";
+#endif
+    [Fact] public void Reconnects() {
+        Relay.Open();
+    }
+}"#;
+        let names = ["Reconnects".to_owned()];
+        let calls = verified_calls(test, &methods, &names);
+        assert_eq!(calls.len(), 1);
+        assert_eq!(calls[0].line, 12);
+        assert_eq!(calls[0].symbol, "Open");
+        assert_eq!(
+            xunit_method_selectors(test, &names)["Reconnects"],
+            "Checks.Suite.Reconnects"
+        );
+
+        for broken in [
+            test.replace("\"Release\";", "1 + ;"),
+            test.replace("Relay.Open();", "Relay.Open( ;"),
+            test.replace("#if DEBUG", "#if DEBUG &&"),
+        ] {
+            assert!(verified_calls(&broken, &methods, &names).is_empty());
+            assert!(xunit_method_selectors(&broken, &names).is_empty());
+        }
+        for unsafe_receiver in [
+            test.replace("using App;", "using App;\nusing Relay = Other.Relay;"),
+            test.replace("Relay.Open();", "var Relay = alien; Relay.Open();"),
+            test.replace("using App;", "using Other;"),
+        ] {
+            assert!(verified_calls(&unsafe_receiver, &methods, &names).is_empty());
+        }
+        let overload = production.replace(
+            "void Open() {}",
+            "void Open() {} public static void Open(int n) {}",
+        );
+        assert!(verified_calls(test, &static_members(&overload), &names).is_empty());
     }
 }

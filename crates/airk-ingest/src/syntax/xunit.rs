@@ -1,26 +1,16 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Derive exact VSTest method selectors from indexed C# declaration syntax.
 use std::collections::BTreeMap;
-use tree_sitter::{Node, Parser};
+use tree_sitter::Node;
 
 /// Unambiguous xUnit methods among the requested short names in one test file.
 /// Unknown attribute aliases, nested or generic test classes and incomplete syntax
 /// cannot establish the runner's fully-qualified name.
 pub fn xunit_method_selectors(source: &str, names: &[String]) -> BTreeMap<String, String> {
-    let mut parser = Parser::new();
-    if parser
-        .set_language(&tree_sitter_c_sharp::LANGUAGE.into())
-        .is_err()
-    {
-        return BTreeMap::new();
-    }
-    let Some(tree) = parser.parse(source, None) else {
-        return BTreeMap::new();
-    };
-    let root = tree.root_node();
-    if root.has_error() {
-        return BTreeMap::new();
-    }
+    super::csharp_proof::prove(source, |source, root| selectors(root, source, names))
+}
+
+fn selectors(root: Node<'_>, source: &str, names: &[String]) -> BTreeMap<String, String> {
     let mut cursor = root.walk();
     let file_namespace = root
         .named_children(&mut cursor)
