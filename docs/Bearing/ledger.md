@@ -530,3 +530,12 @@ All five are recorded in `docs/Bearing/0R-receipt-observation-proposal.md` (deci
 - **Not in this packet:** wiring (1A part 2), which waits for C2.
 
 **Dispatch — N17-fixture-copilot-1.** Copilot, dispatch `ctx_f1ad4ab130ea`, task `task_c6eaf3a4cd30`. A prose passage with an exception, a defined term, a placeholder and a stylistic control.
+
+**N24-fixture-grok-1 returned → verified.** Two munarium builders with skewed clocks: munarium-a is composed at +180 s and munarium-b at -180 s.
+
+- Generation 1 of the shared job, on A, comes before generation 2 on B, although every timestamp on B is printed earlier.
+- The ordering authority is the claim generation: `attempts = attempts + 1`, `claimed_at = now()` in `munarium-store-pg/src/jobs.rs:776-777`, checked by the coordinator.
+- The cross-process boot lines and elapsed intervals can only be bounded to windows. They could be narrowed with `server_replica_heartbeats.started_at` or `index_build_job_events.recorded_at`.
+- The excerpts are composed. Grok's history (now holding sealed keys) is `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (SHA-256 `A559EFA2…`).
+
+**Dispatch — C8-N6-N19-oracle-grok-1.** Grok, dispatch `ctx_4364d5edb30a`, task `task_ea029a14d7d6`. Three independent held-out keys go in one packet to save round trips, a deliberate exception to one outcome per packet. Copilot authored all three fixtures.
