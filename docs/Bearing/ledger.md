@@ -662,3 +662,5 @@ The coordinator checked the CI lines. Report: `artifacts/bearing/returns/N30-fix
 - **Control (unobserved):** no check covers the claim that munarium-store-objects passes no tenant-supplied duration strings. `implementation-ledger.md:228` conflicts with `deny.toml`.
 
 The coordinator checked the exception lines. Report: `artifacts/bearing/returns/N34-fixture-copilot-1.report.md` (`67319A47…`). Grok seals the key.
+
+**Dispatch — N31-fixture-copilot-1.** Copilot, dispatch `ctx_91334fe4420d`. Options-comparison fixture: comparable evidence for each option, one unmeasured option, and counterevidence.
