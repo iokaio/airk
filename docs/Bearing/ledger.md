@@ -445,3 +445,12 @@ Audit: no foreign-owned files, no compilers left running, no new `%TEMP%` helper
 The coordinator checked both cited lines. Report: `artifacts/bearing/returns/C8-fixture-copilot-1.report.md` (SHA-256 `C36979B0…`). Copilot owns C8, so Grok seals its held-out controls next.
 
 **Dispatch — N6-fixture-copilot-1.** Copilot, dispatch `ctx_729f4e950b07`, task `task_62ba1aa375c5`. It covers an active invariant and the code that relies on it, a superseded decision, an accepted exception, and a composed proposal.
+
+**N6-fixture-copilot-1 returned → verified.** munarium ClearView decisions.
+
+- **Active invariant:** decision 10 of 20 Nov 2026 (`server/docs/design/implementation-ledger.md:29`): over-budget PDFs are not escalated to paid document intelligence by default. Relied on by `munarium-retrieval-pg/src/lib.rs:473-499` and `munarium-extract/src/lib.rs:255-261`.
+- **Superseded:** COMPAT-T3 binary rollback (`server/docs/design/README.md:46` at `c59756e^`), replaced by restore from backup (`README.md:50`).
+- **Accepted exception:** the PR-size suspension (`README.md:12`, ledger line 33).
+- **Proposal:** composed; it violates only the invariant.
+
+The coordinator checked the decision and both COMPAT-T3 versions. Report: `artifacts/bearing/returns/N6-fixture-copilot-1.report.md` (SHA-256 `AC753325…`). Copilot owns N6, so Grok seals it after C8.
