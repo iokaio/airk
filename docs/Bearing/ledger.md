@@ -146,6 +146,14 @@ C3-oracle-copilot-1 started ~22:55Z: packet SHA-256 `28F6A663…9881`, dispatch 
 - **Packet:** `artifacts/bearing/packets/0G-runner-codex-1.md`, SHA-256 `09533852…ABF7`.
 - **Started ~23:10Z:** dispatch `ctx_3cb343e30998`, task `task_0cd66a311d30`, run `run_edfbec15a4b7`; receipt agent `codex`, model `gpt-6.2-sol`. Worktree `C:/Users/tdotn/orca/workspaces/airk/bearing-codex`.
 
+**Second Codex worker (user: “Do it”).** The user approved a second Codex worker that runs no build.
+
+**Dispatch intent — C3-design-codex-1 (ready → dispatched).** Codex, `gpt-6.2-sol`, new child worktree `bearing-codex2`, reset to base `b467af90`.
+- **Deliverable:** design only for C3’s first slice on the askthefiles `Knowledge:AllowLocalHttp` public fixture: trigger, precedence model with the pinned ASP.NET order, launch resolution, output wording, placement, tests, and sibling paths.
+- **Limits:** no Cargo and no file writes besides the probe. The C3 sealed key is withheld.
+- **Packet:** `artifacts/bearing/packets/C3-design-codex-1.md`, SHA-256 `664AA7DD…26BA`.
+- **Started ~23:20Z:** dispatch `ctx_b232a47e818b`, task `task_0c7e443057cd`, run `run_edfbec15a4b7`; receipt agent `codex`, model `gpt-6.2-sol`. Worktree `C:/Users/tdotn/orca/workspaces/airk/bearing-codex2`.
+
 **Claude spending exception.** The user directed that Claude Code may also use purchased credits and auto-reload if needed. This supersedes the earlier rule that a Claude extra-usage draw during seat work counts against the $300 and pauses the Claude worker. Claude seat work (coordinator and worker) may now continue on paid usage within the user’s account settings, and like Codex that spend is separate from the $300. The $300 still caps paid actor and judge tests, so studies must still record their own spend. Copilot and Grok remain included-only.
 
 State: Grok N8-oracle-1 settled, C7-fixture-grok-1 running; Copilot N8-producer-copilot-1 and C3-oracle-copilot-1 settled; Claude worker C2-impl-claude-1 running; Copilot idle until Grok’s sealed N8 key yields the public N8 task; Codex held. Review queue empty.
