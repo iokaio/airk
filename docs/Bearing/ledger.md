@@ -528,3 +528,5 @@ All five are recorded in `docs/Bearing/0R-receipt-observation-proposal.md` (deci
 - **0E pin:** the Claude Code 2.1.330 PostToolUse Bash payload, written on paper in the proposal.
 - **Parser:** the pure Cargo libtest parser in `airk-core/src/agent_assist/receipt.rs`, with independent R1–R5 fixtures and the CONTRACT A4 amendment marked accepted.
 - **Not in this packet:** wiring (1A part 2), which waits for C2.
+
+**Dispatch — N17-fixture-copilot-1.** Copilot, dispatch `ctx_f1ad4ab130ea`, task `task_c6eaf3a4cd30`. A prose passage with an exception, a defined term, a placeholder and a stylistic control.
