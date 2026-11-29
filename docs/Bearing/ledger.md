@@ -614,3 +614,5 @@ The coordinator checked two facts: `interval_not_elapsed` is absent from `errors
 **N24-oracle-copilot-1 returned → sealed.** `artifacts/bearing/sealed/N24-oracle-copilot-1.report.md` (`2BC14DFD…`) has four controls: precise_order, cancellation_cause, no_order and window. The real formatter prints only UTC with a Z suffix, so there is no time-zone control.
 
 The register and roadmap 0E/1A status are updated.
+
+**Dispatch — N10-fixture-codex-1.** Codex, dispatch `ctx_9e00f7d113e0`, task `task_1dc40416c6df`. Version-specific tutorial fixture: behavior compared across tags, the documented help, a runnable example (run only offline in a `git archive` copy), a control flag from another release and a hidden prerequisite.
