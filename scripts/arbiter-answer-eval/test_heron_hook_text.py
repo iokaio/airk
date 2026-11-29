@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: Apache-2.0
 import json
 import unittest
+from unittest.mock import patch
 
 from pathlib import Path
-from heron_hook_text import extract, first_source_read, map_difference, sha
+from heron_hook_text import extract, first_source_read, map_difference, scan, sha
 from heron_report import actor_intervention
 
 OWNERS = {"SessionStart": [("*", "airk")], "PostToolUse": [("Edit|Write", "guard"), ("*", "airk")]}
@@ -25,6 +26,14 @@ def response(key, name, text):
 
 
 class HookTextTests(unittest.TestCase):
+    def test_plain_control_rejects_context_even_without_product_registration(self):
+        receipt = json.dumps({"arm": "plain", "command": ["claude", "--settings", '{"hooks":{}}']}).encode()
+        rows = [dict(type="system", subtype="init", session_id="client"), response("injected", "SessionStart", "unexpected")]
+        raw = b"\n".join(json.dumps(r).encode() for r in rows)
+        with (patch.object(Path, "is_file", return_value=True), patch.object(Path, "read_bytes", side_effect=[receipt, raw]),
+              self.assertRaisesRegex(ValueError, "plain control transcript")):
+            scan(Path("actor"), "plain", {}, "plain")
+
     def test_map_and_post_edit_preserve_exact_utf8_whitespace_and_link_to_source_rows(self):
         start, edit = "SessionStart:startup", "PostToolUse:Edit"
         text = "\r\nπ\t  \n\n</pre>  \r\n"

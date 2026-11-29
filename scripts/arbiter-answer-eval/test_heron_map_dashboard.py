@@ -30,6 +30,15 @@ class MapDashboardTests(unittest.TestCase):
         self.assertIn("actual cost unknown", text)
         self.assertIn("Outside matched outcomes", text)
 
+    def test_provider_failure_shows_receipted_cost_even_without_grade(self):
+        row = {"graded": False, "disposition": "Provider monthly spend limit · actor failed",
+               "round_trips": 7, "billed_usd": .21175, "infrastructure_affected": False}
+        text = arm_cell({"status": "observed", "additions": []}, row, {})
+        self.assertIn("Provider monthly spend limit", text)
+        self.assertIn("7 trips · $0.2117500", text)
+        self.assertNotIn("Awaiting grade", text)
+        self.assertNotIn("No settled actor", text)
+
     def test_unsettled_actor_has_unknown_exposure(self):
         text = arm_cell({}, None, {})
         self.assertIn("Exposure and outcome unknown", text)

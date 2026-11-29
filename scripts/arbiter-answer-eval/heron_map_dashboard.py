@@ -18,8 +18,8 @@ esc = html.escape
 def arm_cell(item, row, payloads, verdict=None):
     if not row:
         return "<td>No settled actor. Exposure and outcome unknown.</td>"
-    grade = ("Pass" if row["passed"] else "Fail") if row["graded"] else "Awaiting grade"
-    parts = [f"<td><b>{grade}</b> · {row['round_trips']} trips · ${row['billed_usd']:.7f}",
+    grade = row.get("disposition") or (("Pass" if row["passed"] else "Fail") if row["graded"] else "Awaiting grade")
+    parts = [f"<td><b>{esc(grade)}</b> · {row['round_trips']} trips · ${row['billed_usd']:.7f}",
              f"<p>{esc(item['status'])}</p>"]
     if verdict and verdict.get("facts"):
         parts.append(f"<p>{verdict['essential_passed']}/{verdict['essential_total']} essential, "
@@ -29,8 +29,11 @@ def arm_cell(item, row, payloads, verdict=None):
             parts.append("<details><summary>Missed grading criteria</summary><ul>"
                          + "".join(f"<li>{esc(f['id'])}: {esc(f['reason'])}</li>" for f in missed)
                          + "</ul></details>")
+    if "test_runs" in row:
+        parts.append(f"<p>Test runs: {row['test_runs']} · failed: {row.get('failed_runs', 0)} · "
+                     f"incomplete calls: {row.get('incomplete_test_calls', 0)}</p>")
     if row["infrastructure_affected"]:
-        parts.append(f"<p>Infrastructure affected: {esc(row['infrastructure_subtype'])}</p>")
+        parts.append(f"<p>Infrastructure affected: {esc(row.get('infrastructure_subtype') or 'see grade receipt')}</p>")
     missing = item.get("events_without_client_records", [])
     if missing:
         parts.append(f"<p>No client record for {esc(', '.join(missing))}</p>")
@@ -62,22 +65,62 @@ def arm_cell(item, row, payloads, verdict=None):
     return "".join(parts) + "</td>"
 
 
-def dashboard(series, roster, judging, repeats):
+def prior_study_table(series, judging, arms, title):
+    data = report([series], {series.name: set(arms)}, judging)
+    parts = [f"<h2>{esc(title)}</h2><p>{esc(series.name)}</p>"
+             "<table><tr><th>Actor</th><th>Outcome</th><th>Trips</th><th>Test runs</th><th>Billed USD</th></tr>"]
+    for row in data["sessions"]:
+        outcome = ("Pass" if row["passed"] else "Fail") if row["graded"] else "Ungraded"
+        if row["infrastructure_affected"]:
+            outcome += " · infrastructure affected"
+        if not row["matched"]:
+            outcome += " · excluded from matched outcomes"
+        parts.append(f"<tr><th>{esc(row['session'])}</th><td>{outcome}</td><td>{row['round_trips']}</td>"
+                     f"<td>{row['test_runs']}</td><td>${row['billed_usd']:.7f}</td></tr>")
+    for receipt in data["receipt_dispositions"]:
+        if not receipt["admitted"]:
+            parts.append(f"<tr><th>{esc(receipt['session'])}</th><td>Unadmitted receipt</td><td>—</td><td>—</td><td>${receipt['billed_usd']:.7f}</td></tr>")
+    parts.append("</table>")
+    return "".join(parts)
+
+
+def dashboard(series, roster, judging, repeats, covering=False, pilot=None, ranking=None):
+    arms = ("plain", "cover-only") if covering else ARMS
+    title = "Heron Part 1 covering-test comparison" if covering else "Heron Part 2 map comparison"
     by_name = {path.name: path for path in series}
-    data = report(series, {name: set(ARMS) for name in by_name}, judging)
+    data = report(series, {name: set(arms) for name in by_name}, judging)
     verdicts = {Path(read(judging / "mapping" / f.name)["session"]).resolve(strict=True): read(f)
                 for f in (judging / "verdicts").glob("*.json")}
     groups = {}
     for row in data["sessions"]:
         key = row["series"], row["task"], row["repeat"]
         groups.setdefault(key, {})[row["arm"]] = row
+    for invalid in data["receipt_dispositions"]:
+        if invalid["admitted"]:
+            continue
+        name = invalid["session"]
+        task, arm, suffix = name.rsplit(".", 2)
+        if arm not in arms or not re.fullmatch(r"r[1-9][0-9]*", suffix):
+            continue
+        folder = by_name[invalid["series"]] / name
+        receipt = read(folder / "session.json")
+        outcome = "Actor failed · outside matched outcomes" if not receipt["completed"] else "Unadmitted actor"
+        with (folder / "stream.jsonl").open(encoding="utf-8-sig") as stream:
+            for line in stream:
+                record = json.loads(line)
+                if (record.get("type") == "result" and record.get("is_error")
+                        and "monthly spend limit" in str(record.get("result", "")).lower()):
+                    outcome = "Provider monthly spend limit · actor failed"
+        groups.setdefault((invalid["series"], task, int(suffix[1:])), {})[arm] = {
+            "arm": arm, "session": name, "graded": False, "matched": False, "disposition": outcome,
+            "round_trips": receipt["round_trips"], "billed_usd": invalid["billed_usd"], "infrastructure_affected": False}
     tasks = [row["id"] for row in read(roster)["tasks"]]
     if any(not re.fullmatch(r"[A-Za-z0-9_-]+", task) for task in tasks):
         raise ValueError("Invalid roster task")
-    page = ['<!doctype html><meta charset="utf-8"><title>Heron Part 2 map comparison</title>',
+    page = [f'<!doctype html><meta charset="utf-8"><title>{title}</title>',
             '<style>body{font:16px system-ui;max-width:100rem;margin:2rem auto;padding:0 1rem}table{width:100%;table-layout:fixed;border-collapse:collapse}th,td{border:1px solid #aaa;padding:.7rem;text-align:left;vertical-align:top;overflow-wrap:anywhere}pre{white-space:pre-wrap}summary{cursor:pointer}th:first-child{width:20%}</style>',
-            '<h1>Heron Part 2 map comparison</h1><p>Open a hook to see the exact returned text, its SHA-256 and the first new assistant message. Each attempt retains its own series identity. Cost is billed USD.</p>',
-            '<table><tr><th>Task and attempt</th><th>Small map</th><th>Default map</th></tr>']
+            f'<h1>{title}</h1><p>Open a hook to see the exact returned text, its SHA-256 and the first new assistant message. Each attempt retains its own series identity. Cost is billed USD.</p>',
+            f'<table><tr><th>Task and attempt</th><th>{arms[0]}</th><th>{arms[1]}</th></tr>']
     reservations = {}
     for path in series:
         for prev in read(path / "budget-scope.json").get("predecessors", []):
@@ -88,9 +131,19 @@ def dashboard(series, roster, judging, repeats):
                 reservations[key] = entry
     expected = {(task, repeat) for task in tasks for repeat in repeats}
     matched_pairs = {(task, repeat) for (_, task, repeat), group in groups.items()
-                     if set(group) == set(ARMS) and all(row["matched"] for row in group.values())}
+                     if set(group) == set(arms) and all(row["matched"] for row in group.values())}
     page.insert(-1, f"<p>{len(expected & matched_pairs)} of {len(expected)} planned task/repeat pairs have matched outcomes. "
                     "Interrupted and unmatched attempts are displayed separately.</p>")
+    totals = []
+    for arm in arms:
+        matched = [row for row in data["sessions"] if row["arm"] == arm and row["matched"]]
+        trips = sum(row["round_trips"] for row in matched)
+        billed = sum(row["billed_usd"] for row in matched)
+        tests = sum(row.get("test_runs", 0) for row in matched)
+        totals.append(f"<tr><th>{arm}</th><td>{sum(row['passed'] is True for row in matched)}/{len(matched)}</td>"
+                      f"<td>{trips}</td><td>{tests}</td><td>${billed:.7f}</td></tr>")
+    page.insert(-1, "<table><tr><th>Matched arm</th><th>Passed</th><th>Trips</th><th>Test runs</th>"
+                    "<th>Billed USD</th></tr>" + "".join(totals) + "</table><h2>Task and repeat</h2>")
     for task, repeat in sorted(expected | {(task, repeat) for _, task, repeat in groups}):
         attempts = [(name, group) for (name, t, r), group in groups.items() if (t, r) == (task, repeat)]
         if not attempts:
@@ -98,20 +151,30 @@ def dashboard(series, roster, judging, repeats):
         for name, group in attempts:
             pair, payloads = {"arms": {}}, {}
             cells = []
-            for arm in ARMS:
+            for arm in arms:
                 row = group.get(arm)
                 item = scan(by_name[name] / row["session"], arm, payloads, arm) if row else {}
                 pair["arms"][arm] = item
                 verdict = verdicts.get(by_name[name] / row["session"]) if row else None
                 cells.append(arm_cell(item, row, payloads, verdict))
             change = map_difference(pair, payloads)
-            delta = "Comparison unavailable"
+            delta = "" if covering else "Comparison unavailable"
             if change:
                 same = "Identical map digests" if change["same_bytes"] else "Different map digests"
                 delta = f"{same}, default minus small {change['default_minus_small_bytes']:+d} bytes"
             matched = len(group) == 2 and all(row["matched"] for row in group.values())
             page.append(f"<tr><th>{esc(task)} r{repeat}<p>{esc(name)}</p>{delta}<p>{'Matched outcomes' if matched else 'Outside matched outcomes'}</p></th>{''.join(cells)}</tr>")
-    page.extend(["</table><h2>Billing outside settled comparisons</h2>",
+    page.append("</table>")
+    for timing in data.get("g1_same_binary_timing", []):
+        page.append("<h2>ServiceWire G1 hook timing</h2><p>Separate early-versus-edit comparison.</p>"
+                    "<table><tr><th>Early covering hook</th><th>Edit-only hook</th></tr><tr>")
+        for condition in ("early", "late"):
+            row = timing[condition]
+            payloads = {}
+            item = scan(by_name[timing["series"]] / row["session"], row["arm"], payloads, row["arm"])
+            page.append(arm_cell(item, row, payloads))
+        page.append("</tr></table>")
+    page.extend(["<h2>Billing outside settled comparisons</h2>",
                  f"<p>All session receipts, including unmatched actors: ${data['billed_usd_all_receipts']:.7f}.</p>"])
     for row in data["receipt_dispositions"]:
         if not row["admitted"]:
@@ -119,6 +182,10 @@ def dashboard(series, roster, judging, repeats):
     for (name, session), entry in reservations.items():
         actual = entry["actual_usd"]
         page.append(f"<p>{esc(name)} / {esc(session)}: interrupted; actual cost {esc(str(actual)) if actual is not None else 'unknown'}; reserved ${esc(str(entry['reserved_usd']))}.</p>")
+    if pilot:
+        page.append(prior_study_table(pilot, judging, ("plain", "cover-only"), "Earlier Part 1 pilot"))
+    if ranking:
+        page.append(prior_study_table(ranking, judging, ("study-no4b", "study-4b"), "Separate source-bound 4B comparison"))
     return "".join(page).encode("utf-8")
 
 
@@ -129,8 +196,11 @@ if __name__ == "__main__":
     parser.add_argument("--judging", required=True, type=Path)
     parser.add_argument("--repeat", action="append", type=int, required=True)
     parser.add_argument("--out", required=True, type=Path, help="private output directory containing index.html")
+    parser.add_argument("--covering", action="store_true", help="Part 1 plain vs covering, including a separate G1 timing row")
+    parser.add_argument("--pilot", type=Path, help="optional earlier Part 1 pilot to report separately")
+    parser.add_argument("--ranking", type=Path, help="optional qualified 4B pair to report separately")
     args = parser.parse_args()
-    data = dashboard([p.resolve(strict=True) for p in args.series], args.roster, args.judging, args.repeat)
+    data = dashboard([p.resolve(strict=True) for p in args.series], args.roster, args.judging, args.repeat, args.covering, args.pilot, args.ranking)
     subprocess.run(["pwsh", "-NoProfile", "-File", str(HERE / "write_heron_hook_text.ps1"),
                     "-Destination", str(args.out.resolve()), "-RefreshDashboard"],
                    input=json.dumps({"index.html": base64.b64encode(data).decode("ascii")}).encode("ascii"), check=True)

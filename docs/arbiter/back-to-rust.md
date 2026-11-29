@@ -1174,6 +1174,10 @@ During the next ServiceWire tracing pair, the physical D-volume delta reached 2,
 
 The private fixture later queued the ServiceWire G3 source-index job for 664.154 seconds behind background semantic jobs from completed scopes. Indexing itself took 2.375 seconds. A fixture-only observer now pauses outstanding vector work on a completed benchmark scope after confirming its service binding, terminal actor and grade. Active actors and verification jobs remain eligible. This operational change leaves the OS watcher and personal indexes alone. The private `study/heron/part2-map-review/index.html` lists both planned repeats and links the exact per-arm transcripts and results as they settle.
 
+Across the first 18 fully graded pairs each map arm passed 15. The small arm used 173 trips and 24 test runs (billed $6.1166030); default used 162 trips and 16 test runs ($5.9251721). Nine pairs had identical startup text and nine had 591 additional default-map bytes. The provider refused a later request in the nineteenth small-map session after seven trips; its terminal receipt records `seven_day` rejected and organization overage disabled. The exact failed session cost $0.21175 and has no grade. The actor did receive its 4,993-byte startup map. Settled Part 2 spend, including unmatched and failed sessions, is $12.5049618, plus the separate $1 reservation for the earlier unbilled interruption. Preserve the four remaining repeat-two pairs (Munarium G4, G5, T1 and ServiceWire G1). Provider reset evidence indicates 14:00 UTC on 29 November; do not infer restored capacity from the date alone.
+
+A free native smoke on the newer regular product at `3fbff6e7` reproduced all four startup additions for ServiceWire G1 and Munarium T1 exactly from the older paid runs. The private `study/heron/map-parity-3fbff6e7-r1/parity.json` contains the payloads and SHA-256s. It establishes parity of startup delivery for these fixtures; the recorded decisions, costs and grades belong to the paid actors.
+
 #### First-read treatment and same-binary control
 
 The ServiceWire G1 exchange establishes a concrete timing opportunity. The first

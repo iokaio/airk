@@ -20,7 +20,7 @@ from agent_cost_run import hook_path
 
 HERE = Path(__file__).resolve().parent
 PRIVATE = HERE.parents[1] / "artifacts"
-ARMS = ("small-map", "default-map", "cover-only", "edit-only", "study-no4b", "study-4b")
+ARMS = ("small-map", "default-map", "cover-only", "edit-only", "study-no4b", "study-4b", "plain")
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -33,8 +33,9 @@ def hook_owners(receipt, folder):
     """Recognize the product command and the silent Windows Edit/Write guards from frozen settings."""
     argv = receipt["command"]
     settings = json.loads(argv[argv.index("--settings") + 1])
-    product = receipt["product_hooks"]
-    native = [hook_path(product["airkctl"]), "--service-runtime-dir", hook_path(product["control"]), "hook", "claude-code"]
+    product = receipt.get("product_hooks")
+    native = ([hook_path(product["airkctl"]), "--service-runtime-dir", hook_path(product["control"]), "hook", "claude-code"]
+              if product else None)
     owners = defaultdict(list)
     for event, groups in settings["hooks"].items():
         for group in groups:
@@ -221,10 +222,17 @@ def scan(folder, arm, outputs, prefix):
     if not stream.is_file() or not settled.is_file():
         return {"status": "missing actor receipt or transcript", "additions": []}
     receipt = json.loads(settled.read_bytes())
-    if receipt.get("product_hooks", {}).get("profile") != arm:
+    plan = receipt.get("product_hooks") or {}
+    plain = arm == "plain"
+    if (plain and (receipt["arm"] != "plain" or plan)) or (not plain and plan.get("profile") != arm):
         raise ValueError(f"receipt treatment differs from directory: {folder.name}")
     raw = stream.read_bytes()
     session, rows, groups = extract(raw, hook_owners(receipt, folder))
+    if plain:
+        for line in raw.splitlines():
+            record = json.loads(line)
+            if record.get("subtype") == "hook_response" and decode_response(record, record["hook_event"])[0] == "addition":
+                raise ValueError("plain control transcript contains an unexpected context addition")
     evidence = receipt.get("hook_delivery") or {}
     if evidence.get("session_id") and evidence["session_id"] != session:
         raise ValueError("service and client session IDs differ")
@@ -245,8 +253,10 @@ def scan(folder, arm, outputs, prefix):
     differences = {kind: {"service_additions": native.get(kind, {}).get("additions"), "client_stdout_additions": observed[kind]}
                    for kind in set(observed) | set(native) if native.get(kind, {}).get("additions") != observed[kind]}
     seen = {service_kind(name.partition(":")[0]) for name in groups}
-    missing = sorted((set(native) | {"session_start"}) - seen)
-    return {"status": "observed" if evidence.get("valid") is True else "invalid or unverified native treatment",
+    missing = [] if plain else sorted((set(native) | {"session_start"}) - seen)
+    status = ("verified plain control" if plain else
+              "observed" if evidence.get("valid") is True else "invalid or unverified native treatment")
+    return {"status": status,
             "session_id": session, "first_source_read": first_source_read(raw, session, folder.resolve() / "work"),
             "stream": str(stream), "stream_sha256": sha(raw), "receipt": str(settled),
             "receipt_sha256": sha(settled.read_bytes()), "groups": groups, "service_count_differences": differences, "events_without_client_records": missing,

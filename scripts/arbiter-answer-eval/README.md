@@ -1846,6 +1846,10 @@ Refresh the private cross-series dashboard after new settlement or independent g
 python -B scripts/arbiter-answer-eval/heron_map_dashboard.py $original $replacement --roster $roster --judging $judging --repeat 1 --out "$study/part2-map-review"
 ```
 
+Add `--pilot PRIOR_PILOT_SERIES --ranking QUALIFIED_4B_SERIES` to place the earlier task-level results below the map comparison. The report identifies unadmitted partial actors and includes their observed hook text and receipt cost outside matched outcomes. Missing partners retain unknown exposure.
+
+For Part 1, pass the ordinary series and add `--covering`, using the output folder `part1-hook-review`. The early versus edit-only G1 actor has its own timing section. A settled plain receipt is checked for unexpected context additions and compared to the cover-only actor's exact texts.
+
 The [ServiceWire hook replay](heron_g1_hook_replay.md) replays the frozen read, search and edit sequence without a model call. The [hook ranking comparisons](heron_ranking.md) cover the fresh native Focus controls and the separate source-bound 4B trial.
 
 For the predeclared a17 pair, use the frozen roster from `prepare_heron_4b_actor.ps1` and the qualified study service. Both actors start with the same prompt and source. Start the pair while the study broker is serving and the private fixture is ready.

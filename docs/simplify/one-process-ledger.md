@@ -22468,3 +22468,61 @@ preserved the original result. The study did not send a prompt or score
 request to a model. Product extraction and the sealed paid treatment retain
 their original behavior. A less ambiguous independent positive cohort and
 held-out false-activation results would be needed to justify adoption.
+
+### 29 November 2026 UTC — Phase 4.6 token attribution audit
+
+At 08:47 UTC, none of 23 completed `Heron-part2-r4-product-b` session
+receipts offered an AIRK MCP tool. Twelve offered the verification server's
+test runner. Claude Code 2.1.330 reported whole-request uncached input, cache
+creation and cache-read tokens in assistant messages. The product hook trace
+and decoded actor stream retain the exact additional text and its UTF-8 length.
+Neither records the token or cache allocation of one injection. In
+`askthefiles-T1.{small-map,default-map}.r1`, each startup added 1,149 bytes,
+whereas the sessions reported 315,432/77,343 and 328,563/76,898 cache-read/
+cache-write tokens, respectively. The two session receipt SHA-256 values are
+`6ed239db2f475715644ce0832c9fbe3628af07ca8faa5dcb1b3c19da346774df` and
+`2d1db6ff57e20d7a3f20020b4e80536a43e9822ea774135088375465ed40ae06`.
+
+Current Rust-generated Help content SHA-256
+`ef985792851e4098368577f5f24254443a7095ee0ede8f12e3abd4b05a469475` contains
+definition objects of 2,260 bytes for `find_code`, 2,346 for `related_code`,
+and 2,577 for `airk_help`, using compact key-sorted UTF-8 JSON. These are
+local object sizes before client wrapping or deferred-tool handling. The
+historic approximately 12,900-token figure covers seven tools and a skill.
+
+Phase 4.6 remains open. A controlled measurement needs the same client/model,
+identical fixed turns and settings, a baseline, and one changed surface at a
+time. Capture the actual submitted tool definitions or addition; account for
+deferred tools. For each variant retain a demonstrably cold first request and
+a repeated identical eligible prefix with an observed cache hit, together with
+per-request input/cache-creation/cache-read categories and cache lifetime.
+Report uncacheable or unobserved segments explicitly. No new provider or paid
+calls were made in this audit.
+
+### 29 November 2026 UTC — Current product SessionStart map parity
+
+The ordinary Windows product fixture staged from signed commit `3fbff6e7`
+reproduced the four `7717f061` paid startup additions byte for byte. Both
+frozen source trees were hashed before measurement. Two distinct fresh sessions
+per task ran the .5 and 1.0 map profiles on one native publication. In each
+`Heron-part2-r4-product` repeat-one paid transcript, the matching successful
+`SessionStart` response was on stream line 2.
+
+| Task | Map scale | UTF-8 bytes on both builds | Additional context SHA-256 |
+| --- | ---: | ---: | --- |
+| ServiceWire G1 | 0.5 and 1.0 | 1,318 each | `4b3afa72b1944d225db0594af1a4c0cdaede8701ea739714728d41f992eded69` |
+| Munarium T1 | 0.5 | 4,993 | `5d0905624c0afccbbc3560b75540ff011bd6fc1ec5b4c5f530a165f8ea9caf92` |
+| Munarium T1 | 1.0 | 5,584 | `112a0205bb9e9eb26d414fab80df0cf83f7cb3bf3c15e5c62064f8fbbb201e80` |
+
+The prior free native probes also agree on all three payloads they captured.
+Between these product builds, C# ingestion, post-tool covering and ranking,
+and embedded Admin assets changed. Startup map generation and delivery code
+were unchanged. The newer sessions measured exposure only; actor decisions,
+correctness and spend remain attached to their original paid runs.
+`answer-eval-r1/study/heron/map-parity-3fbff6e7-r1/parity.json` retains the
+exact payloads, traces, publications, source and executable hashes. Its SHA-256
+is `6b53f9175b2643b866bcb56066124f96cf95fab569120d144a6ca9828086406f`.
+The private fixture exited zero and all three owned PIDs exited. Native cleanup
+reclaimed 701,272,364 temporary bytes. Guarded cleanup removed 159,482,664
+bytes of copied worktrees and indexes, leaving 606,030,004,224 bytes free on D:.
+No new actors, Cargo builds or model calls were used.
