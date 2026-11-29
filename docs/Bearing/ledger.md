@@ -539,3 +539,20 @@ All five are recorded in `docs/Bearing/0R-receipt-observation-proposal.md` (deci
 - The excerpts are composed. Grok's history (now holding sealed keys) is `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (SHA-256 `A559EFA2…`).
 
 **Dispatch — C8-N6-N19-oracle-grok-1.** Grok, dispatch `ctx_4364d5edb30a`, task `task_ea029a14d7d6`. Three independent held-out keys go in one packet to save round trips, a deliberate exception to one outcome per packet. Copilot authored all three fixtures.
+
+**N17-fixture-copilot-1 returned → verified.** munarium `server/docs/api/errors.md:33-48`:
+
+- **Exception:** session turns stay non-retryable regardless of hints (37-38).
+- **Defined term:** `retry_later` (42, defined at 29).
+- **Placeholder:** `#problem-<slug>` (46).
+- **Stylistic control:** 47-48.
+
+Each item has a bad and a good edit. The coordinator checked lines 37-38 and 46. Report: `artifacts/bearing/returns/N17-fixture-copilot-1.report.md` (SHA-256 `47A8BD6C…`). Copilot owns N17, so another seat seals it.
+
+**Post-completion Haiku benchmark added (user).** The user asked for benchmarks after completion that sample each task and test with Haiku: *Can AIRK enable a less expensive and less capable model like Haiku to accomplish tasks that would ordinarily require a more capable model?* Coordinator design, recorded in `product-roadmap.md`:
+
+- **Arms:** H0 (Haiku with ordinary AIRK) and H1 (Haiku with Bearing), compared with the release study's S0 and S1 (Sonnet).
+- **Sample:** stratified across every sampled decision type, with two Haiku runs per task and arm.
+- **Primary measure:** H1 non-inferior to S0 within a frozen margin, and a material lift over H0.
+- **Diagnostic only:** the subset where S0 succeeds and H0 fails.
+- **Budget:** paid from the ; if the balance is short, the sample shrinks by stratum and no arm is dropped. Not a release gate.

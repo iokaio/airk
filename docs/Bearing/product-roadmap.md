@@ -180,6 +180,23 @@ The [coverage register](coverage.md) assigns each requirement to one primary imp
 
 **Critical path.** Freeze acceptance cases and start replay authoring across all groups. Integrate C2 first and C3 next. The receipt reader and its coding, review and status consumers take a shared integration slot after the approved contract and client surface are ready. In parallel prepare the router, N10 and N1 fixtures, then the other evidence groups. Use the first installed candidate to measure integration cost. At a release milestone, freeze the combined build, run the compact panel, fix diagnosed failures and report supported scope. C7/N3 can separately test the 4B implementation against the literal path.
 
+## Post-completion benchmark: can AIRK let a smaller model do the work?
+
+Added by the user on 29 November 2026. Once the integrated release study has run with Sonnet, a separate benchmark asks: **can AIRK enable a less expensive and less capable model, such as Haiku, to accomplish tasks that would ordinarily require a more capable model?** The Sonnet study remains the baseline. This benchmark adds a smaller model on a sample of the same tasks. It is not a release gate, and its result does not change the release decision.
+
+| Arm | Model | AIRK | Source |
+| --- | --- | --- | --- |
+| S0 | Sonnet (`claude-sonnet-5-5`) | Ordinary AIRK | Reused from the release study |
+| S1 | Sonnet | Integrated Bearing | Reused from the release study |
+| H0 | Haiku (`claude-haiku-5-5`) | Ordinary AIRK | New |
+| H1 | Haiku | Integrated Bearing | New |
+
+- **Tasks.** Take a stratified sample of the release study's held-out tasks: at least one task for every decision type the study sampled, from munarium, askthefiles and ServiceWire only. Use the same task text, pinned checkout, client, permissions, hooks, rubric and blind independent grader as the Sonnet arms. Haiku runs at its default effort. Each arm starts in a fresh session. Run each Haiku task twice per arm, because Haiku runs are cheap and the extra run gives a variance estimate. If the Sonnet arms ran once, record that difference.
+- **Primary measure.** Compare H1's graded success rate with S0's on the full sample, against a non-inferiority margin frozen before any outcome is opened. S0 is the "ordinarily requires a more capable model" reference. The measure answers the question only when H1 is within the margin of S0 **and** H1 materially exceeds H0. A gain in H1 that is matched by H0 is a property of Haiku, not of AIRK.
+- **Secondary measures.** H1 − H0 (Bearing's contribution for Haiku), H0 − S0 (the capability gap before help), and S1 − S0 (Sonnet's own Bearing effect, from the release study). Report cost per graded success for each arm in its own units, plus elapsed time, delivered hints, false hints and serious harms. Report the subset of tasks where S0 succeeds and H0 fails as a diagnostic only. Selecting tasks on outcomes would bias the primary measure.
+- **Freeze and budget.** Before running, freeze the sample, margin, repetitions, stopping rule and ceiling. The paid runs come out of the user's $300 Bearing study budget, and the ledger records the observed spend. If the remaining balance cannot cover both Haiku arms on the frozen sample, shrink the sample by stratum before running. Do not drop an arm.
+- **Claim scope.** A positive result applies to the sampled tasks, client, models and AIRK build. Name the decision types where H1 fell short. A negative result is published with the same detail.
+
 ## Planning estimate after the Arbiter handoff
 
 The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready inputs, 2.5–3 effective workstreams and a funded integrated study. It is a historical capacity estimate. The active plan uses four subscription seats with reset windows and zero incremental spend: Claude coordinates, reviews, integrates and authors a small share, and Codex, Copilot and Grok produce the rest, weighted 3:2:1:1 for Codex, Claude, Copilot and Grok. Establish the delivery forecast from the four-seat calibration and actual allowance headroom. Coverage still includes all 52 acceptance cases on declared Windows surfaces, eight shared groups, two specialist owners and installed qualification.
