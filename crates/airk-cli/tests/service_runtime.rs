@@ -1986,11 +1986,9 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
     Ok(())
 }
 
-/// The literal roster of the local agent session's `tools/list`: the two agent
-/// tools (decision A13, user decision of 28 November 2026 on question 22), kept
-/// separate from producer definitions.
+/// Independent MCP roster from decisions A13 and question 29 (bundled agent help).
 fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
-    let expected = ["find_code", "related_code"];
+    let expected = ["airk_help", "find_code", "related_code"];
     let mut actual = tools
         .iter()
         .map(|tool| tool["name"].as_str().context("public tool name"))
@@ -2016,12 +2014,25 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         .as_array()
         .context("HTTPS tool list missing")?;
     assert_local_agent_catalog_names(tools)?;
+    let help = session.request(
+        4,
+        "tools/call",
+        serde_json::json!({"name":"airk_help","arguments":{"question":"How do I install the hooks for Claude Code?"}}),
+    )?;
+    let body: serde_json::Value = serde_json::from_str(
+        help["result"]["content"][0]["text"].as_str().context("help text")?,
+    )?;
     ensure!(
-        tools
-            .iter()
-            .all(|tool| !tool["name"].as_str().unwrap_or("").starts_with("airk_")),
-        "public MCP catalog is not unified"
+        body["documents"].as_array().context("help documents")?.iter()
+            .any(|doc| doc["id"] == "hooks-install"),
+        "agent help did not identify its installation document"
     );
+    let retired = session.request(
+        5,
+        "tools/call",
+        serde_json::json!({"name":"search_passages","arguments":{"query":"cobalt harbor"}}),
+    )?;
+    ensure!(retired["result"]["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL");
     // What the bridge lists: the offered tools in their agent view (decision A13).
     let canonical = serde_json::to_value(airk_mcp::open::agent_catalog())?;
     ensure!(

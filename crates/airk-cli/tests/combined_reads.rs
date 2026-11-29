@@ -2269,7 +2269,7 @@ async fn actual_native_cli_and_mcp_preserve_shared_index_scope_and_complete_resu
     ensure!(reply.get("error").is_none(), "MCP failed: {reply}");
     let open = mcp.pipe(&f, "search_passages", &arguments).await?;
     assert_parity(
-        "full MCP open result",
+        "complete open CLI result for the MCP-refused search",
         &body(&open)?,
         &body(&reply["result"])?,
     )?;
@@ -2279,18 +2279,29 @@ async fn actual_native_cli_and_mcp_preserve_shared_index_scope_and_complete_resu
         .context("MCP tools missing")?;
     let search = tools
         .iter()
-        .find(|tool| tool["name"] == "search_passages")
-        .context("search catalog missing")?;
+        .find(|tool| tool["name"] == "find_code")
+        .context("find_code catalog missing")?;
     let local_catalog = serde_json::to_value(
         airk_mcp::open::agent_catalog()
             .into_iter()
-            .find(|tool| tool.name == "search_passages")
-            .context("agent search catalog missing")?,
+            .find(|tool| tool.name == "find_code")
+            .context("agent find_code catalog missing")?,
     )?;
     assert_eq!(
         search["inputSchema"], local_catalog["inputSchema"],
         "input catalog drift through HTTPS"
     );
+    let mut agent = McpSession::start_scope(&f, http::Scope::indexes([f.indexes[0]]))?;
+    let find = json!({"query":"boundaryneedle"});
+    let positive = agent.call_mcp(4, "find_code", find.clone())?;
+    ensure!(positive["result"]["isError"] != true, "{positive}");
+    let agent_body = body(&positive["result"])?;
+    ensure!(agent_body["schema"] == "airk.agent.find/1", "{agent_body}");
+    assert_parity(
+        "supported MCP find_code vs named pipe read",
+        &agent_body,
+        &body(&agent.pipe(&f, "find_code", &find).await?)?,
+    )?;
     let checked = native_read(
         backend.as_ref(),
         "airk_search",
@@ -4556,7 +4567,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
             "call",
             "help",
             "--args",
-            r#"{"topic":"workbench"}"#,
+            r#"{"topic":"workbench-what"}"#,
         ],
         search.to_vec(),
         vec!["files"],
@@ -4603,7 +4614,7 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
         } else {
             let (tool, arguments) = match case {
                 3 => ("airk_search", serde_json::from_str::<Value>(&lexical)?),
-                4 => ("help", json!({"topic":"workbench"})),
+                4 => ("help", json!({"topic":"workbench-what"})),
                 5 => (
                     "airk_search",
                     json!({"query":"boundaryneedle","mode":"lexical","path_prefix":null,"limit":12,"max_bytes":8192,"verification":"off"}),
@@ -4649,7 +4660,11 @@ async fn airkctl_combined_reads_match_current_native_handlers() -> Result<()> {
                         case == 7,
                     )?;
                     if refused {
-                        outcome["message"] = json!("MCP tool failed; see the result above");
+                        outcome["message"] = json!(if tool == "help" {
+                            "AIRK help request failed"
+                        } else {
+                            "MCP tool failed; see the result above"
+                        });
                     }
                     outcome
                 }
@@ -4964,20 +4979,20 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
     let catalog = mcp.request(2, "tools/list", json!({}))?;
     let names = listed_tools(&catalog)?;
     ensure!(
-        !names.contains(&"list_scopes".to_owned()) && names.contains(&"search_passages".to_owned()),
+        !names.contains(&"list_scopes".to_owned()) && !names.contains(&"search_passages".to_owned()) && names.contains(&"find_code".to_owned()),
         "{catalog}"
     );
     let search = catalog["result"]["tools"]
         .as_array()
         .context("tools")?
         .iter()
-        .find(|tool| tool["name"] == "search_passages")
+        .find(|tool| tool["name"] == "find_code")
         .context("search tool")?;
     let properties = &search["inputSchema"]["properties"];
     for field in ["index_ids", "index_set_ids", "workspace", "project", "project_ids"] {
         ensure!(properties.get(field).is_none(), "{field} advertised: {search}");
     }
-    let arguments = json!({"query":"boundaryneedle","mode":"lexical","limit":8,"max_bytes":8192,"verification":"off"});
+    let arguments = json!({"query":"boundaryneedle","limit":8});
     let with = |key: &str, value: Value| {
         let mut changed = arguments.clone();
         changed[key] = value;
@@ -4985,7 +5000,7 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
     };
     // No configured scope and no workspace: refused, and the message tells
     // the user how to configure one rather than asking the agent to choose.
-    let unscoped = mcp.call(3, "search_passages", arguments.clone())?;
+    let unscoped = mcp.call(3, "find_code", arguments.clone())?;
     assert_eq!(
         unscoped["result"]["structuredContent"]["error"]["code"], "scope_required",
         "{unscoped}"
@@ -5000,7 +5015,7 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
     // A configured scope (X-AIRK-Scope): the same complete read as the pipe.
     let index = f.indexes[0].to_string();
     let mut configured = McpSession::start_configured(&f, &index)?;
-    let read = configured.call(2, "search_passages", arguments.clone())?;
+    let read = configured.call(2, "find_code", arguments.clone())?;
     ensure!(read["result"]["isError"] != true, "{read}");
     let configured_body = body(&read["result"])?;
     assert_eq!(configured_body["read_scope"]["source"], "configured", "{configured_body}");
@@ -5008,7 +5023,7 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
     let piped = pipe_read(
         &f,
         open_selection(&[index.as_str()], &[]),
-        "search_passages",
+        "find_code",
         &arguments,
     )
     .await?
@@ -5026,7 +5041,7 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
     );
     // An unknown configured name is refused, never guessed.
     let mut unknown = McpSession::start_configured(&f, "no such scope")?;
-    let refused = unknown.call(2, "search_passages", arguments.clone())?;
+    let refused = unknown.call(2, "find_code", arguments.clone())?;
     assert_eq!(
         refused["result"]["structuredContent"]["error"]["code"], "scope_name_unknown",
         "{refused}"
@@ -5056,7 +5071,7 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
         "{stored}"
     );
     let nested = format!("{folder}/nested/deeper");
-    let defaulted = mcp.call(5, "search_passages", with("workspace", json!(nested)))?;
+    let defaulted = mcp.call(5, "find_code", with("workspace", json!(nested)))?;
     ensure!(defaulted["result"]["isError"] != true, "{defaulted}");
     let defaulted_body = body(&defaulted["result"])?;
     assert_eq!(defaulted_body["read_scope"]["source"], "workspace_default");
@@ -5081,7 +5096,7 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
         &[
             "tools",
             "call",
-            "search_passages",
+            "find_code",
             "--args",
             &arguments_text,
             "--workspace",
@@ -5104,7 +5119,7 @@ async fn agent_reads_use_the_configured_scope_or_a_workspace_default() -> Result
         serde_json::from_str::<Value>(&stdout)?["entries"],
         json!([])
     );
-    let cleared = mcp.call(7, "search_passages", with("workspace", json!(nested)))?;
+    let cleared = mcp.call(7, "find_code", with("workspace", json!(nested)))?;
     assert_eq!(
         cleared["result"]["structuredContent"]["error"]["code"], "scope_required",
         "{cleared}"

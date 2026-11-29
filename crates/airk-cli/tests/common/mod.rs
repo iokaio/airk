@@ -64,6 +64,7 @@ pub(crate) fn assert_unified_mcp_catalog_names(tools: &[serde_json::Value]) {
         "related_code",
         "relationships",
         "search_passages",
+        "session_map",
         "suggest_view",
         "validate_draft",
     ];
@@ -100,6 +101,7 @@ pub(crate) fn assert_native_mcp_catalog_names(tools: &[serde_json::Value]) {
         "airk_related_code",
         "airk_relationships",
         "airk_search",
+        "airk_session_map",
         "airk_status",
         "airk_symbols",
     ];

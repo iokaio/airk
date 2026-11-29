@@ -114,7 +114,18 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
             .output()
             .unwrap(),
     );
-    assert!(help["topics"].as_array().unwrap().len() >= 25);
+    let topics: Vec<_> = help["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|topic| topic["id"].as_str().unwrap())
+        .collect();
+    assert_eq!(topics, ["overview", "topics", "cli", "commands", "mcp", "tools", "glossary"]);
+    let documents = help["documents"].as_array().unwrap();
+    assert!(documents.len() >= 25);
+    for id in ["workbench-what", "hooks-install", "scope-which-index"] {
+        assert!(documents.iter().any(|document| document == id), "{id}");
+    }
     let help = evidence(
         command(&root, &state)
             .args([
@@ -138,12 +149,8 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
         .iter()
         .find(|tool| tool["name"] == "index_status")
         .unwrap();
-    assert!(
-        status["description"]
-            .as_str()
-            .unwrap()
-            .contains("Quick version, health and project-index check")
-    );
+    let description = status["description"].as_str().unwrap();
+    assert!(description.contains("index publication") && description.contains("query_concurrency"));
     for tool in tools {
         let help = success(
             command(&root, &state)
@@ -157,7 +164,11 @@ fn tools_help_works_without_a_workspace_and_exposes_live_schemas() {
         .iter()
         .find(|t| t["name"] == "search_passages")
         .unwrap();
-    assert_eq!(search["inputSchema"]["properties"]["limit"]["default"], 10);
+    let limit = &search["inputSchema"]["properties"]["limit"];
+    assert_eq!(limit["type"], "integer");
+    assert_eq!((limit["minimum"].as_u64(), limit["maximum"].as_u64()), (Some(1), Some(100)));
+    assert!(limit.get("default").is_none());
+    assert!(limit["description"].as_str().unwrap().contains("Omission lets Search choose"));
     let output = command(&root, &state)
         .args(["tools", "help", "airk_search"])
         .output()
@@ -3522,6 +3533,33 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
     use airk_core::agent_manual::{ManualClient, ManualScope};
     use airk_process::bounded_command::{Invocation, execute_with_timeout};
     use std::time::Duration;
+    // Ctl runs in-process. Isolate every user-level destination in a child and
+    // exercise a documented hook refusal independently of any real installation.
+    const CHILD: &str = "AIRK_TEST_PROJECT_CONNECT_HOME";
+    const HOOK_HOME: &str = "relative-hook-home";
+    let hook_homes = ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "COPILOT_HOME"];
+    let Some(private) = std::env::var_os(CHILD) else {
+        let profile = tempfile::tempdir()?;
+        let private = profile.path().canonicalize()?;
+        let mut child = std::process::Command::new(std::env::current_exe()?);
+        child.args(["--exact", "airkctl_agents_connect_list_repair_remove_on_a_live_service", "--nocapture"])
+            .env(CHILD, &private)
+            .current_dir(&private);
+        for key in ["HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"] {
+            child.env(key, &private);
+        }
+        for key in hook_homes {
+            child.env(key, HOOK_HOME);
+        }
+        let result = child.output()?;
+        anyhow::ensure!(result.status.success(), "{}\n{}", String::from_utf8_lossy(&result.stdout), String::from_utf8_lossy(&result.stderr));
+        anyhow::ensure!(String::from_utf8_lossy(&result.stdout).contains("1 passed; 0 failed"));
+        return Ok(());
+    };
+    anyhow::ensure!(std::env::current_dir()?.canonicalize()? == Path::new(&private).canonicalize()?);
+    for key in hook_homes {
+        anyhow::ensure!(std::env::var(key).as_deref() == Ok(HOOK_HOME));
+    }
     let source = tempfile::tempdir()?;
     let data = tempfile::tempdir()?;
     let service = common::Service::reviewed(source.path(), data.path(), "ctl-agentcfg");
@@ -3628,11 +3666,18 @@ fn airkctl_agents_connect_list_repair_remove_on_a_live_service() -> anyhow::Resu
             "manual must be read-only"
         );
         let connected = success(ctl(&["connect", "--client", name, "--project", folder])?);
+        let flavor = match client {
+            ManualClient::Claude => "claude",
+            ManualClient::Codex => "codex",
+            ManualClient::Vscode => "copilot",
+        };
         assert_eq!(
             connected,
             json!({"schema":1,"client":report_name,"scope":"project", "file":file,
-            "serverKey":"airk","url":url,"changed":true,"manual":manual})
+            "serverKey":"airk","url":url,"configuredScope":null,"changed":true,"manual":manual,
+            "hooks":{"skipped":format!("{flavor}'s user configuration requires an absolute home folder")}})
         );
+        assert!(!Path::new(HOOK_HOME).exists());
         let text = fs::read_to_string(&file)?;
         assert!(text.contains("other") && text.contains(url), "{text}");
         for retired in [

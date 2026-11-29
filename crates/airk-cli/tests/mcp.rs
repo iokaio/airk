@@ -167,9 +167,9 @@ fn assert_query_scope_metadata_tool(tools: &[Value], name: &str, transport_proje
 }
 
 /// The tokenless local agent session's `tools/list` (user decision of 28
-/// November 2026, question 22): only the two agent tools. Independently listed.
+/// November 2026, questions 22 and 29), independently listed.
 fn assert_local_mcp_catalog_names(tools: &[Value]) {
-    let expected = ["find_code", "related_code"];
+    let expected = ["airk_help", "find_code", "related_code"];
     let mut actual = tools
         .iter()
         .map(|tool| tool["name"].as_str().expect("public tool name"))
@@ -238,7 +238,8 @@ impl Session {
             airk_core::tool_names::native_name_of_public(name)
                 .ok_or_else(|| anyhow::anyhow!("no native operation for {name}"))?
         };
-        let name = airk_core::tool_names::public_name_of_native(name).unwrap_or(name);
+        let public = airk_core::tool_names::public_name_of_native(name).unwrap_or(name);
+        let name = airk_core::tool_names::mcp_name(public);
         let reply = self.transport.get_mut().unwrap().request_until(
             i64::try_from(id)?,
             "tools/call",
@@ -1918,7 +1919,7 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
         .map(|tool| tool["name"].as_str().unwrap())
         .collect();
     for name in &names {
-        assert!(cli_names.contains(name), "MCP tool {name} missing from the CLI catalog");
+        assert!(cli_names.contains(airk_core::tool_names::catalog_name(name)), "MCP tool {name} missing from the CLI catalog");
         assert!(airk_core::tool_names::on_mcp(name), "MCP lists {name}");
     }
     let drafts = [
