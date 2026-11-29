@@ -1,6 +1,6 @@
 # AIRK Bearing charter
 
-**AIRK Bearing is AIRK’s committed developer-assistance product.** AIRK remains the indexing and retrieval kernel. Bearing is the product built on it that brings evidence into the developer’s existing agent. Qualification decides which interventions ship, on which clients, and with which defaults.
+**Bearing is AIRK’s committed direction for developer assistance.** AIRK’s indexing and retrieval kernel supplies the evidence. Bearing brings it into the developer’s existing agent as part of normal AIRK installation or upgrade. Each release identifies the clients, events and repository tools on which that behavior has been verified.
 
 **Bearing helps an AI agent decide what to do next by bringing it one repository fact that matters to the task at hand.** Sometimes the right result is silence. The first users are developers and maintainers who ask an agent to change software, review a patch, explain a failure, write a guide or report what has actually been verified.
 
@@ -33,9 +33,13 @@ In the ServiceWire G1 replay a source read could surface a 201-byte verified tes
 
 Arbiter remains the name on its experiments, receipts, code identities and Phase 7 decisions. Bearing names the next product effort and inherits the evidence, including negative results. The retained private studies remain in their existing locations under the [study-data retention rules](../arbiter/study-data-retention.md).
 
-## First installable release
+## First delivery milestone
 
-The first beta delivers individually switchable assistance for named client versions, event surfaces, repository ecosystems and platforms. Its first new opt-in beta unit is C2 generated-source ownership on one verified generator and client surface. The retained-session census found no confirmed false success claim after a wholly empty run, so the receipt unit is deferred. If independent evidence later justifies it, one attributable receipt can support coding, same-session coverage review and same-session status reporting. A supported row names the witness Bearing requires and the cases in which it stays silent. Bearing includes the existing session map and covering-test hooks as inherited, configurable AIRK capabilities on their already supported surfaces. Preserve their existing settings and behavior as the comparison baseline. C3 effective configuration is the next repository-specific capability. The 52 catalog entries guide expansion; published support follows the qualified rows in the [product roadmap](product-roadmap.md#support-boundary).
+A maintainer asks an agent to change a field and the agent opens a generated client. On a supported read, C2 identifies the field's maintained source and producing rule before the agent edits. The agent changes the source, regenerates the client and exercises the requested behavior. If the maintainer asks for a change to how that same client is generated, the relevant owner can be the generator itself. Opening a handwritten neighbor should produce no addition. The maintainer uses the existing host connection and permissions. The session map and covering-test hooks continue to honor their settings.
+
+C2 ships first for one verified generator and client surface. C3 follows with effective configuration for a named launch profile. The later receipt milestone serves coding, same-session coverage review and same-session status reporting. The retained census helps explain that order. The [roadmap](product-roadmap.md#support-boundary) records the witness, silence conditions and installed behavior required for each capability.
+
+Forward Bearing evaluation and testing use only **munarium, askthefiles and ServiceWire**. Select the smallest set of tasks that can answer the current release question. Bookbuilder’s size, complexity and multiple distinct projects and technology stacks make it atypical of the work AIRK is being built for. Its completed studies remain historical evidence. [Evaluation repositories and task selection](product-roadmap.md#evaluation-repositories-and-task-selection)
 
 ## The product that follows
 
@@ -45,7 +49,7 @@ The first beta delivers individually switchable assistance for named client vers
 
 **Keep the source of truth outside the model.** Runner counts, dependency versions, precedence rules and shipment status have authoritative owners. A local Qwen 4B reranker may help choose among eligible passages when wording is ambiguous. Compare it with literal ordering on the same candidates and bounded clues. A score cannot establish which test ran or make an inaccessible source permissible. An unavailable model must leave the ordinary path usable.
 
-**Deliver C2 first.** Direct the actor from generated output to a verified maintained input. Grade the finished patch after clean regeneration and reward silence on handwritten neighbors. **Keep the receipt design ready.** If admitted later, have each actor run the command itself; for review and status, ask the follow-up on a subsequent turn in the same session. For a coding request, the useful action is to run the intended test. For a review, it is to qualify the unsupported verification claim. For a status report, it is to distinguish command success from test coverage. Repeat with a valid passing receipt and with an already obvious result. Grade the final result first. Running the missing test may add a trip and still be the most valuable action in the session. Record the added cost and whether it was reasonable for the verification gained. This compares three uses of one fact before investing in a general classifier.
+**Deliver C2 first.** Verify the first substantive edit, the behavior of the regenerated client and silence on a handwritten neighbor. For the later receipt milestone, let the same actor run the command and ask the review or status question in a subsequent turn. Grade whether the actor ran the intended test, qualified an unsupported review claim or reported precisely what was verified. Include a valid passing receipt and a result that already makes the answer obvious. Record the cost of any extra verification alongside what it established.
 
 Bearing ships through existing hosts first. Its durable asset is the relationship between the user's purpose, the evidence available at a particular revision, and the actor's next decision. A separate agent loop is a later product choice. Revisit it if matched studies show that useful interventions repeatedly succeed when Bearing sees the event and fail to reach the actor because existing hosts hide it. Until then, host independence lets us test the same idea across agents and learn which part of the system contributed the benefit.
 
@@ -54,12 +58,12 @@ Bearing ships through existing hosts first. Its durable asset is the relationshi
 1. **Finish the current Arbiter work and Phase 7 on `feat/arbiter-final`.** Use the Arbiter plan, its qualification record and the required user review to establish completion. The Bearing planning documents do not close an Arbiter gate. [Arbiter completion checklist](../arbiter/back-to-rust.md)
 2. **Record the starting commit.** After completion, confirm the accepted Phase 7 work and the intended Bearing planning baseline are committed on `feat/arbiter-final`. Record its full commit ID in the handoff. Preserve unrelated local work separately; never carry a dirty index or worktree into the new branch.
 3. **Cut `feat/bearing` cleanly from that exact `feat/arbiter-final` commit.** Verify that both refs initially resolve to the recorded ID and that the Bearing checkout is clean. Use the explicit branch name. Subsequent Bearing product work belongs on that branch. This charter describes a future cut.
-4. **Deliver the selected opt-in beta row.** Phase 0 paperwork can start on the Arbiter branch now; Bearing product implementation starts after the handoff. Use the roadmap's dependencies and independent controls. Advance each intervention on demonstrated actor benefit, recording technical delivery, clean-case silence, costs and unresolved limitations separately.
+4. **Deliver C2 through the ordinary AIRK installation and upgrade path.** Phase 0 planning can start on the Arbiter branch. Product implementation starts after the handoff. Follow the roadmap’s release checks for each supported combination and record delivery, clean-case silence, actor outcomes, costs and remaining coverage.
 
 ## Working documents
 
-- [Product roadmap](product-roadmap.md) owns phase order, checklists, parallel work and qualification decisions across all 52 candidate scenarios.
+- [Product roadmap](product-roadmap.md) owns milestone order, evaluation repositories, task selection and release checks for all 52 scenarios.
 - [Coding playbook](coding-playbook.md) owns the ten coding scenarios, their independent witnesses and their local-model experiments.
 - [Review, writing and investigation playbook](developer-work-playbook.md) owns the 42 broader developer workflows, task recognition, client coverage and scenario-specific evidence.
 
-The catalogs define Bearing’s development portfolio. Each entry carries a testable claim about the benefit of that intervention. A scenario earns its place in Bearing when the actor can use its evidence in time, the work improves against a fair baseline, and the gain justifies the total cost. Savings on equivalent work are a worthwhile secondary benefit.
+The 52 scenarios define Bearing’s planned scope. AIRK will deliver them incrementally across supported clients and repositories. Each milestone names the developer decision it improves, the evidence AIRK must verify, when it stays silent, and the result required for release.
