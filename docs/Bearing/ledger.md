@@ -623,3 +623,21 @@ The register and roadmap 0E/1A status are updated.
 
 - **N36-fixture-grok-1:** Grok, dispatch `ctx_2873a1075e91`. Duplicate issue reports, built from committed records only. If none exist, Grok reports a coverage gap and seeds the reports.
 - **N30-fixture-copilot-1:** Copilot, dispatch `ctx_b63bbcb37efd`. A QA matrix covering a requirement, its test inventory, an uncovered combination and an already-covered row.
+
+**C2-impl-claude-3 returned → safety-only review.** Base `0d822fcf`, with C3's test module kept.
+
+- **Recognizer:** a complete Python tokenizer and one strict shape (a top-level `def` returning a dict literal of plain path keys).
+- **Inputs:** only literal paths of recognized read calls.
+- **Hint:** always conditional, with no field naming. The header line must be inside the observed read.
+- **Safety fixes:**
+  - tickets taken at admission, with a never-reused record generation;
+  - worktree-hashed fact IDs;
+  - handle-verified contained reads;
+  - cancellation inside the parser;
+  - a service-wide gate of 2 jobs, 1 per session;
+  - a deadline recheck at admission, and a shared window that refuses to start once it has ended.
+- **Other changes:** the related-locations change is reverted, and C2 no longer blocks covering.
+- **Reported checks:** Clippy `-D warnings` with no allowances; Nextest 81/81, stable over 5 repeats. The junction test ran; the named-pipe test was skipped on Windows.
+- **Audit:** no foreign-owned files and no compilers. `D:\code\Github\airk\target` is back with the coordinator.
+- **Artifacts:** patch `artifacts/bearing/returns/C2-impl-claude-3.patch` (`16337370…`); report `…/C2-impl-claude-3-report.md`.
+- **Safety-only review:** Codex (`bearing-codex3`), dispatch `ctx_57c926ad3e4a`, items 1–6 (containment, blocking, turn and session integrity, no regression, fail-open, tests). The exceptions the user accepted are out of scope for this review.
