@@ -9,6 +9,36 @@ The 28 November 2026 Windows probes exercised Codex 0.171.0 and GitHub Copilot C
 - **Copilot compaction and tool calls.** Map delivery after compaction remains unverified. AIRK omits Copilot's before-tool hook because Copilot can deny a tool call when that hook fails.
 - **Codex.** Untrusted hooks were silently skipped. Review them in `/hooks` after installation and again if repair changes the path or limit. AIRK sets the per-hook context limit to 7,500 tokens with default map budgets because Codex's 2,500-token default truncated larger maps. Sub-agents can see both the parent map and their own. Codex shell reads and searches do not identify files to AIRK's read hook, so related locations may be absent.
 
+## Windows workspace tests for the Phase 7 candidate (gate 7.2)
+
+Recorded 29 November 2026. Under the user's local-candidate rule (more than
+90 percent of the workspace tests pass, remaining failures listed here), gate
+7.2 passes on the full Windows run of 29 November: **5,553 passed, 313 failed,
+234 ignored (94.7 percent of those run)**. That run predates step 7.5; the
+tests of retired change history were deleted in 7.5, not fixed. A full run of
+the merged tree (`61c4904a`) was not made in the rescoped Phase 7; workspace
+Clippy with all features passed on it. Receipt:
+`answer-eval-r1/study/heron/qualification-final-workspace/20261129T095758569Z-windows-workspace-all-features-complete-coverage.*`.
+[Phase 7 rescope](back-to-rust.md#phase-7-qualify-the-19-candidate)
+
+Every failure, grouped by cause from its first error line:
+
+| Count | Cause | What it means | Owner on `feat/bearing` |
+| ---: | --- | --- | --- |
+| 148 | **Old-format fixture.** "this collection holds an old-format index; rebuild the index" | Tests build their fixture through the old journal store; the plain store (indexing rewrite) refuses it by design (decision D6) | Rebuild these fixtures on the plain store, or retire the tests with the old store |
+| 66 | **Tests of the old store's behavior.** Journal replay, repack, Merkle readers, `current_*` tables, owner headers, capacity census, semantic batches, embedding reuse, model-object and migration refusals, collection handoff | Written for internals that the plain store does not have | Retire with the old store, keeping any duty a plain-store test still owes |
+| 28 | **Test environment: private base and paths.** "The system cannot find the path specified", "native private boundary is unavailable; strict reads required" | Native-owner tests need `AIRK_PRIVATE_CENSUS_BASE` and short private roots (CONTRIBUTING, "Changes and fixtures"), not set in this run | Rerun with the documented private base before treating any as a defect |
+| 26 | **Agent configuration editing refused in this profile.** `EditFailure { kind: Refused }`, "cannot safely retain a recovery copy", retention writer tests | The profile fails the retention requirements, the same D8 condition users meet (see Agent hooks above) | Rerun in an eligible private profile |
+| 24 | **Answer, Focus and model fixtures.** CPU Focus runtime row, Context card plans, model compiler policy, Arbiter runtime transition pins, loop policy identities, Answer timing | Pinned identities and timings of the retired Answer and Arbiter experiments, including the HTTP gateway Answer timing | Retire or re-pin with the Arbiter decision in Bearing |
+| 9 | **Agent MCP catalog shape.** Tests expecting the earlier tool list or `UNKNOWN_TOOL` from a removed tool | Phase 4 reduced MCP to `find_code`, `related_code` and `airk_help`; these expectations were not updated | Update the expected catalogs (independent literal lists) |
+| 8 | **Change history.** `changes_v2`, `suggestions_v2`, retained-change paging, remembered-path baselines | Feature retired in step 7.5; the tests were deleted with it | Done |
+| 4 | **Other single failures.** PDF parser slot wait, usage observation counts, genesis multi-root scope, source-policy fencing | Not individually diagnosed in the rescoped Phase 7 | Triage one by one |
+
+Each failure is assigned to exactly one cause by its test name and first error
+line, in the order of the table; process-death and handoff fixtures fall under
+the old store. The four singletons are not diagnosed. No
+failure was relaxed, retried or skipped to reach this record.
+
 ## Historical 1.8.201 local candidate
 
 Dated 15 November 2026. This is the local Windows candidate (service installer

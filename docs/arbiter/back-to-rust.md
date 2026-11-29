@@ -3531,7 +3531,7 @@ section or step named holds the detail. Update this list as work closes.
 ### Phase 7: qualify the 1.9 candidate
 
 - [ ] 7.1 Series Ibis
-- [ ] 7.2 Validation matrix and final workspace gate on Windows
+- [x] 7.2 Passed under the user's local-candidate rule, 29 November 2026: the full Windows run passed 5,553 of 5,866 tests run (94.7 percent); every one of the 313 failures is listed by cause in [known issues](knownissues.md#windows-workspace-tests-for-the-phase-7-candidate-gate-72). The run predates 7.5; workspace Clippy passed on the merged tree. No full rerun was made
 - [x] 7.3 Withdrawn by the user, 29 November 2026: no installer. Documentation and version consistency checked at 1.8.209
 - [ ] 7.4 Results recorded
 - [x] 7.5 Retained change history retired (merge `61c4904a`, 29 November 2026): store format 2 without the `changes` table, no `changes` operation, `airk_changes` tool, CLI command or change views, `related_code` without `since`; freshness is the existing SHA-256 live check. Workspace Clippy (all features, `-D warnings`) passed on the merged tree in 2 min 39 s. Scoped tests: every failure seen was already failing in the 29 November full run except a UI pilot fixture the regeneration had emptied, restored in `dae96048`. Kept, for `feat/bearing`: the old journal store's recent-changes component, still read by its integrity audit and registry rows (retire with the old store), and the trained Workbench intent class `changes`, which now maps to no supported operation. Index size before and after was not measured.
