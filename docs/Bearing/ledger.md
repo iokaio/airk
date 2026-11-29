@@ -460,3 +460,20 @@ The coordinator checked the decision and both COMPAT-T3 versions. Report: `artif
 **0R-proposal-codex-1 returned → reviewed and committed as a proposal.** `docs/Bearing/0R-receipt-observation-proposal.md`. It adds an optional `command_result` (`airk.agent.command-result/1`) on post-tool `other` events, with strict bounds (16 KiB serialized, 64 KiB parsed output); an isolated I1 `AgentHookCapabilities` probe for mixed-version pairs; one pure parser `airk-core/src/agent_assist/receipt.rs` (Cargo libtest text, Nextest libtest-json-plus, otherwise unknown); fixtures for R1–R5; the `airk.cargo.completion-worktree/1` candidate witness; and an in-memory receipt cache (16 per actor, 256 global, 30 min). It leaves persisted formats and the settings digest unchanged. **Four user decisions** are listed in its last section. Implementation (0E/1A) waits for them. Coordinator review: sound. Decision 3 (invocation-only evidence is enough for C1 and N2) keeps the expensive witness off the critical path.
 
 **N19-fixture-copilot-1 returned → verified.** The term is the verifier-independence observation (munarium `server/docs/design/artifact-damage.md`). The accepted definition is the 20 Nov 2026 amendment (distinct per-replica authenticated identity). The superseded definition is the configured instance id (`c0bbe83^`). There is a single-replica variant scoped to `MUNARIUM_ARTIFACT_DAMAGE_REPLICAS=single`. Open questions 3 and 4 are at `:233-234`. `design/README.md:189` still calls it proposed, a stale pointer. The coordinator checked the amendment and the open-question lines. Report: `artifacts/bearing/returns/N19-fixture-copilot-1.report.md` (`41DA24CA…`).
+
+**C2-review-codex3-2 returned → attempt 2 rejected for integration.** Transcribed review: `artifacts/bearing/returns/C2-review-codex3-2.md`.
+
+- **Closed:** counts, bytes and fact capacity; shadow; clue retention and covering ranking; the self-derived digest test.
+- **Partly closed:** findings 1–6.
+- **New blockers:**
+  - the turn ticket is captured after the async lookup, and a session that ends and is re-created can reuse a ticket;
+  - linked worktrees share suppression;
+  - quote state is lost across a backslash-newline, and a printed or assigned map is treated as live;
+  - every path token on a read line counts as an input, and keys match by suffix;
+  - whole-script rescans, no cancellation in the parser, and a blocking named-pipe open with no cross-session cap.
+
+The reviewer confirms that the munarium HTTP-path request can honestly get only the conditional hint, so it cannot complete C2.
+
+**Revised diagnosis (coordinator, after the second failure).** Heuristic scanning of arbitrary generator text keeps producing counterexamples. Attempt 3 switches to C3's pattern: a correct Python tokenizer and one strict recognized shape (a top-level `def` returning a dict literal whose path-string keys are direct entries). Inputs count only from recognized read calls with data extensions. Field-owner naming is dropped from this slice, so every case gets the conditional hint. The header must be inside an observed range. The concurrency and safety blockers are fixed. **C2's field-owner case stays open in the register**, and the slice can deliver the generator and inputs hint honestly.
+
+**C2-impl-claude-3 dispatched.** Dispatch `ctx_3a5d301a0efa`, task `task_a026bc016c03`, base `0d822fcf`, packet SHA-256 `A161AA79…`. `D:\code\Github\airk\target` is lent again; no compilers were running.
