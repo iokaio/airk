@@ -22560,6 +22560,10 @@ behavior, correctness and cost remain missing.
 
 All rows had zero delivered extra bytes. The calculation uses one LF and a complete second bullet from the frozen witness. Natural exact-method coverage would rise from 0/4 to 1/4, with file coverage unchanged at 2/4. Private receipts and the named tests are linked in the [plan's retrospective table](../arbiter/back-to-rust.md#retrospective-second-location-under-bounded-clues). The calculation made no model calls or changes to the eligibility rule.
 
+#### Heron Part 1 ordinary actor approval and fixture shutdown
+
+After Part 2 settled, the first ordinary G1 launch was denied by automatic approval review over disclosure of the private task/source excerpts to the hosted Sonnet actor. No process started and no new spend occurred. The original $25 ceiling includes $4.208652 already settled across both predecessors. User consent is pending. The private service, observer and coordinator exited after 52/52 registration responses; physical D free space recovered 1,161,781,248 bytes. The [plan](../arbiter/back-to-rust.md#ordinary-part-1-admission-after-part-2) identifies the exact restart receipt and free verification before any paid session.
+
 #### Heron Part 2 completed
 
 The genuine post-reset retry and remaining actors completed all 22 matched pairs in the approved 11-task subset. Small passed 19/22 and default 18/22, with 210/202 trips and 30/22 observed test runs. Twelve pairs actually differed by 591 startup bytes; the single discordant outcome was Munarium T1 repeat two. The [plan](../arbiter/back-to-rust.md#completed-part-2-results) records exposure strata, blinded outcomes, evidence and exclusions. The final dashboard hash is `84975d4caec2c5b303621859f4f6707e4f8db89530377e85c05a14ab91e3ef6d`. Paired charges were $15.3748850. Including earlier unmatched/refused actors, settled spend was $15.8380717 plus $1 reserved for the interrupted actor. The $20 ceiling and original actor identities were preserved. Gate C still requires user review before Ibis.

@@ -1178,6 +1178,12 @@ Across the first 18 fully graded pairs each map arm passed 15. The small arm use
 
 A free native smoke on the newer regular product at `3fbff6e7` reproduced all four startup additions for ServiceWire G1 and Munarium T1 exactly from the older paid runs. The private `study/heron/map-parity-3fbff6e7-r1/parity.json` contains the payloads and SHA-256s. It establishes parity of startup delivery for these fixtures; the recorded decisions, costs and grades belong to the paid actors.
 
+#### Ordinary Part 1 admission after Part 2
+
+All 11 task, prepared-source and verification inputs passed preflight. The 14 admitted prior actor receipts from the pilot and the 4B study total $4.208652. The first ordinary G1 pair was rejected by automatic approval review before process start. The remaining authorization concerns disclosure of frozen task prompts and private source excerpts to Anthropic for the 11 tasks, both repeats and the G1 timing actor. No fresh ordinary actor ran or incurred a charge. The available amount under the $25 phase ceiling is $20.791348.
+
+The private service, coordinator and observer exited after all 52 registration responses settled. The exact source, binaries, G1 replay and both prior billing histories are retained. Resume under a fresh private fixture identity and seal with a free G1 replay, as described in the [private teardown receipt](../../artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/study/heron/native-gate-c-r4-product/teardown-and-resumption.json) (SHA-256 `70d519abb28af348a83849aaf96bf5c22ec3f94ec6627158c08afce955b2dc7c`).
+
 #### Completed Part 2 results
 
 Both arms used the same Sonnet release and the frozen, approved 11-task subset, with two repeats. The provider accepted a fresh pair after the weekly reset. All 22 pairs delivered a recorded startup map and produced matched grades. The five excluded tasks were `askthefiles-G1/G2/G3/G4` and `servicewire-G2`. They are outside the denominator.
