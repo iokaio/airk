@@ -931,23 +931,25 @@ fn heron_profiles(
     };
     let mut revision = document.revision;
     let mut profiles = std::collections::BTreeMap::new();
-    for (name, map, scale, on_read, ranking) in [
-        ("cover-only", false, 1.0, true, None),
-        ("edit-only", false, 1.0, false, None),
-        ("small-map", true, 0.5, true, None),
-        ("default-map", true, 1.0, true, None),
-        ("ranking-off", false, 1.0, true, Some("off")),
-        ("ranking-literal", false, 1.0, true, Some("literal")),
-        ("ranking-qwen", false, 1.0, true, Some("qwen")),
-        ("study-no4b", false, 1.0, true, Some("literal")),
-        ("study-4b", false, 1.0, true, Some("literal")),
+    // Ibis (back-to-rust.md 7.1): `whole-product` turns every hook addition on.
+    for (name, map, scale, on_read, ranking, related) in [
+        ("cover-only", false, 1.0, true, None, false),
+        ("edit-only", false, 1.0, false, None, false),
+        ("small-map", true, 0.5, true, None, false),
+        ("default-map", true, 1.0, true, None, false),
+        ("whole-product", true, 1.0, true, None, true),
+        ("ranking-off", false, 1.0, true, Some("off"), false),
+        ("ranking-literal", false, 1.0, true, Some("literal"), false),
+        ("ranking-qwen", false, 1.0, true, Some("qwen"), false),
+        ("study-no4b", false, 1.0, true, Some("literal"), false),
+        ("study-4b", false, 1.0, true, Some("literal"), false),
     ] {
         let changes = [
             ("hooks.facts.map", json!(map)),
             ("hooks.facts.subagentMap", json!(map)),
             ("hooks.facts.coveringTests", json!(true)),
             ("hooks.covering.onRead", json!(on_read)),
-            ("hooks.facts.related", json!(false)),
+            ("hooks.facts.related", json!(related)),
             ("hooks.prompt.useNames", json!(false)),
             ("map.budget.scale", json!(scale)),
             ("trace.label", json!(name)),
@@ -987,7 +989,7 @@ fn heron_profiles(
                 && settings.covering_on_read == on_read
                 && settings.prompt_ranking == ranking.unwrap_or("off")
                 && (ranking.is_none() || settings.model_hook && settings.model_hooks_on_cpu)
-                && !settings.fact_related
+                && settings.fact_related == related
                 && !settings.prompt_use_names
                 && settings.map_budget_scale == scale,
             "fixture settings mismatch for {name}"

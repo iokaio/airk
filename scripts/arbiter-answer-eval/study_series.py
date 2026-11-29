@@ -39,7 +39,9 @@ REPOSITORY_FOLDER = {"servicewire": "ServiceWire"}
 
 
 STUDY_4B_ARMS = ("study-no4b", "study-4b")
-HERON = {**dict.fromkeys(STUDY_4B_ARMS, (False, 1.0)), "cover-only": (False, 1.0), "edit-only": (False, 1.0), "small-map": (True, 0.5), "default-map": (True, 1.0)}
+HERON = {**dict.fromkeys(STUDY_4B_ARMS, (False, 1.0)), "cover-only": (False, 1.0), "edit-only": (False, 1.0), "small-map": (True, 0.5), "default-map": (True, 1.0),
+         # Ibis (back-to-rust.md 7.1): every hook addition on, related code included.
+         "whole-product": (True, 1.0)}
 
 
 def guard_receipt(path: pathlib.Path, after=False):
@@ -76,7 +78,8 @@ def checked_publication(answer, root, arm):
             and answer["publication"].startswith("airk-r1:") and answer.get("revision") == answer["publication"]
             and answer.get("settings_digest") and answer.get("trace_level") == "summary" and answer.get("map_enabled") is enabled
             and answer.get("map_budget_scale") == scale and answer.get("covering_enabled") is True
-            and answer.get("covering_on_read") is (arm != "edit-only") and answer.get("related_enabled") is False):
+            and answer.get("covering_on_read") is (arm != "edit-only")
+            and answer.get("related_enabled") is (arm == "whole-product")):
         raise ValueError(f"index publication or resolved settings do not match {arm}")
 
 
