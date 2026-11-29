@@ -1,6 +1,6 @@
 # Bearing parallel execution guide
 
-Start here when the user asks a fresh **Claude Code Opus 5.5** session in Orca to start or resume Bearing. Opus coordinates, reviews all code and integrates. It dispatches bounded packets through Orca to three producer seats: **Codex GPT 6.2 Sol**, **GitHub Copilot** and **Grok**. This is an operating plan. The [roadmap](product-roadmap.md) owns release requirements, the [register](coverage.md) owns case evidence and the [existing ledger](../simplify/one-process-ledger.md) owns actual progress.
+Start here when the user asks a fresh **Claude Code Opus 5.5** session in Orca to start or resume Bearing. Opus coordinates, reviews all code and integrates. It dispatches bounded packets through Orca to three producer seats: **Codex GPT 6.2 Sol**, **GitHub Copilot** and **Grok**. This is an operating plan. The [roadmap](product-roadmap.md) owns release requirements, the [register](coverage.md) owns case evidence and the [Bearing ledger](ledger.md) owns actual progress.
 
 ## Start or resume
 
@@ -95,7 +95,7 @@ Four skills from [peer-skills-and-workflows](https://github.com/corrabora/peer-s
 
 ## Checkpoint, recovery and stop conditions
 
-Use the existing ledger for the durable queue. Keep raw receipts and sensitive prompts in the approved private study area. Each checkpoint records the branch/base, packet ID and attempt, case IDs, seat and file reservation, status, input digest, launch time, the Orca run, task and dispatch IDs, the requested and observed model, the relevant allowance/reset observation, the reviewed result or error, evidence/commit identities, and the exact next action. Mark a packet **ready → dispatched → returned → verified → integrated** as those events happen. A quota-limited, blocked, failed or uncertain packet retains its original attempt and reason. Record dispatch intent before the launch and capture the returned IDs immediately.
+Use the [Bearing ledger](ledger.md) for the durable queue. Keep raw receipts and sensitive prompts in the approved private study area. Each checkpoint records the branch/base, packet ID and attempt, case IDs, seat and file reservation, status, input digest, launch time, the Orca run, task and dispatch IDs, the requested and observed model, the relevant allowance/reset observation, the reviewed result or error, evidence/commit identities, and the exact next action. Mark a packet **ready → dispatched → returned → verified → integrated** as those events happen. A quota-limited, blocked, failed or uncertain packet retains its original attempt and reason. Record dispatch intent before the launch and capture the returned IDs immediately.
 
 On restart, compare the ledger with Git, Orca’s worker list, each worker’s worktree and any return already received. Reattach to a verified live worker. If it finished, audit its outputs and review the return once. If a worker is lost or its liveness cannot be verified, inspect it through Orca and reconcile its process, file hashes and partial result before issuing a successor attempt; silence or a timeout is not proof that it exited. Send a correction to the same worker while its attempt is open. Pass verified work and unresolved items to a new numbered attempt only after the earlier one is settled. Never retry an unchanged failure or launch a duplicate to learn whether the first one succeeded.
 

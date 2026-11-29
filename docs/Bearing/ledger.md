@@ -1,0 +1,38 @@
+# Bearing ledger
+
+This ledger records Bearing’s actual progress: decisions, verified identities, packet checkpoints, validation and receipts. The [parallel execution guide](parallel-execution.md#checkpoint-recovery-and-stop-conditions) defines what a checkpoint contains. Add new entries at the end. Earlier campaigns remain in the [one-process ledger](../simplify/one-process-ledger.md). The first five entries below were moved from it on 29 November 2026; only their relative links changed.
+## 29 November 2026 — Bearing delivery and evaluation scope
+
+The user confirmed Bearing as AIRK’s committed direction. Its 52 planned workflows ship incrementally through ordinary installation and upgrade on qualified surfaces. C2 generated-source ownership leads, followed by C3 effective configuration. Forward evaluation and testing use only munarium, askthefiles and ServiceWire. Bookbuilder’s size, complexity and multiple separate stacks and projects are atypical of AIRK’s intended work. Retain its historical evidence. Use the smallest task set that covers each milestone’s decision and controls. [Bearing roadmap](product-roadmap.md#evaluation-repositories-and-task-selection)
+
+Planning documentation only. The checked Windows shell verified TYAI\tdotn, SID and default owner S-1-5-21-3678370870-3858642417-826968105-1002. The four Bearing documents retain all 10 coding and 42 other workflow entries. The next planning action is to pin one generator, client read surface and clean regeneration check within the three-repository roster (0A). The existing Arbiter Phase 7 handoff still governs product implementation.
+
+## 29 November 2026 — Bearing qualification by shared implementation and release
+
+The user adopted the grouped delivery plan. All 52 workflows are acceptance requirements from the outset. The [capability register](coverage.md) lists each decision, witness and control, with independent replay, client and direct actor evidence fields. Its starting cells are open. The [roadmap](product-roadmap.md#replay-integration-and-actor-evaluation) calls for the whole inexpensive suite on relevant changes, focused integrations per shared implementation or client event, and a compact held-out comparison of ordinary AIRK with the integrated release. New decision types, adverse or ambiguous outcomes and specific benefit claims can justify targeted actor comparisons. The three-repository roster and Arbiter handoff continue to apply.
+
+The checked Windows shell verified TYAI\tdotn, user and default owner SID S-1-5-21-3678370870-3858642417-826968105-1002. This milestone delivers planning documents. The [effort estimate](product-roadmap.md#planning-estimate-after-the-arbiter-handoff) is conditional on available inputs, clients and funding. Reforecast after C2 and a second distinct group, using actual fixture throughput, integration time and rework. The next planning actions are 0G’s independent fixtures and 0A’s first generator and client selection.
+
+## 29 November 2026 — Bearing subscription handoff
+
+The user requested a Sol-coordinated split between Codex GPT 6.2 Sol and Claude Code Opus 5.5 for Bearing. The [parallel execution guide](parallel-execution.md) assigns 30 and 22 case IDs respectively, opens with C2/N8, and starts at 57:43 of forecast effort including Sol’s integration and relay work. The [dispatch guide](subscription-dispatch.md) specifies subscription-only launch, budget observations, review and restart. The dated current assignment and identical standing instructions record the Bearing-only model exception. The three-repository scope, Arbiter review and branch handoff remain in force.
+
+Planning checkpoint only. Verified Windows user and owner TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002. No Claude request, account setting change, additional spend or Bearing implementation was initiated. On a future start instruction, reconcile Phase 7 and the branch, verify the active subscriptions and overage policy in the worker environment, then start the eligible C2/N8 calibration work. Account limits and the subscription-paced schedule are unmeasured.
+
+Validation matched all 52 case IDs to the register and their evidence groups, resolved 82 local Bearing links and fragments, checked whitespace and verified identical standing instructions. Nine synthetic PowerShell dispatch cases exercised success and refusals without invoking Claude. The repository scan stopped at the existing documentation link in `docs/history/optimizations.md` line 1032 to the removed `crates/airk-kernel/src/current/changes.rs`. The link and absent target were verified at `cc1bb0f4`, outside the Bearing change.
+
+## 29 November 2026 — Bearing four-seat split
+
+The user replaced the Sol-coordinated two-seat split. Claude Code Opus 5.5 coordinates in Orca, reviews all code and integrates. Codex GPT 6.2 Sol, GitHub Copilot (`claude-sonnet-5.5`) and Grok (`grok-4.7`) are producer seats, weighted 3:2:1:1 by the user with Claude’s share spent on coordination and review. The [parallel execution guide](parallel-execution.md) assigns 27 case IDs to Codex, 13 to Copilot and 12 to Grok by whole evidence group, opens with a four-seat calibration (C2, N8 and one C7 fixture) and dispatches through Orca child worktrees. The [dispatch guide](subscription-dispatch.md) adds Copilot and Grok checks and a data-transfer check for every seat. The standing instructions and the dated current assignment record the split.
+
+Planning checkpoint only, on `feat/bearing` from `0f92428d`. Verified Windows user and default owner TYAI\tdotn, SID S-1-5-21-3678370870-3858642417-826968105-1002; the direct file tool’s outputs carry the same owner. No worker was launched and no packet was sent. The user installed the Grok CLI (`grok` 1.0.92, signed in through grok.com; `grok models` lists `grok-4.7`, `grok-4.7-build-fast`, `grok-4.6` and `grok-4.5`). Six skills from peer-skills-and-workflows at `34339b144cc4db178f82604dcc030006f32832f7` were copied to a user-owned folder and linked into the Claude, Codex, Copilot and Grok skill folders, without its plugin or hooks. Not yet recorded: the user’s authorization for GitHub and xAI to receive repository source, and confirmation that paid overage is off on the Copilot and Grok accounts. The user reviews the plan before work starts. Account limits and the subscription-paced schedule are unmeasured.
+
+Validation matched all 52 case IDs and their ten evidence groups to the register, resolved 101 local links and fragments in the Bearing documents and standing instructions, checked whitespace, verified identical standing instructions and passed `scripts/check-repo.ps1`.
+
+## 29 November 2026 — Copilot and Grok seat authorizations
+
+After commit `56b27f90`, the user stated that data transfer is authorized and that paid overage is off on the Copilot and Grok accounts. The [current assignment](../agent-current-work.md) records both: GitHub and xAI may receive this repository’s tracked source and Bearing packet task material from the three evaluation repositories, with private held-out labels and private study material excluded. Evidence type for the overage setting is the user’s scoped confirmation; no account page was observed. The remaining dispatch checks (identity, login route, model pin, worker boundaries) are unrun for every seat. No worker was launched; the user’s review of the plan is still pending.
+
+## 29 November 2026 — Bearing ledger created
+
+The user asked for a Bearing ledger in `docs/Bearing/`. The five entries above were moved from the one-process ledger, which keeps a pointer to this file. The Bearing documents, the standing instructions and the current assignment now name this ledger. No worker was launched.

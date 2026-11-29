@@ -64,6 +64,7 @@ Bearing ships through existing hosts first. Its durable asset is the relationshi
 
 - [Parallel execution guide](parallel-execution.md) is the entry point for a new Claude Code Opus 5.5 coordinator. It assigns all 52 IDs across the Codex, Copilot and Grok producer seats and defines the first dispatch and handoffs.
 - [Subscription and CLI guide](subscription-dispatch.md) owns authentication, spending limits, data-transfer checks, Orca dispatch and recovery at a provider limit for all four subscriptions.
+- [Bearing ledger](ledger.md) records actual progress: decisions, packet checkpoints, validation and receipts.
 - [Product roadmap](product-roadmap.md) owns milestone order, evaluation repositories, task selection and release checks for all 52 scenarios.
 - [Capability coverage](coverage.md) tracks each required case, its positive and misleading examples, replay, client delivery and direct actor evidence.
 - [Coding playbook](coding-playbook.md) owns the ten coding scenarios, their independent witnesses and their local-model experiments.
