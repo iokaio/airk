@@ -1482,6 +1482,25 @@ transcript view `index.html`, `four-case-literal-r2/comparison.json` and
 and `second-hint-notebook-r2/ambiguity.json`. The native test receipt is
 `qualification-verified-read-r4/20261129T063722632Z-r4b-signed-native.json`.
 
+#### Retrospective second location under bounded clues
+
+The table uses the recorded second candidate in each order. **Every second bullet below was calculated. The hooks delivered zero extra bytes.** Bytes count one LF followed by the complete UTF-8 bullet `- path:line: test uses symbol`. They exclude the unchanged first hint and JSON transport framing. Gold means the exact method identified before scoring.
+
+| Input | Ordering | Second test and verified call line | Calculated extra bytes | Gold in first two? |
+| --- | --- | --- | ---: | --- |
+| Paid a17 prompt | Literal | `WireV2Tests.cs:141 V2RoundTrip_PreservesDateTimeKind` | 113 | No |
+| Paid a17 prompt | 4B | `InteropMatrixTests.cs:105 OldServerTcp_NewClient_Plain` | 114 | No |
+| Natural a17 | Literal | `InteropMatrixTests.cs:127 OldServerTcp_NewClient_Compression` | 120 | No |
+| Natural a17 | 4B | `InteropMatrixTests.cs:150 OldServerNp_NewClient_Plain` | 113 | No |
+| Natural b42 | Literal fallback | `InteropMatrixTests.cs:127 OldServerTcp_NewClient_Compression` | 120 | No |
+| Natural c08 | Literal fallback | `InteropMatrixTests.cs:127 OldServerTcp_NewClient_Compression` | 120 | Yes |
+| Natural d63 | Literal fallback | `InteropMatrixTests.cs:127 OldServerTcp_NewClient_Compression` | 120 | No |
+| Notebook | Literal and 4B | `BookmarkTests.cs:14 RestoresPlace` | 75 | Yes |
+
+Across the four natural inputs, taking two would raise exact-method coverage from 0/4 to 1/4 under either condition. Correct-file coverage stays at 2/4. On c08 the scorer received no clues, so the gain comes from the fallback order. The synthetic Notebook method's name matches the recovery intent. Its assertion checks the same return value as the other candidates. Neither paid actor received a second bullet.
+
+The ServiceWire bullets use `ClearCachedSyncInfo` and the full paths under `src/Tests/Interop/InteropTests/` or `src/Tests/Unit/ServiceWireTests/`. The Notebook bullet uses `AdvancePage` and `tests/Notebook.Tests/BookmarkTests.cs`. An actual extra bullet would expose that verified path, line, test and symbol to the actor. The opt-in rule still requires an authenticated tie or reversal, current source and scope, a distinct unseen relationship, and enough time and bytes for the complete bullet. A previously returned fact suppresses delivery. Raw prompts, scores, candidate rosters, source passages and hidden grading keys remain in the private study artifacts. These calculations establish neither live eligibility nor an actor benefit. [Paid prompt orders](../../artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/study/heron/hook-4b-native-a17-r2/proof.json), [natural orders](../../artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/study/heron/four-case-literal-r2/comparison.json), [Notebook delivery](../../artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/study/heron/second-hint-notebook-r2/ambiguity.json).
+
 #### Other duplicate-context cases found in the hook review
 
 | Sequence | Evidence and follow-up |

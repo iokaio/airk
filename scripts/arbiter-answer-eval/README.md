@@ -86,6 +86,18 @@ alongside the original `-FrozenPredecessor`. The fresh budget scope records the
 reservation under `interrupted_reservations`. A later billing result requires
 reconciliation before further admission.
 
+The later `munarium-G4.small-map.r2` provider refusal has a settled $0.21175
+receipt and no grade. Its terminal stream records a monthly spend refusal and
+a weekly allowance reset at 14:00 UTC on 29 November. The reset timestamp is
+historical evidence. The signed-in provider usage view shows current allowance.
+
+After allowance returns, use a fresh series with both closed predecessors
+(`Heron-part2-r4-product` and `Heron-part2-r4-product-b`) and the original
+disk-reservation pin. The budget records the reason for the refusal separately
+from its settled charge. The harness revalidates previously completed rows in
+their original folders and admits the outstanding G4 repeat with the same task,
+model, ordered arms and phase ceiling.
+
 ## Paths and tools
 
 | Path (`--path`) | Tools offered, in order | First call |

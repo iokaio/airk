@@ -22526,3 +22526,36 @@ The private fixture exited zero and all three owned PIDs exited. Native cleanup
 reclaimed 701,272,364 temporary bytes. Guarded cleanup removed 159,482,664
 bytes of copied worktrees and indexes, leaving 606,030,004,224 bytes free on D:.
 No new actors, Cargo builds or model calls were used.
+
+### 29 November 2026 UTC — Free map exposure for four incomplete Heron part-two repeats
+
+The sealed ordinary Windows product at `7717f061` delivered eight fresh
+SessionStart additions across Munarium G4, G5, T1 and ServiceWire G1.
+The source-tree hashes matched the original snapshots. Three tasks used
+new private indexes. Munarium T1 reused a verified unchanged registration.
+Native status before and after both sessions identified the same serving
+publication on each task. Each additional context matched the exact text
+of its paid repeat-one callback at stream line 2. The incomplete G4
+small-map repeat-two stream also contained its matching addition at line 2.
+The other seven combinations had no paid repeat-two startup observation.
+
+Each Munarium task received 4,993 UTF-8 bytes at 0.5 and 5,584 at 1.0.
+The three Munarium tasks had different content hashes at both scales.
+ServiceWire G1 received the same 1,318 bytes at both scales.
+`answer-eval-r1/study/heron/part2-r2-map-exposure-r1/exposure.json`
+retains all eight comparisons, including exact text, session and source
+hashes, paid transcript lines and the native traces. Its SHA-256 is
+`8dd85721091407e414977927813ee5d56a0cbfd8c3174650956b9f334759bf10`.
+These model-free sessions measured delivery only. Missing paid repeat-two
+behavior, correctness and cost remain missing.
+
+#### Bounded-clue runner-up byte calculation, 29 November 2026
+
+| Frozen input | Calculated second-bullet bytes, literal / effective 4B | Exact method within first two |
+| --- | --- | --- |
+| Paid a17 | 113 / 114 | Neither |
+| Natural a17 | 120 / 113 | Neither |
+| Natural b42, c08, d63 | 120 / 120 each | c08 only, literal fallback in both conditions |
+| Synthetic Notebook | 75 / 75 | Both |
+
+All rows had zero delivered extra bytes. The calculation uses one LF and a complete second bullet from the frozen witness. Natural exact-method coverage would rise from 0/4 to 1/4, with file coverage unchanged at 2/4. Private receipts and the named tests are linked in the [plan's retrospective table](../arbiter/back-to-rust.md#retrospective-second-location-under-bounded-clues). The calculation made no model calls or changes to the eligibility rule.
