@@ -1724,12 +1724,6 @@
             "label": "Search words",
             "kind": "text",
             "required": true
-          },
-          {
-            "name": "since",
-            "label": "Remembered publication token (airk-r1:…)",
-            "kind": "text",
-            "required": true
           }
         ],
         "steps": [
@@ -1750,14 +1744,6 @@
               "name": "${params.query}",
               "path_prefix": "${scope.pathPrefix}",
               "limit": 20
-            }
-          },
-          {
-            "id": "changes",
-            "op": "airk.changes",
-            "args": {
-              "since": "${params.since}",
-              "limit": 50
             }
           },
           {
@@ -2316,25 +2302,6 @@
         }
       },
       "input": "locations"
-    },
-    "airk.changes": {
-      "title": "Validate remembered evidence on the current publication",
-      "stage": "retrieval",
-      "tool": "airk_changes",
-      "args": {
-        "since": {
-          "kind": "text",
-          "max": 256
-        },
-        "limit": {
-          "kind": "int",
-          "min": 1,
-          "max": 100
-        }
-      },
-      "required": [
-        "since"
-      ]
     },
     "host.hashSavedFiles": {
       "title": "Verify saved sources through the native owner",

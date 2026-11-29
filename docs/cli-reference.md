@@ -31,7 +31,6 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl arbiter remove`](#airkctl-arbiter-remove)
 - [`airkctl arbiter status`](#airkctl-arbiter-status)
 - [`airkctl arbiter status-legacy`](#airkctl-arbiter-status-legacy)
-- [`airkctl changes`](#airkctl-changes)
 - [`airkctl code-facts`](#airkctl-code-facts)
 - [`airkctl configure`](#airkctl-configure)
 - [`airkctl context`](#airkctl-context)
@@ -172,7 +171,6 @@ Commands:
   projects       List the projects registered with the service (same fields as the MCP `projects` tool)
   service        The AIRK service: start, stop, status, logs, requests and management
   parse          Plan, and with --execute run, a multi-step read-only evidence request
-  changes        Report indexed changes since a revision token: added, modified and removed files, symbols and documents
   code-facts     Inspect code facts and signatures with exact default name matching and bounded continuation
   relationships  Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels
   status         Print the project's publication, freshness, coverage and job status
@@ -1305,90 +1303,6 @@ Options:
 
       --collection <COLLECTION>
           [default: default]
-
-  -h, --help
-          Print help
-```
-
-## airkctl changes
-
-```text
-Report indexed changes since a revision token: added, modified and removed files, symbols and documents
-
-Usage: airkctl changes [OPTIONS]
-
-Options:
-      --output <OUTPUT>
-          Result and error format: json writes one JSON document or error line
-
-          [default: text]
-          [possible values: json, text]
-
-      --verification <VERIFICATION>
-          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking
-
-          [possible values: off, report, require]
-
-      --service-runtime-dir <SERVICE_RUNTIME_DIR>
-          The AIRK service's control directory
-
-      --verification-max-sources <VERIFICATION_MAX_SOURCES>
-
-
-      --service-project <SERVICE_PROJECT>
-          A registered project binding
-
-      --verification-max-bytes <VERIFICATION_MAX_BYTES>
-
-
-      --root <ROOT>
-          The project folder (default: the current folder)
-
-          [default: .]
-
-      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>
-
-
-      --data-dir <DATA_DIR>
-          The project's data folder (default: the installation's data location)
-
-      --reply-detail <REPLY_DETAIL>
-          Lean/Rich reply projection; independent of retained indexing detail
-
-          [possible values: lean, rich]
-
-      --collection <COLLECTION>
-          [default: default]
-
-      --since <SINCE>
-
-
-      --selector <SELECTORS>
-          Repeatable tagged JSON selector, e.g. {"kind":"path","path":"one.rs"}
-
-      --path <PATHS>
-          Remember an exact collection-relative indexed path
-
-      --path-prefix <PATH_PREFIX>
-          [default: ""]
-
-      --include-symbols
-
-
-      --include-documents
-
-
-      --include-suggestions
-          Bounded similarity/directory hints; never follow or promote identity
-
-      --limit <LIMIT>
-          [default: 10]
-
-      --max-bytes <MAX_BYTES>
-          [default: 8192]
-
-      --cursor <CURSOR>
-
 
   -h, --help
           Print help
@@ -3905,25 +3819,22 @@ Options:
       --service-project <SERVICE_PROJECT>
           A registered project binding
 
+      --deadline-ms <DEADLINE_MS>
+          Milliseconds the call may take (default and maximum from the agent settings)
+
       --root <ROOT>
           The project folder (default: the current folder)
 
           [default: .]
 
-      --since <SINCE>
-          A revision from an earlier reply; files republished after it are listed as changed
-
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
 
-      --deadline-ms <DEADLINE_MS>
-          Milliseconds the call may take (default and maximum from the agent settings)
+      --detail
+
 
       --collection <COLLECTION>
           [default: default]
-
-      --detail
-
 
   -h, --help
           Print help

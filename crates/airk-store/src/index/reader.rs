@@ -826,32 +826,4 @@ impl IndexReader {
         };
         VectorMatrix::load(&self.directory, generation, &setup, rows).map(Some)
     }
-
-    /// Change records published after `sequence`, oldest first.
-    pub fn changes_since(&self, sequence: u64, limit: usize) -> Result<Vec<(u64, Vec<u8>)>> {
-        ensure!((1..=MAX_PAGE).contains(&limit), "page limit out of range");
-        let mut statement = self.connection.prepare_cached(
-            "SELECT sequence,body FROM changes WHERE sequence>?1 ORDER BY sequence,ordinal LIMIT ?2",
-        )?;
-        let rows = statement.query_map(
-            params![i64::try_from(sequence)?, i64::try_from(limit)?],
-            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, Vec<u8>>(1)?)),
-        )?;
-        rows.map(|row| {
-            let (sequence, body) = row?;
-            Ok((u64::try_from(sequence)?, body))
-        })
-        .collect()
-    }
-
-    /// The oldest sequence whose change record is still kept.
-    pub fn oldest_change(&self) -> Result<Option<u64>> {
-        Ok(self
-            .connection
-            .query_row("SELECT min(sequence) FROM changes", [], |row| {
-                row.get::<_, Option<i64>>(0)
-            })?
-            .map(u64::try_from)
-            .transpose()?)
-    }
 }

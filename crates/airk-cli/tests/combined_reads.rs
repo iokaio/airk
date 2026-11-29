@@ -9,8 +9,8 @@ mod single_member_retry;
 #[path = "combined_reads/permanent_trim.rs"]
 mod permanent_trim;
 
-#[path = "combined_reads/changes_verification.rs"]
-mod changes_verification;
+#[path = "combined_reads/open_read_support.rs"]
+mod open_read_support;
 
 #[cfg(feature = "local-inference")]
 #[path = "combined_reads/retention.rs"]
@@ -2533,11 +2533,6 @@ async fn all_native_read_families_keep_complete_results_through_cli_and_mcp() ->
             json!({"symbol":"file:api/types.rs","direction":"outgoing","limit":1,"max_bytes":4096}),
             true,
         ),
-        (
-            "airk_changes",
-            json!({"selectors":[{"kind":"path","path":"api/types.rs"}],"limit":4,"max_bytes":4096}),
-            true,
-        ),
     ];
     let mut observations = Vec::new();
     let mut failures = Vec::new();
@@ -4111,9 +4106,8 @@ async fn exposed_code_facts_preserve_retained_producer_kind_and_language_labels(
 }
 
 // Current-only catalog coverage: docs/split/contracts.md, retired U95 comparison.
-const CURRENT_PUBLIC_TOOL_NAMES: [&str; 34] = [
+const CURRENT_PUBLIC_TOOL_NAMES: [&str; 33] = [
     "capabilities",
-    "changes",
     "code_facts",
     "covering_tests",
     "diagnostics",

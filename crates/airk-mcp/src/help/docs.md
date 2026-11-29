@@ -495,12 +495,11 @@ With purpose trace it returns the call path in order, from entry point to outcom
 
 ## related-code-args
 title: What can I ask related_code for?
-words: related_code arguments, related_code parameters, target, change, purpose, since, deadline_ms, trace, change request
+words: related_code arguments, related_code parameters, target, change, purpose, deadline_ms, trace, change request
 
 - target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.
 - change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.
 - purpose: change (default) or trace.
-- since: a revision from an earlier reply; the reply's changed list names files republished or edited since.
 - deadline_ms: 1 to 30,000; the default is 15 seconds.
 - detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).
 
@@ -510,7 +509,7 @@ When the local model is ready and there are enough candidates the reply's order 
 title: How do I run related_code from the terminal?
 words: airkctl related, related command, cli related, change impact cli, trace from cli, related from terminal
 
-Run airkctl related TARGET, or airkctl related --change "what to change", with optional --purpose change|trace, --since REVISION, --deadline-ms N and --detail. Run it from the indexed folder or add --root FOLDER, and use --output json for the complete reply. It returns what an agent gets from related_code.
+Run airkctl related TARGET, or airkctl related --change "what to change", with optional --purpose change|trace, --deadline-ms N and --detail. Run it from the indexed folder or add --root FOLDER, and use --output json for the complete reply. It returns what an agent gets from related_code.
 
 ## reply-live
 title: What do current, moved and dropped mean in results?
@@ -536,7 +535,7 @@ words: nothing_found, not_indexed, found, outcome, error code, invalid_input, in
 found, nothing_found and not_indexed are answers, not failures. nothing_found says nothing matched, and a note says why. not_indexed means the path filter names nothing that is indexed.
 
 Errors are typed: {"error":{"code","message"}} in an error tool result.
-- invalid_input: a field out of bounds, both or neither of target and change, or an unknown since revision.
+- invalid_input: a field out of bounds, or both or neither of target and change.
 - scope_refused: the existing scope refusal.
 - index_unavailable: no current publication yet; check airkctl status.
 
@@ -843,10 +842,10 @@ Groups: service (start, stop, status, logs), library (indexes and index sets), i
 
 ## cli-read-commands
 title: Which airkctl commands read the index?
-words: read commands, cli search, files, read, outline, symbol, refs, context, info, facts, imports, code-facts, relationships, changes
+words: read commands, cli search, files, read, outline, symbol, refs, context, info, facts, imports, code-facts, relationships
 
 - search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH
-- outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts, changes
+- outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts
 - find, related, tests and map: the agent-assistance views (find-cli, related-cli, tests-cli, map-cli)
 - parse: a multi-step read-only plan; tools call OPERATION --args JSON runs any native operation, with --args-file for longer input (up to 64 KiB)
 
@@ -900,7 +899,7 @@ not_indexed means the path filter names nothing indexed; nothing_found means the
 title: Why are results stale or missing my latest edit?
 words: stale results, out of date, latest edit missing, not updated, old results, changed file, index behind, moved line
 
-Results describe the last published index. find_code and related_code check each location against the current file and mark it moved or drop it (see reply-live). To bring the index up to date: airkctl watch status (turn watching on with airkctl watch on), or run airkctl index and follow airkctl progress. Check airkctl pause was not left on. airkctl changes lists indexed changes since a revision. Freshness in status is observed indexing progress, not proof that every current byte matches.
+Results describe the last published index. find_code and related_code check each location against the current file and mark it moved or drop it (see reply-live). To bring the index up to date: airkctl watch status (turn watching on with airkctl watch on), or run airkctl index and follow airkctl progress. Check airkctl pause was not left on. AIRK keeps no change history: each location is checked against the file itself. Freshness in status is observed indexing progress, not proof that every current byte matches.
 
 ## ts-service-down
 title: The service is not running. What do I do?

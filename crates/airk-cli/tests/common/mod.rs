@@ -34,7 +34,6 @@ static FIXTURES: OnceLock<Mutex<HashMap<Scope, Weak<Service>>>> = OnceLock::new(
 pub(crate) fn assert_unified_mcp_catalog_names(tools: &[serde_json::Value]) {
     let expected = [
         "capabilities",
-        "changes",
         "code_facts",
         "covering_tests",
         "diagnostics",
@@ -82,7 +81,6 @@ pub(crate) fn assert_native_mcp_catalog_names(tools: &[serde_json::Value]) {
     let expected = [
         "airk_answer",
         "airk_capabilities",
-        "airk_changes",
         "airk_code_facts",
         "airk_context",
         "airk_covering_tests",
@@ -1536,7 +1534,6 @@ fn evidence_arguments(args: &[&str]) -> bool {
                     | "facts"
                     | "refs"
                     | "context"
-                    | "changes"
                     | "code-facts"
                     | "relationships"
                     | "tests"

@@ -18,10 +18,10 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
 - **One writer.** The engine does not lock. The caller holds the existing
   collection writer lock around `IndexWriter` use.
 - **Format check.** A database without the `airk-index/1` application id and
-  user version is refused with `IncompatibleIndex`. `create` never overwrites.
+  user version 2 is refused with `IncompatibleIndex`. `create` never overwrites.
   Old indexes are rebuilt, not migrated (D6, Q6).
 - **Opaque records.** The file record, metadata, citations, member spans,
-  resources and change records are the caller's bytes, returned unchanged.
+  and resources are the caller's bytes, returned unchanged.
 
 - **Scoped vector query batch.** A current read can rank up to four query
   vectors from the same pipeline against one checked committed matrix and
@@ -33,7 +33,7 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
 
 | File | Holds |
 |---|---|
-| `index.sqlite3` | `meta`, `files`, `payloads`, `chunks`, `fts` (contentless FTS5), `selectors`, `handles`, `units`, `vector_rows`, `resources`, `changes` |
+| `index.sqlite3` | `meta`, `files`, `payloads`, `chunks`, `fts` (contentless FTS5), `selectors`, `handles`, `units`, `vector_rows`, `resources` |
 | `vectors-<generation>.f32` | 64-byte header (magic, dimensions, pipeline digest) and little-endian `f32` rows |
 
 `meta` holds `format`, `sequence` and, with vectors on, `vector_dimensions`,
@@ -44,8 +44,8 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
 - `apply(Batch)`: paths strictly increasing and valid. Every changed path's
   rows are removed first, then upserts inserted, so a handle or payload can
   move to an earlier path in one batch. A payload no file references is
-  deleted. The sequence rises by one when files, resources or a change
-  record change; stat refreshes alone do not publish.
+  deleted. The sequence rises by one when files or resources change; stat
+  refreshes alone do not publish.
 - Lexical: chunk terms are the caller's normalized, prefixed terms. A query
   matches chunks containing every term; `ranked` orders by BM25 (lower is
   better) then stable id, unranked by stable id.
@@ -68,10 +68,9 @@ decisions D1 to D8 and section 5. Kernel uses this engine through the current in
 
 ## Limits
 
-Payload 64 MiB raw; file record 256 KiB; metadata and change record 16 MiB;
+Payload 64 MiB raw; file record 256 KiB; metadata 16 MiB;
 resource 64 MiB; path 8 KiB; 8,192 chunks, 65,536 selectors and the
-extraction chunk bound of units per file; 4,096 dimensions; 4,096 retained
-change sequences; pages of at most 4,096 paths; at most 10,000 lexical hits.
+extraction chunk bound of units per file; 4,096 dimensions; pages of at most 4,096 paths; at most 10,000 lexical hits.
 
 ## Mapping of the current index (integration contract, 24 November 2026)
 
@@ -149,8 +148,7 @@ here first.
   engine's 256-byte key bound it is `source-measurement/#<digest>` with the
   digest `framed_digest(b"airk-index/source-measurement/1", [path])`
   (`plain_writer::source_measurement_key`).
-- **changes.** The writer records no change history yet; readers serve the
-  absent-history view.
+- **changes.** None. The index keeps no change history (format 2).
 - **Accelerators and integrity.** `private_query_eligible` is false; every
   projection is `None`; lexical seals, Merkle proofs, grants, the journal and
   object reclamation have no counterpart. Verify completes for the selected

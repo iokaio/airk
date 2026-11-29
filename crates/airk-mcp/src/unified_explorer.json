@@ -287,7 +287,7 @@
   },
   {
     "name": "airk_explorer_suggest_strategy",
-    "description": "Propose a Strategies › Studio draft from a core template (template_id such as airk.core/bug) and/or custom steps. Steps use only these operators: airk.status, airk.capabilities, airk.search, airk.listFiles, airk.fileInfo, airk.symbols, airk.imports, airk.codeFacts, airk.relationships, airk.references, airk.documentFacts, airk.outline, airk.readFile, airk.changes, host.hashSavedFiles, core.dedupe, core.sort, core.clip, core.cite, core.renderPrompt; arguments bind only ${params.NAME} and ${scope.pathPrefix}, and fan-out steps name an earlier step as input. The draft goes to the Suggestions Inbox of the attached Explorer window and waits for the user; nothing is applied, saved or run. Bodies are limited to 16384 bytes; unknown fields are refused.",
+    "description": "Propose a Strategies › Studio draft from a core template (template_id such as airk.core/bug) and/or custom steps. Steps use only these operators: airk.status, airk.capabilities, airk.search, airk.listFiles, airk.fileInfo, airk.symbols, airk.imports, airk.codeFacts, airk.relationships, airk.references, airk.documentFacts, airk.outline, airk.readFile, host.hashSavedFiles, core.dedupe, core.sort, core.clip, core.cite, core.renderPrompt; arguments bind only ${params.NAME} and ${scope.pathPrefix}, and fan-out steps name an earlier step as input. The draft goes to the Suggestions Inbox of the attached Explorer window and waits for the user; nothing is applied, saved or run. Bodies are limited to 16384 bytes; unknown fields are refused.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -416,7 +416,6 @@
                   "airk.documentFacts",
                   "airk.outline",
                   "airk.readFile",
-                  "airk.changes",
                   "host.hashSavedFiles",
                   "core.dedupe",
                   "core.sort",
@@ -921,7 +920,7 @@
   },
   {
     "name": "airk_explorer_suggest_navigation",
-    "description": "Propose opening an implemented Explorer route and prefilling its supported fields. Code/docs allow name and path_prefix; docs also kind; Checker allows text; indexed Changes allows since. Other routes accept no filters. Applying never submits a query or executes management. The draft goes to the Suggestions Inbox of the attached Explorer window and waits for the user; nothing is applied, saved or run. Bodies are limited to 16384 bytes; unknown fields are refused.",
+    "description": "Propose opening an implemented Explorer route and prefilling its supported fields. Code/docs allow name and path_prefix; docs also kind; Checker allows text. Other routes accept no filters. Applying never submits a query or executes management. The draft goes to the Suggestions Inbox of the attached Explorer window and waits for the user; nothing is applied, saved or run. Bodies are limited to 16384 bytes; unknown fields are refused.",
     "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -1012,7 +1011,6 @@
             "docs/facts",
             "evidence/inspector",
             "evidence/checker",
-            "evidence/changes",
             "review/changes",
             "review/impact",
             "review/tests",
@@ -1056,10 +1054,6 @@
             "text": {
               "type": "string",
               "maxLength": 8000
-            },
-            "since": {
-              "type": "string",
-              "maxLength": 256
             }
           }
         }

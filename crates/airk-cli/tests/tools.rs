@@ -1902,11 +1902,6 @@ fn airkctl_reads_print_what_airk_printed() -> anyhow::Result<()> {
             json!({"path":"account.rs","line":3,"before":1,"after":1,"max_bytes":8192}),
         ),
         (
-            vec!["changes"],
-            "airk_changes",
-            json!({"since":null,"selectors":[],"path_prefix":"","include_symbols":false,"include_documents":false,"include_suggestions":false,"limit":10,"max_bytes":8192,"cursor":null}),
-        ),
-        (
             vec!["read", "missing.md", "--start-line", "1", "--end-line", "2"],
             "airk_read_file",
             json!({"path":"missing.md","start_line":1,"end_line":2,"max_bytes":8192}),

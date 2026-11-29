@@ -74,7 +74,6 @@ const TOOLS: &[&str] = &[
     "imports",
     "code_facts",
     "document_facts",
-    "changes",
     "context",
     "relationships",
     "status",
@@ -515,11 +514,6 @@ fn proposed_steps(text: &str, intent: &str) -> Result<Vec<Step>> {
                 },
             ))
         }),
-        "changes" => words
-            .iter()
-            .map(|word| word.trim_end_matches(['?', '.', ',', ';']))
-            .find(|word| word.parse::<airk_core::identity::RevisionToken>().is_ok())
-            .map(|since| step("proposal", "changes", json!({"since":since}))),
         _ => None,
     };
     Ok(result.into_iter().collect())
@@ -936,16 +930,6 @@ fn scoped_prose(text: &str, words: &[String]) -> Result<Option<(Vec<Step>, Vec<S
             return Ok(Some((steps, vec![])));
         }
         if index + 2 != words.len() {
-            // Changes may place the exact baseline after the path. Its complete
-            // grammar must consume both, rather than ignoring an arbitrary tail.
-            if let Some(steps) = natural::explicit_steps(text)?
-                && steps.iter().all(|step| {
-                    step.tool == "changes"
-                        && step.args.get("path_prefix").and_then(Value::as_str) == Some(path)
-                })
-            {
-                return Ok(Some((steps, vec![])));
-            }
             return Ok(requirement());
         }
         let base = text[..at].trim_end();
@@ -1022,7 +1006,6 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
         "imports" => "imports",
         "code-facts" | "code_facts" => "code_facts",
         "facts" => "document_facts",
-        "changes" => "changes",
         "context" => "context",
         "relationships" => "relationships",
         "status" => "status",
@@ -1110,7 +1093,6 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
                 "--path" => "path_prefix",
                 "--mode" => "mode",
                 "--limit" => "limit",
-                "--since" => "since",
                 "--bytes" => "max_bytes",
                 "--language" => "language",
                 "--evidence-kind" => "evidence_kind",
@@ -1166,7 +1148,7 @@ pub fn parse_text(text: &str) -> Result<(Vec<Step>, Vec<String>)> {
                 key.into(),
                 if argument_schema(key)["type"] == "integer" {
                     json!(value.parse::<usize>()?)
-                } else if matches!(key, "selectors" | "selection") {
+                } else if key == "selection" {
                     serde_json::from_str(value)?
                 } else {
                     json!(value)
@@ -1360,17 +1342,6 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "max_bytes",
         ],
         "list_files" => &["prefix", "limit", "max_bytes", "cursor"],
-        "changes" => &[
-            "since",
-            "selectors",
-            "include_symbols",
-            "include_documents",
-            "include_suggestions",
-            "path_prefix",
-            "limit",
-            "max_bytes",
-            "cursor",
-        ],
         "capabilities" => &["adapter", "rich"],
         "query_scope" => &[
             "view",
@@ -1450,11 +1421,7 @@ fn argument_schema(key: &str) -> Value {
         | "semantic"
         | "follow_moves"
         | "rich"
-        | "include_symbols"
-        | "include_documents"
-        | "include_suggestions"
         | "minimal" => json!({"type":"boolean"}),
-        "selectors" => json!({"type":"array","maxItems":64,"items":{"type":"object"}}),
         "mode" => json!({"type":"string","enum":["lexical","vector","hybrid"]}),
         "direction" => json!({"type":"string","enum":["incoming","outgoing"]}),
         "name_match" => json!({"type":"string","enum":["exact","suffix","contains"]}),
@@ -1504,7 +1471,6 @@ fn verification_fields(tool: &str) -> &'static [&'static str] {
             | "imports"
             | "outline"
             | "relationships"
-            | "changes"
     ) {
         &[
             "verification",
@@ -1644,21 +1610,6 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
             if key == "hops" {
                 ensure!(n <= 3, "hops exceeds 3");
             }
-        } else if key == "selectors" {
-            let selectors: Vec<airk_core::changes::RememberedSelector> =
-                serde_json::from_value(value.clone())?;
-            ensure!(
-                selectors.len() <= 64 && serde_json::to_vec(value)?.len() <= 32768,
-                "selector budget exceeded"
-            );
-            for selector in value.as_array().context("selectors require an array")? {
-                if let Some(path) = selector.get("path").and_then(Value::as_str) {
-                    ensure!(
-                        safe_path(path) && path.starts_with(prefix),
-                        "selector escapes plan scope"
-                    );
-                }
-            }
         } else if matches!(
             key.as_str(),
             "include_count"
@@ -1669,9 +1620,6 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
                 | "full_chunks"
                 | "follow_moves"
                 | "rich"
-                | "include_symbols"
-                | "include_documents"
-                | "include_suggestions"
                 | "minimal"
         ) {
             ensure!(value.is_boolean(), "boolean argument required");
@@ -1758,13 +1706,11 @@ fn validate_step(step: &Step, prefix: &str, bound: bool) -> Result<()> {
             "invalid source hash"
         );
     }
-    for field in ["since", "revision"] {
-        if let Some(value) = step.args.get(field) {
-            value
-                .as_str()
-                .unwrap()
-                .parse::<airk_core::identity::RevisionToken>()?;
-        }
+    if let Some(value) = step.args.get("revision") {
+        value
+            .as_str()
+            .unwrap()
+            .parse::<airk_core::identity::RevisionToken>()?;
     }
     if let Some(value) = step.args.get("direction") {
         ensure!(
@@ -2871,7 +2817,7 @@ impl Kernel {
                 value
             }
             "help" => {
-                json!({"commands":"/search /symbols /code-facts /refs /read /outline /files /info /imports /facts /changes --since /status /diagnostics /capabilities /query-scope /context /relationships /help","recipes":["definition","documents","impact","tests","component","readiness"],"parser":"deterministic rules; unsupported phrasing returns needs_input","navigation_options":"search/refs: --language, --evidence-kind, --exclude-path-prefix; symbols/imports/code-facts: --name-match, --include-count; refs: --cursor, --order, --include-files, --include-count; fact reads/outline: --compact. Boolean flags accept optional true/false. Workbench compact omission keeps rich facts; MCP compact discovery has its own default."})
+                json!({"commands":"/search /symbols /code-facts /refs /read /outline /files /info /imports /facts /status /diagnostics /capabilities /query-scope /context /relationships /help","recipes":["definition","documents","impact","tests","component","readiness"],"parser":"deterministic rules; unsupported phrasing returns needs_input","navigation_options":"search/refs: --language, --evidence-kind, --exclude-path-prefix; symbols/imports/code-facts: --name-match, --include-count; refs: --cursor, --order, --include-files, --include-count; fact reads/outline: --compact. Boolean flags accept optional true/false. Workbench compact omission keeps rich facts; MCP compact discovery has its own default."})
             }
             "capabilities" => {
                 json!({"adapters":Kernel::extraction_adapters().iter().map(|a|json!({"id":a.profile.adapter_id})).collect::<Vec<_>>(),"workbench":operation_catalog(),"source_verification_capability":airk_core::verification::catalog()})
@@ -3031,9 +2977,6 @@ impl Kernel {
                 } else {
                     self.facts_page_with_options(&query, &options, &matching)?
                 })?
-            }
-            "changes" => {
-                serde_json::to_value(self.changes(&serde_json::from_value(json!(args))?)?)?
             }
             "relationships" => serde_json::to_value(
                 self.relationships(&airk_core::RelationshipQuery {
@@ -3880,15 +3823,11 @@ mod tests {
         let mut roles: BTreeMap<String, [usize; 4]> = BTreeMap::new();
         for case in inventory["queries"].as_array().unwrap() {
             let intent = case["intent"].as_str().unwrap();
+            // The intent scorer keeps its `changes` class (its weights are fixed), but no
+            // operation answers it since decision A15: such a request needs review.
+            let unsupported = matches!(intent, "unsupported" | "changes");
             let replace = |s: &str| {
-                s.replace(
-                    "{s}",
-                    if intent == "changes" {
-                        &token
-                    } else {
-                        "QueueClient"
-                    },
-                )
+                s.replace("{s}", "QueueClient")
                 .replace("{p}", "src/client.rs")
                 .replace("{scope}", "src/")
                 .replace("{token}", &token)
@@ -3908,7 +3847,7 @@ mod tests {
             let target_matches = target.as_ref().is_none_or(|target| {
                 matching.is_some_and(|step| step.args.values().any(|v| v.as_str() == Some(target)))
             });
-            let correct = if intent == "unsupported" {
+            let correct = if unsupported {
                 !needs.is_empty() || error.is_some()
             } else {
                 matching.is_some() && target_matches
@@ -3918,8 +3857,8 @@ mod tests {
                 .or_default();
             counters[0] += 1;
             counters[1] += usize::from(correct);
-            counters[2] += usize::from(!correct && intent != "unsupported");
-            counters[3] += usize::from(!correct && intent == "unsupported");
+            counters[2] += usize::from(!correct && !unsupported);
+            counters[3] += usize::from(!correct && unsupported);
             rows.push(json!({"role":case["role"],"family":case["family"],
                 "split":case["split"],"text":text,"intent":intent,"expected_primary_tool":primary_tool,
                 "expected_target":target,"correct_operation_and_target":correct,

@@ -1,5 +1,7 @@
 # Retained indexed changes
 
+> **Retired 29 November 2026.** The retained change window, the `changes` table and `airk_changes` are removed. The plain index store is format 2 and has no change record; a format 1 database is rebuilt. See [back-to-rust.md step 7.5](arbiter/back-to-rust.md#retiring-retained-change-history-75). The rest of this page is a dated record.
+
 The 1.4.0 development implementation retains authenticated change metadata across up to **64 publications or 24 hours**, bounded independently by **10,000 records and 16 MiB**. These are ceilings: record/byte pressure and omitted observations can advance explicit coverage floors earlier. Native clients are now the defaults; final qualification remains open in the [completion checklist](history/service-implementation-checklist.md).
 
 `airk_changes` accepts an exact saved token and returns observed file changes, plus selected symbol/document changes when requested. Delayed edits coalesce by durable subject, preserving the first before-state, latest after-state, observation count, changed dimensions and causes. A file edited and then restored still reports its intervening observations. Current remembered evidence uses the explicit **`index-current`** outcome; `unchanged` citation content and index readiness never establish live-source freshness.

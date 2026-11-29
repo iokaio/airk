@@ -2,7 +2,6 @@
 //! Kernel integration modules share one link; nextest isolates each test process.
 mod acceptance_v2;
 mod build_formats_v2;
-mod changes_v2;
 mod code_graph;
 mod components_v2;
 mod continuity_v2;
@@ -44,7 +43,6 @@ mod specialist_gpu_v2;
 mod specialist_hardware_v2;
 mod specialist_vendor_v2;
 mod streaming;
-mod suggestions_v2;
 mod syntax_repairs_v2;
 mod usage;
 mod vectors;

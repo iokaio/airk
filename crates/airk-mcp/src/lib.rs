@@ -225,52 +225,6 @@ impl EvidenceArgs {
     }
 }
 
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub enum SelectorArgs {
-    Path { path: String },
-    Citation { path: String, source_hash: String },
-    Artifact { artifact_id: String },
-    Symbol { symbol_key: String },
-    Document { document_key: String },
-}
-
-#[derive(Deserialize, Serialize, schemars::JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct ChangesArgs {
-    #[serde(flatten, skip_serializing)]
-    pub verification: response::VerificationArgs,
-    #[serde(flatten, skip_serializing)]
-    pub response: ResponseArgs,
-    pub since: Option<String>,
-    /// Up to 64 remembered selectors totaling at most 32 KiB.
-    #[serde(default)]
-    pub selectors: Vec<SelectorArgs>,
-    /// Literal collection-relative prefix; a move matches either endpoint.
-    #[serde(default)]
-    pub path_prefix: String,
-    #[serde(default)]
-    pub include_symbols: bool,
-    #[serde(default)]
-    pub include_documents: bool,
-    /// Bounded similarity/directory hints from retained evidence; never identity proof.
-    #[serde(default)]
-    pub include_suggestions: bool,
-    #[serde(default = "default_limit")]
-    #[schemars(range(min = 1, max = 100))]
-    pub limit: usize,
-    #[serde(default = "default_budget")]
-    #[schemars(range(min = 1, max = 65536))]
-    pub max_bytes: usize,
-    pub cursor: Option<String>,
-}
-
-impl ChangesArgs {
-    fn request(&self) -> anyhow::Result<airk_core::changes::ChangesRequest> {
-        Ok(serde_json::from_value(serde_json::to_value(self)?)?)
-    }
-}
-
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SearchArgs {
@@ -561,9 +515,6 @@ pub struct RelatedCodeArgs {
     /// `change` (default) or `trace`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub purpose: Option<airk_core::agent_assist::tools::Purpose>,
-    /// A revision from an earlier reply; files republished after it are listed in changed.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub since: Option<String>,
     /// Time limit in milliseconds, 1..30000 (default 15000).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub deadline_ms: Option<u64>,
@@ -1565,7 +1516,6 @@ impl AirkServer {
             target: args.target,
             change: args.change,
             purpose: args.purpose,
-            since: args.since,
             deadline_ms: args.deadline_ms,
             detail: args.detail,
         };
@@ -1833,25 +1783,6 @@ impl AirkServer {
     }
 
     #[tool(
-        name = "airk_changes",
-        description = "Use to see what the index observed changing since an exact token, or to validate remembered evidence. Supply since or selectors; returns bounded change observations. Consume every needed cursor page before advancing the baseline. Baselines retain bounded metadata across up to 64 publications/24 hours; pressure can advance explicit coverage floors. Moves are content-based candidates. Next: airk_read_file on changed ranges. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
-        annotations(
-            read_only_hint = true,
-            destructive_hint = false,
-            open_world_hint = false
-        )
-    )]
-    async fn changes(&self, Parameters(args): Parameters<ChangesArgs>) -> CallToolResult {
-        self.execute_verified_response(
-            UsageOperation::Changes,
-            args.response,
-            args.verification.controls(),
-            move |kernel| kernel.changes(&args.request()?),
-        )
-        .await
-    }
-
-    #[tool(
         name = "airk_capabilities",
         description = "Check native formats, explicitly provisioned local model/OCR/code-provider adapters and their limits before planning exploration. Works before indexing. Reports available capabilities, not whether optional providers or this collection are ready. Terse replies summarize Workbench operation schemas; response_mode=full includes them. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
         annotations(
@@ -1880,9 +1811,7 @@ impl AirkServer {
             "source_verification_capability": airk_core::verification::catalog(),
             "retained_profiles": airk_core::retention::catalog(),
             "index_detail": {"new_collection_default":"agent_lean", "levels":["agent_lean","essential","balanced","detailed"], "labels":{"agent_lean":"Agent Lean","balanced":"Rich Structure (legacy balanced)","essential":"Search Only","detailed":"Detailed"}, "coverage":"Fact and relationship responses report their published indexing level and deliberate omissions. Configured changes apply only after a successful index. Optional provider imports preserve their source and producer binding."},
-            "history": {"supported":false,"exact_reads":[],"optional_retention":false,"search":false,"live_fallback":false,"checkpoints":false,"reason":"Source reads select one current index; retained change metadata does not enable old source reads"},
-            "changes": {"observed_indexed_changes":false,"remembered_evidence_validation":true,"expired_baseline":"baseline_unavailable","selectors":64,"selector_bytes":32768,"max_payload_bytes":65536,"exact_revision_tokens":true,"live_source_verified":false,"symbol_continuity":"adapter-specific conservative coverage","document_continuity":"adapter-specific conservative coverage"},
-            "change_retention": {"generations":64,"age_seconds":86400,"max_records":10000,"max_bytes":16777216,"source_history":false,"validation_current":"index-current","coverage":"independent floors; whole publication groups expire under generation, age or budget pressure"},
+            "history": {"supported":false,"exact_reads":[],"optional_retention":false,"search":false,"live_fallback":false,"checkpoints":false,"reason":"Source reads select one current index; AIRK keeps no change history"},
             "conditional_reads": {"tools":["airk_file_info","airk_read_file","airk_outline","airk_context"],"validator":"representation-specific if_evidence","follow_moves_default":false,"move_basis":"unique compatible exact content; not filesystem intent"},
             "file_info_profile_families":{"input":"include_profile_families","default":false,"schema":"airk.profile-families/1","families":airk_core::profile_families::Family::ALL,"basis":"metadata_only","retention":"policy eligibility, not observed presence or completeness","collection_policy":"typed unavailable under partial Project scope","configured_file_profile":"unknown when fresh source/header selection would be required","live_source_checked":false},
             "code": ["rust","python","javascript/jsx","typescript/tsx","go","java","c","cpp","csharp","ruby","php","bash","powershell","lua","swift","kotlin","sql"],
@@ -2336,25 +2265,7 @@ mod tests {
     }
 
     #[test]
-    fn changes_and_conditional_schemas_preserve_scope_and_bounds() {
-        let args: ChangesArgs = serde_json::from_value(
-            serde_json::json!({"selectors":[{"kind":"path","path":"one.rs"}]}),
-        )
-        .unwrap();
-        let request = args.request().unwrap();
-        request.validate().unwrap();
-        assert_eq!(request.limit, 10);
-        assert_eq!(request.max_bytes, 8192);
-        assert!(!request.include_symbols && !request.include_documents);
-        let mut excessive = request.clone();
-        excessive.selectors = vec![request.selectors[0].clone(); 65];
-        assert!(excessive.validate().is_err());
-        for value in [
-            serde_json::json!({"selectors":[],"collection":"other"}),
-            serde_json::json!({"selectors":[{"kind":"path","path":"one.rs","unexpected":true}]}),
-        ] {
-            assert!(serde_json::from_value::<ChangesArgs>(value).is_err());
-        }
+    fn conditional_schemas_preserve_scope_and_bounds() {
         let args: ReadArgs = serde_json::from_value(
             serde_json::json!({"path":"one.rs","start_line":1,"end_line":2}),
         )

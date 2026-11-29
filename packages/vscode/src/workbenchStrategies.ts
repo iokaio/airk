@@ -54,7 +54,7 @@ export function planForWorkbenchRerun(plan:Value):Value {
 
 export function strategyFromPlan(plan:Value,title:string,objective:string):StudioDocument {
     if(plan.query_scope!==undefined)throw new Error('This plan contains an explicit combined scope. Use Save export to preserve its Projects, index subset and native authority identity.');
-    const names:Record<string,OperatorId>={status:'airk.status',capabilities:'airk.capabilities',search:'airk.search',list_files:'airk.listFiles',symbols:'airk.symbols',imports:'airk.imports',code_facts:'airk.codeFacts',document_facts:'airk.documentFacts',references:'airk.references',relationships:'airk.relationships',outline:'airk.outline',read_file:'airk.readFile',changes:'airk.changes',file_info:'airk.fileInfo'};
+    const names:Record<string,OperatorId>={status:'airk.status',capabilities:'airk.capabilities',search:'airk.search',list_files:'airk.listFiles',symbols:'airk.symbols',imports:'airk.imports',code_facts:'airk.codeFacts',document_facts:'airk.documentFacts',references:'airk.references',relationships:'airk.relationships',outline:'airk.outline',read_file:'airk.readFile',file_info:'airk.fileInfo'};
     const steps:StrategyStep[]=[{id:'workbench-status',op:'airk.status',args:{}}];
     if(!Array.isArray(plan.steps)){throw new Error('Prepare a plan before saving a strategy.');}
     assertPortablePlanInputs(plan);

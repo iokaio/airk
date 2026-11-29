@@ -1486,7 +1486,7 @@ fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Re
 }
 
 #[test]
-fn changes_cli_and_mcp_share_results_and_conditional_validators() -> anyhow::Result<()> {
+fn file_info_conditional_validators_agree_across_cli_and_mcp() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     let _service = common::Service::reviewed(root.path(), state.path(), "project-a");
@@ -1521,39 +1521,6 @@ fn changes_cli_and_mcp_share_results_and_conditional_validators() -> anyhow::Res
         )?)
     };
     session.wait_source_idle()?;
-    let changes = json!({"selectors":[{"kind":"path","path":"aurora.py"}]});
-    // The scoped convenience form and the scoped `tools call` agree; HTTPS
-    // MCP and the open `tools call` (one service path, U110) agree.
-    let mut convenience = cli(&["changes", "--path", "aurora.py"])?;
-    let mut scoped = scoped_tool_payload(
-        root.path(),
-        state.path(),
-        "project-a",
-        "airk_changes",
-        &changes,
-    )?;
-    let mut expected = payload(json!({"result": open_call(
-        root.path(),
-        state.path(),
-        "project-a",
-        "airk_changes",
-        &changes,
-    )?}))?;
-    let mut actual = payload(session.read_retry(2, "airk_changes", changes.clone())?)?;
-    for (left, right) in [
-        (&mut expected, &mut actual),
-        (&mut convenience, &mut scoped),
-    ] {
-        common::read_retry::normalize_dated_readiness_pair(left, right, 1)?;
-        for value in [&mut *left, &mut *right] {
-            assert!(
-                value.get("freshness").is_some(),
-                "changes omitted freshness"
-            );
-            common::read_retry::evidence_for_comparison(value)?;
-        }
-        assert_eq!(left, right);
-    }
     // The validator of the open read's own evidence.
     let info = native_payload(&open_call(
         root.path(),
@@ -1573,26 +1540,6 @@ fn changes_cli_and_mcp_share_results_and_conditional_validators() -> anyhow::Res
         unchanged["read"]["publication"],
         info["read"]["publication"]
     );
-    for (id, args) in [
-        (
-            4,
-            json!({"selectors":[{"kind":"path","path":"../outside"}]}),
-        ),
-        (
-            5,
-            json!({"selectors":vec![json!({"kind":"path","path":"aurora.py"});65]}),
-        ),
-        (
-            6,
-            json!({"selectors":[{"kind":"path","path":"aurora.py"}],"max_bytes":1}),
-        ),
-    ] {
-        let result = session.call(id, "airk_changes", args)?;
-        assert!(
-            result["result"]["isError"] == true || result.get("error").is_some(),
-            "{result}"
-        );
-    }
     Ok(())
 }
 
@@ -1973,11 +1920,6 @@ fn setup_outputs_client_config_and_mcp_exposes_specialized_tools() -> anyhow::Re
             16,
             "airk_relationships",
             json!({"symbol":"file:auth.py","direction":"outgoing","kind":"import"}),
-        ),
-        (
-            17,
-            "airk_changes",
-            json!({"selectors":[{"kind":"path","path":"auth.py"}]}),
         ),
     ] {
         let result = if name == "airk_status" {

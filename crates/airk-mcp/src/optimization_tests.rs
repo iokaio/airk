@@ -247,7 +247,6 @@ fn native_public_and_workbench_catalogs_share_evidence_limits() {
     let public = unified::tools();
     let workbench = airk_kernel::workbench::operation_catalog();
     for tool in [
-        "changes",
         "search",
         "read_file",
         "list_files",
@@ -476,10 +475,6 @@ async fn annotated_evidence_budgets_reject_out_of_range_inputs_without_clamping(
     let mut tools = local::LocalTools::new(kernel.clone()).await?;
     for (tool, arguments) in [
         ("search", json!({"query":"Queue","mode":"lexical"})),
-        (
-            "changes",
-            json!({"selectors":[{"kind":"path","path":"one.rs"}]}),
-        ),
         (
             "read_file",
             json!({"path":"one.rs","start_line":1,"end_line":1}),

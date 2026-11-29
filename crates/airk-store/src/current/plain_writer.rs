@@ -626,7 +626,6 @@ impl PlainWriter {
             files,
             stats: vec![],
             resources,
-            change: None,
             meta,
         })?;
         ensure!(

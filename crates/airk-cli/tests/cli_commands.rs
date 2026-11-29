@@ -809,7 +809,6 @@ fn headless_workflow_exercises_query_and_management_commands() -> Result<()> {
         &["facts"],
         &["refs", "record_tide"],
         &["context", "notes.md", "3"],
-        &["changes", "--path", "notes.md"],
         &["code-facts"],
         &["relationships", "record_tide"],
         &["parse", "find copper harbor"],

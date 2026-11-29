@@ -127,7 +127,7 @@ test('navigation accepts supported route-specific fields and cannot smuggle exec
         assert.ok(validateDraft('navigation', { ...envelope, route, filters }).ok);
     }
     for (const extra of [{ route: 'manage/service', filters: { name: 'shutdown' } }, { route: 'code/symbols', filters: { path_prefix: '../private' } },
-        { route: 'docs/facts', filters: { kind: 'execute' } }, { route: 'evidence/changes', filters: { since: 'unknown' } }, { route: 'code/symbols?run=true' }, { route: 'code/symbols', run: true }]) {
+        { route: 'docs/facts', filters: { kind: 'execute' } }, { route: 'code/symbols?run=true' }, { route: 'code/symbols', run: true }]) {
         assert.equal(validateDraft('navigation', { ...envelope, ...extra }).ok, false);
     }
 });

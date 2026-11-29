@@ -1,10 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Original public writer/read fixtures for observed file continuity.
 use super::current_inspection::InspectCurrent;
-use airk_core::{
-    changes::{ChangesRequest, RememberedSelector, ValidationOutcome},
-    evidence::{EvidenceReadOptions, EvidenceReadStatus},
-};
+use airk_core::evidence::{EvidenceReadOptions, EvidenceReadStatus};
 use airk_kernel::Kernel;
 use airk_store::FileStore;
 use anyhow::Result;
@@ -71,7 +68,6 @@ fn chained_moves_follow_exact_handles_then_terminal_deletion_and_live_path_reuse
     let store = FileStore::new(data.path().join("collections-1.2/default"));
     let old = store.current_test_catalog()?.unwrap();
     let original = &old.inventory.as_ref().unwrap().files["a.txt"];
-    let baseline = old.token;
     for (from, to) in [("a.txt", "b.txt"), ("b.txt", "c.txt")] {
         fs::rename(root.path().join(from), root.path().join(to))?;
         let report = kernel.index()?;
@@ -102,21 +98,6 @@ fn chained_moves_follow_exact_handles_then_terminal_deletion_and_live_path_reuse
     assert_eq!(redirected.read.status, EvidenceReadStatus::Content);
     assert_eq!(redirected.read.resolved_path.as_deref(), Some("c.txt"));
     assert_eq!(redirected.content.unwrap().hits[0].text, TEXT);
-    let changes = kernel.changes(&ChangesRequest {
-        since: Some(baseline),
-        limit: 100,
-        max_bytes: 65_536,
-        ..Default::default()
-    })?;
-    assert!(changes.changes.iter().any(|change|
-        matches!(change.subject, airk_core::changes::ChangeSubject::Artifact { artifact_id } if artifact_id == original.state.artifact_id)
-            && change.before.as_ref().is_some_and(|before| before.path == "a.txt")
-            && change.after.as_ref().is_some_and(|after| after.path == "c.txt")
-            && change.dimensions.contains(&airk_core::changes::ChangeDimension::Path)));
-    assert_eq!(
-        changes.baseline_status,
-        airk_core::changes::BaselineStatus::Verified
-    );
     fs::write(root.path().join("a.txt"), OTHER)?;
     kernel.index()?;
     let live = kernel.read_file_conditional(
@@ -131,27 +112,6 @@ fn chained_moves_follow_exact_handles_then_terminal_deletion_and_live_path_reuse
     )?;
     assert_eq!(live.read.resolved_path.as_deref(), Some("a.txt"));
     assert_eq!(live.content.unwrap().hits[0].text, OTHER);
-    let validations = kernel.changes(&ChangesRequest {
-        selectors: vec![
-            RememberedSelector::Artifact {
-                artifact_id: original.state.artifact_id,
-            },
-            RememberedSelector::Citation {
-                path: "a.txt".into(),
-                source_hash: original.state.source_hash,
-            },
-        ],
-        max_bytes: 65_536,
-        ..Default::default()
-    })?;
-    assert_eq!(
-        validations.validations[0].current.as_ref().unwrap().path,
-        "c.txt"
-    );
-    assert_eq!(
-        validations.validations[1].outcome,
-        ValidationOutcome::Modified
-    );
     fs::remove_file(root.path().join("c.txt"))?;
     kernel.index()?;
     let deleted = kernel.read_file_conditional("b.txt", 1, 1, 4096, &follow)?;

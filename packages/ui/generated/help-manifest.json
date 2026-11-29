@@ -113,7 +113,7 @@
         "model-stages"
       ],
       "source": "packages/vscode/src/explorerHelp/assistance-tools.md",
-      "body": "# Work with an AI agent\n\nAIRK agents connect directly to the native service over loopback HTTP; the endpoint needs no token or credential. VS Code is an optional setup interface; closing Explorer does not proxy or end a standalone agent connection. Inspect the running catalog rather than relying on a fixed tool count. Reconnect an agent after changing its saved configuration or upgrading the service when its tool catalog needs refreshing.\n\nConnect one MCP server named airk; agents choose which indexes they read on each call. Its tools distinguish indexed evidence (search, read_file, symbols), documentation (help), quick readiness (status), detailed troubleshooting (diagnostics), and reviewed UI drafts (draft_search, draft_strategy, draft_plan, suggest_view). Native evidence remains available when Explorer is closed. Each agent loads its own configuration and completes its trust prompts.\n\n## Steps\n\n1. In Agents choose the agent and **Connect**. This writes the agent's entry with only the endpoint URL and the X-AIRK-Response-Mode header. The native writer preserves unrelated servers, comments, disabled states and client policies. Changed files, unsafe ownership and unsaved edits produce a refusal with recovery information; they are not permission to overwrite the file.\n2. Load the changed entry in the agent and complete that client's trust controls. Claude Code may need its MCP reconnect action, Codex a restart, and VS Code a server restart. A native configuration report does not prove that a running external agent loaded it.\n3. Call status and capabilities before using indexed evidence. status returns lightweight published readiness; use diagnostics for runtime identities, jobs and diagnostics.explorer attachment details. Use help with query to discover UI/engine guides and topic_id to read one; help with topic or command explains native usage.\n4. Scope is a parameter of every read: index_ids and index_set_ids (ids or names, a union) and workspace (an absolute folder path). list_scopes lists the indexes and index sets with their descriptions and the stored workspace defaults. A call that names no indexes uses the workspace default of the most specific stored folder containing workspace; the search scope applied in Indexes > Search scope is the workspace default of every folder of that window. Without a default the call is refused with scope_required. When the agent supports MCP roots and passes no workspace, its first workspace root is used automatically. Results report which scope was used and retain each index's full provenance and failures.\n5. Search returns cited evidence now. draft_search only queues a form in Suggestions. Review proposal_status and wait for the user to apply it; applied never means executed.\n\n## Templates and validation\n\nlist_templates pages through the installed pack. get_template returns the selected template's exact parameters, defaults and operator contracts; Preview does not mean runnable. validate_draft checks the corresponding proposal envelope without putting it in Suggestions. proposal_status reports review state and fixed reasons without returning the draft body.\n\n## Navigation proposals\n\nsuggest_view with kind navigation and the proposal envelope in draft can propose an implemented screen. Code Symbols/References accept name and path_prefix; Documents Facts also accepts kind; Checker accepts text; indexed Changes accepts since. Other routes accept no filters. **Open screen** fills supported forms for the user to submit; it never runs a prefilled query or approves management work.\n\n## Sharing back to the agent\n\nThe agent cannot read arbitrary Studio or Planner drafts. The user reviews the displayed text and chooses **Share snapshot with agent**, confirms the modal, then gives the expiring token to the agent. get_handoff returns only that complete snapshot and its provenance. See Share a reviewed snapshot for limits and revocation.\n\n## Troubleshooting\n\nUI_NOT_ATTACHED means no matching trusted window; open the project in VS Code and enable Assistance. AMBIGUOUS_TARGET means more than one live window matches the agent's working directory; keep a single intended window for that project. HOST_UNAVAILABLE can follow a closed/reloaded host. STALE_BINDING requires fresh status and a newly reviewed proposal. PROPOSAL_CONFLICT requires reviewing the current draft; never overwrite the user's work automatically. RATE_LIMITED requires reviewing/discarding existing suggestions or waiting.\n\nThe attachment uses the configured project's canonical root to find a matching trusted window. Check the current selected project before proposing work in a multi-root window. Configure remote agents on the remote extension host; local-agent connectivity is not established by copying remote paths.\n\nNew entries use the discovered local HTTP endpoint; no token, credential helper or certificate is written. Stdio MCP and the stable launcher are retired. Reads never create an index. Use airkctl agents --help, airkctl scope --help and the actual native reports for headless setup and repair. A changed workspace default applies to later calls; a client may need to refresh its cached tools list after an upgrade.\n\nA status timeout reports unknown readiness. Cold installed-runtime verification stays shared within the MCP session, so later polls do not restart it; verification failures remain errors. Use diagnostics to inspect runtime and work separately. Cached status includes its observation age and never proves that live source bytes match the publication.\n\n## Questions and contextual evidence\n\nThe `gather_context` tool gathers a bounded cited evidence packet for a question; `read_around` expands neighboring indexed lines at a specific location. The assistant can use the packet's organized source-backed evidence, assessments, gaps and stop reason when composing its response. These are read-only operations within the scope the call names or its workspace default.\n\nThe approved optional design has independent Focus ranking plus Arbiter gathering (Qwen3-1.7B; the Large model was retired). Focus can assist ordinary retrieval with Arbiter off; neither stage widens the scope a call names. Availability depends on actual implemented controls, verified profiles, explicit stage/index enrollment and current resources. Inspect native Arbiter Help and status; a selected or downloaded model does not establish active readiness or completed model qualification."
+      "body": "# Work with an AI agent\n\nAIRK agents connect directly to the native service over loopback HTTP; the endpoint needs no token or credential. VS Code is an optional setup interface; closing Explorer does not proxy or end a standalone agent connection. Inspect the running catalog rather than relying on a fixed tool count. Reconnect an agent after changing its saved configuration or upgrading the service when its tool catalog needs refreshing.\n\nConnect one MCP server named airk; agents choose which indexes they read on each call. Its tools distinguish indexed evidence (search, read_file, symbols), documentation (help), quick readiness (status), detailed troubleshooting (diagnostics), and reviewed UI drafts (draft_search, draft_strategy, draft_plan, suggest_view). Native evidence remains available when Explorer is closed. Each agent loads its own configuration and completes its trust prompts.\n\n## Steps\n\n1. In Agents choose the agent and **Connect**. This writes the agent's entry with only the endpoint URL and the X-AIRK-Response-Mode header. The native writer preserves unrelated servers, comments, disabled states and client policies. Changed files, unsafe ownership and unsaved edits produce a refusal with recovery information; they are not permission to overwrite the file.\n2. Load the changed entry in the agent and complete that client's trust controls. Claude Code may need its MCP reconnect action, Codex a restart, and VS Code a server restart. A native configuration report does not prove that a running external agent loaded it.\n3. Call status and capabilities before using indexed evidence. status returns lightweight published readiness; use diagnostics for runtime identities, jobs and diagnostics.explorer attachment details. Use help with query to discover UI/engine guides and topic_id to read one; help with topic or command explains native usage.\n4. Scope is a parameter of every read: index_ids and index_set_ids (ids or names, a union) and workspace (an absolute folder path). list_scopes lists the indexes and index sets with their descriptions and the stored workspace defaults. A call that names no indexes uses the workspace default of the most specific stored folder containing workspace; the search scope applied in Indexes > Search scope is the workspace default of every folder of that window. Without a default the call is refused with scope_required. When the agent supports MCP roots and passes no workspace, its first workspace root is used automatically. Results report which scope was used and retain each index's full provenance and failures.\n5. Search returns cited evidence now. draft_search only queues a form in Suggestions. Review proposal_status and wait for the user to apply it; applied never means executed.\n\n## Templates and validation\n\nlist_templates pages through the installed pack. get_template returns the selected template's exact parameters, defaults and operator contracts; Preview does not mean runnable. validate_draft checks the corresponding proposal envelope without putting it in Suggestions. proposal_status reports review state and fixed reasons without returning the draft body.\n\n## Navigation proposals\n\nsuggest_view with kind navigation and the proposal envelope in draft can propose an implemented screen. Code Symbols/References accept name and path_prefix; Documents Facts also accepts kind; Checker accepts text. Other routes accept no filters. **Open screen** fills supported forms for the user to submit; it never runs a prefilled query or approves management work.\n\n## Sharing back to the agent\n\nThe agent cannot read arbitrary Studio or Planner drafts. The user reviews the displayed text and chooses **Share snapshot with agent**, confirms the modal, then gives the expiring token to the agent. get_handoff returns only that complete snapshot and its provenance. See Share a reviewed snapshot for limits and revocation.\n\n## Troubleshooting\n\nUI_NOT_ATTACHED means no matching trusted window; open the project in VS Code and enable Assistance. AMBIGUOUS_TARGET means more than one live window matches the agent's working directory; keep a single intended window for that project. HOST_UNAVAILABLE can follow a closed/reloaded host. STALE_BINDING requires fresh status and a newly reviewed proposal. PROPOSAL_CONFLICT requires reviewing the current draft; never overwrite the user's work automatically. RATE_LIMITED requires reviewing/discarding existing suggestions or waiting.\n\nThe attachment uses the configured project's canonical root to find a matching trusted window. Check the current selected project before proposing work in a multi-root window. Configure remote agents on the remote extension host; local-agent connectivity is not established by copying remote paths.\n\nNew entries use the discovered local HTTP endpoint; no token, credential helper or certificate is written. Stdio MCP and the stable launcher are retired. Reads never create an index. Use airkctl agents --help, airkctl scope --help and the actual native reports for headless setup and repair. A changed workspace default applies to later calls; a client may need to refresh its cached tools list after an upgrade.\n\nA status timeout reports unknown readiness. Cold installed-runtime verification stays shared within the MCP session, so later polls do not restart it; verification failures remain errors. Use diagnostics to inspect runtime and work separately. Cached status includes its observation age and never proves that live source bytes match the publication.\n\n## Questions and contextual evidence\n\nThe `gather_context` tool gathers a bounded cited evidence packet for a question; `read_around` expands neighboring indexed lines at a specific location. The assistant can use the packet's organized source-backed evidence, assessments, gaps and stop reason when composing its response. These are read-only operations within the scope the call names or its workspace default.\n\nThe approved optional design has independent Focus ranking plus Arbiter gathering (Qwen3-1.7B; the Large model was retired). Focus can assist ordinary retrieval with Arbiter off; neither stage widens the scope a call names. Availability depends on actual implemented controls, verified profiles, explicit stage/index enrollment and current resources. Inspect native Arbiter Help and status; a selected or downloaded model does not establish active readiness or completed model qualification."
     },
     {
       "id": "explorer.code.outline",
@@ -223,24 +223,6 @@
       "body": "# Document types and extraction\n\nBegin with capabilities for the running engine's supported adapters and optional local providers. Inspect representative files with file_info or Evidence > Inspector; a filename extension alone is not proof of successful or complete extraction.\n\n## Choose for the source\n\n- **Code and configuration**: use Agent Lean for selected declarations, imports and syntax candidates. Rich Structure can add supported structural/framework evidence. Written targets and text references remain unresolved candidates unless an explicitly identified producer supplies stronger evidence. Ambiguous extensions may need reviewed adapter overrides through Extraction policy file; selecting an adapter never executes a build or expands its supported dialects.\n- **Markdown and plain text**: useful for requirements, ADRs, README files and agent instructions. Search Only keeps text and heading boundaries; Agent Lean or richer detail is needed for supported requirement/decision/acceptance cues. English-oriented prose cues are candidates to inspect, not accepted obligations. Markdown code fences and recognized code-file strings/comments are not prose requirements.\n- **Text-layer PDF**: native extraction retains the original PDF and page provenance. Extracted text lines are not printed page line numbers. Tables, layout, typography, figures and reading order may be incomplete. Check the cited page in the original document before making a claim.\n- **DOCX**: retains supported paragraphs, built-in headings and table rows/cells with original block/table locations. Custom style inheritance and arbitrary layout semantics are not complete. Richer detail helps when the task needs broader table or document inventories.\n- **XLSX**: preserves worksheet/row/cell locations, stored formula text and cached values. Hidden data can remain searchable and is labeled. Cached formula results may be stale; AIRK does not recalculate, run macros or load linked workbooks. Inspect the worksheet as well as the A1 cell address. Large workbooks can hit fact/byte limits before every cell is returned.\n- **PPTX**: uses supported slide text and explicit title placeholders with original slide provenance. Do not infer complete visual reading order, chart meaning or image contents from extracted text alone.\n- **Scanned PDF and raster images**: ordinary indexing does not automatically OCR them. Explicit local OCR requires provisioned Tesseract/language assets and, for PDFs, a local renderer. Ask help command=ocr and topic=documents for current requirements. Selected pages, confidence limitations and OCR-derived provenance must remain visible. Unselected pages remain unknown; later OCR can replace the selected extraction for the artifact.\n\n## Steps\n\n1. Select the purpose and source formats with the user, then read Choose indexing by purpose.\n2. Inspect adapter/profile, extraction method, line basis, parse quality and source hash for representative files.\n3. Use Documents > Facts for requirement, decision, acceptance, heading or table candidates; use Search for exact text or concepts. Keep an original document location with every quotation.\n4. Follow result pages and inspect truncation, skipped-file/scan diagnostics and native failures. An empty fact list can mean the chosen detail or adapter omitted it.\n5. Change extraction or scan policy only for a demonstrated need, review the native job and re-check the published profile. Keep source files read-only throughout ingestion.\n\n## Limits\n\nIncreasing byte or scan limits cannot create text that is absent from a scan or recover unsupported layout semantics. Vector similarity does not cure failed extraction. Never silently substitute OCR for source text, table caches for recalculated values or a cue classifier for a verified requirement."
     },
     {
-      "id": "explorer.evidence.changes",
-      "title": "Changes since a publication",
-      "route": "evidence/changes",
-      "area": "explorer",
-      "applicability": "implemented",
-      "aliases": [
-        "what changed",
-        "diff index",
-        "since token"
-      ],
-      "relatedAirkHelp": [
-        "ts-stale",
-        "workbench-what"
-      ],
-      "source": "packages/vscode/src/explorerHelp/evidence-changes.md",
-      "body": "# Changes since a publication\n\nEvidence › Changes runs `changes` between an earlier publication token and the current one. Paste a token from a plan or report, or pick one seen in this session.\n\n## Limits\n\nChanges are bounded observations between two publications. They do not prove filesystem intent, and an unavailable baseline is reported as such.\n\nChoose Load more changes until every native cursor page is consumed. Continuations keep the exact baseline, filters and publication; republishing expires the comparison. Do not advance a baseline while pages remain."
-    },
-    {
       "id": "explorer.evidence.checker",
       "title": "Check citations in a report",
       "route": "evidence/checker",
@@ -295,7 +277,7 @@
         "reply-limits"
       ],
       "source": "packages/vscode/src/explorerHelp/evidence-tools.md",
-      "body": "# Choose evidence tools\n\nOpen **Search → Evidence tools** to choose a guided Code, Documents, Evidence,\nReview or Strategies view. These are the existing workflows, not a generic tool\nrunner. Code, Documents, Evidence, Review and Strategies also have their own\nrail destinations. Command entries and deep links remain available.\n\n- **Code:** symbols, textual references and selected-source outline. Written\n  references are not resolved cross-file bindings.\n- **Documents:** facts with extraction limits and original page/slide/sheet locations.\n- **Evidence:** Inspector, Check citations and Indexed changes. Preserve saved-source\n  checks, publication/baseline identity, coverage and bounded continuation.\n- **Review:** Git staged/worktree changes, bounded impact and test candidates.\n  Candidate tests are not executed tests; semantic impact is not complete.\n- **Strategies:** Library, Studio and Planner keep their source checks, manual\n  handoffs, complete exports and explicit save/import/overwrite safeguards.\n\nUse **Back to Evidence tools**, then **Continue** to return to the last guided\nview. In the same window and authority, a direct hub visit retains that view's\ninputs and complete result. Changing project/selection/trust invalidates retained\nview custody. A reload can remember the inert route, not restore read authority.\n\nThe browser hub offers guided Code, Documents, Evidence, Review and Strategies\nviews using the named sources applied in that browser session. Browser Review\nuses explicitly supplied paths or a pasted diff; it cannot observe the editor's\nGit worktree. Browser Planner supports file import and complete exports, with\nexplicit replacement confirmation. Editor-only source opening and local saves\nare not simulated. Indexed changes retain the original baseline, filters and\npublication across **Load more indexed changes** pages; keep reading while more\npages remain. A changed publication requires a new comparison.\n\nThe browser native read form remains available separately and does not adopt a\nVS Code window's scope. Choosing a hub entry only navigates; it never\ncreates/indexes/deletes, executes a query or authorizes an operation."
+      "body": "# Choose evidence tools\n\nOpen **Search → Evidence tools** to choose a guided Code, Documents, Evidence,\nReview or Strategies view. These are the existing workflows, not a generic tool\nrunner. Code, Documents, Evidence, Review and Strategies also have their own\nrail destinations. Command entries and deep links remain available.\n\n- **Code:** symbols, textual references and selected-source outline. Written\n  references are not resolved cross-file bindings.\n- **Documents:** facts with extraction limits and original page/slide/sheet locations.\n- **Evidence:** Inspector and Check citations. Preserve saved-source\n  checks, publication identity, coverage and bounded continuation. AIRK keeps no\n  change history; use Git for what changed.\n- **Review:** Git staged/worktree changes, bounded impact and test candidates.\n  Candidate tests are not executed tests; semantic impact is not complete.\n- **Strategies:** Library, Studio and Planner keep their source checks, manual\n  handoffs, complete exports and explicit save/import/overwrite safeguards.\n\nUse **Back to Evidence tools**, then **Continue** to return to the last guided\nview. In the same window and authority, a direct hub visit retains that view's\ninputs and complete result. Changing project/selection/trust invalidates retained\nview custody. A reload can remember the inert route, not restore read authority.\n\nThe browser hub offers guided Code, Documents, Evidence, Review and Strategies\nviews using the named sources applied in that browser session. Browser Review\nuses explicitly supplied paths or a pasted diff; it cannot observe the editor's\nGit worktree. Browser Planner supports file import and complete exports, with\nexplicit replacement confirmation. Editor-only source opening and local saves\nare not simulated.\n\nThe browser native read form remains available separately and does not adopt a\nVS Code window's scope. Choosing a hub entry only navigates; it never\ncreates/indexes/deletes, executes a query or authorizes an operation."
     },
     {
       "id": "explorer.help",
@@ -1047,7 +1029,7 @@
         "tools"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# MCP tool discovery and arguments\n\nUse airk_help with tool set to an exact tool name to read its actual description and input schema. An MCP connection offers three tools: find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). Required fields, defaults and enum values come from the running tool catalog.\nThe other operations are reached with airkctl tools call, Explorer, Workbench and Admin: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_changes validates remembered evidence; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected."
+      "body": "# MCP tool discovery and arguments\n\nUse airk_help with tool set to an exact tool name to read its actual description and input schema. An MCP connection offers three tools: find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). Required fields, defaults and enum values come from the running tool catalog.\nThe other operations are reached with airkctl tools call, Explorer, Workbench and Admin: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected."
     },
     {
       "id": "engine.glossary",
@@ -1892,7 +1874,7 @@
         "related-code-args"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What can I ask related_code for?\n\n- target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.\n- change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.\n- purpose: change (default) or trace.\n- since: a revision from an earlier reply; the reply's changed list names files republished or edited since.\n- deadline_ms: 1 to 30,000; the default is 15 seconds.\n- detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).\n\nWhen the local model is ready and there are enough candidates the reply's order says model, otherwise rule (see model-when)."
+      "body": "# What can I ask related_code for?\n\n- target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.\n- change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.\n- purpose: change (default) or trace.\n- deadline_ms: 1 to 30,000; the default is 15 seconds.\n- detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).\n\nWhen the local model is ready and there are enough candidates the reply's order says model, otherwise rule (see model-when)."
     },
     {
       "id": "engine.related-cli",
@@ -1908,7 +1890,7 @@
         "related-cli"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I run related_code from the terminal?\n\nRun airkctl related TARGET, or airkctl related --change \"what to change\", with optional --purpose change|trace, --since REVISION, --deadline-ms N and --detail. Run it from the indexed folder or add --root FOLDER, and use --output json for the complete reply. It returns what an agent gets from related_code."
+      "body": "# How do I run related_code from the terminal?\n\nRun airkctl related TARGET, or airkctl related --change \"what to change\", with optional --purpose change|trace, --deadline-ms N and --detail. Run it from the indexed folder or add --root FOLDER, and use --output json for the complete reply. It returns what an agent gets from related_code."
     },
     {
       "id": "engine.reply-live",
@@ -1956,7 +1938,7 @@
         "reply-outcomes"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# What do found, nothing_found, not_indexed and the error codes mean?\n\nfound, nothing_found and not_indexed are answers, not failures. nothing_found says nothing matched, and a note says why. not_indexed means the path filter names nothing that is indexed.\n\nErrors are typed: {\"error\":{\"code\",\"message\"}} in an error tool result.\n- invalid_input: a field out of bounds, both or neither of target and change, or an unknown since revision.\n- scope_refused: the existing scope refusal.\n- index_unavailable: no current publication yet; check airkctl status."
+      "body": "# What do found, nothing_found, not_indexed and the error codes mean?\n\nfound, nothing_found and not_indexed are answers, not failures. nothing_found says nothing matched, and a note says why. not_indexed means the path filter names nothing that is indexed.\n\nErrors are typed: {\"error\":{\"code\",\"message\"}} in an error tool result.\n- invalid_input: a field out of bounds, or both or neither of target and change.\n- scope_refused: the existing scope refusal.\n- index_unavailable: no current publication yet; check airkctl status."
     },
     {
       "id": "engine.help-airk-help",
@@ -2540,7 +2522,7 @@
         "cli-read-commands"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Which airkctl commands read the index?\n\n- search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH\n- outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts, changes\n- find, related, tests and map: the agent-assistance views (find-cli, related-cli, tests-cli, map-cli)\n- parse: a multi-step read-only plan; tools call OPERATION --args JSON runs any native operation, with --args-file for longer input (up to 64 KiB)\n\nReferences are textual occurrences and relationships are candidates, not resolved calls. Results cite file, line and revision."
+      "body": "# Which airkctl commands read the index?\n\n- search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH\n- outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts\n- find, related, tests and map: the agent-assistance views (find-cli, related-cli, tests-cli, map-cli)\n- parse: a multi-step read-only plan; tools call OPERATION --args JSON runs any native operation, with --args-file for longer input (up to 64 KiB)\n\nReferences are textual occurrences and relationships are candidates, not resolved calls. Results cite file, line and revision."
     },
     {
       "id": "engine.usage-report",
@@ -2637,7 +2619,7 @@
         "ts-stale"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Why are results stale or missing my latest edit?\n\nResults describe the last published index. find_code and related_code check each location against the current file and mark it moved or drop it (see reply-live). To bring the index up to date: airkctl watch status (turn watching on with airkctl watch on), or run airkctl index and follow airkctl progress. Check airkctl pause was not left on. airkctl changes lists indexed changes since a revision. Freshness in status is observed indexing progress, not proof that every current byte matches."
+      "body": "# Why are results stale or missing my latest edit?\n\nResults describe the last published index. find_code and related_code check each location against the current file and mark it moved or drop it (see reply-live). To bring the index up to date: airkctl watch status (turn watching on with airkctl watch on), or run airkctl index and follow airkctl progress. Check airkctl pause was not left on. AIRK keeps no change history: each location is checked against the file itself. Freshness in status is observed indexing progress, not proof that every current byte matches."
     },
     {
       "id": "engine.ts-service-down",
@@ -2772,7 +2754,7 @@
     }
   ],
   "cliCommands": {
-    "": "AIRK command-line client: reaches the AIRK service through its local control endpoint\n\nUsage: airkctl [OPTIONS] <COMMAND>\n\nCommands:\n  arbiter        Explicit optional model configuration, provisioning and recovery\n  version        Print the version document: airkctl, its contracts and the installation\n  tools          The unified tools: list, help and call\n  init           Acknowledge an existing reviewed index mapping and prepare its reserved storage\n  model-catalog  Print the offline model catalog and the CPU choice for this host\n  session        Serve one editor window's framed session (protocol 2) on stdin/stdout\n  hook           The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, asks the service, prints the client's output or nothing, and always exits 0\n  agents         Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)\n  scope          Workspace default scopes agents read when a call names no index or index set (U110)\n  admin          AIRK Admin in the browser: open it, or print a single-use sign-in URL\n  explorer       Offline Explorer drafts, validation and templates; results go to a new --output-file\n  settings       Read one project setting view; read-only\n  configure      Apply a guarded project configuration draft from --file or --stdin (JSON with an \"operation\")\n  usage          Local usage reporting for the selected project: report, policy, configure (mode), clear, feedback, import, calibrate\n  index          Queue indexing for the project (full rebuilds need a reviewed maintenance preview)\n  setup-model    Queue the explicit model setup job for the project\n  inspect        Queue an inspection of the project's configuration and index\n  pause          Pause work for the project\n  resume         Resume work paused with `pause`\n  watch          Turn native source watching on or off for the project (on keeps the index current after edits), or print its watch status\n  progress       Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state\n  jobs           Read, retry or cancel one job by its ID\n  library        The index library: list, show and set up indexes (the admin pages' Index library)\n  folders        List the folders in PATH (folders only, links never followed), or the starting list without one (M24: AIRK Admin's Browse dialog)\n  projects       List the projects registered with the service (same fields as the MCP `projects` tool)\n  service        The AIRK service: start, stop, status, logs, requests and management\n  parse          Plan, and with --execute run, a multi-step read-only evidence request\n  changes        Report indexed changes since a revision token: added, modified and removed files, symbols and documents\n  code-facts     Inspect code facts and signatures with exact default name matching and bounded continuation\n  relationships  Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels\n  status         Print the project's publication, freshness, coverage and job status\n  tests          The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing\n  find           Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role\n  related        What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests\n  map            The repository map an agent is given at session start (`airk_session_map`): what the repository is, how to test each test project, where tests live, the main components\n  search         Search indexed evidence; results carry file, line and revision citations\n  files          List indexed files under an optional path prefix, with continuation cursors\n  read           Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation\n  info           Show what the index knows about one file: language, size, extraction method and parse status\n  outline        Read one indexed file's structure in file order; this returns evidence, not an Explorer page proposal\n  symbol         Find definitions by exact name by default; use --name-match for suffix/contains variants\n  imports        List import and dependency statements found under a path prefix\n  facts          List document facts (requirements, dates, decisions, features) extracted from indexed documents\n  refs           Find exact-case textual identifier uses; these are candidates, not resolved language references\n  context        Read lines around --line in a file (--before/--after), with a citation\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n\n  -V, --version\n          Print version\n",
+    "": "AIRK command-line client: reaches the AIRK service through its local control endpoint\n\nUsage: airkctl [OPTIONS] <COMMAND>\n\nCommands:\n  arbiter        Explicit optional model configuration, provisioning and recovery\n  version        Print the version document: airkctl, its contracts and the installation\n  tools          The unified tools: list, help and call\n  init           Acknowledge an existing reviewed index mapping and prepare its reserved storage\n  model-catalog  Print the offline model catalog and the CPU choice for this host\n  session        Serve one editor window's framed session (protocol 2) on stdin/stdout\n  hook           The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, asks the service, prints the client's output or nothing, and always exits 0\n  agents         Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)\n  scope          Workspace default scopes agents read when a call names no index or index set (U110)\n  admin          AIRK Admin in the browser: open it, or print a single-use sign-in URL\n  explorer       Offline Explorer drafts, validation and templates; results go to a new --output-file\n  settings       Read one project setting view; read-only\n  configure      Apply a guarded project configuration draft from --file or --stdin (JSON with an \"operation\")\n  usage          Local usage reporting for the selected project: report, policy, configure (mode), clear, feedback, import, calibrate\n  index          Queue indexing for the project (full rebuilds need a reviewed maintenance preview)\n  setup-model    Queue the explicit model setup job for the project\n  inspect        Queue an inspection of the project's configuration and index\n  pause          Pause work for the project\n  resume         Resume work paused with `pause`\n  watch          Turn native source watching on or off for the project (on keeps the index current after edits), or print its watch status\n  progress       Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state\n  jobs           Read, retry or cancel one job by its ID\n  library        The index library: list, show and set up indexes (the admin pages' Index library)\n  folders        List the folders in PATH (folders only, links never followed), or the starting list without one (M24: AIRK Admin's Browse dialog)\n  projects       List the projects registered with the service (same fields as the MCP `projects` tool)\n  service        The AIRK service: start, stop, status, logs, requests and management\n  parse          Plan, and with --execute run, a multi-step read-only evidence request\n  code-facts     Inspect code facts and signatures with exact default name matching and bounded continuation\n  relationships  Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels\n  status         Print the project's publication, freshness, coverage and job status\n  tests          The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing\n  find           Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role\n  related        What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests\n  map            The repository map an agent is given at session start (`airk_session_map`): what the repository is, how to test each test project, where tests live, the main components\n  search         Search indexed evidence; results carry file, line and revision citations\n  files          List indexed files under an optional path prefix, with continuation cursors\n  read           Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation\n  info           Show what the index knows about one file: language, size, extraction method and parse status\n  outline        Read one indexed file's structure in file order; this returns evidence, not an Explorer page proposal\n  symbol         Find definitions by exact name by default; use --name-match for suffix/contains variants\n  imports        List import and dependency statements found under a path prefix\n  facts          List document facts (requirements, dates, decisions, features) extracted from indexed documents\n  refs           Find exact-case textual identifier uses; these are candidates, not resolved language references\n  context        Read lines around --line in a file (--before/--after), with a citation\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n\n  -V, --version\n          Print version\n",
     "admin": "AIRK Admin in the browser: open it, or print a single-use sign-in URL\n\nUsage: airkctl admin [OPTIONS] <COMMAND>\n\nCommands:\n  open  Open AIRK Admin in this computer's default browser, signed in\n  url   Print a single-use AIRK Admin sign-in URL (valid 60 seconds) for manual use\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "admin open": "Open AIRK Admin in this computer's default browser, signed in.\n\nNeeds a local graphical session (refused over SSH). The single-use sign-in link goes through an owner-only file, never a command line.\n\nUsage: airkctl admin open [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --page <PAGE>\n          The page to open\n          \n          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, search, help]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --for-folder <FOR_FOLDER>\n          Index library: prefill a new index for this folder\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --show-index <SHOW_INDEX>\n          Index library: show this index (`idx_…`)\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --show-set <SHOW_SET>\n          Index library: show this index set (`prj_…`)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
     "admin url": "Print a single-use AIRK Admin sign-in URL (valid 60 seconds) for manual use.\n\nThe URL is a secret: open it only in your own browser and never paste it into a page.\n\nUsage: airkctl admin url [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --page <PAGE>\n          The page to open\n          \n          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, search, help]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --for-folder <FOR_FOLDER>\n          Index library: prefill a new index for this folder\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --show-index <SHOW_INDEX>\n          Index library: show this index (`idx_…`)\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --show-set <SHOW_SET>\n          Index library: show this index set (`prj_…`)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
@@ -2797,7 +2779,6 @@
     "arbiter remove": "Explicitly remove one optional profile after actual native pins drain\n\nUsage: airkctl arbiter remove [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile <PROFILE>\n\nOptions:\n      --legacy\n          Use retained CPU configuration/3 only; current device state refuses this path\n\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --expected-revision <EXPECTED_REVISION>\n          \n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --profile <PROFILE>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "arbiter status": "Inspect optional model readiness, selection and exact per-index enrollment\n\nUsage: airkctl arbiter status [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "arbiter status-legacy": "Inspect retained CPU configuration/3 and status/2 without device migration\n\nUsage: airkctl arbiter status-legacy [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
-    "changes": "Report indexed changes since a revision token: added, modified and removed files, symbols and documents\n\nUsage: airkctl changes [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --since <SINCE>\n          \n\n      --selector <SELECTORS>\n          Repeatable tagged JSON selector, e.g. {\"kind\":\"path\",\"path\":\"one.rs\"}\n\n      --path <PATHS>\n          Remember an exact collection-relative indexed path\n\n      --path-prefix <PATH_PREFIX>\n          [default: \"\"]\n\n      --include-symbols\n          \n\n      --include-documents\n          \n\n      --include-suggestions\n          Bounded similarity/directory hints; never follow or promote identity\n\n      --limit <LIMIT>\n          [default: 10]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n      --cursor <CURSOR>\n          \n\n  -h, --help\n          Print help\n",
     "code-facts": "Inspect code facts and signatures with exact default name matching and bounded continuation\n\nUsage: airkctl code-facts [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --name-match <NAME_MATCH>\n          Default exact lookup; suffix/contains match simple or qualified names case-sensitively\n          \n          [possible values: exact, suffix, contains]\n\n      --include-count\n          Request qualified match counts; a bounded partial scan can report an unknown total\n\n      --compact [<COMPACT>]\n          False includes rich facts and durable IDs; independent of response mode\n          \n          [possible values: true, false]\n\n      --cursor <CURSOR>\n          Continue the same revision-bound discovery with unchanged filters\n\n      --symbol-key <SYMBOL_KEY>\n          Durable symbol key from indexed continuity evidence; excludes textual filters\n\n      --name <NAME>\n          \n\n      --kind <KIND>\n          \n\n      --language <LANGUAGE>\n          \n\n      --path-prefix <PATH_PREFIX>\n          [default: \"\"]\n\n      --path <PATH>\n          Exact indexed file path; takes precedence over --path-prefix\n\n      --start-line <START_LINE>\n          First line (1-based, inclusive) of a range in --path; facts whose lines overlap it match\n\n      --end-line <END_LINE>\n          Last line (1-based, inclusive) of the --path range\n\n      --minimal\n          Minimal rows with their enclosing scope; path, hash and provenance once per file\n\n      --limit <LIMIT>\n          [default: 10]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
     "configure": "Apply a guarded project configuration draft from --file or --stdin (JSON with an \"operation\")\n\nUsage: airkctl configure [OPTIONS]\n\nOptions:\n      --file <FILE>\n          \n\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --stdin\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "context": "Read lines around --line in a file (--before/--after), with a citation\n\nUsage: airkctl context [OPTIONS] <PATH> <LINE>\n\nArguments:\n  <PATH>\n          \n\n  <LINE>\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --revision <REVISION>\n          \n\n      --if-evidence <IF_EVIDENCE>\n          \n\n      --follow-moves\n          \n\n      --known-hash <KNOWN_HASH>\n          \n\n      --artifact-id <ARTIFACT_ID>\n          \n\n      --before <BEFORE>\n          [default: 5]\n\n      --after <AFTER>\n          [default: 5]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
@@ -2846,7 +2827,7 @@
     "projects": "List the projects registered with the service (same fields as the MCP `projects` tool)\n\nUsage: airkctl projects [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "read": "Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation\n\nUsage: airkctl read [OPTIONS] --start-line <START_LINE> --end-line <END_LINE> <PATH>\n\nArguments:\n  <PATH>\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --revision <REVISION>\n          \n\n      --if-evidence <IF_EVIDENCE>\n          \n\n      --follow-moves\n          \n\n      --known-hash <KNOWN_HASH>\n          \n\n      --artifact-id <ARTIFACT_ID>\n          \n\n      --start-line <START_LINE>\n          \n\n      --end-line <END_LINE>\n          \n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
     "refs": "Find exact-case textual identifier uses; these are candidates, not resolved language references\n\nUsage: airkctl refs [OPTIONS] <NAME>\n\nArguments:\n  <NAME>\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --language <LANGUAGE>\n          Exact indexed extraction-language label; not a filename-extension filter\n\n      --evidence-kind <EVIDENCE_KIND>\n          Indexed evidence classification; unknown includes unclassified extraction\n          \n          [possible values: code, document, configuration, unknown]\n\n      --exclude-path-prefix <EXCLUDE_PATH_PREFIX>\n          Exclude one literal collection-relative prefix from this query only\n\n      --cursor <CURSOR>\n          Continue one exact publication with identical identifier, filters and ordering\n\n      --order <ORDER>\n          Omit for the legacy response; paged index order uses stable IDs, with path/code_first alternatives\n          \n          [possible values: index, path, code_first]\n\n      --include-files\n          Summarize returned page records by file; bounded metadata is additional to the text-byte budget\n\n      --include-count\n          Request candidate-scoped counts; the whole-query total remains unknown\n\n      --path-prefix <PATH_PREFIX>\n          [default: \"\"]\n\n      --limit <LIMIT>\n          [default: 10]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
-    "related": "What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests\n\nUsage: airkctl related [OPTIONS] [TARGET]\n\nArguments:\n  [TARGET]\n          A path, a path:line, or a symbol\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --change <CHANGE>\n          One or two sentences saying what is to be changed\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --purpose <PURPOSE>\n          change (default) or trace: the call path in order\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --since <SINCE>\n          A revision from an earlier reply; files republished after it are listed as changed\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --deadline-ms <DEADLINE_MS>\n          Milliseconds the call may take (default and maximum from the agent settings)\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --detail\n          \n\n  -h, --help\n          Print help\n",
+    "related": "What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests\n\nUsage: airkctl related [OPTIONS] [TARGET]\n\nArguments:\n  [TARGET]\n          A path, a path:line, or a symbol\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --change <CHANGE>\n          One or two sentences saying what is to be changed\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --purpose <PURPOSE>\n          change (default) or trace: the call path in order\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --deadline-ms <DEADLINE_MS>\n          Milliseconds the call may take (default and maximum from the agent settings)\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --detail\n          \n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "relationships": "Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels\n\nUsage: airkctl relationships [OPTIONS] <SYMBOL>\n\nArguments:\n  <SYMBOL>\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --direction <DIRECTION>\n          [default: incoming]\n\n      --kind <KIND>\n          \n\n      --path-prefix <PATH_PREFIX>\n          [default: \"\"]\n\n      --hops <HOPS>\n          [default: 1]\n\n      --limit <LIMIT>\n          [default: 10]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
     "resume": "Resume work paused with `pause`\n\nUsage: airkctl resume [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
     "scope": "Workspace default scopes agents read when a call names no index or index set (U110)\n\nUsage: airkctl scope [OPTIONS] <COMMAND>\n\nCommands:\n  default   Set the default scope of each --workspace folder; with no --index and no --set, clear it\n  defaults  Print every stored workspace default: {\"schema\":1,\"entries\":[...]}\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
@@ -3375,240 +3356,6 @@
         "type": "object"
       },
       "name": "capabilities"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Use to see what the index observed changing since an exact token, or to validate remembered evidence. Supply since or selectors; returns bounded change observations. Consume every needed cursor page before advancing the baseline. Baselines retain bounded metadata across up to 64 publications/24 hours; pressure can advance explicit coverage floors. Moves are content-based candidates. Next: read_indexed_range on changed ranges. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
-      "inputSchema": {
-        "$defs": {
-          "ResponseMode": {
-            "enum": [
-              "terse",
-              "full"
-            ],
-            "type": "string"
-          },
-          "SelectorArgs": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "path",
-                    "type": "string"
-                  },
-                  "path": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "path"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "citation",
-                    "type": "string"
-                  },
-                  "path": {
-                    "type": "string"
-                  },
-                  "source_hash": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "path",
-                  "source_hash"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "artifact_id": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "const": "artifact",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "artifact_id"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "symbol",
-                    "type": "string"
-                  },
-                  "symbol_key": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "symbol_key"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "document_key": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "const": "document",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "document_key"
-                ],
-                "type": "object"
-              }
-            ]
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "include_documents": {
-            "default": false,
-            "type": "boolean"
-          },
-          "include_status": {
-            "default": false,
-            "description": "Include current freshness/readiness even when unchanged on this connection.",
-            "type": "boolean"
-          },
-          "include_suggestions": {
-            "default": false,
-            "description": "Bounded similarity/directory hints from retained evidence; never identity proof.",
-            "type": "boolean"
-          },
-          "include_symbols": {
-            "default": false,
-            "type": "boolean"
-          },
-          "limit": {
-            "default": 10,
-            "format": "uint",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_bytes": {
-            "default": 8192,
-            "format": "uint",
-            "maximum": 65536,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "path_prefix": {
-            "default": "",
-            "description": "Literal collection-relative prefix; a move matches either endpoint.",
-            "type": "string"
-          },
-          "project": {
-            "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
-            "pattern": "^[0-9a-f]{64}$",
-            "type": "string"
-          },
-          "reply_detail": {
-            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
-            "enum": [
-              "lean",
-              "rich",
-              null
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "response_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ResponseMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
-          },
-          "selectors": {
-            "default": [],
-            "description": "Up to 64 remembered selectors totaling at most 32 KiB.",
-            "items": {
-              "$ref": "#/$defs/SelectorArgs"
-            },
-            "type": "array"
-          },
-          "since": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "verification": {
-            "default": "report",
-            "description": "Report is the default: bounded dated saved-byte outcomes. Off skips source checks; require fails unless every returned file reference matches. No extraction, completeness or unsaved-buffer certification.",
-            "enum": [
-              "off",
-              "report",
-              "require"
-            ],
-            "type": "string"
-          },
-          "verification_deadline_ms": {
-            "default": 2000,
-            "description": "Cooperative deadline, 1..120000 ms; default 2000. Blocking filesystem calls retain capacity until they return.",
-            "maximum": 120000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verification_max_bytes": {
-            "default": 16777216,
-            "description": "Aggregate raw-byte budget, 1..1073741824; default 16777216 (16 MiB).",
-            "maximum": 1073741824,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verification_max_sources": {
-            "default": 8,
-            "description": "Maximum whole-source checks, 1..256; default 8.",
-            "maximum": 256,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "changes"
     },
     {
       "annotations": {
@@ -5743,13 +5490,6 @@
             ],
             "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
           },
-          "since": {
-            "description": "A revision from an earlier reply; files republished after it are listed in changed.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "target": {
             "description": "A path, a path:line, or a symbol. Give this or change.",
             "type": [
@@ -6600,7 +6340,7 @@
         "openWorldHint": false,
         "readOnlyHint": false
       },
-      "description": "Propose a Strategies › Studio draft from a core template (template_id such as airk.core/bug) and/or custom steps. Steps use only these operators: airk.status, airk.capabilities, airk.search, airk.listFiles, airk.fileInfo, airk.symbols, airk.imports, airk.codeFacts, airk.relationships, airk.references, airk.documentFacts, airk.outline, airk.readFile, airk.changes, host.hashSavedFiles, core.dedupe, core.sort, core.clip, core.cite, core.renderPrompt; arguments bind only ${params.NAME} and ${scope.pathPrefix}, and fan-out steps name an earlier step as input. The draft goes to the Suggestions Inbox of the attached Explorer window and waits for the user; nothing is applied, saved or run. Bodies are limited to 16384 bytes; unknown fields are refused.",
+      "description": "Propose a Strategies › Studio draft from a core template (template_id such as airk.core/bug) and/or custom steps. Steps use only these operators: airk.status, airk.capabilities, airk.search, airk.listFiles, airk.fileInfo, airk.symbols, airk.imports, airk.codeFacts, airk.relationships, airk.references, airk.documentFacts, airk.outline, airk.readFile, host.hashSavedFiles, core.dedupe, core.sort, core.clip, core.cite, core.renderPrompt; arguments bind only ${params.NAME} and ${scope.pathPrefix}, and fan-out steps name an earlier step as input. The draft goes to the Suggestions Inbox of the attached Explorer window and waits for the user; nothing is applied, saved or run. Bodies are limited to 16384 bytes; unknown fields are refused.",
       "inputSchema": {
         "additionalProperties": false,
         "properties": {
@@ -6716,7 +6456,6 @@
                     "airk.documentFacts",
                     "airk.outline",
                     "airk.readFile",
-                    "airk.changes",
                     "host.hashSavedFiles",
                     "core.dedupe",
                     "core.sort",
@@ -7133,10 +6872,6 @@
                         "maxLength": 1024,
                         "type": "string"
                       },
-                      "since": {
-                        "maxLength": 256,
-                        "type": "string"
-                      },
                       "text": {
                         "maxLength": 8000,
                         "type": "string"
@@ -7165,7 +6900,6 @@
                       "docs/facts",
                       "evidence/inspector",
                       "evidence/checker",
-                      "evidence/changes",
                       "review/changes",
                       "review/impact",
                       "review/tests",
@@ -7830,235 +7564,6 @@
         "type": "object"
       },
       "name": "airk_capabilities"
-    },
-    {
-      "annotations": {
-        "destructiveHint": false,
-        "openWorldHint": false,
-        "readOnlyHint": true
-      },
-      "description": "Use to see what the index observed changing since an exact token, or to validate remembered evidence. Supply since or selectors; returns bounded change observations. Consume every needed cursor page before advancing the baseline. Baselines retain bounded metadata across up to 64 publications/24 hours; pressure can advance explicit coverage floors. Moves are content-based candidates. Next: airk_read_file on changed ranges. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
-      "inputSchema": {
-        "$defs": {
-          "ResponseMode": {
-            "enum": [
-              "terse",
-              "full"
-            ],
-            "type": "string"
-          },
-          "SelectorArgs": {
-            "oneOf": [
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "path",
-                    "type": "string"
-                  },
-                  "path": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "path"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "citation",
-                    "type": "string"
-                  },
-                  "path": {
-                    "type": "string"
-                  },
-                  "source_hash": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "path",
-                  "source_hash"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "artifact_id": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "const": "artifact",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "artifact_id"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "kind": {
-                    "const": "symbol",
-                    "type": "string"
-                  },
-                  "symbol_key": {
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "symbol_key"
-                ],
-                "type": "object"
-              },
-              {
-                "additionalProperties": false,
-                "properties": {
-                  "document_key": {
-                    "type": "string"
-                  },
-                  "kind": {
-                    "const": "document",
-                    "type": "string"
-                  }
-                },
-                "required": [
-                  "kind",
-                  "document_key"
-                ],
-                "type": "object"
-              }
-            ]
-          }
-        },
-        "$schema": "https://json-schema.org/draft/2020-12/schema",
-        "additionalProperties": false,
-        "properties": {
-          "cursor": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "include_documents": {
-            "default": false,
-            "type": "boolean"
-          },
-          "include_status": {
-            "default": false,
-            "description": "Include current freshness/readiness even when unchanged on this connection.",
-            "type": "boolean"
-          },
-          "include_suggestions": {
-            "default": false,
-            "description": "Bounded similarity/directory hints from retained evidence; never identity proof.",
-            "type": "boolean"
-          },
-          "include_symbols": {
-            "default": false,
-            "type": "boolean"
-          },
-          "limit": {
-            "default": 10,
-            "format": "uint",
-            "maximum": 100,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "max_bytes": {
-            "default": 8192,
-            "format": "uint",
-            "maximum": 65536,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "path_prefix": {
-            "default": "",
-            "description": "Literal collection-relative prefix; a move matches either endpoint.",
-            "type": "string"
-          },
-          "reply_detail": {
-            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
-            "enum": [
-              "lean",
-              "rich",
-              null
-            ],
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "response_mode": {
-            "anyOf": [
-              {
-                "$ref": "#/$defs/ResponseMode"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
-          },
-          "selectors": {
-            "default": [],
-            "description": "Up to 64 remembered selectors totaling at most 32 KiB.",
-            "items": {
-              "$ref": "#/$defs/SelectorArgs"
-            },
-            "type": "array"
-          },
-          "since": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "verification": {
-            "default": "report",
-            "description": "Report is the default: bounded dated saved-byte outcomes. Off skips source checks; require fails unless every returned file reference matches. No extraction, completeness or unsaved-buffer certification.",
-            "enum": [
-              "off",
-              "report",
-              "require"
-            ],
-            "type": "string"
-          },
-          "verification_deadline_ms": {
-            "default": 2000,
-            "description": "Cooperative deadline, 1..120000 ms; default 2000. Blocking filesystem calls retain capacity until they return.",
-            "maximum": 120000,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verification_max_bytes": {
-            "default": 16777216,
-            "description": "Aggregate raw-byte budget, 1..1073741824; default 16777216 (16 MiB).",
-            "maximum": 1073741824,
-            "minimum": 1,
-            "type": "integer"
-          },
-          "verification_max_sources": {
-            "default": 8,
-            "description": "Maximum whole-source checks, 1..256; default 8.",
-            "maximum": 256,
-            "minimum": 1,
-            "type": "integer"
-          }
-        },
-        "type": "object"
-      },
-      "name": "airk_changes"
     },
     {
       "annotations": {
@@ -10092,13 +9597,6 @@
             ],
             "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
           },
-          "since": {
-            "description": "A revision from an earlier reply; files republished after it are listed in changed.",
-            "type": [
-              "string",
-              "null"
-            ]
-          },
           "target": {
             "description": "A path, a path:line, or a symbol. Give this or change.",
             "type": [
@@ -10725,7 +10223,7 @@
   ],
   "native": {
     "cliCommands": {
-      "": "AIRK command-line client: reaches the AIRK service through its local control endpoint\n\nUsage: airkctl [OPTIONS] <COMMAND>\n\nCommands:\n  arbiter        Explicit optional model configuration, provisioning and recovery\n  version        Print the version document: airkctl, its contracts and the installation\n  tools          The unified tools: list, help and call\n  init           Acknowledge an existing reviewed index mapping and prepare its reserved storage\n  model-catalog  Print the offline model catalog and the CPU choice for this host\n  session        Serve one editor window's framed session (protocol 2) on stdin/stdout\n  hook           The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, asks the service, prints the client's output or nothing, and always exits 0\n  agents         Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)\n  scope          Workspace default scopes agents read when a call names no index or index set (U110)\n  admin          AIRK Admin in the browser: open it, or print a single-use sign-in URL\n  explorer       Offline Explorer drafts, validation and templates; results go to a new --output-file\n  settings       Read one project setting view; read-only\n  configure      Apply a guarded project configuration draft from --file or --stdin (JSON with an \"operation\")\n  usage          Local usage reporting for the selected project: report, policy, configure (mode), clear, feedback, import, calibrate\n  index          Queue indexing for the project (full rebuilds need a reviewed maintenance preview)\n  setup-model    Queue the explicit model setup job for the project\n  inspect        Queue an inspection of the project's configuration and index\n  pause          Pause work for the project\n  resume         Resume work paused with `pause`\n  watch          Turn native source watching on or off for the project (on keeps the index current after edits), or print its watch status\n  progress       Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state\n  jobs           Read, retry or cancel one job by its ID\n  library        The index library: list, show and set up indexes (the admin pages' Index library)\n  folders        List the folders in PATH (folders only, links never followed), or the starting list without one (M24: AIRK Admin's Browse dialog)\n  projects       List the projects registered with the service (same fields as the MCP `projects` tool)\n  service        The AIRK service: start, stop, status, logs, requests and management\n  parse          Plan, and with --execute run, a multi-step read-only evidence request\n  changes        Report indexed changes since a revision token: added, modified and removed files, symbols and documents\n  code-facts     Inspect code facts and signatures with exact default name matching and bounded continuation\n  relationships  Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels\n  status         Print the project's publication, freshness, coverage and job status\n  tests          The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing\n  find           Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role\n  related        What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests\n  map            The repository map an agent is given at session start (`airk_session_map`): what the repository is, how to test each test project, where tests live, the main components\n  search         Search indexed evidence; results carry file, line and revision citations\n  files          List indexed files under an optional path prefix, with continuation cursors\n  read           Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation\n  info           Show what the index knows about one file: language, size, extraction method and parse status\n  outline        Read one indexed file's structure in file order; this returns evidence, not an Explorer page proposal\n  symbol         Find definitions by exact name by default; use --name-match for suffix/contains variants\n  imports        List import and dependency statements found under a path prefix\n  facts          List document facts (requirements, dates, decisions, features) extracted from indexed documents\n  refs           Find exact-case textual identifier uses; these are candidates, not resolved language references\n  context        Read lines around --line in a file (--before/--after), with a citation\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n\n  -V, --version\n          Print version\n",
+      "": "AIRK command-line client: reaches the AIRK service through its local control endpoint\n\nUsage: airkctl [OPTIONS] <COMMAND>\n\nCommands:\n  arbiter        Explicit optional model configuration, provisioning and recovery\n  version        Print the version document: airkctl, its contracts and the installation\n  tools          The unified tools: list, help and call\n  init           Acknowledge an existing reviewed index mapping and prepare its reserved storage\n  model-catalog  Print the offline model catalog and the CPU choice for this host\n  session        Serve one editor window's framed session (protocol 2) on stdin/stdout\n  hook           The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, asks the service, prints the client's output or nothing, and always exits 0\n  agents         Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)\n  scope          Workspace default scopes agents read when a call names no index or index set (U110)\n  admin          AIRK Admin in the browser: open it, or print a single-use sign-in URL\n  explorer       Offline Explorer drafts, validation and templates; results go to a new --output-file\n  settings       Read one project setting view; read-only\n  configure      Apply a guarded project configuration draft from --file or --stdin (JSON with an \"operation\")\n  usage          Local usage reporting for the selected project: report, policy, configure (mode), clear, feedback, import, calibrate\n  index          Queue indexing for the project (full rebuilds need a reviewed maintenance preview)\n  setup-model    Queue the explicit model setup job for the project\n  inspect        Queue an inspection of the project's configuration and index\n  pause          Pause work for the project\n  resume         Resume work paused with `pause`\n  watch          Turn native source watching on or off for the project (on keeps the index current after edits), or print its watch status\n  progress       Print the project's live indexing progress: the running job's phase and counts, pending and queued jobs, and pause state\n  jobs           Read, retry or cancel one job by its ID\n  library        The index library: list, show and set up indexes (the admin pages' Index library)\n  folders        List the folders in PATH (folders only, links never followed), or the starting list without one (M24: AIRK Admin's Browse dialog)\n  projects       List the projects registered with the service (same fields as the MCP `projects` tool)\n  service        The AIRK service: start, stop, status, logs, requests and management\n  parse          Plan, and with --execute run, a multi-step read-only evidence request\n  code-facts     Inspect code facts and signatures with exact default name matching and bounded continuation\n  relationships  Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels\n  status         Print the project's publication, freshness, coverage and job status\n  tests          The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing\n  find           Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role\n  related        What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests\n  map            The repository map an agent is given at session start (`airk_session_map`): what the repository is, how to test each test project, where tests live, the main components\n  search         Search indexed evidence; results carry file, line and revision citations\n  files          List indexed files under an optional path prefix, with continuation cursors\n  read           Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation\n  info           Show what the index knows about one file: language, size, extraction method and parse status\n  outline        Read one indexed file's structure in file order; this returns evidence, not an Explorer page proposal\n  symbol         Find definitions by exact name by default; use --name-match for suffix/contains variants\n  imports        List import and dependency statements found under a path prefix\n  facts          List document facts (requirements, dates, decisions, features) extracted from indexed documents\n  refs           Find exact-case textual identifier uses; these are candidates, not resolved language references\n  context        Read lines around --line in a file (--before/--after), with a citation\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n\n  -V, --version\n          Print version\n",
       "admin": "AIRK Admin in the browser: open it, or print a single-use sign-in URL\n\nUsage: airkctl admin [OPTIONS] <COMMAND>\n\nCommands:\n  open  Open AIRK Admin in this computer's default browser, signed in\n  url   Print a single-use AIRK Admin sign-in URL (valid 60 seconds) for manual use\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
       "admin open": "Open AIRK Admin in this computer's default browser, signed in.\n\nNeeds a local graphical session (refused over SSH). The single-use sign-in link goes through an owner-only file, never a command line.\n\nUsage: airkctl admin open [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --page <PAGE>\n          The page to open\n          \n          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, search, help]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --for-folder <FOR_FOLDER>\n          Index library: prefill a new index for this folder\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --show-index <SHOW_INDEX>\n          Index library: show this index (`idx_…`)\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --show-set <SHOW_SET>\n          Index library: show this index set (`prj_…`)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
       "admin url": "Print a single-use AIRK Admin sign-in URL (valid 60 seconds) for manual use.\n\nThe URL is a secret: open it only in your own browser and never paste it into a page.\n\nUsage: airkctl admin url [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --page <PAGE>\n          The page to open\n          \n          [possible values: overview, index-library, activity, agents, storage, recovery, service, logs, usage, search, help]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --for-folder <FOR_FOLDER>\n          Index library: prefill a new index for this folder\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --show-index <SHOW_INDEX>\n          Index library: show this index (`idx_…`)\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --show-set <SHOW_SET>\n          Index library: show this index set (`prj_…`)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help (see a summary with '-h')\n",
@@ -10750,7 +10248,6 @@
       "arbiter remove": "Explicitly remove one optional profile after actual native pins drain\n\nUsage: airkctl arbiter remove [OPTIONS] --expected-revision <EXPECTED_REVISION> --profile <PROFILE>\n\nOptions:\n      --legacy\n          Use retained CPU configuration/3 only; current device state refuses this path\n\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --expected-revision <EXPECTED_REVISION>\n          \n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --profile <PROFILE>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
       "arbiter status": "Inspect optional model readiness, selection and exact per-index enrollment\n\nUsage: airkctl arbiter status [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
       "arbiter status-legacy": "Inspect retained CPU configuration/3 and status/2 without device migration\n\nUsage: airkctl arbiter status-legacy [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
-      "changes": "Report indexed changes since a revision token: added, modified and removed files, symbols and documents\n\nUsage: airkctl changes [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --since <SINCE>\n          \n\n      --selector <SELECTORS>\n          Repeatable tagged JSON selector, e.g. {\"kind\":\"path\",\"path\":\"one.rs\"}\n\n      --path <PATHS>\n          Remember an exact collection-relative indexed path\n\n      --path-prefix <PATH_PREFIX>\n          [default: \"\"]\n\n      --include-symbols\n          \n\n      --include-documents\n          \n\n      --include-suggestions\n          Bounded similarity/directory hints; never follow or promote identity\n\n      --limit <LIMIT>\n          [default: 10]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n      --cursor <CURSOR>\n          \n\n  -h, --help\n          Print help\n",
       "code-facts": "Inspect code facts and signatures with exact default name matching and bounded continuation\n\nUsage: airkctl code-facts [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --name-match <NAME_MATCH>\n          Default exact lookup; suffix/contains match simple or qualified names case-sensitively\n          \n          [possible values: exact, suffix, contains]\n\n      --include-count\n          Request qualified match counts; a bounded partial scan can report an unknown total\n\n      --compact [<COMPACT>]\n          False includes rich facts and durable IDs; independent of response mode\n          \n          [possible values: true, false]\n\n      --cursor <CURSOR>\n          Continue the same revision-bound discovery with unchanged filters\n\n      --symbol-key <SYMBOL_KEY>\n          Durable symbol key from indexed continuity evidence; excludes textual filters\n\n      --name <NAME>\n          \n\n      --kind <KIND>\n          \n\n      --language <LANGUAGE>\n          \n\n      --path-prefix <PATH_PREFIX>\n          [default: \"\"]\n\n      --path <PATH>\n          Exact indexed file path; takes precedence over --path-prefix\n\n      --start-line <START_LINE>\n          First line (1-based, inclusive) of a range in --path; facts whose lines overlap it match\n\n      --end-line <END_LINE>\n          Last line (1-based, inclusive) of the --path range\n\n      --minimal\n          Minimal rows with their enclosing scope; path, hash and provenance once per file\n\n      --limit <LIMIT>\n          [default: 10]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
       "configure": "Apply a guarded project configuration draft from --file or --stdin (JSON with an \"operation\")\n\nUsage: airkctl configure [OPTIONS]\n\nOptions:\n      --file <FILE>\n          \n\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --stdin\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
       "context": "Read lines around --line in a file (--before/--after), with a citation\n\nUsage: airkctl context [OPTIONS] <PATH> <LINE>\n\nArguments:\n  <PATH>\n          \n\n  <LINE>\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --revision <REVISION>\n          \n\n      --if-evidence <IF_EVIDENCE>\n          \n\n      --follow-moves\n          \n\n      --known-hash <KNOWN_HASH>\n          \n\n      --artifact-id <ARTIFACT_ID>\n          \n\n      --before <BEFORE>\n          [default: 5]\n\n      --after <AFTER>\n          [default: 5]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
@@ -10799,7 +10296,7 @@
       "projects": "List the projects registered with the service (same fields as the MCP `projects` tool)\n\nUsage: airkctl projects [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --runtime-dir <RUNTIME_DIR>\n          The service's control directory (default: --service-runtime-dir, else the installation's)\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
       "read": "Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation\n\nUsage: airkctl read [OPTIONS] --start-line <START_LINE> --end-line <END_LINE> <PATH>\n\nArguments:\n  <PATH>\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --revision <REVISION>\n          \n\n      --if-evidence <IF_EVIDENCE>\n          \n\n      --follow-moves\n          \n\n      --known-hash <KNOWN_HASH>\n          \n\n      --artifact-id <ARTIFACT_ID>\n          \n\n      --start-line <START_LINE>\n          \n\n      --end-line <END_LINE>\n          \n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
       "refs": "Find exact-case textual identifier uses; these are candidates, not resolved language references\n\nUsage: airkctl refs [OPTIONS] <NAME>\n\nArguments:\n  <NAME>\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --language <LANGUAGE>\n          Exact indexed extraction-language label; not a filename-extension filter\n\n      --evidence-kind <EVIDENCE_KIND>\n          Indexed evidence classification; unknown includes unclassified extraction\n          \n          [possible values: code, document, configuration, unknown]\n\n      --exclude-path-prefix <EXCLUDE_PATH_PREFIX>\n          Exclude one literal collection-relative prefix from this query only\n\n      --cursor <CURSOR>\n          Continue one exact publication with identical identifier, filters and ordering\n\n      --order <ORDER>\n          Omit for the legacy response; paged index order uses stable IDs, with path/code_first alternatives\n          \n          [possible values: index, path, code_first]\n\n      --include-files\n          Summarize returned page records by file; bounded metadata is additional to the text-byte budget\n\n      --include-count\n          Request candidate-scoped counts; the whole-query total remains unknown\n\n      --path-prefix <PATH_PREFIX>\n          [default: \"\"]\n\n      --limit <LIMIT>\n          [default: 10]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
-      "related": "What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests\n\nUsage: airkctl related [OPTIONS] [TARGET]\n\nArguments:\n  [TARGET]\n          A path, a path:line, or a symbol\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --change <CHANGE>\n          One or two sentences saying what is to be changed\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --purpose <PURPOSE>\n          change (default) or trace: the call path in order\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --since <SINCE>\n          A revision from an earlier reply; files republished after it are listed as changed\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --deadline-ms <DEADLINE_MS>\n          Milliseconds the call may take (default and maximum from the agent settings)\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --detail\n          \n\n  -h, --help\n          Print help\n",
+      "related": "What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests\n\nUsage: airkctl related [OPTIONS] [TARGET]\n\nArguments:\n  [TARGET]\n          A path, a path:line, or a symbol\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --change <CHANGE>\n          One or two sentences saying what is to be changed\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --purpose <PURPOSE>\n          change (default) or trace: the call path in order\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --deadline-ms <DEADLINE_MS>\n          Milliseconds the call may take (default and maximum from the agent settings)\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --detail\n          \n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
       "relationships": "Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels\n\nUsage: airkctl relationships [OPTIONS] <SYMBOL>\n\nArguments:\n  <SYMBOL>\n          \n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --verification <VERIFICATION>\n          Dated saved-source checks; default Report, bounded to 8 sources, 16 MiB and 2000 ms. Off skips checking\n          \n          [possible values: off, report, require]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --verification-max-sources <VERIFICATION_MAX_SOURCES>\n          \n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --verification-max-bytes <VERIFICATION_MAX_BYTES>\n          \n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --verification-deadline-ms <VERIFICATION_DEADLINE_MS>\n          \n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --reply-detail <REPLY_DETAIL>\n          Lean/Rich reply projection; independent of retained indexing detail\n          \n          [possible values: lean, rich]\n\n      --collection <COLLECTION>\n          [default: default]\n\n      --direction <DIRECTION>\n          [default: incoming]\n\n      --kind <KIND>\n          \n\n      --path-prefix <PATH_PREFIX>\n          [default: \"\"]\n\n      --hops <HOPS>\n          [default: 1]\n\n      --limit <LIMIT>\n          [default: 10]\n\n      --max-bytes <MAX_BYTES>\n          [default: 8192]\n\n  -h, --help\n          Print help\n",
       "resume": "Resume work paused with `pause`\n\nUsage: airkctl resume [OPTIONS]\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
       "scope": "Workspace default scopes agents read when a call names no index or index set (U110)\n\nUsage: airkctl scope [OPTIONS] <COMMAND>\n\nCommands:\n  default   Set the default scope of each --workspace folder; with no --index and no --set, clear it\n  defaults  Print every stored workspace default: {\"schema\":1,\"entries\":[...]}\n\nOptions:\n      --output <OUTPUT>\n          Result and error format: json writes one JSON document or error line\n          \n          [default: text]\n          [possible values: json, text]\n\n      --service-runtime-dir <SERVICE_RUNTIME_DIR>\n          The AIRK service's control directory\n\n      --service-project <SERVICE_PROJECT>\n          A registered project binding\n\n      --root <ROOT>\n          The project folder (default: the current folder)\n          \n          [default: .]\n\n      --data-dir <DATA_DIR>\n          The project's data folder (default: the installation's data location)\n\n      --collection <COLLECTION>\n          [default: default]\n\n  -h, --help\n          Print help\n",
@@ -11318,235 +10815,6 @@
           "type": "object"
         },
         "name": "airk_capabilities"
-      },
-      {
-        "annotations": {
-          "destructiveHint": false,
-          "openWorldHint": false,
-          "readOnlyHint": true
-        },
-        "description": "Use to see what the index observed changing since an exact token, or to validate remembered evidence. Supply since or selectors; returns bounded change observations. Consume every needed cursor page before advancing the baseline. Baselines retain bounded metadata across up to 64 publications/24 hours; pressure can advance explicit coverage floors. Moves are content-based candidates. Next: airk_read_file on changed ranges. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
-        "inputSchema": {
-          "$defs": {
-            "ResponseMode": {
-              "enum": [
-                "terse",
-                "full"
-              ],
-              "type": "string"
-            },
-            "SelectorArgs": {
-              "oneOf": [
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "kind": {
-                      "const": "path",
-                      "type": "string"
-                    },
-                    "path": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "path"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "kind": {
-                      "const": "citation",
-                      "type": "string"
-                    },
-                    "path": {
-                      "type": "string"
-                    },
-                    "source_hash": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "path",
-                    "source_hash"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "artifact_id": {
-                      "type": "string"
-                    },
-                    "kind": {
-                      "const": "artifact",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "artifact_id"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "kind": {
-                      "const": "symbol",
-                      "type": "string"
-                    },
-                    "symbol_key": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "symbol_key"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "document_key": {
-                      "type": "string"
-                    },
-                    "kind": {
-                      "const": "document",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "document_key"
-                  ],
-                  "type": "object"
-                }
-              ]
-            }
-          },
-          "$schema": "https://json-schema.org/draft/2020-12/schema",
-          "additionalProperties": false,
-          "properties": {
-            "cursor": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "include_documents": {
-              "default": false,
-              "type": "boolean"
-            },
-            "include_status": {
-              "default": false,
-              "description": "Include current freshness/readiness even when unchanged on this connection.",
-              "type": "boolean"
-            },
-            "include_suggestions": {
-              "default": false,
-              "description": "Bounded similarity/directory hints from retained evidence; never identity proof.",
-              "type": "boolean"
-            },
-            "include_symbols": {
-              "default": false,
-              "type": "boolean"
-            },
-            "limit": {
-              "default": 10,
-              "format": "uint",
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "max_bytes": {
-              "default": 8192,
-              "format": "uint",
-              "maximum": 65536,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "path_prefix": {
-              "default": "",
-              "description": "Literal collection-relative prefix; a move matches either endpoint.",
-              "type": "string"
-            },
-            "reply_detail": {
-              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
-              "enum": [
-                "lean",
-                "rich",
-                null
-              ],
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "response_mode": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ResponseMode"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
-            },
-            "selectors": {
-              "default": [],
-              "description": "Up to 64 remembered selectors totaling at most 32 KiB.",
-              "items": {
-                "$ref": "#/$defs/SelectorArgs"
-              },
-              "type": "array"
-            },
-            "since": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "verification": {
-              "default": "report",
-              "description": "Report is the default: bounded dated saved-byte outcomes. Off skips source checks; require fails unless every returned file reference matches. No extraction, completeness or unsaved-buffer certification.",
-              "enum": [
-                "off",
-                "report",
-                "require"
-              ],
-              "type": "string"
-            },
-            "verification_deadline_ms": {
-              "default": 2000,
-              "description": "Cooperative deadline, 1..120000 ms; default 2000. Blocking filesystem calls retain capacity until they return.",
-              "maximum": 120000,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "verification_max_bytes": {
-              "default": 16777216,
-              "description": "Aggregate raw-byte budget, 1..1073741824; default 16777216 (16 MiB).",
-              "maximum": 1073741824,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "verification_max_sources": {
-              "default": 8,
-              "description": "Maximum whole-source checks, 1..256; default 8.",
-              "maximum": 256,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          "type": "object"
-        },
-        "name": "airk_changes"
       },
       {
         "annotations": {
@@ -13580,13 +12848,6 @@
               ],
               "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
             },
-            "since": {
-              "description": "A revision from an earlier reply; files republished after it are listed in changed.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
             "target": {
               "description": "A path, a path:line, or a symbol. Give this or change.",
               "type": [
@@ -14596,240 +13857,6 @@
           "type": "object"
         },
         "name": "capabilities"
-      },
-      {
-        "annotations": {
-          "destructiveHint": false,
-          "openWorldHint": false,
-          "readOnlyHint": true
-        },
-        "description": "Use to see what the index observed changing since an exact token, or to validate remembered evidence. Supply since or selectors; returns bounded change observations. Consume every needed cursor page before advancing the baseline. Baselines retain bounded metadata across up to 64 publications/24 hours; pressure can advance explicit coverage floors. Moves are content-based candidates. Next: read_indexed_range on changed ranges. Use response_mode=full for provenance/coverage audits, readiness diagnosis or unexpected results.",
-        "inputSchema": {
-          "$defs": {
-            "ResponseMode": {
-              "enum": [
-                "terse",
-                "full"
-              ],
-              "type": "string"
-            },
-            "SelectorArgs": {
-              "oneOf": [
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "kind": {
-                      "const": "path",
-                      "type": "string"
-                    },
-                    "path": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "path"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "kind": {
-                      "const": "citation",
-                      "type": "string"
-                    },
-                    "path": {
-                      "type": "string"
-                    },
-                    "source_hash": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "path",
-                    "source_hash"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "artifact_id": {
-                      "type": "string"
-                    },
-                    "kind": {
-                      "const": "artifact",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "artifact_id"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "kind": {
-                      "const": "symbol",
-                      "type": "string"
-                    },
-                    "symbol_key": {
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "symbol_key"
-                  ],
-                  "type": "object"
-                },
-                {
-                  "additionalProperties": false,
-                  "properties": {
-                    "document_key": {
-                      "type": "string"
-                    },
-                    "kind": {
-                      "const": "document",
-                      "type": "string"
-                    }
-                  },
-                  "required": [
-                    "kind",
-                    "document_key"
-                  ],
-                  "type": "object"
-                }
-              ]
-            }
-          },
-          "$schema": "https://json-schema.org/draft/2020-12/schema",
-          "additionalProperties": false,
-          "properties": {
-            "cursor": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "include_documents": {
-              "default": false,
-              "type": "boolean"
-            },
-            "include_status": {
-              "default": false,
-              "description": "Include current freshness/readiness even when unchanged on this connection.",
-              "type": "boolean"
-            },
-            "include_suggestions": {
-              "default": false,
-              "description": "Bounded similarity/directory hints from retained evidence; never identity proof.",
-              "type": "boolean"
-            },
-            "include_symbols": {
-              "default": false,
-              "type": "boolean"
-            },
-            "limit": {
-              "default": 10,
-              "format": "uint",
-              "maximum": 100,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "max_bytes": {
-              "default": 8192,
-              "format": "uint",
-              "maximum": 65536,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "path_prefix": {
-              "default": "",
-              "description": "Literal collection-relative prefix; a move matches either endpoint.",
-              "type": "string"
-            },
-            "project": {
-              "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
-              "pattern": "^[0-9a-f]{64}$",
-              "type": "string"
-            },
-            "reply_detail": {
-              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
-              "enum": [
-                "lean",
-                "rich",
-                null
-              ],
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "response_mode": {
-              "anyOf": [
-                {
-                  "$ref": "#/$defs/ResponseMode"
-                },
-                {
-                  "type": "null"
-                }
-              ],
-              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
-            },
-            "selectors": {
-              "default": [],
-              "description": "Up to 64 remembered selectors totaling at most 32 KiB.",
-              "items": {
-                "$ref": "#/$defs/SelectorArgs"
-              },
-              "type": "array"
-            },
-            "since": {
-              "type": [
-                "string",
-                "null"
-              ]
-            },
-            "verification": {
-              "default": "report",
-              "description": "Report is the default: bounded dated saved-byte outcomes. Off skips source checks; require fails unless every returned file reference matches. No extraction, completeness or unsaved-buffer certification.",
-              "enum": [
-                "off",
-                "report",
-                "require"
-              ],
-              "type": "string"
-            },
-            "verification_deadline_ms": {
-              "default": 2000,
-              "description": "Cooperative deadline, 1..120000 ms; default 2000. Blocking filesystem calls retain capacity until they return.",
-              "maximum": 120000,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "verification_max_bytes": {
-              "default": 16777216,
-              "description": "Aggregate raw-byte budget, 1..1073741824; default 16777216 (16 MiB).",
-              "maximum": 1073741824,
-              "minimum": 1,
-              "type": "integer"
-            },
-            "verification_max_sources": {
-              "default": 8,
-              "description": "Maximum whole-source checks, 1..256; default 8.",
-              "maximum": 256,
-              "minimum": 1,
-              "type": "integer"
-            }
-          },
-          "type": "object"
-        },
-        "name": "changes"
       },
       {
         "annotations": {
@@ -16964,13 +15991,6 @@
               ],
               "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
             },
-            "since": {
-              "description": "A revision from an earlier reply; files republished after it are listed in changed.",
-              "type": [
-                "string",
-                "null"
-              ]
-            },
             "target": {
               "description": "A path, a path:line, or a symbol. Give this or change.",
               "type": [
@@ -17821,7 +16841,7 @@
           "openWorldHint": false,
           "readOnlyHint": false
         },
-        "description": "Propose a Strategies › Studio draft from a core template (template_id such as airk.core/bug) and/or custom steps. Steps use only these operators: airk.status, airk.capabilities, airk.search, airk.listFiles, airk.fileInfo, airk.symbols, airk.imports, airk.codeFacts, airk.relationships, airk.references, airk.documentFacts, airk.outline, airk.readFile, airk.changes, host.hashSavedFiles, core.dedupe, core.sort, core.clip, core.cite, core.renderPrompt; arguments bind only ${params.NAME} and ${scope.pathPrefix}, and fan-out steps name an earlier step as input. The draft goes to the Suggestions Inbox of the attached Explorer window and waits for the user; nothing is applied, saved or run. Bodies are limited to 16384 bytes; unknown fields are refused.",
+        "description": "Propose a Strategies › Studio draft from a core template (template_id such as airk.core/bug) and/or custom steps. Steps use only these operators: airk.status, airk.capabilities, airk.search, airk.listFiles, airk.fileInfo, airk.symbols, airk.imports, airk.codeFacts, airk.relationships, airk.references, airk.documentFacts, airk.outline, airk.readFile, host.hashSavedFiles, core.dedupe, core.sort, core.clip, core.cite, core.renderPrompt; arguments bind only ${params.NAME} and ${scope.pathPrefix}, and fan-out steps name an earlier step as input. The draft goes to the Suggestions Inbox of the attached Explorer window and waits for the user; nothing is applied, saved or run. Bodies are limited to 16384 bytes; unknown fields are refused.",
         "inputSchema": {
           "additionalProperties": false,
           "properties": {
@@ -17937,7 +16957,6 @@
                       "airk.documentFacts",
                       "airk.outline",
                       "airk.readFile",
-                      "airk.changes",
                       "host.hashSavedFiles",
                       "core.dedupe",
                       "core.sort",
@@ -18354,10 +17373,6 @@
                           "maxLength": 1024,
                           "type": "string"
                         },
-                        "since": {
-                          "maxLength": 256,
-                          "type": "string"
-                        },
                         "text": {
                           "maxLength": 8000,
                           "type": "string"
@@ -18386,7 +17401,6 @@
                         "docs/facts",
                         "evidence/inspector",
                         "evidence/checker",
-                        "evidence/changes",
                         "review/changes",
                         "review/impact",
                         "review/tests",
@@ -18705,7 +17719,7 @@
       },
       {
         "id": "tools",
-        "text": "Use airk_help with tool set to an exact tool name to read its actual description and input schema. An MCP connection offers three tools: find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). Required fields, defaults and enum values come from the running tool catalog.\nThe other operations are reached with airkctl tools call, Explorer, Workbench and Admin: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_changes validates remembered evidence; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected.",
+        "text": "Use airk_help with tool set to an exact tool name to read its actual description and input schema. An MCP connection offers three tools: find_code (where a name or phrase is defined, used and tested), related_code (what belongs with a target or a described change, or the call path with purpose=trace, with the covering tests and the command that runs only those) and airk_help (these help documents). Required fields, defaults and enum values come from the running tool catalog.\nThe other operations are reached with airkctl tools call, Explorer, Workbench and Admin: airk_list_files discovers indexed paths; airk_search finds relevant text; airk_context and airk_read_file expand bounded excerpts; airk_file_info explains extraction and coordinates; airk_outline, airk_symbols and airk_code_facts navigate code; airk_imports, airk_references and airk_relationships supply explicitly limited dependency and occurrence evidence; airk_document_facts finds structured and prose facts; airk_capabilities reports supported adapters; airk_status reports index, runtime and work observations; airk_covering_tests and airk_session_map give the test facts and the map.\nFor CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bounded to 64 KiB. Unknown fields, invalid selectors and traversal attempts are rejected.",
         "title": "MCP tool discovery and arguments"
       },
       {
@@ -18965,12 +17979,12 @@
       },
       {
         "id": "related-code-args",
-        "text": "- target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.\n- change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.\n- purpose: change (default) or trace.\n- since: a revision from an earlier reply; the reply's changed list names files republished or edited since.\n- deadline_ms: 1 to 30,000; the default is 15 seconds.\n- detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).\n\nWhen the local model is ready and there are enough candidates the reply's order says model, otherwise rule (see model-when).",
+        "text": "- target: a path, a path:line or a symbol name. Give exactly one of target and change; giving both or neither is invalid_input.\n- change: one or two sentences, 1 to 1,024 bytes, saying what is to be changed.\n- purpose: change (default) or trace.\n- deadline_ms: 1 to 30,000; the default is 15 seconds.\n- detail: true gives a larger reply (up to 32 KiB; concise is 12 KiB).\n\nWhen the local model is ready and there are enough candidates the reply's order says model, otherwise rule (see model-when).",
         "title": "What can I ask related_code for?"
       },
       {
         "id": "related-cli",
-        "text": "Run airkctl related TARGET, or airkctl related --change \"what to change\", with optional --purpose change|trace, --since REVISION, --deadline-ms N and --detail. Run it from the indexed folder or add --root FOLDER, and use --output json for the complete reply. It returns what an agent gets from related_code.",
+        "text": "Run airkctl related TARGET, or airkctl related --change \"what to change\", with optional --purpose change|trace, --deadline-ms N and --detail. Run it from the indexed folder or add --root FOLDER, and use --output json for the complete reply. It returns what an agent gets from related_code.",
         "title": "How do I run related_code from the terminal?"
       },
       {
@@ -18985,7 +17999,7 @@
       },
       {
         "id": "reply-outcomes",
-        "text": "found, nothing_found and not_indexed are answers, not failures. nothing_found says nothing matched, and a note says why. not_indexed means the path filter names nothing that is indexed.\n\nErrors are typed: {\"error\":{\"code\",\"message\"}} in an error tool result.\n- invalid_input: a field out of bounds, both or neither of target and change, or an unknown since revision.\n- scope_refused: the existing scope refusal.\n- index_unavailable: no current publication yet; check airkctl status.",
+        "text": "found, nothing_found and not_indexed are answers, not failures. nothing_found says nothing matched, and a note says why. not_indexed means the path filter names nothing that is indexed.\n\nErrors are typed: {\"error\":{\"code\",\"message\"}} in an error tool result.\n- invalid_input: a field out of bounds, or both or neither of target and change.\n- scope_refused: the existing scope refusal.\n- index_unavailable: no current publication yet; check airkctl status.",
         "title": "What do found, nothing_found, not_indexed and the error codes mean?"
       },
       {
@@ -19165,7 +18179,7 @@
       },
       {
         "id": "cli-read-commands",
-        "text": "- search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH\n- outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts, changes\n- find, related, tests and map: the agent-assistance views (find-cli, related-cli, tests-cli, map-cli)\n- parse: a multi-step read-only plan; tools call OPERATION --args JSON runs any native operation, with --args-file for longer input (up to 64 KiB)\n\nReferences are textual occurrences and relationships are candidates, not resolved calls. Results cite file, line and revision.",
+        "text": "- search, files, read PATH --start-line N --end-line N, context PATH LINE, info PATH\n- outline PATH, symbol NAME, refs NAME, imports, code-facts, relationships SYMBOL, facts\n- find, related, tests and map: the agent-assistance views (find-cli, related-cli, tests-cli, map-cli)\n- parse: a multi-step read-only plan; tools call OPERATION --args JSON runs any native operation, with --args-file for longer input (up to 64 KiB)\n\nReferences are textual occurrences and relationships are candidates, not resolved calls. Results cite file, line and revision.",
         "title": "Which airkctl commands read the index?"
       },
       {
@@ -19195,7 +18209,7 @@
       },
       {
         "id": "ts-stale",
-        "text": "Results describe the last published index. find_code and related_code check each location against the current file and mark it moved or drop it (see reply-live). To bring the index up to date: airkctl watch status (turn watching on with airkctl watch on), or run airkctl index and follow airkctl progress. Check airkctl pause was not left on. airkctl changes lists indexed changes since a revision. Freshness in status is observed indexing progress, not proof that every current byte matches.",
+        "text": "Results describe the last published index. find_code and related_code check each location against the current file and mark it moved or drop it (see reply-live). To bring the index up to date: airkctl watch status (turn watching on with airkctl watch on), or run airkctl index and follow airkctl progress. Check airkctl pause was not left on. AIRK keeps no change history: each location is checked against the file itself. Freshness in status is observed indexing progress, not proof that every current byte matches.",
         "title": "Why are results stale or missing my latest edit?"
       },
       {

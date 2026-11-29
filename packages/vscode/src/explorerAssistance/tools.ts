@@ -120,11 +120,11 @@ export function toolDefinitions(index: HelpIndex): object[] {
             inputSchema: { type: 'object', additionalProperties: false, required: ['kind', 'draft'], properties: { kind: { type: 'string', enum: KINDS }, draft: { type: 'object', description: 'Exact arguments you would pass to the corresponding suggest tool, including its envelope.' } } }, annotations: READ_ONLY,
         },
         airk_explorer_suggest_navigation: {
-            description: `Propose opening an implemented Explorer route and prefilling its supported fields. Code/docs allow name and path_prefix; docs also kind; Checker allows text; indexed Changes allows since. Other routes accept no filters. Applying never submits a query or executes management.${DRAFT_NOTE}`,
+            description: `Propose opening an implemented Explorer route and prefilling its supported fields. Code/docs allow name and path_prefix; docs also kind; Checker allows text. Other routes accept no filters. Applying never submits a query or executes management.${DRAFT_NOTE}`,
             inputSchema: { type: 'object', additionalProperties: false, required: ['schema_version', 'idempotency_key', 'title', 'route'], properties: { ...ENVELOPE,
                 route: { type: 'string', enum: ROUTE_KEYS.filter(route => FEATURES[route] === 'implemented') }, note: { type: 'string', maxLength: 1000 },
                 filters: { type: 'object', additionalProperties: false, properties: { name: { type: 'string', maxLength: 256 }, path_prefix: { type: 'string', maxLength: 1024 },
-                    kind: { type: 'string', maxLength: 32 }, text: { type: 'string', maxLength: 8000 }, since: { type: 'string', maxLength: 256 } } } } }, annotations: DRAFT,
+                    kind: { type: 'string', maxLength: 32 }, text: { type: 'string', maxLength: 8000 } } } } }, annotations: DRAFT,
         },
         airk_explorer_handoff_get: {
             description: 'Read only a complete Studio prompt or Planner task explicitly shared by the user. Requires its expiring opaque token. Returns revision, workspace binding, evidence publication when present, text and SHA-256. Draft/binding/publication changes revoke access. No general draft access or execution.',

@@ -75,7 +75,6 @@ fn related(target: &str) -> RelatedRequest {
         target: Some(target.into()),
         change: None,
         purpose: None,
-        since: None,
         deadline_ms: None,
         detail: false,
     }
@@ -371,11 +370,7 @@ fn related_code_refuses_bad_input_and_answers_unknown_targets() -> Result<()> {
         deadline_ms: Some(30_001),
         ..related("apply_tax")
     };
-    let since = RelatedRequest {
-        since: Some("yesterday".into()),
-        ..related("apply_tax")
-    };
-    for bad in [both, neither, late, since] {
+    for bad in [both, neither, late] {
         let error = kernel.related_code(&bad).unwrap_err();
         assert_eq!(code(&error), AgentToolErrorCode::InvalidInput, "{bad:?}");
     }
@@ -384,12 +379,15 @@ fn related_code_refuses_bad_input_and_answers_unknown_targets() -> Result<()> {
     let nothing = kernel.related_code(&related("NoSuchNameAnywhere"))?;
     assert_eq!(nothing.outcome, Outcome::NothingFound);
     assert!(nothing.locations.is_empty() && nothing.note.is_some());
-    // A revision from an earlier reply is accepted; nothing was republished since.
-    let first = kernel.related_code(&related("apply_tax"))?;
-    let again = kernel.related_code(&RelatedRequest {
-        since: Some(first.revision.clone()),
-        ..related("apply_tax")
-    })?;
+    // `since` is retired (decision A15): a request that carries it is an unknown field.
+    assert!(
+        serde_json::from_value::<RelatedRequest>(
+            serde_json::json!({"target": "apply_tax", "since": "airk-r1:x"})
+        )
+        .is_err()
+    );
+    // Nothing was edited: no cited file differs from the index.
+    let again = kernel.related_code(&related("apply_tax"))?;
     assert!(again.changed.is_empty(), "{again:?}");
     Ok(())
 }

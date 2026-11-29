@@ -367,9 +367,8 @@ Output, `FindReply`:
 
 Input, `RelatedRequest`: exactly one of `target` (a path, a `path:line`, or a
 symbol name) or `change` (1 to 1,024 bytes saying what is to be changed);
-optional `purpose` (`change` or `trace`, default `change`); optional `since`
-(a revision from an earlier reply, to report what changed after it); optional
-`deadline_ms` (1 to 30,000) and `detail`.
+optional `purpose` (`change` or `trace`, default `change`); optional
+`deadline_ms` (1 to 30,000) and `detail`. There is no `since` (decision A15).
 
 Output, `RelatedReply`:
 
@@ -380,7 +379,7 @@ Output, `RelatedReply`:
 | `locations` | For `change`: 5 to 10 locations, each with `path`, `range`, `name`, `role` (`definition`, `caller`, `callee`, `configuration`, `document`), the file's role, `why` (one line built from index structure, never copied prose), `basis` (`fact` or `candidate`) and `live`. For `trace`: the path in order, entry point to outcome, with role `step` |
 | `more` | Further locations found beyond the cut |
 | `tests`, `commands` | The covering test files (path, tests inside, evidence) and the commands that run only those, from `covering_tests` of the target |
-| `changed` | Cited files changed since `since` (republished in the index) or edited in the working folder and not yet indexed |
+| `changed` | Cited files whose live bytes differ from the index, found by the freshness check (decision A15) |
 | `order` | `rule`, or `model` when the local model reranked (decision A12) |
 | `dropped`, `limit_reached`, `note` | As in A9; `note` says why nothing was found |
 
@@ -411,7 +410,7 @@ Rules for both tools:
   never padded with unconfirmed locations.
 - Errors are typed, as `{"error": {"code", "message"}}` in an error tool
   result: `invalid_input` (a field out of bounds, both or neither of `target`
-  and `change`, an unknown `since`), `scope_refused` (the existing scope
+  and `change`), `scope_refused` (the existing scope
   refusal) and `index_unavailable` (no current publication). "Not indexed" and
   "nothing found" are outcomes of a successful reply, not errors.
 

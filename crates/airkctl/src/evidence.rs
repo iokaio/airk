@@ -124,36 +124,6 @@ pub enum EvidenceCommand {
         #[arg(long, default_value = "")]
         path_prefix: String,
     },
-    /// Report indexed changes since a revision token: added, modified and removed files, symbols and documents.
-    Changes {
-        #[command(flatten)]
-        verification: VerificationOptions,
-        #[command(flatten)]
-        reply: ReplyOptions,
-        #[arg(long)]
-        since: Option<airk_core::identity::RevisionToken>,
-        /// Repeatable tagged JSON selector, e.g. {"kind":"path","path":"one.rs"}.
-        #[arg(long = "selector")]
-        selectors: Vec<String>,
-        /// Remember an exact collection-relative indexed path.
-        #[arg(long = "path")]
-        paths: Vec<String>,
-        #[arg(long, default_value = "")]
-        path_prefix: String,
-        #[arg(long)]
-        include_symbols: bool,
-        #[arg(long)]
-        include_documents: bool,
-        /// Bounded similarity/directory hints; never follow or promote identity.
-        #[arg(long)]
-        include_suggestions: bool,
-        #[arg(long, default_value_t = 10)]
-        limit: usize,
-        #[arg(long, default_value_t = 8192)]
-        max_bytes: usize,
-        #[arg(long)]
-        cursor: Option<String>,
-    },
     /// Inspect code facts and signatures with exact default name matching and bounded continuation.
     CodeFacts {
         #[command(flatten)]
@@ -266,9 +236,6 @@ pub enum EvidenceCommand {
         /// change (default) or trace: the call path in order.
         #[arg(long)]
         purpose: Option<String>,
-        /// A revision from an earlier reply; files republished after it are listed as changed.
-        #[arg(long)]
-        since: Option<String>,
         /// Milliseconds the call may take (default and maximum from the agent settings).
         #[arg(long)]
         deadline_ms: Option<u64>,
@@ -528,7 +495,6 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
         | EvidenceCommand::Map { reply, .. }
         | EvidenceCommand::Parse { reply, .. }
         | EvidenceCommand::CodeFacts { reply, .. }
-        | EvidenceCommand::Changes { reply, .. }
         | EvidenceCommand::Search { reply, .. }
         | EvidenceCommand::Files { reply, .. }
         | EvidenceCommand::Read { reply, .. }
@@ -544,7 +510,6 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
     let verification = match &command {
         EvidenceCommand::Parse { verification, .. }
         | EvidenceCommand::CodeFacts { verification, .. }
-        | EvidenceCommand::Changes { verification, .. }
         | EvidenceCommand::Search { verification, .. }
         | EvidenceCommand::Files { verification, .. }
         | EvidenceCommand::Read { verification, .. }
@@ -569,9 +534,9 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
             "airk_find_code",
             only_given(json!({"query": query, "kind": kind, "path": path, "limit": limit, "detail": detail})),
         ),
-        EvidenceCommand::Related { target, change, purpose, since, deadline_ms, detail, .. } => (
+        EvidenceCommand::Related { target, change, purpose, deadline_ms, detail, .. } => (
             "airk_related_code",
-            only_given(json!({"target": target, "change": change, "purpose": purpose, "since": since,
+            only_given(json!({"target": target, "change": change, "purpose": purpose,
                 "deadline_ms": deadline_ms, "detail": detail})),
         ),
         EvidenceCommand::Map { focus, .. } => ("airk_session_map", only_given(json!({"focus": focus}))),
@@ -800,33 +765,6 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
                 options,
             )?,
         ),
-        EvidenceCommand::Changes {
-            since,
-            selectors,
-            paths,
-            path_prefix,
-            include_symbols,
-            include_documents,
-            include_suggestions,
-            limit,
-            max_bytes,
-            cursor,
-            ..
-        } => {
-            let mut selectors = selectors
-                .into_iter()
-                .map(|value| serde_json::from_str::<Value>(&value))
-                .collect::<std::result::Result<Vec<_>, _>>()?;
-            selectors.extend(
-                paths
-                    .into_iter()
-                    .map(|path| json!({"kind":"path","path":path})),
-            );
-            (
-                "airk_changes",
-                json!({"since":since,"selectors":selectors,"path_prefix":path_prefix,"include_symbols":include_symbols,"include_documents":include_documents,"include_suggestions":include_suggestions,"limit":limit,"max_bytes":max_bytes,"cursor":cursor}),
-            )
-        }
     };
     if let Some(detail) = reply_detail {
         if let Some(existing) = value.get("reply_detail").filter(|value| !value.is_null()) {

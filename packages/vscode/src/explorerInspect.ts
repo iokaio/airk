@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
-import type { ChangesView, CitationCheckView, CitationResult, InspectView, LiveCheck } from './explorerContracts';
+import type { CitationCheckView, CitationResult, InspectView, LiveCheck } from './explorerContracts';
 import { parseCitations } from './explorerContracts';
 import { explorerError } from './explorerErrors';
 import { absentFromIndex, EvidenceClient, EvidenceFailure, samePublication } from './explorerEvidence';
@@ -151,32 +151,4 @@ export async function checkCitations(session: EvidenceClient, refs: RefRegistry,
     return { supported: citations.length > 0, citations, limited: parsed.limited, ...(publication ? { publication } : {}),
         sourceVerifications: [...records].filter(([, record]) => record.receipt !== undefined)
             .map(([path, record]) => ({ path, receipt: record.receipt! })) };
-}
-
-/** Evidence › Changes: bounded observed changes since an earlier publication token. */
-export async function changesSince(session: EvidenceClient, since: string, limit: number, handles?: FactHandles, project?: string, more?: string): Promise<ChangesView> {
-    const handle = more && handles ? handles.cursors.get(more, project) : undefined;
-    const args = handle ? { ...handle.args, cursor: handle.cursor } : { since, limit, max_bytes: 32768 };
-    const result = await session.call('airk_changes', args, { timeout: READ_TRANSPORT_DEADLINE_MS });
-    if (handle) { samePublication(handle.publication, result); since = String(handle.args.since); limit = handle.limit; }
-    const payload = result.payload;
-    if (payload.schema === 'airk.combined-read/1') { throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED', 'Choose one originating index and its member publication in Workbench to compare changes.')); }
-    const endpoint = (value: unknown) => { const point = obj(value); return text(point.citation_path, 4096) ?? text(point.path, 4096); };
-    const items = (Array.isArray(payload.changes) ? payload.changes : []).map(raw => {
-        const change = obj(raw), subject = obj(change.subject), [kind] = Object.keys(subject);
-        const path = endpoint(change.after) ?? endpoint(change.before);
-        const strings = (value: unknown) => (Array.isArray(value) ? value : []).filter((entry): entry is string => typeof entry === 'string').slice(0, 16);
-        return { ...(path ? { path } : {}), subject: kind ?? 'unknown', causes: strings(change.causes), dimensions: strings(change.dimensions),
-            ...(count(change.observations) !== undefined ? { observations: count(change.observations) } : {}) };
-    });
-    const coverage = Object.entries(obj(payload.coverage)).map(([area, value]) => {
-        const entry = obj(value);
-        return `${area}: complete after generation ${String(entry.complete_after ?? '?')}${entry.reason ? ` (${String(entry.reason)})` : ''}`;
-    });
-    if (payload.status === 'cursor_expired') { throw new EvidenceFailure(explorerError('EVIDENCE_MISMATCH', 'The change cursor expired; run the comparison again.')); }
-    if (typeof payload.cursor === 'string' && payload.cursor.length > 8192) { throw new EvidenceFailure(explorerError('TOOL_ERROR', 'The change cursor exceeded its byte budget.')); }
-    const cursor = typeof payload.cursor === 'string' ? payload.cursor : undefined;
-    const next = cursor && handles && project ? handles.cursors.add({ project, tool: 'airk_changes', args: { since, limit, max_bytes: 32768 }, cursor, limit, publication: result.publication }) : undefined;
-    return { since, baseline: text(payload.baseline_status, 64) ?? 'unknown', status: text(payload.status, 64) ?? 'unknown', items,
-        ...(next ? { more: next } : {}), truncated: payload.truncated === true || !!payload.cursor, ...(result.publication ? { publication: result.publication } : {}), coverage };
 }

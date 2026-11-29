@@ -827,15 +827,14 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
         .join(directory.file_name().unwrap());
     tokio::runtime::Builder::new_current_thread().enable_all().build()?.block_on(async {
         let mut connection = airk_cli::project_client::Connection::connect(&service.control, service.project.binding).await?;
-        let arguments = json!({"selectors":[{"kind":"path","path":"one.txt"},
-            {"kind":"path","path":"two.txt"},{"kind":"path","path":"three.txt"}],"limit":1,"response_mode":"full"});
-        let first = body(connection.read_retry("airk_changes".into(), arguments.as_object().unwrap().clone()).await?)?;
-        let token = first["to"].as_str().context("missing publication")?;
+        let arguments = json!({"limit":1,"response_mode":"full"});
+        let first = body(connection.read_retry("airk_list_files".into(), arguments.as_object().unwrap().clone()).await?)?;
+        let token = first["publication"]["token"].as_str().context("missing publication")?;
         let cursor = first["cursor"].as_str().context("fixture must have another page")?;
         let mut next = arguments.clone(); next["cursor"] = json!(cursor);
         let read = json!({"path":"one.txt","start_line":1,"end_line":1,"revision":token,"response_mode":"full"});
         fs::write(root.path().join("one.txt"), "LIVE_UNINDEXED_SENTINEL\n")?;
-        for (name, arguments) in [("airk_changes", next), ("airk_read_file", read)] {
+        for (name, arguments) in [("airk_list_files", next), ("airk_read_file", read)] {
             let mut held = Some(hold_gate(&gate)?);
             let mut rejections = 0;
             let reply = read_retry::direct(&mut connection, name, arguments.as_object().unwrap(),
@@ -848,8 +847,8 @@ fn publication_retries_keep_exact_cursor_revision_and_retained_bytes() -> Result
             assert_eq!(rejections, 1, "fixture did not exercise one actual publication rejection: {name}: {reply}");
             let result = body(reply)?;
             assert_eq!(result["publication"]["token"], token);
-            if name == "airk_changes" {
-                assert_eq!(result["validations"][0]["ordinal"], 1, "retry discarded the cursor");
+            if name == "airk_list_files" {
+                assert_ne!(result["paths"][0], first["paths"][0], "retry discarded the cursor");
             } else {
                 assert_eq!(result["hits"][0]["text"], original);
             }

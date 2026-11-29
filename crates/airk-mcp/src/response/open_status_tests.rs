@@ -64,7 +64,7 @@ fn repeated_open_status_elides_only_unchanged_top_level_fields() {
 }
 
 #[test]
-fn full_explicit_tools_changes_and_failures_remain_visible() {
+fn full_explicit_tools_and_failures_remain_visible() {
     let session = OpenStatusSession::default();
     let original = body(1, 2);
     call(&session, "search", json!({}), &original);
@@ -74,7 +74,6 @@ fn full_explicit_tools_changes_and_failures_remain_visible() {
         ("status", json!({})),
         ("airk_capabilities", json!({})),
         ("diagnostics", json!({})),
-        ("changes", json!({})),
     ] {
         assert_eq!(call(&session, tool, args, &original), original);
     }

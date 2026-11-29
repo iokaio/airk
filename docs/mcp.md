@@ -251,7 +251,7 @@ The unified tool inventory is shared across clients. Code details count toward f
 
 ## Remembered evidence and conditional reads
 
-`changes` and `airkctl changes` validate current remembered citations/handles and report independent scheduler freshness. Unavailable retained baselines are explicit; observed history and move/similarity suggestions are bounded and do not prove filesystem intent. Follow returned validation pages before treating a request as consumed. See [changes](changes.md).
+AIRK keeps no change history: the `changes` operation, `airk_changes` and `airkctl changes` were retired on 29 November 2026 ([plan step 7.5](arbiter/back-to-rust.md#retiring-retained-change-history-75)). A location an agent tool states is checked against the file itself. Conditional reads (`if_evidence`) remain; see [changes](changes.md) for the retired record.
 
 `file_info`, `read_indexed_range`, `outline_file` and `read_around` additionally accept `if_evidence`, `follow_moves`, `known_hash` and `artifact_id`. Normal payload fields remain top-level; an additive `read` object provides publication, status, requested/resolved path, validator, basis and reason. A matching representation validator yields `read.status: "not_modified"` and omits the ordinary payload. A supplied `known_hash` that differs from a present indexed source fails explicitly; source hashes alone do not suppress evidence. Move following defaults to false and requires both the current artifact handle and matching source hash; an old path alone cannot redirect.
 

@@ -23,7 +23,7 @@ export const WORKSPACES: readonly WorkspaceDefinition[] = [
     { id: 'search', title: 'Search', placement: 'main', tabs: [{ id: 'query', title: 'Query' }, { id: 'recipes', title: 'Saved Searches' }, { id: 'tools', title: 'Evidence tools' }] },
     { id: 'code', title: 'Code', placement: 'main', tabs: [{ id: 'symbols', title: 'Symbols' }, { id: 'references', title: 'References' }, { id: 'outline', title: 'Outline' }] },
     { id: 'docs', title: 'Documents', placement: 'main', tabs: [{ id: 'facts', title: 'Facts' }] },
-    { id: 'evidence', title: 'Evidence', placement: 'main', tabs: [{ id: 'inspector', title: 'Inspector' }, { id: 'checker', title: 'Checker' }, { id: 'changes', title: 'Changes' }] },
+    { id: 'evidence', title: 'Evidence', placement: 'main', tabs: [{ id: 'inspector', title: 'Inspector' }, { id: 'checker', title: 'Checker' }] },
     { id: 'review', title: 'Review', placement: 'main', tabs: [{ id: 'changes', title: 'Changes' }, { id: 'impact', title: 'Impact' }, { id: 'tests', title: 'Tests' }] },
     { id: 'strategies', title: 'Strategies', placement: 'main', tabs: [{ id: 'library', title: 'Library' }, { id: 'studio', title: 'Studio' }, { id: 'planner', title: 'Planner' }] },
     { id: 'indexing', title: 'Indexing', placement: 'main', tabs: [{ id: 'window', title: 'Search scope' }, { id: 'library', title: 'Index library' }, { id: 'projects', title: 'Index sets' }] },

@@ -736,10 +736,6 @@ async fn permanent_trim_fences_retained_grants_and_preserves_native_cli_mcp_resu
             json!({"symbol":"file:private/hidden.rs","direction":"outgoing","limit":16,"max_bytes":8192}),
         ),
         (
-            "airk_changes",
-            json!({"selectors":[{"kind":"path","path":"private/hidden.rs"}],"limit":16,"max_bytes":8192}),
-        ),
-        (
             "airk_file_info",
             json!({"path":"private/hidden.rs","if_evidence":old_validator}),
         ),

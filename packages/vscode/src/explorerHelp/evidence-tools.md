@@ -16,8 +16,9 @@ rail destinations. Command entries and deep links remain available.
 - **Code:** symbols, textual references and selected-source outline. Written
   references are not resolved cross-file bindings.
 - **Documents:** facts with extraction limits and original page/slide/sheet locations.
-- **Evidence:** Inspector, Check citations and Indexed changes. Preserve saved-source
-  checks, publication/baseline identity, coverage and bounded continuation.
+- **Evidence:** Inspector and Check citations. Preserve saved-source
+  checks, publication identity, coverage and bounded continuation. AIRK keeps no
+  change history; use Git for what changed.
 - **Review:** Git staged/worktree changes, bounded impact and test candidates.
   Candidate tests are not executed tests; semantic impact is not complete.
 - **Strategies:** Library, Studio and Planner keep their source checks, manual
@@ -33,9 +34,7 @@ views using the named sources applied in that browser session. Browser Review
 uses explicitly supplied paths or a pasted diff; it cannot observe the editor's
 Git worktree. Browser Planner supports file import and complete exports, with
 explicit replacement confirmation. Editor-only source opening and local saves
-are not simulated. Indexed changes retain the original baseline, filters and
-publication across **Load more indexed changes** pages; keep reading while more
-pages remain. A changed publication requires a new comparison.
+are not simulated.
 
 The browser native read form remains available separately and does not adopt a
 VS Code window's scope. Choosing a hub entry only navigates; it never
