@@ -358,3 +358,15 @@ Copilot owns N3, so its held-out controls go to Grok after N22. Copilot is idle.
 The feature-enabled build completed, but the native replay selected nothing: the worker set `AIRK_BEARING_SELECT` to an empty string instead of removing it. This is a harness mistake, not a product result.
 
 **0G-runner-codex-2 re-sent as a follow-up task.** Dispatch `ctx_68774b883633`, task `task_b2c6e4f71ebb`, packet SHA-256 `6F2C84A4…`. It covers the two review corrections, the lightweight checks, then one native replay plus feature-enabled Clippy, with variables removed properly.
+
+**N22-fixture-grok-1 returned → verified.** munarium queued direct build. The initiating line is the refused lease renewal (`datastore_jobs.rs:540-545`, `cancelled=true`). Its consequences are the isolated cancelled-extraction line, the builder-release line (`:296-302`) and "build job failed" with the stale-generation storage error (`:482-488`). The earlier over-budget warnings are harmless, and an expired-claim line belongs to another job (`:251-255`). The excerpt was composed from cited statements, not captured from a run. The coordinator checked the three `datastore_jobs.rs` statements. Grok's full session, including this report, is retained as `artifacts/bearing/returns/grok-chat-history-01a22942.jsonl` (SHA-256 `F9DA4945…`).
+
+**Dispatches:**
+
+| Packet | Seat | Dispatch | Task | Packet SHA-256 |
+| --- | --- | --- | --- | --- |
+| N3-oracle-grok-1 | Grok | `ctx_1a63e67e17f8` | `task_27ea1a767cac` | `8A3132E8…` |
+| N22-oracle-copilot-1 | Copilot | `ctx_e624b45fc506` | `task_e236b3965549` | `44551BD5…` |
+
+- **N3-oracle-grok-1:** held-out LOGIN1 review controls. Copilot's labels are withheld.
+- **N22-oracle-copilot-1:** held-out log controls (drain, real store failure, lease lost without cancel, interleaved only, missing middle).
