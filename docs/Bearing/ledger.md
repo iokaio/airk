@@ -89,4 +89,6 @@ Open seats: Codex held (credits). Claude worker not started (waits for calibrati
 
 **Dispatch intent — C2-impl-claude-1 (ready → dispatched).** Claude worker, `claude-opus-5-5`, new child worktree `bearing-claude`. Implement C2 in the existing hook path with no wire, digest or persisted-format change; if one is needed, it returns a contract proposal instead. Synthetic fixture in maintained tests; scoped Clippy and Nextest. Packet `artifacts/bearing/packets/C2-impl-claude-1.md`, SHA-256 `D4014E8C…BA24`. Started ~22:25Z: run `run_edfbec15a4b7`, task `task_0799f91b6abe`, dispatch `ctx_0bf041b71e84`; receipt agent `claude`, model `claude-opus-5-5`. Worktree `C:/Users/tdotn/orca/workspaces/airk/bearing-claude`.
 
+Base correction: Orca’s `--worktree new-child` cut all three worker branches (`tylerje/bearing-grok`, `-copilot`, `-claude`) from `origin/main` (`b624b31c`), not from `feat/bearing`. That doesn’t matter for the read-only Grok and Copilot packets. The Claude worker asked, and was told to run `git reset --keep 101f67d4` so it works from current `feat/bearing`, leaving that ref untouched. For later packets, verify each worker’s HEAD before dispatch.
+
 State: Grok N8-oracle-1 running; Claude worker C2-impl-claude-1 running; Copilot idle until Grok’s sealed N8 key yields the public N8 task; Codex held. Review queue empty.
