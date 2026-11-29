@@ -224,7 +224,7 @@ Every read that fails returns a typed receipt:
   not evidence that no effects occurred".
 
 Results can also carry [evidence guidance](../evidence-guidance.md)
-([`guidance.rs`](../../crates/airk-core/src/guidance.rs)). This is inert advice built
+([`guidance.rs`](https://github.com/iokaio/airk/blob/b11638dcae27b9d8c405b7bee3e5ba75e0d885b2/crates/airk-core/src/guidance.rs)). This is inert advice built
 only from metadata already in the response, at most eight observations. Each
 observation has a reason, a subject, a basis, a message and a suggested next read.
 

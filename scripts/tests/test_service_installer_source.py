@@ -50,6 +50,20 @@ class ServiceInstallerSource(unittest.TestCase):
         self.assertIn("AliasOriginalPath := GetEnv('PATH')",text)
         self.assertNotIn("DestDir: \"{app}\\bin\"; DestName: \"rk.cmd",text)
 
+    def test_setup_maintains_each_clients_hooks_and_logs_refusals(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        start = text.index("procedure MaintainClientHookEntries")
+        maintenance = text[start:text.index("\nend;", text.index("procedure MaintainHookEntries", start))]
+        self.assertIn("'agents hooks ' + Action + ' --client ' + Client", maintenance)
+        self.assertIn("Log('airkctl ' + Args + ' could not start')", maintenance)
+        self.assertIn("else if Code <> 0 then\n    Log('airkctl ' + Args", maintenance)
+        self.assertEqual(
+            re.findall(r"MaintainClientHookEntries\(Action, '([^']+)'\);", maintenance),
+            ["claude", "codex", "copilot"],
+        )
+        for action in ("repair", "remove"):
+            self.assertIn(f"MaintainHookEntries('{action}');", text)
+
     def test_no_line_starts_with_a_preprocessor_hash_except_directives(self):
         # ISPP reads any line whose first non-blank character is `#` as a
         # directive, so a Pascal character code (#13#10) cannot start a line.

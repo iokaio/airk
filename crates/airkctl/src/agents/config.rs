@@ -44,7 +44,7 @@ pub(crate) use edit::connect;
 pub(crate) use edit_record::Operation as EditOperation;
 #[cfg(test)]
 pub(crate) use io::edit_file;
-pub(crate) use io::{edit_file_for, expand_user_files, path_exists, preflight_edit};
+pub(crate) use io::{edit_file_for, expand_user_files, path_exists, preflight_edit, read_config};
 pub(crate) use locations::{PROJECT_FILES, Platform, UserEnv, user_locations};
 pub(crate) use retention::{EditFailure, EditFailureKind};
 

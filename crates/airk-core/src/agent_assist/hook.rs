@@ -14,23 +14,38 @@ pub const MAX_EVENT_PATHS: usize = 32;
 /// Bytes of one identifier or path field.
 pub const MAX_FIELD_BYTES: usize = 4_096;
 
-/// The clients with an adapter.
+/// The clients with an adapter. `Copilot` is GitHub Copilot's CLI and its VS Code agent, which share
+/// one hook runtime and one user hook configuration (decision A4, amended for Phase 6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum HookClient {
     ClaudeCode,
+    Codex,
+    Copilot,
 }
 
 impl HookClient {
     pub fn parse(name: &str) -> Option<Self> {
         match name {
             "claude-code" => Some(Self::ClaudeCode),
+            "codex" => Some(Self::Codex),
+            "copilot" => Some(Self::Copilot),
             _ => None,
         }
     }
     pub fn name(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude-code",
+            Self::Codex => "codex",
+            Self::Copilot => "copilot",
+        }
+    }
+    /// The client's name in the settings' `map.clientCap.*`.
+    pub fn family(self) -> &'static str {
+        match self {
+            Self::ClaudeCode => "claude",
+            Self::Codex => "codex",
+            Self::Copilot => "copilot",
         }
     }
 }

@@ -655,9 +655,7 @@ async fn map_at_start(cx: &Context<'_>, folder: &locate::Located, focus: MapFocu
 
 /// The client's name in the settings' `map.clientCap.*`.
 fn client_family(key: &SessionKey) -> &'static str {
-    match key.client {
-        airk_core::agent_assist::hook::HookClient::ClaudeCode => "claude",
-    }
+    key.client.family()
 }
 
 /// Related locations for a file just read or searched: facts only, confirmed in the working folder,

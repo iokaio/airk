@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Exact removal through the actual CLI; explicit control roots need no installed pointer.
+use anyhow::{Context, Result};
 use serde_json::{Value, json};
+use std::fs;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -15,7 +17,7 @@ struct Editable {
 }
 
 impl Editable {
-    fn new() -> Self {
+    fn private() -> Self {
         let temp = tempfile::tempdir().unwrap();
         let path = temp.path().canonicalize().unwrap().join("private");
         airk_ipc::endpoint::prepare_root(&path).unwrap();
@@ -25,7 +27,11 @@ impl Editable {
                 .strip_prefix(r"\\?\")
                 .unwrap_or(path.to_str().unwrap()),
         );
-        let fixture = Self { _temp: temp, path };
+        Self { _temp: temp, path }
+    }
+
+    fn new() -> Self {
+        let fixture = Self::private();
         fixture.git(&["init", "--quiet", "--template="]);
         let excludes = fixture.path.join("empty-excludes");
         std::fs::write(&excludes, b"").unwrap();
@@ -335,4 +341,225 @@ fn exact_entry_cli_refuses_shared_or_unreviewed_whole_file_retention() {
         assert!(!project.join(".airk").exists());
         assert!(!project.join("missing-control").exists());
     }
+}
+
+fn hook_action(
+    homes: [&Path; 3],
+    control: &Path,
+    client: Option<&str>,
+    action: &str,
+) -> Result<Value> {
+    let mut ctl = Command::new(env!("CARGO_BIN_EXE_airkctl"));
+    // D8 rejects inherited Git controls. The child exercises the local fixture policy.
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            ctl.env_remove(key);
+        }
+    }
+    ctl.env("CLAUDE_CONFIG_DIR", homes[0])
+        .env("CODEX_HOME", homes[1])
+        .env("COPILOT_HOME", homes[2])
+        .args([
+            "--output",
+            "json",
+            "agents",
+            "hooks",
+            "--development",
+            "--runtime-dir",
+        ])
+        .arg(control)
+        .arg(action);
+    if let Some(client) = client {
+        ctl.args(["--client", client]);
+    }
+    let output = ctl.output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(serde_json::from_slice(&output.stdout)?)
+}
+
+#[test]
+fn hook_install_refuses_existing_private_profiles_without_retention_eligibility() -> Result<()> {
+    let profiles = [
+        Editable::private(),
+        Editable::private(),
+        Editable::private(),
+    ];
+    let homes = profiles.each_ref().map(Editable::path);
+    let control = tempfile::tempdir()?;
+    for (idx, client, name) in [
+        (0, "claude", "settings.json"),
+        (1, "codex", "hooks.json"),
+        (2, "copilot", "settings.json"),
+    ] {
+        let file = homes[idx].join(name);
+        fs::write(&file, "{}")?;
+        let error = hook_action(homes, control.path(), Some(client), "install").unwrap_err();
+        let refusal: Value = serde_json::from_str(&error.to_string())?;
+        assert_eq!(refusal["code"], "agent_config_edit_refused", "{refusal}");
+        assert_eq!(fs::read_to_string(&file)?, "{}");
+        assert!(!homes[idx].join(".airk").exists());
+    }
+    Ok(())
+}
+
+/// `agents hooks install|status|remove` on real files in temporary Claude Code, Codex and Copilot
+/// profiles (decision A7): other settings and hooks survive, a second install changes nothing, and
+/// remove takes out only AIRK's entries. Every run points all three clients' folders at temporary
+/// ones, so the user's own configuration is never read or written.
+#[test]
+fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> Result<()> {
+    let (profile, codex_home, copilot_home) = (Editable::new(), Editable::new(), Editable::new());
+    let control = tempfile::tempdir()?;
+    let settings = profile.path().join("settings.json");
+    fs::write(
+        &settings,
+        "{\n  \"model\": \"sonnet\",\n  \"hooks\": {\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"notify\"}]}]\n  }\n}\n",
+    )?;
+    let copilot_settings = copilot_home.path().join("settings.json");
+    fs::write(&copilot_settings, "{\n  \"model\": \"auto\"\n}\n")?;
+    let run_for = |client: Option<&str>, action: &str| {
+        hook_action(
+            [profile.path(), codex_home.path(), copilot_home.path()],
+            control.path(),
+            client,
+            action,
+        )
+    };
+    let run = |action: &str| run_for(Some("claude"), action);
+    let files = || -> Result<Vec<Option<String>>> {
+        [
+            settings.clone(),
+            codex_home.path().join("hooks.json"),
+            copilot_settings.clone(),
+        ]
+        .iter()
+        .map(|file| match fs::read_to_string(file) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error.into()),
+        })
+        .collect()
+    };
+    // Repair and remove change nothing where AIRK has no entries: an install or upgrade never adds
+    // hooks for a user who did not connect, and an uninstall leaves other hooks alone. Without
+    // --client (what the installer runs) every client is listed.
+    let before = files()?;
+    let repaired = run("repair")?;
+    assert_eq!(
+        (repaired["changed"].clone(), repaired["reason"].clone()),
+        (
+            serde_json::json!(false),
+            serde_json::json!("no AIRK hook entries to repair")
+        )
+    );
+    let all = run_for(None, "repair")?;
+    let clients: Vec<_> = all["clients"]
+        .as_array()
+        .context("clients")?
+        .iter()
+        .map(|row| (row["client"].clone(), row["changed"].clone()))
+        .collect();
+    assert_eq!(
+        clients,
+        ["claude", "codex", "copilot"]
+            .map(|client| (serde_json::json!(client), serde_json::json!(false)))
+    );
+    assert_eq!(run("remove")?["changed"], false);
+    assert_eq!(
+        run_for(None, "remove")?["clients"].as_array().map(Vec::len),
+        Some(3)
+    );
+    assert_eq!(files()?, before);
+    assert_eq!(run("install")?["changed"], true);
+    let installed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
+    assert_eq!(installed["model"], "sonnet");
+    assert_eq!(
+        installed["hooks"]["Stop"][0]["hooks"][0]["command"],
+        "notify"
+    );
+    assert!(
+        installed["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
+            .as_str()
+            .is_some_and(
+                |command| command.ends_with(" hook claude-code") && !command.contains('\\')
+            )
+    );
+    assert_eq!(run("install")?["changed"], false);
+    let status = run("status")?;
+    assert!(
+        status["events"]
+            .as_array()
+            .context("events")?
+            .iter()
+            .all(|e| e["installed"] == true && e["current"] == true)
+    );
+    // Codex: a new hooks.json, with the map events' output limit raised above the largest budget.
+    let codex = run_for(Some("codex"), "install")?;
+    assert_eq!(codex["changed"], true);
+    assert!(
+        codex["trust"]
+            .as_str()
+            .is_some_and(|note| note.contains("/hooks"))
+    );
+    let codex_file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(codex_home.path().join("hooks.json"))?)?;
+    let start = &codex_file["hooks"]["SessionStart"][0]["hooks"][0];
+    assert!(
+        start["command"]
+            .as_str()
+            .is_some_and(|c| c.ends_with(" hook codex"))
+    );
+    assert!(
+        start["commandWindows"]
+            .as_str()
+            .is_some_and(|c| c.starts_with("& \"") && c.ends_with(" hook codex"))
+    );
+    assert!(
+        start["additionalContextLimit"]
+            .as_u64()
+            .is_some_and(|limit| limit >= 6_000)
+    );
+    assert_eq!(run_for(Some("codex"), "install")?["changed"], false);
+    // Copilot: its settings.json keeps the user's settings and gains one entry per event.
+    assert_eq!(run_for(Some("copilot"), "install")?["changed"], true);
+    let copilot: serde_json::Value = serde_json::from_str(&fs::read_to_string(&copilot_settings)?)?;
+    assert_eq!(copilot["model"], "auto");
+    assert!(
+        copilot["hooks"]["postToolUse"][0]["powershell"]
+            .as_str()
+            .is_some_and(|c| c.ends_with(" hook copilot postToolUse"))
+    );
+    assert!(copilot["hooks"].get("preToolUse").is_none());
+    // Repair without --client finds every client's entries current; remove takes all of them out.
+    let repaired = run_for(None, "repair")?;
+    assert!(
+        repaired["clients"]
+            .as_array()
+            .context("clients")?
+            .iter()
+            .all(|row| row["changed"] == false)
+    );
+    let removed = run_for(None, "remove")?;
+    assert!(
+        removed["clients"]
+            .as_array()
+            .context("clients")?
+            .iter()
+            .all(|row| row["changed"] == true)
+    );
+    let removed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
+    assert_eq!(
+        removed,
+        serde_json::json!({"model": "sonnet", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify"}]}]}})
+    );
+    let copilot: serde_json::Value = serde_json::from_str(&fs::read_to_string(&copilot_settings)?)?;
+    assert_eq!(copilot, serde_json::json!({"model": "auto"}));
+    let codex_file: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(codex_home.path().join("hooks.json"))?)?;
+    assert_eq!(codex_file, serde_json::json!({}));
+    Ok(())
 }

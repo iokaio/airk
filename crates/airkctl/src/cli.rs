@@ -149,8 +149,10 @@ enum Command {
     /// The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on
     /// stdin, asks the service, prints the client's output or nothing, and always exits 0.
     Hook {
-        /// The client whose event format stdin carries: claude-code.
+        /// The client whose event format stdin carries: claude-code, codex or copilot.
         client: String,
+        /// The client's event name, for a client whose input names none (copilot).
+        event: Option<String>,
     },
     /// Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110).
     Agents {
@@ -399,13 +401,19 @@ enum AgentsCommand {
         #[arg(long)]
         airkctl: Option<PathBuf>,
     },
-    /// Claude Code's AIRK hooks in its user settings: install (also done by connect), repair (rewrite
-    /// existing entries to the installed airkctl; the installer runs it), remove or status.
+    /// AIRK's hooks in a client's user-level configuration: install (also done by connect), repair
+    /// (rewrite existing entries to the installed airkctl and current limits; the installer runs
+    /// it), remove or status. Without --client, install is Claude Code's and the others run for
+    /// Claude Code, Codex and Copilot.
     Hooks {
         #[arg(long)]
         runtime_dir: Option<PathBuf>,
         #[arg(value_parser = ["install", "repair", "remove", "status"])]
         action: String,
+        /// The client: claude (settings.json), codex (hooks.json) or copilot (Copilot's
+        /// settings.json, read by its CLI and VS Code).
+        #[arg(long, value_parser = ["claude", "codex", "copilot"])]
+        client: Option<String>,
         /// Write this airkctl's own path instead of the installed airkctl's (a development build).
         #[arg(long)]
         development: bool,
@@ -2097,12 +2105,22 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
                 manage::connect(&inputs, *client, scope, server_key, configured_scope.as_deref())
             }
         },
-        AgentsCommand::Hooks { action: hooks, development, .. } => match inputs(&[], true) {
+        AgentsCommand::Hooks {
+            action: hooks,
+            development,
+            client,
+            ..
+        } => match inputs(&[], true) {
             Err(line) => Err(line),
             Ok((projects, airkctl, user)) => manage::hooks(
                 &manage::Inputs { control: &control, version: VERSION, airkctl: &airkctl, projects, user },
                 hooks,
                 *development,
+                client.as_deref().map(|client| match client {
+                    "codex" => manage::hook_flavor(crate::agents::Client::Codex),
+                    "copilot" => manage::hook_flavor(crate::agents::Client::Vscode),
+                    _ => manage::hook_flavor(crate::agents::Client::Claude),
+                }),
             ),
         },
         AgentsCommand::Sessions { clear, client, session, .. } => {
@@ -3225,14 +3243,15 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                 Ok(verified) => verified,
                 Err(code) => return code,
             };
-            // Claude Code's AIRK hook entries go with the installation (decision A7); a refusal to
-            // edit is reported and does not stop the uninstall.
+            // AIRK's hook entries in every client go with the installation (decision A7); a refusal
+            // to edit is reported and does not stop the uninstall.
             let control = PathBuf::from(&verified.record.locations.state);
             let hooks = this_airkctl().and_then(|airkctl| {
                 crate::agents::manage::hooks(
                     &crate::agents::manage::Inputs { control: &control, version: VERSION, airkctl: &airkctl, projects: Vec::new(), user: true },
                     "remove",
                     false,
+                    None,
                 )
             });
             return match crate::uninstall::launch(&verified, purge_indexes) {
@@ -3330,13 +3349,25 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             options.full_responses = cx.io.full_responses;
             session::serve(options)
         }
-        Command::Hook { client } => {
+        Command::Hook { client, event } => {
             // Silent by design: a hook prints only the client's output, or nothing.
-            let control = selection.control.clone().or_else(|| match crate::install::discover() {
-                crate::install::Discovery::Verified(verified) => Some(PathBuf::from(&verified.record.locations.state)),
-                _ => None,
-            });
-            crate::hook::run(&client, control, VERSION, cx.io.stdin, cx.io.stdout)
+            let control = selection
+                .control
+                .clone()
+                .or_else(|| match crate::install::discover() {
+                    crate::install::Discovery::Verified(verified) => {
+                        Some(PathBuf::from(&verified.record.locations.state))
+                    }
+                    _ => None,
+                });
+            crate::hook::run(
+                &client,
+                event.as_deref(),
+                control,
+                VERSION,
+                cx.io.stdin,
+                cx.io.stdout,
+            )
         }
         Command::Agents { action } => agents_command(cx, selection, action),
         Command::Scope { action } => scope_command(cx, selection, action),
