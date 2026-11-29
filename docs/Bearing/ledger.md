@@ -42,3 +42,13 @@ The user asked for a Bearing ledger in `docs/Bearing/`. The five entries above w
 The user proposed that Claude Code Opus take some cases and accepted this split: Codex 27 IDs, Copilot 11, Grok 7 and Claude 7. Claude takes measurements and denominators (N25, N38, N40) and audience and disclosure (N5, N26) from Grok, and speaker attribution (N37) and rendered and runtime observations (N39) from Copilot. A separate Claude Code Opus 5.5 worker authors them in its own worktree, Codex reviews its changes, and the coordinator integrates without sealing or grading those cases. The worker starts after the calibration shows review headroom and borrows the integration native target under a recorded handover. The division of Claude’s two capacity units between coordination and authoring is an estimate; the calibration measures the review load.
 
 Planning checkpoint only. The [parallel execution guide](parallel-execution.md#primary-owner-of-every-capability), the dispatch guide, the standing instructions and the current assignment record the roster. No worker was launched; the user’s review of the plan is still pending.
+
+## 29 November 2026 — Plan approved, $300 paid study budget, execution starts
+
+The user reviewed and approved the Bearing plan and directed execution to begin. The user set **$300 for all paid actor and judge tests in the Bearing plan** and enabled paid usage on the Claude Code account to allow it. Decisions recorded with it:
+
+- The $300 covers API-billed or extra-usage actor and judge runs in Bearing studies (the roadmap’s release-milestone comparisons and any targeted comparison). Each study freezes tasks, models, pairs, stopping rule and its own ceiling within the remaining balance before running, and the ledger records each study’s observed spend.
+- Seat work stays on included allowance. Because Claude paid usage is now enabled, dispatch check 6 no longer holds as written for the coordinator and Claude worker. Coordinator rule: observe Claude usage at each checkpoint; any extra-usage draw during seat work counts against the $300 and pauses the Claude worker. Codex, Copilot and Grok remain included-usage only with overage off.
+- Remaining balance: $300.00. Spent: $0.00.
+
+Checkpoint on `feat/bearing` at `30f34b38`, clean. The checked guard verified TYAI\tdotn, user, default owner and session-1 interactive owner SID S-1-5-21-3678370870-3858642417-826968105-1002 at 2026-11-29T21:39:00Z. D: free 1,246,930,853,888 bytes against the 214,748,364,800-byte floor. munarium, askthefiles and ServiceWire are present under `D:\code\Github`. No worker launched yet; next action is the per-seat dispatch checks, then the four-seat calibration.
