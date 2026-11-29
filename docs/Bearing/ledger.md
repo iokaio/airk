@@ -643,3 +643,11 @@ The register and roadmap 0E/1A status are updated.
 - **Safety-only review:** Codex (`bearing-codex3`), dispatch `ctx_57c926ad3e4a`, items 1–6 (containment, blocking, turn and session integrity, no regression, fail-open, tests). The exceptions the user accepted are out of scope for this review.
 
 **Dispatch — N25-fixture-claude-1.** Claude worker, dispatch `ctx_9a8b625b5076`. Benchmark comparability fixture: a misleading pair with its explaining difference, a comparable pair, and the denominator for each. Copilot or Grok seals the key.
+
+**N30-fixture-copilot-1 returned → verified.** A LOGIN1 QA matrix on munarium.
+
+- **Inventory:** console-session tests in `dashboard/mod.rs`, `replica_fleet.rs` and `console_sessions.rs`. All run in `server-ci.yml` job `lint-test` (`tests.workspace`), on ubuntu-latest only.
+- **Uncovered:** console sessions across two real processes through a rolling restart. The cluster conformance job never exercises console login.
+- **Already covered:** sign in on replica A, then a CSRF-protected action on B, by `console_sessions_are_shared_and_revocable_across_replicas_on_postgres`.
+
+The coordinator checked the CI lines. Report: `artifacts/bearing/returns/N30-fixture-copilot-1.report.md` (`7B40D29D…`). Grok seals the key after N36. The register now lists 15 fixtured IDs.
