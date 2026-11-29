@@ -91,4 +91,21 @@ Open seats: Codex held (credits). Claude worker not started (waits for calibrati
 
 Base correction: Orca’s `--worktree new-child` cut all three worker branches (`tylerje/bearing-grok`, `-copilot`, `-claude`) from `origin/main` (`b624b31c`), not from `feat/bearing`. That doesn’t matter for the read-only Grok and Copilot packets. The Claude worker asked, and was told to run `git reset --keep 101f67d4` so it works from current `feat/bearing`, leaving that ref untouched. For later packets, verify each worker’s HEAD before dispatch.
 
-State: Grok N8-oracle-1 running; Claude worker C2-impl-claude-1 running; Copilot idle until Grok’s sealed N8 key yields the public N8 task; Codex held. Review queue empty.
+**N8-oracle-1 returned → verified.** Grok reported `worker_done` (succeeded). SID matched; its probe is owned by TYAI\tdotn and is its only change. All three controls are natural munarium cases at `9948345d`, and every citation was checked:
+- **False default:** `server/README.md:168` says `MUNARIUM_STORE` defaults to `postgres`; `config.rs:206` uses `memory`.
+- **True historical:** the 1.0.0 “Direct gRPC TLS is not implemented” limitation at `server/CHANGELOG.md:282-284`. `v1.0.0` = `154b9c4f` has no `GRPC_TLS` in any `.rs`; current `main.rs:296-301` can apply platform TLS.
+- **Simplified introduction:** `README.md:3-5`.
+
+Sealed key `artifacts/bearing/sealed/N8-controls-v1.json`. Grok sealed N8, so it must not implement N8.
+
+**Dispatch intent (ready → dispatched), both as follow-up Tasks on the settled dispatches:**
+- **N8-producer-copilot-1:** Copilot (`ctx_7a9a8e3d3e25`). A blind fact check of the three munarium documents plus draft replay cases. It gets the public task only, with Grok’s labels withheld. Report-only, no files.
+- **C7-fixture-grok-1:** Grok (`ctx_394f06c8a3f9`). One C7 fixture: a generic message from two or more reachable branches, the distinguishing observation, and a control with identical text in an unrelated component. Prefer ServiceWire or askthefiles. Report-only. C7’s held-out controls are sealed later by Copilot, per the roster.
+
+Started ~22:40Z:
+- **N8-producer-copilot-1:** packet SHA-256 `94909E6B…A359`; dispatch `ctx_b0d1189d78fb`, task `task_bb1c1b7928a5`.
+- **C7-fixture-grok-1:** packet SHA-256 `F4906780…BEF1`; dispatch `ctx_fbc799eba3fd`, task `task_2dcd83b1370a`.
+
+Both are in run `run_edfbec15a4b7`, in their existing worktrees.
+
+State: Grok N8-oracle-1 settled, C7-fixture-grok-1 running; Copilot N8-producer-copilot-1 running; Claude worker C2-impl-claude-1 running; Copilot idle until Grok’s sealed N8 key yields the public N8 task; Codex held. Review queue empty.
