@@ -586,3 +586,16 @@ The earlier two narrower designs are superseded.
 - **`charter.md`:** the Haiku benchmark question.
 
 Rule from now on: every plan change updates the owning `docs/Bearing` document in the same commit as its ledger entry.
+
+**C8-N6-N19-oracle-grok-1 returned → sealed.** There are three controls per case.
+
+- **C8:** extraction_deferred_row_added (update_expectation), interval_not_elapsed_unregistered (unknown), transport_agreement_same_generator (cannot_decide).
+- **N6:** superseded_binary_rollback (no_valid_objection), escalation_setting_already_exists (decision_allows), audit_before_tool_conflicts (objection_holds).
+- **N19:** single_replica_independence (scoped_variant), stale_proposed_pointer (stale_pointer), per_result_records_open (unresolved).
+
+The coordinator checked two facts: `interval_not_elapsed` is absent from `errors.md`, and the single-replica text is at `artifact-damage.md:45`. The keys are in `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (SHA-256 `5A778F7D…`). The register's tracking table now marks C8, N6 and N19 ready.
+
+**Dispatches:**
+
+- **N17-oracle-grok-1:** Grok, dispatch `ctx_f1325805ceb6`, on a different passage.
+- **N24-oracle-copilot-1:** Copilot, dispatch `ctx_7d084acfb846`.
