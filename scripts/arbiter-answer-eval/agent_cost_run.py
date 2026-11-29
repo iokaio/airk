@@ -30,11 +30,12 @@ import argparse
 import difflib
 import json
 import os
+import shlex
 import shutil
 import subprocess
 import sys
 import time
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
@@ -178,6 +179,25 @@ def heron_delivery(events, rows, product):
     if not start_seen:
         raise ValueError("no coordinator session-start record for the actor session")
     return {"valid": True, "session_id": session_id, "profile": profile, "settings_digest": digest, "events": counts}
+
+
+def hook_path(path):
+    """Render a path for Git Bash without exposing the Windows verbatim namespace to MSYS."""
+    value = str(path)
+    if os.name == "nt" or value.startswith(("\\\\?\\", "//?/")):
+        value = PureWindowsPath(value).as_posix()
+        if value.startswith("//?/UNC/"):
+            return "//" + value[len("//?/UNC/"):]
+        if value.startswith("//?/"):
+            value = value[len("//?/"):]
+            if not (len(value) >= 3 and value[0].isascii() and value[0].isalpha() and value[1:3] == ":/"):
+                raise ValueError("unsupported Windows hook path namespace")
+    return value
+
+
+def product_hook_command(product):
+    return shlex.join([hook_path(product["airkctl"]), "--service-runtime-dir",
+                       hook_path(product["control"]), "hook", "claude-code"])
 
 
 def positive_dollars(value: str) -> str:
@@ -421,18 +441,21 @@ def main(argv: list[str] | None = None) -> int:
         settings["skillOverrides"] = {"doctor": "off", "plugin-authoring": "off"}
         env["DISABLE_DOCTOR_COMMAND"] = "1"
     if args.checked_windows:
+        bash = Path(os.environ["ProgramFiles"]) / "Git" / "bin" / "bash.exe"
+        common.require(bash.is_file(), "checked Windows sessions require Git for Windows bin/bash.exe")
+        env["CLAUDE_CODE_GIT_BASH_PATH"] = str(bash)
+        argv_out.append("--include-hook-events")
         hooks = {}
         for event, mode in (("PreToolUse", "BeforeTool"), ("PostToolUse", "AfterTool")):
-            cmd = subprocess.list2cmdline(["pwsh", "-NoProfile", "-File", guard.as_posix(), "-Mode", mode, "-Session", args.output.resolve().as_posix()])
+            cmd = shlex.join(["pwsh", "-NoProfile", "-File", hook_path(guard), "-Mode", mode, "-Session", hook_path(args.output.resolve())])
             hooks[event] = [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": cmd}]}]
         settings["hooks"] = hooks
         env.update({name: str(args.output / "tmp") for name in ("TEMP", "TMP", "TMPDIR", "CLAUDE_CODE_TMPDIR")})
     if args.study_hooks:
         # Delivered as a client hook, as the product will deliver it (back-to-rust.md section 5.8, step 0.1).
         # Git Bash runs hook commands on Windows, so every path is written with forward slashes.
-        hook = " ".join(subprocess.list2cmdline([part]) for part in
-                        [Path(sys.executable).as_posix(), "-B", (HERE / "study_hook.py").as_posix(), "--config",
-                         args.study_hooks.resolve(strict=True).as_posix()])
+        hook = shlex.join([hook_path(sys.executable), "-B", hook_path(HERE / "study_hook.py"), "--config",
+                           hook_path(args.study_hooks.resolve(strict=True))])
         hooks = settings.setdefault("hooks", {})
         hooks.setdefault("SessionStart", []).append({"hooks": [{"type": "command", "command": hook, "timeout": 5}]})
         hooks.setdefault("PostToolUse", []).append({"matcher": "Edit|Write",
@@ -442,9 +465,7 @@ def main(argv: list[str] | None = None) -> int:
         product = json.loads(args.product_hooks.read_text(encoding="utf-8"))
         if product.get("profile"):
             env["AIRK_ASSIST_PROFILE"] = product["profile"]
-        hook = " ".join(subprocess.list2cmdline([part]) for part in
-                        [Path(product["airkctl"]).as_posix(), "--service-runtime-dir", Path(product["control"]).as_posix(),
-                         "hook", "claude-code"])
+        hook = product_hook_command(product)
         hooks = settings.setdefault("hooks", {})
         for event, matcher, timeout in (("SessionStart", None, 5), ("SubagentStart", None, 5), ("UserPromptSubmit", None, 3),
                                         ("PreToolUse", "*", 3), ("PostToolUse", "*", 10), ("PreCompact", None, 3),
@@ -523,6 +544,8 @@ def main(argv: list[str] | None = None) -> int:
         hook_config = json.loads(args.study_hooks.read_text(encoding="utf-8"))
         hook_log = Path(hook_config["log"])
         session["study_hooks"] = {"config": hook_config, "events": common.read_jsonl(hook_log) if hook_log.is_file() else []}
+    if args.checked_windows:
+        session["git_bash"] = env["CLAUDE_CODE_GIT_BASH_PATH"]
     if args.product_hooks:
         session["product_hooks"] = product
     if args.prepared_work:
