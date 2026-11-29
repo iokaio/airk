@@ -2,7 +2,7 @@
 
 N1–N42 define AIRK’s planned workflows for review, writing, investigation and reporting. C2 leads the first Bearing delivery. N10’s version-matched runnable example precedes N1’s narrow unchanged-consumer review. The receipt milestone supplies the first slices of N2 and N28. Each supported workflow is part of normal AIRK behavior. [Product charter](charter.md) · [Milestones and release checks](product-roadmap.md) Each workflow has a named evidence owner and independent acceptance case in the [coverage register](coverage.md).
 
-Use the [parallel execution guide](parallel-execution.md) to assign these workflows to a Sol or Opus evidence owner. Its C2/N8 calibration exercises both harnesses before either queue expands.
+Use the [parallel execution guide](parallel-execution.md) to assign these workflows to a Codex, Copilot or Grok evidence owner. Its four-seat calibration exercises every producer seat before any queue expands.
 
 ## Assessment
 

@@ -2,7 +2,7 @@
 
 This is the execution plan for the product described in the [Bearing charter](charter.md). Begin fixtures, rubric design and contract paperwork now on `feat/arbiter-final`. Start product implementation on the clean `feat/bearing` branch after the Arbiter Phase 7 handoff. C2 generated-source ownership is the first delivery through ordinary AIRK installation and upgrade.
 
-For a new GPT 6.2 Sol session, use the [parallel execution guide](parallel-execution.md) for the 52-case ownership roster, simultaneous work, queue and recovery. Use the [subscription and CLI guide](subscription-dispatch.md) for the preflight, dispatch and allowance checks. Sol directs both harnesses and owns integration.
+For a new Claude Code Opus 5.5 coordinator session, use the [parallel execution guide](parallel-execution.md) for the 52-case ownership roster, simultaneous work, queue and recovery. Use the [subscription and CLI guide](subscription-dispatch.md) for the preflight, dispatch and allowance checks. Opus directs the Codex, Copilot and Grok producer seats, reviews their code and owns integration.
 
 ## Decision and scope
 
@@ -46,7 +46,7 @@ Maintain one row per **client/version × event surface × resolver/ecosystem × 
 | C2 · Windows client/version, read event and generator pinned in 0A | Current output, rule and maintained owner for the requested change, with clean regeneration and a behavior check | Ambiguous ownership, stale rule, handwritten neighbor or no pre-edit delivery window | First delivery |
 | C1, N2.no_execution and N28.named_candidate_receipt · Windows client/version, completed command event and Cargo reader pinned in 0E; track each use separately | Relevant executable summaries, named test identity when claimed, tested candidate and next delivery opportunity | Incomplete or truncated targets, uncertain artifact identity, already exposed consequence or no timely event | Scheduled receipt milestone after C3 |
 
-Paid actor measurement on Codex and Copilot requires its own funding and per-client delivery evidence. Linux and macOS each require a native install, event attribution, timing, shutdown and actor delivery on the named client and resolver. These are future qualification tasks.
+Paid actor measurement on Codex and Copilot requires its own funding and per-client delivery evidence. Using Codex, Copilot or Grok as a producer seat supplies neither. Linux and macOS each require a native install, event attribution, timing, shutdown and actor delivery on the named client and resolver. These are future qualification tasks.
 
 A different generator, config loader, client version or sub-agent surface can require its own witness and probes. Precision among a few delivered hints says little about how many sessions the product can help.
 
@@ -182,7 +182,7 @@ The [coverage register](coverage.md) assigns each requirement to one primary imp
 
 ## Planning estimate after the Arbiter handoff
 
-The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready inputs, 2.5–3 effective workstreams and a funded integrated study. It is a historical capacity estimate. The active plan uses two subscription lanes with reset windows and zero incremental spend. Establish the delivery forecast from the C2/N8 calibration and actual allowance headroom. Coverage still includes all 52 acceptance cases on declared Windows surfaces, eight shared groups, two specialist owners and installed qualification.
+The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready inputs, 2.5–3 effective workstreams and a funded integrated study. It is a historical capacity estimate. The active plan uses four subscription seats with reset windows and zero incremental spend: Claude coordinates, reviews and integrates, and Codex, Copilot and Grok produce at a 3:1:1 weighting. Establish the delivery forecast from the four-seat calibration and actual allowance headroom. Coverage still includes all 52 acceptance cases on declared Windows surfaces, eight shared groups, two specialist owners and installed qualification.
 
 | Work | Estimated active agent-hours |
 | --- | ---: |
@@ -192,6 +192,6 @@ The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready
 | Scenario-specific decisions, exceptions and cross-group interactions | 40–110 |
 | Native integration, installed journeys, held-out actor evaluation and corrections | 55–145 |
 
-The effort breakdown totals approximately **350–800 active agent-hours** under the original assumptions, including an estimated 40–90 hours of serial integration and qualification. Treat those figures as planning inputs. Measure review, native target queue time, provider headroom and usable output before translating work into calendar days. The [subscription forecast](subscription-dispatch.md#budget-rebalancing-and-restart) uses the slower of the two measured lanes and carries forward the remaining serial work.
+The effort breakdown totals approximately **350–800 active agent-hours** under the original assumptions, including an estimated 40–90 hours of serial integration and qualification. Treat those figures as planning inputs. Measure review, native target queue time, provider headroom and usable output before translating work into calendar days. The [subscription forecast](subscription-dispatch.md#budget-rebalancing-and-restart) uses the slowest measured seat, including the coordinator’s review and integration load, and carries forward the remaining serial work.
 
 The earlier broader estimate of 3–9 additional elapsed days assumed funded model comparisons, ready Linux/macOS hosts and reusable client implementations. Those conditions require their own evidence and authority. Reforecast the Windows scope first, then price and schedule additional qualification separately. The historical [22-pair Heron run](../arbiter/back-to-rust.md#completed-part-2-results) describes an earlier study.
