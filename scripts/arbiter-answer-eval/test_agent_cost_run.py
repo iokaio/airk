@@ -156,6 +156,37 @@ class ServerTest(unittest.TestCase):
 
 
 class HeronAdmissionTest(unittest.TestCase):
+    def test_collection_label_keeps_native_grammar_and_case_sensitive_identity(self):
+        name = "servicewire-T1.cover-only.r1"
+        label = series.collection_label(name)
+        self.assertRegex(label, r"^servicewire-t1-cover-only-r1-[0-9a-f]{20}$")
+        self.assertEqual(label, series.collection_label(name))
+        self.assertNotEqual(label, series.collection_label(name.lower()))
+        prefix = "Task_" * 20
+        self.assertLessEqual(len(series.collection_label(prefix + "a")), 64)
+        self.assertNotEqual(series.collection_label(prefix + "a"), series.collection_label(prefix + "b"))
+
+    def test_admit_exact_corrected_replay_only_after_known_draft_refusal(self):
+        fixture = Path("fixture")
+        name = "servicewire-T1.cover-only.r1"
+        spec = dict(root="working", data="indexed", profile="cover-only", label=series.collection_label(name))
+        original = dict(spec, label="servicewire-T1-cover-only-r1")
+        replay = dict(spec, label="servicewire-t1-cover-only-r1")
+        first, second = [fixture / "requests" / key for key in ("pilot.json", "replay.json")]
+        result = fixture / "responses" / first.name
+        documents = {first: original, second: replay, result: {"ok": False, "error":
+                     'additional native IndexSetup draft refused: {"code":"invalid_registry_request","status":"failure"}'}}
+        with (mock.patch.object(Path, "glob", return_value=[first, second]),
+              mock.patch.object(Path, "is_file", lambda path: path in documents),
+              mock.patch.object(Path, "read_text", lambda path, **kwargs: json.dumps(documents[path]))):
+            self.assertEqual(series.request_identity(fixture, name, spec), (second, replay))
+            del documents[result]
+            with self.assertRaisesRegex(ValueError, "uncertain"):
+                series.request_identity(fixture, name, spec)
+            documents[result] = {"ok": True}
+            with self.assertRaisesRegex(ValueError, "uncertain"):
+                series.request_identity(fixture, name, spec)
+
     def test_native_publication_must_match_root_revision_and_each_treatment(self):
         work = Path.cwd()
         for arm, enabled, scale in [("cover-only", False, 1), ("small-map", True, 0.5), ("default-map", True, 1)]:

@@ -114,6 +114,54 @@ def run(command: list[str]) -> subprocess.CompletedProcess:
                           errors="replace")
 
 
+def collection_label(name):
+    """Keep a readable prefix and hash the original case-sensitive session name."""
+    slug = re.sub(r"[^a-z0-9_-]+", "-", name.lower()).strip("-") or "session"
+    suffix = hashlib.sha256(name.encode("utf-8")).hexdigest()[:20]
+    return f"{slug[:43]}-{suffix}"
+
+
+def request_identity(fixture, name, spec):
+    """Find the same immutable request, or name a fresh request from its full content."""
+    identity = hashlib.sha256(json.dumps(spec, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    requests = fixture / "requests"
+    original = dict(spec, label=name.replace(".", "-"))
+    corrected = dict(spec, label=original["label"].lower())
+    matches, corrected_matches = [], []
+    rejected_draft = False
+    for path in requests.glob("*.json"):
+        previous = json.loads(path.read_text(encoding="utf-8"))
+        # Neither the same working root nor the same data directory may be registered twice.
+        if (pathlib.Path(previous["root"]) != pathlib.Path(spec["root"])
+                and pathlib.Path(previous["data"]) != pathlib.Path(spec["data"])):
+            continue
+        if previous == spec:
+            matches.append(path)
+        elif previous == original and not re.fullmatch(r"[a-z0-9_-]{1,64}", original["label"]):
+            response = fixture / "responses" / path.name
+            if response.is_file():
+                answer = json.loads(response.read_text(encoding="utf-8"))
+                if (answer.get("ok") is False and "IndexSetup draft refused" in answer.get("error", "")
+                        and '"code":"invalid_registry_request"' in answer["error"]):
+                    rejected_draft = True
+                    continue
+            raise ValueError("existing request has an uncertain outcome; refusing another registration")
+        elif previous == corrected and re.fullmatch(r"[a-z0-9_-]{1,64}", corrected["label"]):
+            corrected_matches.append(path)
+        else:
+            raise ValueError("existing fixture request conflicts with this root or data directory")
+    if len(matches) + len(corrected_matches) > 1:
+        raise ValueError("multiple fixture requests could own this registration")
+    if matches:
+        return matches[0], spec
+    if corrected_matches:
+        # A pre-fix free replay can be adopted only after its exact predecessor's draft refusal.
+        if not rejected_draft and corrected != original:
+            raise ValueError("existing lowercase request has no matching rejected predecessor")
+        return corrected_matches[0], corrected
+    return requests / f"index-{identity}.json", spec
+
+
 def prepare_indexed(args: argparse.Namespace, home: pathlib.Path, output: pathlib.Path, name: str, arm: str) -> dict:
     """Return the fixture publication for this checked working directory and requested profile."""
     import time
@@ -123,12 +171,12 @@ def prepare_indexed(args: argparse.Namespace, home: pathlib.Path, output: pathli
                                "-Snapshot", str(home / "tree")], capture_output=True, text=True)
         if made.returncode:
             raise ValueError(f"prepare failed: {made.stderr.strip()[-300:]}")
-    request = args.heron_fixture / "requests" / f"{name}.json"
-    response = args.heron_fixture / "responses" / f"{name}.json"
     root = (output / "work").resolve(strict=True)
-    spec = {"root": str(root), "data": str((args.series / f"{name}.index-data").resolve()), "label": name.replace(".", "-")}
+    spec = {"root": str(root), "data": str((args.series / f"{name}.index-data").resolve()), "label": collection_label(name)}
     if arm in HERON:
         spec["profile"] = arm
+    request, spec = request_identity(args.heron_fixture, name, spec)
+    response = args.heron_fixture / "responses" / request.name
     if response.exists() and not request.exists():
         raise ValueError("fixture response has no matching request")
     if arm in HERON:

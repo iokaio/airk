@@ -66,6 +66,8 @@ $ceiling = if ($Part -eq 1) { '25' } else { '20' }
 $info = [Diagnostics.ProcessStartInfo]::new((Get-Command python -CommandType Application | Select-Object -First 1).Source)
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
+$info.RedirectStandardOutput = $true
+$info.RedirectStandardError = $true
 $info.WorkingDirectory = $repo
 foreach ($argValue in @('-u','-B',(Join-Path $PSScriptRoot 'study_series.py'),
     '--series',$seriesPath,'--snapshots',$spec.snapshots,'--repos',(Resolve-Path $Repositories).Path,
@@ -78,6 +80,8 @@ $minD = $startD
 $minC = $startC
 $limitHit = $false
 $child = [Diagnostics.Process]::Start($info)
+$stdout = $child.StandardOutput.ReadToEndAsync()
+$stderr = $child.StandardError.ReadToEndAsync()
 try {
     do {
         $finished = $child.WaitForExit(1000)
@@ -92,6 +96,10 @@ try {
     $exitCode = $child.ExitCode
 } finally {
     if (-not $child.HasExited) { $child.Kill($true); $child.WaitForExit() }
+    $outputText = $stdout.GetAwaiter().GetResult()
+    $errorText = $stderr.GetAwaiter().GetResult()
+    if ($outputText) { [Console]::Out.WriteLine($outputText.TrimEnd()) }
+    if ($errorText) { [Console]::Error.WriteLine($errorText.TrimEnd()) }
     $child.Dispose()
     $observation = [ordered]@{
         task=$Task; part=$Part; repeat=$Repeat; airkctl_sha256=$runtimeHash; roster_sha256=(Get-FileHash $rosterPath).Hash
