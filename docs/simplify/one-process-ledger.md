@@ -22327,6 +22327,52 @@ and records ten score controls plus freshness, witness, deduplication, budget an
 repeat checks. No confidence cutoff was fitted. Acceptance and actor utility await
 their respective evidence.
 
+#### 29 November 2026 — Delivered a17 rankings and second-hint qualification
+
+Windows execution and output audits used TYAI\tdotn, SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`. The first registration
+published lexical generation 6. The initial matched capture refused both
+generation-11 callbacks. The corrected same-host capture verified the exact
+named scope, both source-bound covering reads, and uncached discovery and
+semantic readiness (159/159 artifacts in each index). Both new generation-11
+callbacks matched that serving observation. Six real 4B judgments used only
+the actor's bounded clues and verified passages, with zero clipping.
+
+Both paid actors earned 3/3 in five trips after different initial recommendations.
+Neither recommended the gold method. Literal cost $0.0735337 and 4B cost
+$0.0782684. The original questions yielded one scored native case and three
+observed empty-clue abstentions. The expected method moved from fourth to fifth
+on the scored case. Across all four, both conditions selected the correct file
+in 2/4 and the correct method in 0/4. Section 5.11 gives the exact first choices
+and distinguishes the extra path/Read clues in the paid sessions.
+
+The two native second-hint controls passed within 18/18 signed native tests
+using controlled scores. Live delivery produced zero second hints across the
+four natural cases and the single preregistered Notebook diagnostic. Repeated
+Reads added zero bytes. The Notebook run used the same authenticated 4B
+instance and byte-identical native images on a fresh service after the first
+launcher loaded an older Python helper and stopped before scoring. Three real
+scores selected `KeepsBookmark`; the independently committed `RestoresPlace`
+ranked second under both orderings. Positive live delivery and second-hint
+utility remain unobserved.
+
+Receipts under `answer-eval-r1/study/heron/`:
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `payload-part1-r2-servicewire-rank-a17-r1/paid-report.json` | `b36c21be11c6e7aaa8aa0252f60b6d805d888893273f2f1710cb78a3abb59ac7` |
+| `hook-4b-native-a17-r2/proof.json` | `c6ca8c907074eddb65d845748fbfdc87d03f9f6214cab36b0325e16a775767ab` |
+| `four-case-literal-r2/ambiguity.json` | `8e231ffd8274d889031f1b97fd52b4fb1e5ab2eb590a25901d8e26693740f1e4` |
+| `second-hint-notebook-r2/ambiguity.json` | `52d97dd739894087857b42a275e9728a08558f137d291c93e94793d104e53288` |
+| `qualification-verified-read-r4/20261129T063722632Z-r4b-signed-native.json` | `3b04e7093639c593a7b0a5681355b5d522e2a8f5900660026f01e3cd6e0487b6` |
+
+The private broker, study hosts, coordinators and 4B scorer exited. The
+resource receipt `ranking-4b-current-r2/resource.json` records 47,289 MiB
+GPU memory free before the scorer started and 47,296 MiB free after it exited.
+The post-stop Windows GPU census showed no scorer process. WDDM did not
+report per-process memory. The separate production fixture (PID 191456)
+remained active for Part 2 at this checkpoint.
+
 Part 2 blind grading retains the existing frozen map-size roster
 (`matched-inputs-r1/roster.json` SHA-256
 `827ed700beee0e1c2026e64df26f105cffef33bf194a9450451d780fd2be3847`).
@@ -22375,3 +22421,50 @@ build an installer or exercise the corrected assets in a new native binary.
 #### Heron Part 2 disk stop and billing carry-forward
 
 The original product series closed after five completed actors billed $1.4746931. A sixth ServiceWire T1 default-map actor was interrupted when aggregate D-volume growth exceeded the wrapper's 2 GiB single-pair reservation during a concurrent reserved Cargo build. The original stream has 21 events, no final result and SHA-256 ceab455857d71ce4753b30fb8005d38dc131c3d46f64728446fdf1d9c7158b40. Reserve its $1 maximum separately from known spend under the shared $20 ceiling. The immutable private interrupted-billing.json marker SHA-256 is e2fca51236029080e28a7f103b8a24feb4addfe7764edb47bfe40029d161c5cd. The disk stop receipt SHA-256 is ce8523a0354bdd4fcf93d01a9eb26c2e1db05549b2aa6c4e82cb03e540103ab3. Both complete pairs retain their grades. The unmatched tracing actor stays outside paired effectiveness. The resumed roster begins with both arms of ServiceWire T1 in a fresh series. The adjusted monitor accounts for named concurrent reservations and retains the required C and D free-space floors.
+
+#### Heron C# recall correction and bounded ranking input audit
+
+Section 5.11 records the r4 whole-tree rejection at the conditional C# property,
+the dual-branch proof and the signed r4b recovery. The corrected focused native
+suite passed 3/3. Native admission covered all six expected methods for each
+of four reads. Under the private Heron study root,
+`four-case-literal-r2/admission.json` SHA-256
+`5a893afc4572849a826b65522b12f0dc0a2d190b991d769c96046291aa7a9ead`
+binds the observed candidate sets and binary.
+
+The local source-window study authenticated candidate bytes, method spans and
+original passages. It used the maintained `heron_source_window_ablation.py`
+and the existing 4B scorer. Under `source-window-ablation-r1/`, input SHA-256
+`b53b16e93729f6415d2a00aac4b7859b8628c8388112d67f015ddd470cca7d62`,
+source-audit SHA-256
+`717b5b651d6e8da4b0d72ae8989a75552a4f2be5439e78d50387ff0fb702b36d`,
+and score SHA-256
+`68c7bc7963936869e179da12405c72eed3fbcc46289ea02a842610a683982842`
+identify 48 comparisons. Full-prompt first-choice hits increased from 2/4
+to 3/4, with a17 still second. Neutral first-choice hits decreased from 1/4
+to 0/4 and opposite controls remained 0/4. The four cases were reused.
+
+The actor-facing bounded query is recorded in `hook-4b-native-a17-r2/scores.json`
+SHA-256 `cb09be10c68f896e2c7fa0f6f185d968271efb9d85191d5d7f8dba53710ae6a9`.
+Only two task words survived alongside the required Read path and verb. A
+closed-vocabulary inflection check recovered one extra a17 word and relevant
+terms in two of the 20 separately frozen scenarios in
+`docs/arbiter/answer-evaluation/scenarios.md` (SHA-256
+`e4936c78994325332afa9bfbd787b31e1e5be35eaa174b070f238358b803ddae`).
+This check measured clue retention only. Ranking benefit and nonregression
+on held-out inputs remain open before changing the production extractor.
+
+#### Source-grounded prompt terms, matched natural control
+
+The test-only Rust study consumed the SHA-bound r4b admission. The Windows
+Cargo receipt `20261129T065615759Z-r4b-source-grounding.json` records 2 passed
+and 533 filtered with `source_grounding_ -- --include-ignored --nocapture`.
+Section 5.11 records the exact emitted terms, original six-method roster,
+tie sizes and frozen grade comparison. Natural-query coverage rose from 1/4
+to 4/4. Offline lexical first-choice accuracy rose from 0/4 to 1/4. Four of
+20 unrelated frozen scenarios acquired spurious terms. All 20 credential
+perturbations suppressed matches, and all 20 unrelated-word perturbations
+preserved the original result. The study did not send a prompt or score
+request to a model. Product extraction and the sealed paid treatment retain
+their original behavior. A less ambiguous independent positive cohort and
+held-out false-activation results would be needed to justify adoption.

@@ -1337,6 +1337,89 @@ differences do not establish a confidence threshold. Whether showing a second lo
 helps enough to justify its additional text and attention requires held-out questions
 and actual one-versus-two delivery evidence.
 
+#### ServiceWire candidate recall and ranking inputs
+
+The first r4 native capture admitted two methods from `WireV2Tests.cs`. Four
+independently verified calls to `StreamingChannel.ClearCachedSyncInfo()` in
+`InteropMatrixTests.cs` were missing. The C# grammar reported two semicolons
+as errors and a missing semicolon around the conditional expression-bodied
+`ConfigurationName` property at lines 25–29. Both the reference prover and
+the xUnit selector rejected the entire tree. Each of the four test methods
+parsed cleanly in isolation from that error. The downgrade test occupies
+lines 209–248 and calls the method at line 215.
+
+The corrected prover checks both arms of this specific preprocessor construct
+at the original byte and line offsets. Both whole files must parse cleanly
+and yield identical evidence. A neighboring xUnit attribute can appear as a
+subscript in the defective tree. The regression covers that shape, malformed
+branches and methods, aliases, shadowing and overloads. Three focused native
+checks passed. The signed r4b publication recovered all six frozen method
+identities across both files on each of the four reads.
+
+A separate 4B experiment kept all six candidates and the original queries.
+It added assertion lines and one preceding source line from the same verified
+method, capped at 1,536 bytes per candidate. Across 48 local comparisons on
+the four previously examined questions, correct first choices for full prompts
+rose from 2/4 to 3/4. Neutral controls fell from 1/4 to 0/4 and opposite
+controls stayed at 0/4. Only c08 improved its full-prompt position. On a17,
+the configuration-switch test still ranked first (0.171061) and the downgrade
+test second (0.042088), even with its failure, eviction and successful retry
+assertions. This reused cohort measures sensitivity to passage content.
+It cannot establish an improvement on independent tasks.
+
+The separate a17 actor-facing score receipt retained the query
+`src/ServiceWire/StreamingChannel.cs request connection read`. The task
+contributed `request` and `connection`. The prescribed first Read supplied
+the path and `read`. The clue budget had capacity. Exact-word matching
+lost “failed,” the older release at the same address, and the contrast between
+the first request and the later successful connection. The user described
+the events without naming a cache or eviction.
+
+A model-free check normalized inflections to four existing labels
+(`failure`, `request`, `connection`, `reconnect`). It added `failure` on
+a17. On the 20 independently frozen AIRK and Bookbuilder scenarios it added
+`request` on AIRK C2 and `failure` on Bookbuilder C2. The other 18 inputs
+had no additional matches. Production extraction retains its current
+privacy guard and vocabulary. Revisit normalization if held-out ranking
+demonstrates a benefit and its controls show no regression.
+
+#### Source-only terms from a transient prompt fingerprint study
+
+The signed natural-query control used the task text without the actor's
+prescribed first Read. Only a17 supplied existing clues (`request connection`).
+The remaining three tasks produced empty queries. The native literal fallback
+selected the plain TCP interop test first in all four cases.
+
+A test-only Rust comparison used the same whole-prompt privacy guard and
+rejected quoted text. It captured up to 96 eligible alphabetic words as paired
+keyed fingerprints in memory, with fresh keys for each prompt. At lookup it
+compared the fingerprints with CamelCase components of authenticated candidate
+method names. It returned at most eight source terms and excluded terms common
+to every candidate. The extractor had no access to grades. No prompt text,
+keys or fingerprints were written by the matcher.
+
+| Case | Additional source terms | Correct method rank in six | Methods tied for first |
+| --- | --- | ---: | ---: |
+| a17 | none | 4 | 6 |
+| b42 | date, round, time, trip | 1 | 1 |
+| c08 | tcp, old | 2 | 2 |
+| d63 | host, wire, client, new | 4 | 4 |
+
+Ranks above are an offline lexical grading of the original verified passages,
+using overlap count and the native candidate order for ties. Top-one accuracy
+went from 0/4 to 1/4. The three previously empty queries all acquired terms,
+but only b42 identified a unique correct first choice. Four of 20 independently
+frozen AIRK and Bookbuilder tasks also acquired source terms when compared
+with these unrelated ServiceWire methods. Three matched `new` and one matched
+`date`. Each credential-marker perturbation returned no terms, and adding
+an unrelated nonce word preserved all 20 original outcomes.
+
+The held-out tasks measure false activation. These results leave held-out
+positive ranking benefit, model performance and end-to-end privacy unverified.
+A verified source term can also occur in an unrelated or negated request.
+Keep this method in the study harness pending independent evidence that it
+improves first choices without activating unrelated prompts.
+
 #### Prospective ambiguity rule for two verified locations
 
 Keep the model's ordinary first location. A second may be offered when the authenticated,
@@ -1356,6 +1439,42 @@ ten frozen score examples, then exercise exact native text, retained facts, byte
 limits and repeat silence. Held-out actor evidence is needed to judge whether the
 second suggestion improves decisions. The existing Part 2 actors compare session-map
 sizes and retain their original grading protocol.
+
+#### What the delivered hints changed
+
+Two paid Sonnet sessions traced the same a17 issue on identical starting sources. Both
+received an initial Read instruction. The matched source check found six candidates.
+The literal hook delivered `HostWithWireV2Disabled_ServesV1Clients` (191 UTF-8 bytes).
+The authenticated local 4B reranker delivered `OldServerTcp_NewClient_Compression`
+(193 bytes) after scoring all six with the bounded query shown above. Neither hint
+named the expected downgrade regression. Both actors next searched for cache symbols,
+found the relevant evidence, and earned 3/3 in five round trips. The literal session
+cost $0.0735337 and the 4B session $0.0782684. This one matched pair showed a change
+in the first recommendation with the same answer grade and round-trip count.
+
+The four native replays used the original natural questions without the actor's Read
+instruction. Only a17 supplied clues (`request connection`) and invoked the reranker.
+The other three emitted no clues and retained literal order. In frozen case order
+(a17, b42, c08, d63), the gold method ranked 4, 6, 2, 5 under literal ordering and
+5, 6, 2, 5 under the effective 4B condition. Both selected the correct file first in
+2/4 cases and the correct method first in 0/4.
+
+Two native tests exercised positive second-hint decisions using controlled scores and
+verified that the renderer could emit a second complete, unseen relationship. The
+opt-in hook returned a second recommendation in **0/4 natural cases**. The separate
+paid-prompt a17 replay also retained its first recommendation. One preregistered
+Notebook diagnostic then scored three verified candidates with `KeepsBookmark restore
+cursor`. Literal and 4B both selected `KeepsBookmark`, with the intended `RestoresPlace`
+second. The opt-in response preserved the 138-byte first hint. All five natural and
+Notebook cases added zero extra bytes and their repeated Reads were silent. No live
+case demonstrated a positive ambiguity trigger or an actor benefit from a second hint.
+
+Private receipts under `answer-eval-r1/study/heron/` include
+`payload-part1-r2-servicewire-rank-a17-r1/paid-report.json` and its exact client
+transcript view `index.html`, `four-case-literal-r2/comparison.json` and
+`ambiguity.json`, `hook-4b-native-a17-r2/proof.json` and `ambiguity.json`,
+and `second-hint-notebook-r2/ambiguity.json`. The native test receipt is
+`qualification-verified-read-r4/20261129T063722632Z-r4b-signed-native.json`.
 
 #### Other duplicate-context cases found in the hook review
 

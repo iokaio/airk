@@ -31,8 +31,26 @@ def four_no_triggers(summary, seal):
     return all(r["assessment"]["reason"] is None for r in rows)
 
 
+def same_candidate(left, right):
+    names = {"airk.exe", "airkctl.exe", "agent-hooks-test.exe", "airk-service-fixture.exe"}
+    require(names.issubset(left["bins"]) and left["bins"] == right["bins"]
+            and all(left.get(k) is not None and left[k] == right.get(k) for k in
+                    ("cargo_lock_sha256", "admin_assets_sha256", "features", "ort_inputs", "model")),
+            "cross-process synthetic comparison requires identical sealed native images, assets and model setup")
+
+
 def main(args):
     ready, seal, binary = native(args)
+    natural_seal = seal
+    if args.natural_fixture:
+        previous = args.natural_fixture.resolve(strict=True)
+        require(previous != args.fixture.resolve(strict=True) and (args.natural / "ambiguity.json").is_file(),
+                "cross-process recovery requires a completed natural cohort on a distinct fixture")
+        old_path, new_path = previous.parent / "native-receipt.json", args.fixture.parent / "native-receipt.json"
+        old, new = checked(old_path), checked(new_path)
+        require(checked(previous / "ready.json")["pid"] == old["pid"], "natural coordinator seal differs")
+        same_candidate(old, new)
+        natural_seal = file_hash(old_path)
     summary_path = args.natural / "ambiguity.json"
     if not summary_path.exists():
         from heron_4b_controls import complete_natural
@@ -70,7 +88,7 @@ def main(args):
                     "empty-clue control carries model scores or an unbound decision")
         else:
             require(actual["source"] == ARM and actual["reason"] == "applied", "missing real natural 4B inference")
-    if not four_no_triggers(summary, seal):
+    if not four_no_triggers(summary, natural_seal):
         print("A natural case triggered the second hint. The contingent Notebook case was skipped.")
         return
     require(tree_hash(NOTEBOOK / "tree") == TREE, "Notebook freeze differs")
@@ -95,7 +113,7 @@ def main(args):
     case = {"prepared": {ARM: serving}, "target": PAGE, "target_hash": target_hash, "offset": 4, "limit": 1,
             "returned": [4], "tree_sha256": TREE, "witnesses": witnesses, "actor_stdin": PROMPT}
     publish(out / "freeze.json", {"case": case, "registration": registration, "native_seal": seal, "binary": binary,
-                                  "four_case_sha256": file_hash(summary_path)}, True)
+                                  "four_case_sha256": file_hash(summary_path), "natural_native_seal": natural_seal}, True)
     with broker(case) as cache:
         literal = replay(args, ready, case, ARM)
         req, = cache.observed(1)
@@ -134,12 +152,14 @@ def main(args):
     result = assess_ambiguity(baseline, optional, result, witnesses)
     publish(out / "ambiguity.json", {"schema": "airk.private.heron-notebook-second-hint/1",
             "scope": "one preregistered synthetic source case", "freeze_sha256": file_hash(out / "freeze.json"),
-            "four_case_sha256": file_hash(summary_path), "score_sha256": score_digest,
+            "four_case_sha256": file_hash(summary_path), "natural_native_seal": natural_seal,
+            "synthetic_native_seal": seal, "score_sha256": score_digest,
             "baseline_sha256": file_hash(out / "baseline.json"), "observation": optional, "assessment": result}, True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--natural-fixture", type=Path, help="original sealed natural fixture for same-image process recovery")
     for option in ("fixture", "airkctl", "natural", "output", "scorer"):
         parser.add_argument("--" + option, type=Path, required=True)
     main(parser.parse_args())

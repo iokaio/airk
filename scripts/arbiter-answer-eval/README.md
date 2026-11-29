@@ -1879,3 +1879,13 @@ For the Phase 6 client delivery probes, run `python -B client_hook_probe.py run 
 On Windows, `run_heron_pair.ps1 -Roster <roster.json> -Task <id> -Part 1 -Repeat 1 -Series <part-one-private-folder> -Fixture <live-fixture-folder> -Airkctl <matched-airkctl.exe> -Repositories <checkouts-folder> -SourceVolumeReservation <bytes> -CacheVolumeReservation <bytes>` runs one matched pair, checks its frozen task and prepared receipt, samples both volumes once a second and saves the observed minima beside the series receipts. Part 2 uses its own series folder. Run one pair at a time and choose reservations from measured task sizes and active build reservations.
 
 For the ServiceWire passage ablation, run `heron_source_window_ablation.py --frozen <frozen-score-inputs.json> --tree <authenticated-ServiceWire-tree> --parser <pinned-CSharp-probe.dll> --output <new-score-inputs.json> --evidence <new-source-audit.json>` with Python -B. The Windows diagnostic DLL exports the tree-sitter C API and tree_sitter_c_sharp from the pinned 0.25.10 core and 0.23.5 grammar. The model-free script preserves the four original case prompts and candidate order, and appends up to 1,536 bytes of assertion and neighboring source lines from the same enclosing method. Its inputs exclude the grade keys. Use heron_score_intents.py to score the new passages.
+
+The source-grounding study is a test-only Rust module in the core prompt
+extractor. Run `cargo test -p airk-core --lib source_grounding_ -- --include-ignored --nocapture`
+with `AIRK_GROUNDING_STUDY_ADMISSION` pointing to the private signed r4b
+`four-case-literal-r2/admission.json`. It compares current bounded clues with
+up to eight terms found in verified candidate method names, using two fresh,
+process-local keyed fingerprints per eligible prompt word. It reports source
+terms and unrelated-scenario match counts. It also exercises independent
+CamelCase, credential, quotation, session-isolation and input-bound controls.
+Neither the ordinary hook nor the paid actor fixture uses this study.

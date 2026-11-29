@@ -465,3 +465,6 @@ mod tests {
         assert_eq!(latest.identifiers, ["FileWriter"]);
     }
 }
+
+#[cfg(test)]
+mod source_grounding_study;

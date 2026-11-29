@@ -77,6 +77,17 @@ class SecondHint(unittest.TestCase):
         with self.assertRaises(ValueError):
             four_no_triggers(summary, "fresh")
 
+    def test_same_image_fixture_recovery_and_fresh_readiness_signature(self):
+        from heron_4b_notebook import bind_settled_publication, same_candidate
+        from inspect import signature
+        signature(bind_settled_publication).bind("cli", "control", {}, "name", "path", "hash", wait_seconds=90)
+        bins = {n: "a" * 64 for n in ("airk.exe", "airkctl.exe", "agent-hooks-test.exe", "airk-service-fixture.exe")}
+        seal = {k: "fixed" for k in ("cargo_lock_sha256", "admin_assets_sha256", "features", "ort_inputs", "model")}
+        seal["bins"] = bins
+        same_candidate(seal, {**seal, "pid": 172})
+        with self.assertRaises(ValueError):
+            same_candidate(seal, {**seal, "bins": {**bins, "airk-service-fixture.exe": "b" * 64}})
+
     def test_invalid_scores_are_never_ambiguity(self):
         from heron_second_hint import decision
         for model, literal in (([float("nan"), 1], [1, 2]), ([1, float("inf")], [1, 2]), ([1], [1, 2])):
