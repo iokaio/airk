@@ -451,24 +451,7 @@ Optional file summaries count only returned-page records in the reported unit an
 
 ## changes
 
-**Why and when:** Reuse remembered evidence safely and learn what the index observed changing since an exact baseline.
-
-**How it works:** The kernel validates remembered selectors or pages bounded retained changes. Independent coverage floors, publication identity and retained metadata govern what can be answered.
-
-**Inputs:** `since` and/or typed path/artifact/symbol/document/citation selectors; optional literal `path_prefix`, cursor, inclusion flags and budgets. Consume every needed page before advancing the baseline.
-
-**Result and limits:** Added/modified/removed observations, selector validity and explicit unavailable/history outcomes. It is not arbitrary historical search, a Git diff or proof of a filesystem move. Do not replay an expired token as a live-source read.
-
-```json
-{
-  "since": "<returned-publication-token>",
-  "path_prefix": "src/",
-  "limit": 10,
-  "max_bytes": 8192
-}
-```
-
-**Implementation:** [changes.rs](../crates/airk-kernel/src/current/changes.rs). **Contract/regression evidence:** [changes_v2.rs](../crates/airk-kernel/tests/integration/changes_v2.rs).
+Retired on 29 November 2026 with index change history ([back-to-rust.md step 7.5](arbiter/back-to-rust.md#retiring-retained-change-history-75)). There is no `changes` operation. `related_code` reports cited files whose live bytes differ from the index in its `changed` field; exact conditional reads still return `not_modified` for an unchanged token.
 
 ## parse
 

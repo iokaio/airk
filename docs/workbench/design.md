@@ -266,7 +266,6 @@ Paths, ranges, modes and quotes usually have explicit syntax, but quoted paths, 
 | `/info <path>` | `file_info` | `airk_file_info` |
 | `/imports [name] [--path p]` | `imports` | `airk_imports` |
 | `/facts <path> [name]` | `facts` | `airk_code_facts` or `airk_document_facts` |
-| `/changes --since <token> [--path p]` | `changes` | `airk_changes` |
 | `/status` | `status` | `airk_status` |
 | `/diagnostics` | `diagnostics` | `airk_diagnostics` |
 | `/help [topic]` | `help` | none (in-process `HelpIndex`) |
