@@ -1,12 +1,15 @@
 # SPDX-License-Identifier: Apache-2.0
 """Model-free controls for the cost runner and the one-tool MCP server."""
 
+import argparse
 import json
+from unittest import mock
 import tempfile
 import unittest
 from pathlib import Path
 
 import agent_cost_run as runner
+import study_series as series
 import gather_context_mcp as server
 
 
@@ -150,6 +153,84 @@ class ServerTest(unittest.TestCase):
         self.assertEqual([item["at"] for item in got["passages"]], ["b.rs:7-9", "a.rs:1-2"])
         self.assertEqual((logged["dose"]["judgments"], logged["dose"]["applied"], logged["dose"]["full_reused"]), (2, True, True))
         self.assertEqual(kept, brief)
+
+
+class HeronAdmissionTest(unittest.TestCase):
+    def test_native_publication_must_match_root_revision_and_each_treatment(self):
+        work = Path.cwd()
+        for arm, enabled, scale in [("cover-only", False, 1), ("small-map", True, 0.5), ("default-map", True, 1)]:
+            row = dict(ok=True, profile=arm, root=str(work), binding="binding",
+                       publication="airk-r1:token", revision="airk-r1:token", settings_digest="digest",
+                       map_enabled=enabled, map_budget_scale=scale, covering_enabled=True, related_enabled=False, trace_level="summary")
+            series.checked_publication(row, work, arm)
+            for key, value in [("ok", False), ("root", str(work.parent)), ("publication", "old"),
+                               ("revision", "different"), ("settings_digest", ""), ("profile", "other"),
+                               ("map_enabled", not enabled), ("map_budget_scale", 2), ("covering_enabled", False),
+                               ("related_enabled", True)]:
+                with self.subTest(arm=arm, field=key), self.assertRaises(ValueError):
+                    series.checked_publication(dict(row, **{key: value}), work, arm)
+
+    def test_delivery_is_observed_for_the_actor_and_summary_contains_no_source(self):
+        events = [dict(type="system", subtype="init", session_id="actor"), dict(type="result", session_id="actor")]
+        for name, enabled in [("cover-only", False), ("small-map", True), ("default-map", True)]:
+            product = dict(profile=name, fixture_publication=dict(map_enabled=enabled, settings_digest="frozen"))
+            row = dict(client="claude-code", session="actor", agent=None, event="session_start", bytes=40 if enabled else 0,
+                       reason="added" if enabled else "disabled", elapsed_ms=8, shadow=False, profile=name, digest="frozen", label=name)
+            other = dict(row, session="other", text="unrelated contents")
+            delivery = runner.heron_delivery(events, [other, row], product)
+            self.assertTrue(delivery["valid"])
+            self.assertEqual(delivery["events"]["session_start"]["bytes"], 40 if enabled else 0)
+            self.assertEqual(delivery["events"]["session_start"]["count"], 1)
+            self.assertNotIn("unrelated contents", json.dumps(delivery))
+            for invalid in [dict(session="other"), dict(agent="worker"), dict(shadow=True), dict(digest="other"),
+                            dict(profile="wrong"), dict(text="full trace"), dict(bytes=1 if not enabled else 0)]:
+                with self.subTest(profile=name, invalid=invalid), self.assertRaises(ValueError):
+                    runner.heron_delivery(events, [dict(row, **invalid)], product)
+            with self.assertRaises(ValueError):
+                runner.heron_delivery([events[0], dict(events[1], session_id="different")], [row], product)
+
+    def test_incomplete_delivery_is_refused_when_resuming_a_paid_session(self):
+        row = {"completed": True, "exit_code": 0, "cost_usd": 0.19, "hook_delivery": {"valid": False}}
+        with self.assertRaises(ValueError):
+            series.checked_delivery(row, "small-map")
+
+    def test_all_sessions_get_windows_controls_and_verification_replacement_is_external(self):
+        tracing = dict(id="trace", repository="repo")
+        self.assertEqual(series.actor_arguments([], None, tracing), ["--checked-windows"])
+        task = dict(id="behavior", repository="ServiceWire", check={})
+        args = ["--verification", "visible.json", "--checked-windows"]
+        with self.assertRaises(ValueError):
+            series.actor_arguments(args, None, task)
+        folder = mock.MagicMock(spec=Path)
+        folder.__truediv__.return_value = Path(__file__)
+        expected = str(Path(__file__).resolve())
+        self.assertEqual(series.actor_arguments(args, folder, task), ["--verification", expected, "--checked-windows"])
+        folder.__truediv__.assert_called_once_with("behavior.json")
+
+    def test_unsettled_spend_blocks_later_model_invocations(self):
+        folder = mock.MagicMock(spec=Path)
+        folder.resolve.return_value = folder
+        stream = mock.MagicMock(spec=Path)
+        (stream.parent / "session.json").is_file.return_value = False
+        folder.glob.return_value = [stream]
+        with self.assertRaisesRegex(ValueError, "unsettled model spend"):
+            series.spent([folder])
+
+    def test_grade_requires_complete_receipt_but_preserves_incorrect_actor_result(self):
+        task = dict(id="x", check={})
+        result = dict(task="x", task_sha256="hash", graded=True, passed=False)
+        series.check_grade(result, task, "hash")
+        for updated in [dict(task_sha256="stale"), dict(passed=None), dict(graded=False)]:
+            with self.assertRaises(ValueError):
+                series.check_grade(dict(result, **updated), task, "hash")
+        with self.assertRaises(ValueError):
+            series.check_grade(dict(result, kind="research", answer=""), dict(id="x"), "hash")
+
+    def test_actor_rejects_missing_or_nonpositive_dollar_cap(self):
+        self.assertEqual(runner.positive_dollars("0.1234"), "0.1234")
+        for value in ["invalid", "-1", "0", "NaN", "Infinity"]:
+            with self.assertRaises(argparse.ArgumentTypeError):
+                runner.positive_dollars(value)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Same-human fixture admission and Edit/Write ownership checks for a Windows cost session.
-param([ValidateSet('Prepare','Audit','BeforeTool','AfterTool','StageSkill','CopySnapshot','PrepareGatherReceipts','PrepareVerification','BeforeVerification','AfterVerification')][string]$Mode,
+param([ValidateSet('Prepare','Audit','BeforeTool','AfterTool','StageSkill','CopySnapshot','PrepareGatherReceipts','PrepareVerification','BeforeVerification','AfterVerification','BeforeReceipt','AfterReceipt')][string]$Mode,
       [Parameter(Mandatory)][string]$Session, [string]$Snapshot, [int]$Call, [string[]]$ExcludeExact = @())
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
@@ -16,6 +16,13 @@ function Owned($p) {
     if ((Get-Acl -LiteralPath $p).GetOwner([Security.Principal.SecurityIdentifier]).Value -ne $sid) { throw "Foreign output $p" }
 }
 function NewDirectory($p) { Parent $p; $null = New-Item -ItemType Directory -Path $p; Owned $p }
+if ($Mode -in 'BeforeReceipt','AfterReceipt') {
+    $private = Join-Path $root 'artifacts'
+    $null = Get-AirkCheckedPath $sessionPath $private
+    $null = Assert-AirkOutputPathObservation $sessionPath $private $identity
+    if ($Mode -eq 'AfterReceipt') { Owned $sessionPath }
+    exit 0
+}
 if ($Mode -eq 'PrepareGatherReceipts') {
     $logs = Join-Path $sessionPath 'gather'
     Owned $logs

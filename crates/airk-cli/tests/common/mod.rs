@@ -688,7 +688,7 @@ impl Service {
     pub fn wait_outcome(&self, id: airk_core::identity::Sha256Digest) -> JobRecord {
         self.wait_outcome_until(id, Instant::now() + Duration::from_secs(90))
     }
-    fn wait_outcome_until(
+    pub(super) fn wait_outcome_until(
         &self,
         id: airk_core::identity::Sha256Digest,
         until: Instant,

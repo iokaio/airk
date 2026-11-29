@@ -138,6 +138,59 @@ def mcp_names(arm: str, product: bool, verification: bool) -> list[str]:
     return [f"mcp__{SERVER}__{name}" for name in names] + ([session_verify.NAME] if verification else [])
 
 
+def heron_delivery(events, rows, product):
+    """Correlate the actor's identity with source-free observations from the private service."""
+    starts = [e.get("session_id") for e in events if e.get("type") == "system" and e.get("subtype") == "init"]
+    ends = [e.get("session_id") for e in events if e.get("type") == "result"]
+    if len(starts) != 1 or starts != ends or not isinstance(starts[0], str) or not starts[0]:
+        raise ValueError("actor init and result lack a unique matching session ID")
+    session_id = starts[0]
+    expected = product["fixture_publication"]
+    profile, digest = product["profile"], expected["settings_digest"]
+    kinds = {"session_start", "subagent_start", "user_prompt_submit", "pre_tool_use", "post_tool_use", "pre_compact", "session_end"}
+    reasons = {"added", "not_indexed", "silenced", "nothing_to_add", "already_supplied", "budget_spent",
+               "observed", "ended", "failed", "disabled", "late"}
+    counts = {}
+    start_seen = False
+    for row in rows:
+        if row.get("client") != "claude-code" or row.get("session") != session_id:
+            continue
+        if (row.get("profile") != profile or row.get("digest") != digest or row.get("label") != profile
+                or row.get("shadow") is not False or "text" in row):
+            raise ValueError("observed treatment, digest or summary trace mode differs from the fixture")
+        event, reason, size, elapsed = (row.get(k) for k in ("event", "reason", "bytes", "elapsed_ms"))
+        if (event not in kinds or reason not in reasons or type(size) is not int or size < 0
+                or type(elapsed) is not int or elapsed < 0 or (reason == "added") != (size > 0)):
+            raise ValueError("invalid hook event, byte count or duration in trace")
+        if event == "session_start" and not row.get("agent"):
+            if not start_seen:
+                if expected["map_enabled"] and not (reason == "added" and size > 0):
+                    raise ValueError("session-start map was not delivered")
+                start_seen = True
+            if not expected["map_enabled"] and (size or reason != "disabled"):
+                raise ValueError("cover-only session-start map was not disabled")
+        bucket = counts.setdefault(event, {"count": 0, "additions": 0, "bytes": 0, "max_elapsed_ms": 0, "reasons": {}})
+        bucket["count"] += 1
+        bucket["additions"] += int(size > 0)
+        bucket["bytes"] += size
+        bucket["max_elapsed_ms"] = max(bucket["max_elapsed_ms"], elapsed)
+        bucket["reasons"][reason] = bucket["reasons"].get(reason, 0) + 1
+    if not start_seen:
+        raise ValueError("no coordinator session-start record for the actor session")
+    return {"valid": True, "session_id": session_id, "profile": profile, "settings_digest": digest, "events": counts}
+
+
+def positive_dollars(value: str) -> str:
+    from decimal import Decimal, InvalidOperation
+    try:
+        amount = Decimal(value)
+    except InvalidOperation as error:
+        raise argparse.ArgumentTypeError("budget must be a positive dollar amount") from error
+    if not amount.is_finite() or amount <= 0:
+        raise argparse.ArgumentTypeError("budget must be a positive dollar amount")
+    return format(amount, "f")
+
+
 def command(claude: str, model: str, arm: str, mcp_config: Path, max_round_trips: int, skill: bool = False,
             product: bool = False, verification: bool = False) -> list[str]:
     allowed = list(FILE_TOOLS) + mcp_names(arm, product, verification)
@@ -196,6 +249,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--judge", type=Path, help="state file of a running arbiter_judge_service.py (model-dose experiment)")
     parser.add_argument("--dose", type=int, default=0, help="judgments a call the model spends choosing passages")
     parser.add_argument("--max-round-trips", type=int, default=80)
+    parser.add_argument("--max-budget-usd", type=positive_dollars, help="hard USD cap passed to this actor invocation")
     parser.add_argument("--timeout", type=float, default=2400.0)
     parser.add_argument("--checked-windows", action="store_true", help="preflight and audit Windows session outputs")
     parser.add_argument("--skill-mode", choices=("explicit", "natural"))
@@ -238,6 +292,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.prepared_work:
         common.require(work.is_dir() and not snapshot.is_relative_to(work) and not work.is_relative_to(snapshot),
                        "prepared working checkout must be separate from the immutable diff base")
+    profile_sha = common.sha256_file(args.verification.resolve(strict=True)) if args.verification else None
     test_profile = session_verify.profile(args.verification.resolve(strict=True)) if args.verification else None
     if args.product_tools:
         handle = common.load_handle(args.handle.resolve(strict=True))
@@ -356,7 +411,10 @@ def main(argv: list[str] | None = None) -> int:
     mcp_config = args.output / "mcp-config.json"
     mcp_config.write_text(json.dumps({"mcpServers": servers}, indent=2) + "\n", encoding="utf-8", newline="\n")
     argv_out = command(common.find_claude(), args.model, args.arm, mcp_config, args.max_round_trips, bool(args.skill_mode), args.product_tools, bool(test_profile))
+    if args.max_budget_usd is not None:
+        argv_out.extend(["--max-budget-usd", args.max_budget_usd])
     env = common.clean_child_env()
+    env.pop("AIRK_ASSIST_PROFILE", None)
     settings = {}
     if args.skill_mode:
         settings["enabledPlugins"] = {"cc-plugin-plugin-authoring@builtin": False}
@@ -382,6 +440,8 @@ def main(argv: list[str] | None = None) -> int:
     if args.product_hooks:
         # The product's own entries (contract decision A7), pointed at the series' private service.
         product = json.loads(args.product_hooks.read_text(encoding="utf-8"))
+        if product.get("profile"):
+            env["AIRK_ASSIST_PROFILE"] = product["profile"]
         hook = " ".join(subprocess.list2cmdline([part]) for part in
                         [Path(product["airkctl"]).as_posix(), "--service-runtime-dir", Path(product["control"]).as_posix(),
                          "hook", "claude-code"])
@@ -423,7 +483,8 @@ def main(argv: list[str] | None = None) -> int:
     wall = round(time.monotonic() - started, 3)
     if args.checked_windows:
         subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "Audit", "-Session", str(args.output)], check=True)
-    summary = summarize(common.read_jsonl(args.output / "stream.jsonl"))
+    actor_events = common.read_jsonl(args.output / "stream.jsonl")
+    summary = summarize(actor_events)
     answer = summary.pop("final_message")
     (args.output / "answer.md").write_text(answer, encoding="utf-8", newline="\n")
     patch, changed = changes(snapshot, work)
@@ -462,12 +523,14 @@ def main(argv: list[str] | None = None) -> int:
         hook_config = json.loads(args.study_hooks.read_text(encoding="utf-8"))
         hook_log = Path(hook_config["log"])
         session["study_hooks"] = {"config": hook_config, "events": common.read_jsonl(hook_log) if hook_log.is_file() else []}
+    if args.product_hooks:
+        session["product_hooks"] = product
     if args.prepared_work:
         session["prepared_workspace"] = {"work": str(work), "baseline": str(snapshot),
                                          "mcp_catalog_valid": offered_mcp == expected_mcp}
     if test_profile:
         receipts = sorted((args.output / "verification").glob("*/result.json"), key=lambda p: int(p.parent.name))
-        session["verification"] = {"profile_sha256": common.sha256_file(frozen_profile),
+        session["verification"] = {"profile_sha256": common.sha256_file(frozen_profile), "source_sha256": profile_sha,
                                    "surface_valid": offered_mcp == expected_mcp,
                                    "runs": [common.read_json(path) for path in receipts],
                                    "incomplete_calls": [p.name for p in (args.output / "verification").iterdir()
@@ -501,13 +564,24 @@ def main(argv: list[str] | None = None) -> int:
             proof["valid"] = frozen.finish(before, proof["after"], session["tool_uses"], changed, answer)
         except (OSError, ValueError, RuntimeError, KeyError) as error:
             proof["error"] = str(error)
+    if args.product_hooks and product.get("profile"):
+        control = Path(product["control"])
+        try:
+            rows = common.read_jsonl(control / "agent-trace.1.jsonl") + common.read_jsonl(control / "agent-trace.jsonl")
+            session["hook_delivery"] = heron_delivery(actor_events, rows, product)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+            # Write the paid actor receipt, including its cost, even when the treatment is invalid.
+            session["hook_delivery"] = {"valid": False, "error": str(error)}
     with (args.output / "session.json").open("x", encoding="utf-8", newline="\n") as file:
         file.write(json.dumps(session, indent=2, sort_keys=True) + "\n")
     print(f"{task.get('repository')}-{task.get('slot')} {args.arm} {args.model} completed={session['completed']} "
           f"round_trips={session['round_trips']} cost=${session['cost_usd']} gather_calls={len(calls)} "
           f"changed={len(changed)} wall={wall}s", flush=True)
-    if args.product_tools or test_profile or args.prepared_work:
-        valid = offered_mcp == expected_mcp and session.get("product_surface_valid", True)
+    if args.checked_windows:
+        session_verify.guard("Audit", args.output)
+    if args.product_tools or test_profile or args.prepared_work or args.max_budget_usd:
+        valid = (offered_mcp == expected_mcp and session.get("product_surface_valid", True)
+                 and session.get("hook_delivery", {}).get("valid", True))
         if args.live_layout == "qwen-finalist":
             valid = valid and session["companion_admission"]["valid"]
         if args.research_frozen_index:

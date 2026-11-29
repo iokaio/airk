@@ -26,6 +26,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import hashlib
+import re
+from decimal import Decimal
 import pathlib
 import subprocess
 import sys
@@ -34,11 +37,75 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY_FOLDER = {"servicewire": "ServiceWire"}
 
 
-def spent(folders: list[pathlib.Path]) -> float:
-    total = 0.0
-    for folder in folders:
+HERON = {"cover-only": (False, 1.0), "small-map": (True, 0.5), "default-map": (True, 1.0)}
+
+
+def guard_receipt(path: pathlib.Path, after=False):
+    subprocess.run(["pwsh", "-NoProfile", "-File", str(HERE / "checked_cost_fixture.ps1"),
+                    "-Mode", "AfterReceipt" if after else "BeforeReceipt", "-Session", str(path)], check=True)
+
+
+def publish(path: pathlib.Path, value: dict, checked: bool):
+    """Publish complete JSON. The fixture only enumerates names ending in .json."""
+    if path.exists():
+        if checked:
+            guard_receipt(path, after=True)
+        if json.loads(path.read_text(encoding="utf-8")) != value:
+            raise ValueError(f"existing receipt differs: {path}")
+        return
+    pending = path.with_suffix(path.suffix + ".pending")
+    if checked:
+        guard_receipt(pending)
+        guard_receipt(path)
+    with pending.open("x", encoding="utf-8") as output:
+        json.dump(value, output)
+    if checked:
+        guard_receipt(pending, after=True)
+    pending.rename(path)
+    if checked:
+        guard_receipt(path, after=True)
+
+
+def checked_publication(answer, root, arm):
+    enabled, scale = HERON[arm]
+    if not (answer.get("ok") is True and answer.get("profile") == arm
+            and pathlib.Path(answer.get("root") or "").resolve() == root.resolve()
+            and answer.get("binding") and isinstance(answer.get("publication"), str)
+            and answer["publication"].startswith("airk-r1:") and answer.get("revision") == answer["publication"]
+            and answer.get("settings_digest") and answer.get("trace_level") == "summary" and answer.get("map_enabled") is enabled
+            and answer.get("map_budget_scale") == scale and answer.get("covering_enabled") is True
+            and answer.get("related_enabled") is False):
+        raise ValueError(f"index publication or resolved settings do not match {arm}")
+
+
+def actor_arguments(arguments, profiles, task):
+    result = list(arguments)
+    if "--checked-windows" not in result:
+        result.append("--checked-windows")
+    if task["repository"].lower() == "servicewire" and "check" in task and not profiles:
+        raise ValueError("ServiceWire requires a fixed actor verification profile")
+    if profiles:
+        path = profiles / (task["id"] + ".json")
+        if path.is_file():
+            if "--verification" not in result:
+                raise ValueError("actor profile supplied for task without visible verification")
+            result[result.index("--verification") + 1] = str(path.resolve(strict=True))
+        elif task["repository"].lower() == "servicewire" and "check" in task:
+            raise ValueError("missing fixed ServiceWire actor verification profile")
+    return result
+
+
+def spent(folders: list[pathlib.Path]) -> Decimal:
+    total = Decimal(0)
+    for folder in set(path.resolve(strict=True) for path in folders):
+        for stream in folder.glob("*/stream.jsonl"):
+            if not (stream.parent / "session.json").is_file():
+                raise ValueError(f"unsettled model spend: {stream.parent}")
         for receipt in folder.glob("*/session.json"):
-            total += float(json.loads(receipt.read_text(encoding="utf-8")).get("cost_usd") or 0.0)
+            amount = Decimal(str(json.loads(receipt.read_text(encoding="utf-8"))["cost_usd"]))
+            if not amount.is_finite() or amount < 0:
+                raise ValueError(f"invalid spend: {receipt}")
+            total += amount
     return total
 
 
@@ -47,27 +114,65 @@ def run(command: list[str]) -> subprocess.CompletedProcess:
                           errors="replace")
 
 
-def prepare_indexed(args: argparse.Namespace, home: pathlib.Path, output: pathlib.Path, name: str) -> str | None:
-    """Make the session's checked working copy, then have the Heron fixture index it. None when ready."""
+def prepare_indexed(args: argparse.Namespace, home: pathlib.Path, output: pathlib.Path, name: str, arm: str) -> dict:
+    """Return the fixture publication for this checked working directory and requested profile."""
     import time
     guard = HERE / "checked_cost_fixture.ps1"
     if not (output / "work").is_dir():
         made = subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "Prepare", "-Session", str(output),
                                "-Snapshot", str(home / "tree")], capture_output=True, text=True)
         if made.returncode:
-            return f"prepare failed: {made.stderr.strip()[-300:]}"
+            raise ValueError(f"prepare failed: {made.stderr.strip()[-300:]}")
     request = args.heron_fixture / "requests" / f"{name}.json"
     response = args.heron_fixture / "responses" / f"{name}.json"
-    if not response.is_file():
-        request.write_text(json.dumps({"root": str((output / "work").resolve()), "data": str((args.series / f"{name}.index-data").resolve()),
-                                       "label": name.replace(".", "-")}), encoding="utf-8")
+    root = (output / "work").resolve(strict=True)
+    spec = {"root": str(root), "data": str((args.series / f"{name}.index-data").resolve()), "label": name.replace(".", "-")}
+    if arm in HERON:
+        spec["profile"] = arm
+    if response.exists() and not request.exists():
+        raise ValueError("fixture response has no matching request")
+    if arm in HERON:
+        guard_receipt(pathlib.Path(spec["data"]))
+    publish(request, spec, arm in HERON)
     deadline = time.monotonic() + 1500
     while not response.is_file():
         if time.monotonic() > deadline:
-            return "index request timed out"
+            raise ValueError("index request timed out")
         time.sleep(2)
+    if arm in HERON:
+        guard_receipt(response, after=True)
     answer = json.loads(response.read_text(encoding="utf-8"))
-    return None if answer.get("ok") else f"index failed: {answer.get('error', '')[:300]}"
+    if not answer.get("ok"):
+        raise ValueError(f"index failed: {answer.get('error', '')[:300]}")
+    if arm in HERON:
+        checked_publication(answer, root, arm)
+    return answer
+
+
+def checked_delivery(data, arm):
+    evidence = data.get("hook_delivery") or {}
+    publication = (data.get("product_hooks") or {}).get("fixture_publication") or {}
+    if (evidence.get("valid") is not True or evidence.get("profile") != arm
+            or evidence.get("settings_digest") != publication.get("settings_digest")
+            or not evidence.get("session_id") or not evidence.get("events", {}).get("session_start")):
+        raise ValueError(f"no valid service-observed {arm} treatment for the paid actor session")
+    return evidence["events"]
+
+
+def check_verification(data, arguments):
+    if "--verification" in arguments:
+        verification = data.get("verification") or {}
+        profile_path = pathlib.Path(arguments[arguments.index("--verification") + 1])
+        if (not verification.get("surface_valid") or verification.get("incomplete_calls")
+                or verification.get("source_sha256") != hashlib.sha256(profile_path.read_bytes()).hexdigest()):
+            raise ValueError("visible verification incomplete or profile changed")
+
+
+def check_grade(result, task, task_digest):
+    if (result.get("task") != task["id"] or result.get("task_sha256") != task_digest
+        or ("check" in task and (result.get("graded") is not True or not isinstance(result.get("passed"), bool)))
+        or ("check" not in task and not (result.get("kind") == "research" and result.get("answer")))):
+        raise ValueError("missing or mismatched grading evidence")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -79,10 +184,11 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repeats", type=int, default=2)
     parser.add_argument("--first-repeat", type=int, default=1)
     parser.add_argument("--model", default="claude-sonnet-5-5")
-    parser.add_argument("--ceiling", required=True, type=float, help="USD; no session starts at or past it")
-    parser.add_argument("--reserve-per-session", type=float, default=1.0, help="USD assumed for the next session")
+    parser.add_argument("--ceiling", required=True, type=Decimal, help="USD; no session starts at or past it")
+    parser.add_argument("--reserve-per-session", type=Decimal, default=Decimal("1"), help="USD assumed for the next session")
     parser.add_argument("--count-spend", nargs="*", default=[], type=pathlib.Path, help="other series folders that count")
-    parser.add_argument("--arms", nargs="+", default=["plain"],
+    parser.add_argument("--actor-profiles", type=pathlib.Path, help="fixed visible verification overrides, <task-id>.json")
+    parser.add_argument("--arms", nargs="+", default=["plain"], choices=["plain", "map", "map-tests", "airk-hooks", *HERON],
                         help="plain (control), map (session-start map) or map-tests (map plus covering tests after an edit); "
                              "arms of one task and repeat run back to back")
     parser.add_argument("--heron-fixture", type=pathlib.Path,
@@ -91,40 +197,102 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--maps", type=pathlib.Path, help="folder of hand-written maps, <repository>.md, for the map arms")
     args = parser.parse_args(argv)
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
-    args.series.mkdir(parents=True, exist_ok=True)
+    for field in ("series", "snapshots", "repos", "heron_fixture", "airkctl", "maps", "actor_profiles"):
+        value = getattr(args, field)
+        if value:
+            setattr(args, field, value.resolve())
+    args.tasks = [path.resolve(strict=True) for path in args.tasks]
+    checked = bool(set(args.arms) & HERON.keys()) or bool(args.heron_fixture)
+    if not (args.ceiling.is_finite() and args.ceiling > 0 and args.reserve_per_session.is_finite() and args.reserve_per_session >= 0):
+        parser.error("supply a positive ceiling and nonnegative reserve")
+    if set(args.arms) & HERON.keys() and not (args.heron_fixture and args.airkctl and args.airkctl.is_file()):
+        parser.error("Heron requires a private fixture and its matched airkctl")
+    if checked:
+        guard_receipt(args.series)
+    args.series.mkdir(parents=not checked, exist_ok=True)
+    if checked:
+        guard_receipt(args.series, after=True)
     log = args.series / "series.jsonl"
-    done = {json.loads(line)["session"] for line in log.read_text(encoding="utf-8").splitlines()} if log.is_file() else set()
+    rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
+    done = {row["session"]: row for row in rows}
+    if len(done) != len(rows):
+        raise ValueError("duplicate session in series log")
+    if checked and args.reserve_per_session <= 0:
+        parser.error("checked series require a positive per-session reserve and cap")
     for repeat in range(args.first_repeat, args.first_repeat + args.repeats):
         for task_file, arm in [(t, a) for t in args.tasks for a in args.arms]:
             task = json.loads(task_file.read_text(encoding="utf-8"))
             name = f"{task['id']}.{arm}.r{repeat}"
+            if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", task["id"]):
+                raise ValueError("unsafe task ID")
+            output = args.series / name
+            receipt = output / "session.json"
+            grade = output / "grade" / "grade.json"
+            task_digest = hashlib.sha256(task_file.read_bytes()).hexdigest()
             if name in done:
+                if not receipt.is_file() or not grade.is_file():
+                    raise ValueError(f"{name}: logged session is missing its model or grading receipt")
+                previous = json.loads(receipt.read_text(encoding="utf-8"))
+                if not previous.get("completed") or previous.get("exit_code") != 0 or previous.get("timed_out"):
+                    raise ValueError(f"{name}: logged session has a failed model receipt")
+                prior_grade = json.loads(grade.read_text(encoding="utf-8"))
+                check_grade(prior_grade, task, task_digest)
+                row = done[name]
+                if (row.get("runner_exit") != 0 or row.get("completed") is not True
+                        or row.get("graded") != prior_grade["graded"] or row.get("passed") != prior_grade.get("passed")
+                        or row.get("cost_usd") != previous.get("cost_usd") or previous.get("model") != args.model):
+                    raise ValueError(f"{name}: incomplete or inconsistent session row")
+                if checked:
+                    home = args.snapshots / task["id"]
+                    original = json.loads((home / "prepared.json").read_text(encoding="utf-8"))
+                    if original.get("task_sha256") != task_digest:
+                        raise ValueError(f"{name}: prepared task changed")
+                    check_verification(previous, actor_arguments(original["runner_arguments"], args.actor_profiles, task))
+                if arm in HERON:
+                    product = previous.get("product_hooks") or {}
+                    if product.get("profile") != arm:
+                        raise ValueError(f"{name}: recorded actor profile differs")
+                    checked_publication(product.get("fixture_publication") or {}, output / "work", arm)
+                    if row.get("hook_events") != checked_delivery(previous, arm):
+                        raise ValueError(f"{name}: logged treatment differs from the actor receipt")
                 continue
             total = spent([args.series, *args.count_spend])
-            if total + args.reserve_per_session > args.ceiling:
+            if not receipt.exists() and (total >= args.ceiling or total + args.reserve_per_session > args.ceiling):
                 print(f"STOP before {name}: spent ${total:.2f}, ceiling ${args.ceiling:.2f}")
                 return 2
             repo = args.repos / REPOSITORY_FOLDER.get(task["repository"].lower(), task["repository"])
             home = args.snapshots / task["id"]
             if not (home / "prepared.json").is_file():
+                if checked:
+                    raise ValueError(f"prepare and freeze the snapshot before the checked series: {home}")
                 made = run(["study_session.py", "prepare", "--task", str(task_file), "--repo", str(repo),
                             "--snapshots", str(args.snapshots)])
                 if made.returncode:
                     print(f"{name}: prepare failed: {made.stderr.strip()[-300:]}")
                     return 1
-            arguments = json.loads((home / "prepared.json").read_text(encoding="utf-8"))["runner_arguments"]
-            output = args.series / name
-            receipt = output / "session.json"
+            prepared = json.loads((home / "prepared.json").read_text(encoding="utf-8"))
+            if checked and prepared.get("task_sha256") != hashlib.sha256(task_file.read_bytes()).hexdigest():
+                raise ValueError(f"prepared task identity changed: {name}")
+            arguments = prepared["runner_arguments"]
+            if checked or args.actor_profiles:
+                arguments = actor_arguments(arguments, args.actor_profiles, task)
             extra = []
-            if arm == "airk-hooks":
+            if arm in HERON or arm == "airk-hooks":
                 # The session folder is prepared and indexed by the product service before the agent starts.
-                prepared = prepare_indexed(args, home, output, name)
-                if prepared is not None:
-                    print(f"{name}: {prepared}")
-                    return 1
+                ready_path = args.heron_fixture / "ready.json"
+                guard_receipt(ready_path, after=True)
+                ready = json.loads(ready_path.read_text(encoding="utf-8"))
+                treatment = "default-map" if arm == "airk-hooks" and "profiles" in ready else arm
+                if treatment in HERON and treatment not in ready.get("profiles", {}):
+                    raise ValueError(f"fixture did not register profile {treatment}")
+                publication = prepare_indexed(args, home, output, name, treatment)
                 hooks_file = args.series / f"{name}.product-hooks.json"
-                ready = json.loads((args.heron_fixture / "ready.json").read_text(encoding="utf-8"))
-                hooks_file.write_text(json.dumps({"airkctl": str(args.airkctl), "control": ready["control"]}), encoding="utf-8")
+                hook_config = {"airkctl": str(args.airkctl), "control": ready["control"]}
+                if treatment in HERON:
+                    if publication["settings_digest"] != ready["profiles"][treatment]["settings_digest"]:
+                        raise ValueError(f"{name}: effective settings differ from the frozen fixture configuration")
+                    hook_config.update(profile=treatment, fixture_publication=publication)
+                publish(hooks_file, hook_config, checked)
                 extra = ["--product-hooks", str(hooks_file), "--prepared-work"]
             elif arm != "plain":
                 # The hook's own files sit beside the session folder, which the runner creates itself.
@@ -140,36 +308,53 @@ def main(argv: list[str] | None = None) -> int:
                 # A session that ran outside this script (the pilot) is recorded and graded, not run again.
                 session = subprocess.CompletedProcess([], 0, "", "")
             else:
+                remaining = args.ceiling - total
+                cap = min(remaining, args.reserve_per_session) if checked else remaining
                 session = run(["agent_cost_run.py", *arguments, *extra, "--model", args.model, "--max-round-trips", "80",
-                               "--output", str(output)])
+                               "--max-budget-usd", format(cap, "f"), "--output", str(output)])
             record = {"session": name, "task": task["id"], "arm": arm, "kind": task["kind"], "width": task["width"],
                       "repository": task["repository"], "runner_exit": session.returncode}
             if receipt.is_file():
                 data = json.loads(receipt.read_text(encoding="utf-8"))
+                if arm in HERON:
+                    record["hook_events"] = checked_delivery(data, arm)
+                if session.returncode or data.get("exit_code") != 0 or not data.get("completed") or data.get("timed_out"):
+                    raise ValueError(f"{name}: model run failed; retained receipt {receipt}")
+                if arm in HERON and data.get("product_hooks") != hook_config:
+                    raise ValueError(f"{name}: session receipt lacks the selected treatment")
+                if checked:
+                    check_verification(data, arguments)
                 hooks = (data.get("study_hooks") or {}).get("events") or []
                 record.update(hook_added_bytes=sum(e.get("added_bytes") or 0 for e in hooks),
                               hook_additions=sum(1 for e in hooks if e.get("added_bytes")))
+                if arm in HERON:
+                    record.update(hook_added_bytes=sum(v["bytes"] for v in record["hook_events"].values()),
+                                  hook_additions=sum(v["additions"] for v in record["hook_events"].values()))
                 record.update(cost_usd=data.get("cost_usd"), round_trips=data.get("round_trips"),
                               completed=data.get("completed"), tool_uses=data.get("tool_uses"),
                               wall_seconds=data.get("wall_seconds"),
                               test_runs=len((data.get("verification") or {}).get("runs") or []))
-                grade = output / "grade" / "grade.json"
                 graded = None if grade.is_file() else run(
                     ["study_session.py", "grade", "--task", str(task_file), "--repo", str(repo),
                      "--session", str(output), "--out", str(output / "grade")])
                 if grade.is_file():
                     result = json.loads(grade.read_text(encoding="utf-8"))
+                    if graded and graded.returncode:
+                        raise ValueError(f"{name}: grading process failed")
+                    check_grade(result, task, task_digest)
                     record.update(graded=result.get("graded"), passed=result.get("passed"), caught=result.get("caught"))
                 else:
-                    record.update(grade_error=graded.stderr.strip()[-300:])
+                    raise ValueError(f"{name}: grading failed: {graded.stderr.strip()[-300:]}")
             else:
-                record.update(runner_error=session.stderr.strip()[-300:])
+                raise ValueError(f"{name}: missing model receipt: {session.stderr.strip()[-300:]}")
+            if checked:
+                guard_receipt(log)
             with log.open("a", encoding="utf-8", newline="\n") as stream:
                 stream.write(json.dumps(record) + "\n")
+            if checked:
+                guard_receipt(log, after=True)
             print(f"{name}: cost {record.get('cost_usd')} trips {record.get('round_trips')} "
-                  f"tests {record.get('test_runs')} passed {record.get('passed')}"
-                  + (f" ERROR {record.get('runner_error') or record.get('grade_error')}"
-                     if record.get("runner_error") or record.get("grade_error") else ""))
+                  f"tests {record.get('test_runs')} passed {record.get('passed')}")
     print(f"series complete; spent ${spent([args.series, *args.count_spend]):.2f} counted against ${args.ceiling:.2f}")
     return 0
 

@@ -2886,8 +2886,8 @@ section or step named holds the detail. Update this list as work closes.
 - [x] 0.1 Delivery probe on Claude Code
 - [x] 0.2 Sixteen harder tasks with proven hidden checks
 - [x] 0.3 Hand-written maps and covering-test facts for the study repositories
-- [ ] 0.4 Series Gecko, three arms (running; price probe done, ceiling restated to $80)
-- [ ] Gate A: results in section 5, reviewed by the user (results written into 5.8, 28 November 2026; review pending)
+- [x] 0.4 Series Gecko, three arms (144 sessions ran; section 5.8 gives the missing grades and the $63.97 spend)
+- [x] Gate A decision, 28 November 2026. After the Gecko report, the user authorized Heron with Sonnet on a matched subset and requested its results before Ibis.
 
 ### Phase 1: the test facts, for every language
 
@@ -2913,7 +2913,7 @@ section or step named holds the detail. Update this list as work closes.
 - [x] 2.6 `airkctl agents connect`, `disconnect` and `status` handle hook entries; silent-folder list
 - [x] 2.7 `airkctl` lists and clears sessions
 - [x] The 50-millisecond "not indexed" answer measured on the native build
-- [ ] Series Heron, part 1 (harness and free smoke check done; waits for gate A)
+- [ ] Series Heron, part 1 (authorized on 28 November 2026; 11 of the original 16 tasks in each arm)
 
 ### Phase 3: the session map
 

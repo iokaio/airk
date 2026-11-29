@@ -40,6 +40,16 @@ class VerificationTest(unittest.TestCase):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
                 verify.selection(cargo, {"selectors": [bad]})
 
+    def test_exact_visible_methods_cannot_expand_to_the_whole_project(self):
+        project = "src/Tests/Unit.csproj"
+        method = project + "::App.UnitTests.RoundTrip"
+        scoped = {"kind": "dotnet-test", "projects": [project], "allowed_selectors": [method]}
+        self.assertEqual(verify.selection(scoped, {}), [method])
+        self.assertEqual(verify.selection(scoped, {"selectors": [method]}), [method])
+        for selector in (project, project + "::RoundTrip", project + "::App.OtherTests.RoundTrip"):
+            with self.subTest(selector=selector), self.assertRaises(ValueError):
+                verify.selection(scoped, {"selectors": [selector]})
+
     def test_build_profiles_are_validated(self):
         import tempfile
         with tempfile.TemporaryDirectory() as folder:

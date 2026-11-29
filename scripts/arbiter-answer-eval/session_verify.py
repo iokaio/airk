@@ -99,6 +99,13 @@ def profile(path):
         data = dict(data, target_dir="session")
     else:
         raise ValueError("Unknown verification profile")
+    if "allowed_selectors" in data:
+        allowed = data["allowed_selectors"]
+        if data["kind"] != "dotnet-test" or not isinstance(allowed, list) or not allowed:
+            raise ValueError("allowed_selectors requires a nonempty list of exact .NET test selectors")
+        selection(data, {"selectors": allowed})
+        if any("::" not in item for item in allowed) or len({item.partition("::")[0] for item in allowed}) != 1:
+            raise ValueError("List exact .NET test methods from one project")
     extra = data.get("env", {})
     if extra and data["kind"] not in BUILD_KINDS:
         raise ValueError("Only the build kinds take profile environment settings")
@@ -134,6 +141,11 @@ def selection(data, args):
             if unit not in units or (sep and not pattern.fullmatch(name)):
                 raise ValueError(f"Select a listed {'project' if data['kind'] == 'dotnet-test' else 'package'}, "
                                  f"optionally followed by :: and a test name: {item}")
+        if "allowed_selectors" in data:
+            allowed = data["allowed_selectors"]
+            if any(item not in allowed for item in selected):
+                raise ValueError("Choose only test methods listed in this profile")
+            return selected or list(allowed)
         return selected or list(units)
     names = [case["name"] for case in data["cases"]]
     if any(x not in names for x in selected):
@@ -165,6 +177,8 @@ class Server:
                  "node-cases": "public Node contract cases",
                  "dotnet-test": "the listed .NET test projects, or project::Name to run tests whose full name contains Name,",
                  "cargo-test": "the listed Rust packages, or package::name to run tests whose path contains name,"}[data["kind"]]
+        if "allowed_selectors" in data:
+            label = "the listed exact .NET test methods"
         if data["kind"] == "cargo-test":
             # Beside the editable checkout, never inside it, and never shared with another checkout.
             target = self.session / "cargo-target"
@@ -221,7 +235,10 @@ class Server:
                         # holds files in the session and outlives the run.
                         "-p:UseSharedCompilation=false", "-nodeReuse:false"]
                 if names:
-                    argv += ["--filter", "|".join(f"FullyQualifiedName~{name}" for name in names)]
+                    predicate = "FullyQualifiedName=" if "allowed_selectors" in self.data else "FullyQualifiedName~"
+                    argv += ["--filter", "|".join(f"{predicate}{name}" for name in names)]
+                if "allowed_selectors" in self.data:
+                    argv += ["--", "RunConfiguration.TreatNoTestsAsError=true"]
             else:
                 manifest = (self.work / self.data.get("manifest", "Cargo.toml")).resolve()
                 argv = [exe, "test", "--offline", "--manifest-path", str(manifest), "--target-dir", self.data["target_dir"],
