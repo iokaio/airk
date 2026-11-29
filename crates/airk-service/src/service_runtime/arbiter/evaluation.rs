@@ -25,6 +25,7 @@ impl Owner {
 
 /// Runs every stage's release, then joins any failures into one error, so one
 /// stage's failure never leaves another stage's private entries resident.
+#[cfg(all(windows, target_arch = "x86_64", feature = "gpu-cuda"))]
 fn release_every_stage<'a>(
     releases: impl IntoIterator<Item = Box<dyn FnOnce() -> Result<()> + 'a>>,
 ) -> Result<()> {
