@@ -410,3 +410,10 @@ Integration: seven files, byte-identical to the reviewed worktree, no `#[path]`.
 | u12_hunks_outside_login1 | scope_correction |
 
 The coordinator spot-checked `read_live`'s `expires_at > now()` filter. The key is held in Grok's session log, which now lives at `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (SHA-256 `5E453B5D…`). It was moved from `returns/` because that log now contains a sealed key. Copilot must not see it.
+
+**Dispatches:**
+
+| Packet | Seat | Dispatch | Task | Packet SHA-256 | Work |
+| --- | --- | --- | --- | --- | --- |
+| C8-fixture-copilot-1 | Copilot | `ctx_0d5460d3bb6e` | `task_29358a90cb14` | `3EBF60BE…` | Independent source for an expectation, with a control from the same generator |
+| N24-fixture-grok-1 | Grok | `ctx_329ae452531c` | `task_01acedd73726` | `BDDC2D6C…` | Multi-process timeline with a database or generation ordering authority, composed excerpts |
