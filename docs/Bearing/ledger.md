@@ -291,3 +291,42 @@ Grading note: the runner refuses expectation files inside the build checkout. Se
 - **Process check:** the Clippy run Codex saw in `target-codex` was its own earlier runner check (`bearing_replay`, timings `cargo-timing-20261129T2217…`). Codex2 builds only in `target-codex2`. No target had two owners at once.
 
 Next action: look for a verified local copy of that exact archive, or a verified static ORT build, from earlier campaigns before anything else.
+**C2-review-codex3-1 returned → C2 attempt 1 rejected for integration.** The independent Codex reviewer worked read-only from base `3dcd1683`; its session log is retained as `artifacts/bearing/returns/codex-session-rollout-2026-11-29T15-23-25-01a22967-e804-7723-b95f-c8f7a576147d.jsonl` (SHA-256 `8B1E5FAD…`). The coordinator confirmed two blockers in the code: `script()` treats any quoted path followed by `:` as an output key, even in comments, and `read_text` checks only the leaf with `symlink_metadata`, so parent junctions are followed.
+
+Blockers:
+1. Path containment and the open/size race.
+2. Comment or dead-map output keys, and unverified "maintained inputs".
+3. A method name alone selecting a field owner (the `GetItemAsync` return-type or summary request directs an API-schema edit).
+4. Observation fingerprints discarded.
+5. Unbounded and abandoned background work past the deadline.
+6. No turn or root recheck and no atomic admission.
+7. Default-true switch with digest omission. This one waits on the user's decision.
+
+Should-fix items: budget policy resolution, `cut_to` limits, retaining clues beyond identifiers, missing controls, a non-independent digest test, and stale settings docs. Several shared-path findings (2, 3, 4, 6) match what the C3 design asked for independently.
+
+**C2-impl-claude-2 dispatched.** Claude worker, same worktree, reset to `3dcd1683`; dispatch `ctx_e2f28e3a1d62`, task `task_081e1431f441`, packet SHA-256 `DB3B0335…`. It fixes items 1–6 and the should-fix list. The switch handling waits for the user and is isolated so it can be flipped. The native target `D:\code\Github\airk\target` is lent to the Claude worker again; no compilers were running at handover.
+
+**C3 resolver integrated (`0d822fcf`).** Coordinator review accepted the pure resolver:
+- precedence order key-per-file > argv > Compose environment > user secrets > app-named JSON > `appsettings.<env>.json` > `appsettings.json` > host fallback > property default;
+- `__`→`:` key mapping, case-insensitive;
+- a strict Compose subset reader with named refusals;
+- allowlisted boolean output only.
+
+One note, not a blocker: a blocker raised by a lower-priority source still downgrades the result to conditional. That is conservative.
+
+It is compiled only under `cfg(test)` (one line in `agent_hooks.rs`) and is not wired, so delivery order is unchanged: C2 delivers first. Files are byte-identical to Codex2’s worktree. Checks used `CARGO_TARGET_DIR=artifacts/bearing/target-codex2`, borrowed from the idle Codex2 and now returned:
+- `cargo clippy --locked --all-targets --timings -p airk-service -- -D warnings` passed with no allowances in 81 s.
+- `cargo nextest run --profile ci -p airk-service --lib --locked --timings -E 'test(service_runtime::agent_hooks::)'` passed 28/28, 282 skipped, in 43 s. That covers the 15 C3 tests and the existing covering tests.
+
+**N21.**
+- **Fixture (Grok), verified.** munarium `.github/CODEOWNERS` has the single rule `*   @tylerje` (line 7). "authority enrollment cannot be replaced" comes from `munarium-store-mem/src/platform_authority.rs:39` and `munarium-store-pg/src/platform_authority.rs:45`. "authority tenant mismatch" comes from the pg store only, at `:28`.
+- **Coverage gap.** The register’s N21 control ("shared wording in two components leaves the owner unresolved") has no natural instance in the roster. The single owner resolves while the component stays unresolved. The two-owner control exists only as a seeded CODEOWNERS edit.
+- **Held-out key (Copilot).** `artifacts/bearing/sealed/N21-oracle-copilot-1.report.md` (SHA-256 `5F247E82…076A`) seals five controls: store unknown, postgres stated, tenant-mismatch contradiction, seeded second owner, and paraphrase silence.
+
+**Static ORT inputs found locally.** A D: search (about 12 min, read-only) found:
+- copies of the exact pinned archive (278,646,793 bytes) under `artifacts/advanced-split/ort130-*/downloads/source.tar.gz`;
+- finished static ORT builds, the newest `artifacts/advanced-split/ort130-x64-owned-r7` (`b/Release/onnxruntime_session.lib`, 24 Nov).
+
+**INF-provision-codex-2 dispatched.** Codex, dispatch `ctx_c9779783a6e5`, task `task_a10db6cfd925`, packet SHA-256 `9970E49D…`. It verifies the archive hash, then provisions offline from the local inputs without modifying `advanced-split`, then runs the native replay and feature Clippy.
+
+**Correction pending.** The 0G-runner-codex-2 message (`msg_3ad7525b740e`) reached the Codex worker while it was finishing INF-1, and that worker then settled without acting on it. It will be re-sent as its own follow-up task after INF-2.
