@@ -18,7 +18,9 @@ param(
     [ValidateRange(0, [long]::MaxValue)][long]$OtherSourceReservation = 0,
     [ValidateRange(0, [long]::MaxValue)][long]$OtherCacheReservation = 0,
     [string]$OtherReservationOwner,
-    [Parameter(Mandatory)][long]$CacheVolumeReservation
+    [Parameter(Mandatory)][long]$CacheVolumeReservation,
+    # Phase ceiling in USD; defaults to the plan's $25 (Part 1) and $20 (Part 2).
+    [ValidateRange(1, 200)][decimal]$CeilingUsd
 )
 $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
@@ -85,7 +87,7 @@ if ($G1TimingReplay) {
     $arms = @('edit-only')
     $replayPath = Get-AirkCheckedPath (Resolve-Path -LiteralPath $G1TimingReplay).Path $private
 }
-$ceiling = if ($Part -eq 1) { '25' } else { '20' }
+$ceiling = if ($PSBoundParameters.ContainsKey('CeilingUsd')) { "$CeilingUsd" } elseif ($Part -eq 1) { '25' } else { '20' }
 $info = [Diagnostics.ProcessStartInfo]::new((Get-Command python -CommandType Application | Select-Object -First 1).Source)
 $info.UseShellExecute = $false
 $info.CreateNoWindow = $true
