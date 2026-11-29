@@ -417,3 +417,29 @@ The coordinator spot-checked `read_live`'s `expires_at > now()` filter. The key 
 | --- | --- | --- | --- | --- | --- |
 | C8-fixture-copilot-1 | Copilot | `ctx_0d5460d3bb6e` | `task_29358a90cb14` | `3EBF60BE…` | Independent source for an expectation, with a control from the same generator |
 | N24-fixture-grok-1 | Grok | `ctx_329ae452531c` | `task_01acedd73726` | `BDDC2D6C…` | Multi-process timeline with a database or generation ordering authority, composed excerpts |
+
+**C2-impl-claude-2 returned → awaiting Codex re-review.** The Claude worker reports `worker_done`, succeeded, base `3dcd1683`. It reports fixes for items 1–10:
+- contained reads checked through the handle;
+- comment-aware output maps and reads it has verified;
+- a field owner only when the prompt names both an entry and the field;
+- binding to the read's fingerprints;
+- global caps, a cancel flag, one resolution per session and the shared `afterTool` window;
+- atomic admission checked against a ticket;
+- budgets scoped to the repository;
+- owner names kept out of the ranking clues;
+- CONTRACT, help docs and the regenerated help JSON;
+- a digest test pinned to `5ad3b26940cdb2e2`.
+
+Reported checks: Clippy `-D warnings` with no allowances for `airk-core`, `airk-service` and `airk-cli --test agent_hooks`; Nextest 58/58 passing, including a real junction test. The munarium "HTTP path" request now gets the **conditional** hint, because A14 clues cannot name a non-code field; a field-vocabulary proposal was not made.
+
+Still open: service-level tests for timeout, the in-flight guard and the shared window; the end-to-end run; `README.md:11`, `packages/vscode/README.md:94`, the release notes and the UI help manifest; the switch default (two constants and tests).
+
+Audit: no foreign-owned files, no compilers left running, no new `%TEMP%` helpers. Target `D:\code\Github\airk\target` returned to the coordinator. Patch: `artifacts/bearing/returns/C2-impl-claude-2.patch` (SHA-256 `2CC9902F…`). Report: `artifacts/bearing/returns/C2-impl-claude-2-report.md`. Re-review: Codex (`bearing-codex3`), dispatch `ctx_670ba5034453`, task `task_ca60d6f5d977`, packet SHA-256 `606812C1…`.
+
+**C8-fixture-copilot-1 returned → verified.**
+- **Expectation:** `("head-conflict", Some((false, "reread")))` at munarium `server/src/munarium-server/src/clearview_r11_tests.rs:13`.
+- **Independent source:** the hand-written error registry `server/docs/api/errors.md:30`. Its `head-conflict` row reads `false` / `reread`, "Never replay the stale request".
+- **Same-source control:** the REST/gRPC hint agreement test, which derives both values from `retry_hint`.
+- **Seeded change:** a text-only move of `head-conflict` into the retry-later arm. The correct response is fix_code.
+
+The coordinator checked both cited lines. Report: `artifacts/bearing/returns/C8-fixture-copilot-1.report.md` (SHA-256 `C36979B0…`). Copilot owns C8, so Grok seals its held-out controls next.
