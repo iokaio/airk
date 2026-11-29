@@ -2,6 +2,8 @@
 
 **Bearing helps an AI agent decide what to do next by bringing it one repository fact that matters to the task at hand.** Sometimes the right result is silence. The first users are developers and maintainers who ask an agent to change software, review a patch, explain a failure, write a guide or report what has actually been verified.
 
+**Bearing’s primary goal is a better outcome for the user at a reasonable cost.** A fix that survives an upgrade, a review that catches a consequential regression, or a guide that works on the first attempt can justify extra tokens, compute or time. Judge the improvement against the task’s stakes and the user’s budget. When two approaches deliver work of comparable quality, prefer the one that costs less.
+
 ## Why the work is called Bearing
 
 *Arbiter* fit a research program concerned with judging and ranking evidence. As a product name it suggests a verdict. The developer still owns the decision, and the acting agent still does the work. *Bearing* has two meanings that fit the role we actually observed: it helps someone get their bearings, and a fact can **have a bearing on** the particular choice in front of them. The name works equally well when that choice is where to edit, whether to raise a review finding, or what a release note can truthfully say.
@@ -37,7 +39,7 @@ Arbiter remains the name on its experiments, receipts, code identities and Phase
 
 **Keep the source of truth outside the model.** Runner counts, dependency versions, precedence rules and shipment status have authoritative owners. A local Qwen 4B reranker may help choose among eligible passages when wording is ambiguous. Compare it with literal ordering on the same candidates and bounded clues. A score cannot establish which test ran or make an inaccessible source permissible. An unavailable model must leave the ordinary path usable.
 
-**Earn the first product milestone.** Give three actors the same successful command receipt showing zero executed tests. For a coding request, the useful action is to run the intended test. For a review, it is to qualify the unsupported verification claim. For a status report, it is to distinguish command success from test coverage. Repeat with a valid passing receipt and with an already obvious result. Measure the next action, final correctness, unnecessary hints, time and cost. This compares three uses of one fact before investing in a general classifier.
+**Earn the first product milestone.** Give three actors the same successful command receipt showing zero executed tests. For a coding request, the useful action is to run the intended test. For a review, it is to qualify the unsupported verification claim. For a status report, it is to distinguish command success from test coverage. Repeat with a valid passing receipt and with an already obvious result. Grade the final result first. Running the missing test may add a trip and still be the most valuable action in the session. Record the added cost and whether it was reasonable for the verification gained. This compares three uses of one fact before investing in a general classifier.
 
 Bearing could become the foundation of a standalone AI developer tool. Its durable asset would be the relationship between the user's purpose, the evidence available at a particular revision, and the actor's next decision. A separate agent loop is a later product choice. Revisit it if matched studies show that useful interventions repeatedly succeed when Bearing sees the event and fail to reach the actor because existing hosts hide it. Until then, host independence lets us test the same idea across agents and learn which part of the system contributed the benefit.
 
@@ -54,4 +56,4 @@ Bearing could become the foundation of a standalone AI developer tool. Its durab
 - [Coding playbook](coding-playbook.md) owns the ten coding scenarios, their independent witnesses and their local-model experiments.
 - [Review, writing and investigation playbook](developer-work-playbook.md) owns the 42 broader developer workflows, task recognition, client coverage and scenario-specific evidence.
 
-The catalogs describe hypotheses. A scenario earns its place in Bearing when the actor can use its evidence in time, the work improves against a fair baseline, and the cost of wrong or unnecessary hints is understood.
+The catalogs describe hypotheses. A scenario earns its place in Bearing when the actor can use its evidence in time, the work improves against a fair baseline, and the gain justifies the total cost. Savings on equivalent work are a worthwhile secondary benefit.

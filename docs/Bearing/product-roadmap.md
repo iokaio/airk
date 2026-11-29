@@ -10,6 +10,19 @@ Build one hook path for coding, review, writing and reporting. Keep the two scen
 - [Non-coding interventions](developer-work-playbook.md) defines N1–N42, including the [task-recognition design](developer-work-playbook.md#how-a-hook-would-recognize-the-task).
 - [Heron results](../arbiter/back-to-rust.md#completed-part-2-results) motivate measuring what the actor actually saw and did. This proposal is separate from Phase 7 and assigns no existing study budget, release approval or implementation status to these tasks.
 
+## How to weigh quality and cost
+
+Before a comparison, name the user-visible outcome, what counts as a material improvement or regression, and the spending and latency limits appropriate to that task. A correct upgrade for existing users can justify more verification than a routine formatting change. A study ceiling governs how much the experiment may spend; staying under it does not establish that the feature is worth its per-task cost.
+
+| Matched result | Product decision |
+| --- | --- |
+| Material quality gain within a reasonable cost | Advance on the quality evidence, including when the better result costs more. Record what the extra work bought. |
+| Comparable quality with credible savings | Prefer the cheaper path. Record an efficiency gain separately from a quality gain. |
+| Material quality loss despite savings | Keep the better-performing path. Investigate the regression before reconsidering the cheaper one. |
+| Valuable gain beyond the task’s budget, or evidence too uncertain to judge | Preserve the finding. Narrow the use case, reduce overhead or gather evidence within the authorized budget before wider use. |
+
+Report actor charges, local inference resources, latency and human correction effort where observed. Keep those measures in their own units unless there is a defensible conversion. A trip count helps explain a result; it has no fixed value regardless of whether the trip caught a defect or repeated a search.
+
 ## What the components share
 
 | Step | Owner and output | Boundary |
@@ -30,7 +43,7 @@ Each ID names an executable task. **Parallel** means independent work may procee
 
 - [ ] **0A · Scope.** Select one runner, one client with a proven post-tool result and a repository fixture with a known test selector. Freeze the baseline revision, client settings and exact input identities.
 - [ ] **0B · Parallel after 0A.** Fixture owner records complete, zero-selected, ignored, truncated, interrupted, repeated and multi-target results. Include a first executable selecting zero followed by another that actually runs the test.
-- [ ] **0C · Parallel after 0A.** Evaluation owner writes the three task prompts, a clean control and blinded rubrics independently of the parser. Record the acceptable false-hint, false-suppression and latency budgets before viewing treatment results.
+- [ ] **0C · Parallel after 0A.** Evaluation owner writes the three task prompts, a clean control and blinded rubrics independently of the parser. Before viewing treatment results, record the minimum meaningful improvement, material harms, acceptable false-hint and false-suppression rates, and the task’s spending and latency limits.
 - [ ] **0D · Parallel after 0A.** Adapter owner proves the chosen client exposes the completion, target and delivery window. Record unsupported clients/events and existing deduplication limits.
 - [ ] **0E · Join 0B–0D.** Reproduce the baseline and review the frozen inputs, rubrics and capability record. If the event is unavailable, choose a supported surface before implementing the resolver.
 
@@ -64,7 +77,7 @@ Repeat with a valid passing receipt, a receipt that already makes the answer obv
 - [ ] **3D · Parallel fixture work.** Use the same changed API and first read for a review prompt, a tutorial prompt and an ordinary coding control. Add a clean diff and an example valid only on a different release.
 - [ ] **3E · Join 3A–3D after 2C disposition.** Compare ordinary hooks, task-aware suppression alone, and suppression plus verified evidence. Independently check findings and run the tutorial through its real entry point. Grade false review findings, runnable examples and incorrect suppression on coding tasks. Keep a separate result for each client.
 
-### Phase 4 — Resolve configuration and test whether 4B earns its cost
+### Phase 4 — Resolve configuration and test whether 4B improves the outcome at reasonable cost
 
 - [ ] **4A · After 3E.** Implement C3 for one named setting and launch profile. Follow the actual loader and checked-in override. Replay default-only, overridden, sibling-profile and unknown-environment cases. Verify the resulting edit through the launch path.
 - [ ] **4B · Parallel preparation after 3A.** Freeze candidate and prompt-clue fixtures for C7 generic-error diagnosis and N3 acceptance-criterion review. Include cases where the correct passage is absent, where two branches remain plausible and where the literal choice is already correct.
@@ -85,13 +98,13 @@ All 52 catalog scenarios have a place below or in Phases 1–4. This is a backlo
 | Analysis, synthesis and coordination | N25, N35–N37, N40 | Primary sources, definitions, identity and denominator; an independent rubric for inference and missing evidence. |
 
 - [ ] **5A · Parallel across lanes after shared evidence and routing interfaces stabilize.** For each candidate, record the catalog ID, triggering decision, source owner, required hook capability, clean control, independent grader and cheapest replay. Record a reason for every deferred or unsupported candidate.
-- [ ] **5B · After the relevant earlier phase disposition.** Select one scenario by evidence strength, plausibly avoided work and false-hint cost. Reuse qualified components; add only the missing proof or resolver.
+- [ ] **5B · After the relevant earlier phase disposition.** Select one scenario by the importance of the outcome it could improve, the strength of its evidence and the likely harms. Use delivery cost and avoidable rework to discriminate between similarly valuable candidates. Reuse qualified components; add only the missing proof or resolver.
 - [ ] **5C · Join per scenario.** Require its exact replay, supported-client delivery, negative controls and matched actor results before a promotion decision. Publish counts internally by scenario and client; keep unsupported rows visible. Repeat for the next selected scenario.
 
 ## Qualification, handoff and stopping rules
 
 - [ ] **Before any actor comparison**, freeze the baseline, treatment, task subset, exposure definition, rubric and primary measure. In each pair keep the model, client, checkout and tool roster fixed except for the intended treatment. Document funding and data-transfer authorization for any hosted actors separately.
-- [ ] **For each completed comparison**, report all assigned cases, actually delivered hints, missing evidence, fallback, correct silence and outcomes. Compare the first *new* decision after the hint; pre-dispatched calls cannot have responded. Pair a quality measure with avoided work, elapsed time and cost. Include examples where AIRK changed a decision for the worse.
+- [ ] **For each completed comparison**, report all assigned cases, actually delivered hints, missing evidence, fallback, correct silence and outcomes. Compare the first *new* decision after the hint; pre-dispatched calls cannot have responded. Lead with the graded outcome and material failures. Then report the incremental cost, elapsed time and rework for that outcome, including cases where extra verification was worthwhile. Include examples where AIRK changed a decision for the worse.
 - [ ] **Before integration**, one owner reviews combined changes, checks affected contract and validation-matrix rows, records exact source/binary identities and verifies rollback to the ordinary path. Preserve the original receipts when fixing a failed run. [Repository validation matrix](../../CONTRIBUTING.md#agent-validation-matrix)
 - [ ] **At each phase exit**, update the existing ledger with the evidence, validation scope, deferred items, owner and next executable action. Use separate dispositions for technically verified, actor benefit demonstrated, revise and defer. A failed model experiment does not block independent deterministic work.
 - [ ] **Before wider enablement**, verify privacy, root/turn isolation, source permissions, stale-result rejection, per-client delivery and duplicate suppression. Keep production enablement, publication and release decisions separate from completing an experiment.
