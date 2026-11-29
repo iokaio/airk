@@ -97,9 +97,9 @@ def actor_arguments(arguments, profiles, task):
     return result
 
 
-def billing_receipts(folder):
+def billing_receipts(folder, *, reserved_session=None):
     for stream in folder.glob("*/stream.jsonl"):
-        if not (stream.parent / "session.json").is_file():
+        if not (stream.parent / "session.json").is_file() and stream.parent.name != reserved_session:
             raise ValueError(f"unsettled model spend: {stream.parent}")
     journal = folder / "series.jsonl"
     if journal.is_file():
@@ -140,10 +140,15 @@ def budget_lock(series):
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
-def phase_spend(args):
+def phase_spend(args, *, breakdown=False):
     """Freeze the candidate and the identity and complete billing evidence of its closed predecessors."""
     if not args.heron_part:
-        return spent([args.series, *args.count_spend])
+        actual = spent([args.series, *args.count_spend])
+        return (actual, Decimal(0)) if breakdown else actual
+    from heron_interrupted_billing import MARKER, validate
+
+    pin = getattr(args, "interrupted_marker_sha256", None)
+    reserved = Decimal(0)
     seal = args.heron_fixture.parent / "native-receipt.json"
     scope = {"phase": args.heron_part, "ceiling_usd": str(args.ceiling), "fixture": str(args.heron_fixture),
              "native_receipt_sha256": hashlib.sha256(seal.read_bytes()).hexdigest(), "predecessors": []}
@@ -159,15 +164,27 @@ def phase_spend(args):
             if frozen["phase"] != args.heron_part or any(pathlib.Path(item["series"]) not in predecessors
                                                         for item in frozen["predecessors"]):
                 raise ValueError("predecessor belongs to another phase or its earlier spend was omitted")
-        rows = list(billing_receipts(root))
+        reservation = None
+        if (root / MARKER).is_file():
+            if args.heron_part != 2 or not pin or reserved:
+                raise ValueError("interrupted predecessor requires its unique pinned Part 2 marker")
+            reservation = validate(root, pin)
+            reserved = Decimal(reservation["reserved_usd"])
+        rows = list(billing_receipts(root, reserved_session=reservation["session"] if reservation else None))
         prior += sum((amount for _, _, amount in rows), Decimal(0))
-        scope["predecessors"].append({"series": str(root), "sessions": [
-            {"session": name, "sha256": digest, "usd": str(amount)} for name, digest, amount in rows]})
+        predecessor = {"series": str(root), "sessions": [
+            {"session": name, "sha256": digest, "usd": str(amount)} for name, digest, amount in rows]}
+        if reservation:
+            predecessor["interrupted_reservations"] = [reservation]
+        scope["predecessors"].append(predecessor)
+    if pin and not reserved:
+        raise ValueError("interrupted marker pin has no matching closed predecessor")
     scope_file = args.series / "budget-scope.json"
     if not scope_file.exists() and any(args.series.glob("*/stream.jsonl")):
         raise ValueError("use a fresh candidate series for the frozen budget scope")
     publish(scope_file, scope, True)
-    return prior + spent([args.series])
+    actual = prior + spent([args.series])
+    return (actual, reserved) if breakdown else actual + reserved
 
 
 def run(command: list[str]) -> subprocess.CompletedProcess:
@@ -330,6 +347,30 @@ def check_timing_profiles(proof, ready):
             raise ValueError("both deterministic timing replay profiles must pass on the candidate")
 
 
+def checked_serving(registration, serving, captured, name, target, target_hash):
+    """Validate the retained current publication and raw event against their original registration."""
+    from agent_cost_run import hook_path
+    from heron_4b_publication import TOKEN
+    observation = serving["publication_observation"]
+    old, live = TOKEN.fullmatch(registration["publication"]), TOKEN.fullmatch(serving["publication"])
+    readiness = serving["readiness"]
+    semantic = readiness["semantic"]
+    if (readiness["index_state"] != "available" or readiness["discovery"]["state"] != "ready"
+            or semantic["state"] != "ready" or not (semantic["completed_artifacts"] == semantic["selected_artifacts"] > 0)
+            or readiness["read_scope"] != {"source": "named", "index_ids": [captured["index"]]}
+            or serving["index"] != captured["index"] or not old or not live or old[1] != live[1] or int(live[2]) < int(old[2])
+            or (old[2] == live[2] and old[3] != live[3]) or serving["root"] != registration["root"]
+            or serving["registration_publication"] != registration["publication"] or serving["binding"] != registration["binding"]
+            or serving["settings_digest"] != registration["settings_digest"] or serving["publication"] != captured["publication"]
+            or serving["revision"] != serving["publication"] or not captured["index"] or
+            pathlib.Path(hook_path(captured["root"])).resolve() != pathlib.Path(hook_path(registration["root"])).resolve()
+            or captured["target"] != target or captured["target_hash"] != target_hash
+            or observation["target_sha256"] != target_hash or observation["model_requested"] is not False
+            or observation["selector"] != "Owned additional " + collection_label(name)
+            or not re.fullmatch("[a-f0-9]{64}", observation["stdout_sha256"])):
+        raise ValueError(f"mismatched registration, serving read, or captured scope for {name}")
+
+
 def four_b_reference(args, task_file, repeat):
     """Bind the paid pair to its sealed prompt, publication and real 4B execution."""
     from heron_4b_broker import MODEL_SHA
@@ -344,11 +385,19 @@ def four_b_reference(args, task_file, repeat):
     admission_hash = digest(path.with_name("admission.json"))
     capture_path = path.with_name("capture.json")
     scores = json.loads(scores_path.read_bytes())
+    admission = json.loads(path.with_name("admission.json").read_bytes())
+    capture = json.loads(capture_path.read_bytes())
+    serving_path = path.with_name("serving.json")
+    settled = json.loads(serving_path.read_bytes())
+    serving_hash = digest(serving_path)
     if (proof.get("score_receipt_sha256") != digest(scores_path)
             or proof.get("admission_sha256") != admission_hash
             or scores.get("admission_sha256") != admission_hash
             or scores.get("capture_sha256") != digest(capture_path)
-            or json.loads(capture_path.read_bytes()).get("admission_sha256") != admission_hash):
+            or capture.get("admission_sha256") != admission_hash or admission["prepared"] != proof["prepared"]
+            or settled.get("serving") != proof.get("serving") or not proof.get("serving")
+            or settled["admission_sha256"] != admission_hash or capture.get("serving_sha256") != serving_hash
+            or proof.get("serving_sha256") != serving_hash):
         raise ValueError("4B study inference, capture or admission evidence changed")
     task = json.loads(task_file.read_bytes())["id"]
     home = args.snapshots / task
@@ -365,6 +414,10 @@ def four_b_reference(args, task_file, repeat):
         root = args.series / f"{task}.{arm}.r{repeat}" / "work"
         publication = proof["prepared"][arm]
         checked_publication(publication, root, arm)
+        serving = proof["serving"][arm]
+        checked_publication(serving, root, arm)
+        checked_serving(publication, serving, capture["requests"][arm]["input"], f"{task}.{arm}.r{repeat}",
+                        admission["target"], admission["target_hash"])
         sample = proof["arms"][arm]
         candidates, ordered = sample.get("candidates"), sample.get("ordered")
         if (not isinstance(candidates, list) or len(candidates) < 2
@@ -418,6 +471,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--heron-part", type=int, choices=(1, 2), help="pin the phase ceiling and private candidate scope")
     parser.add_argument("--frozen-predecessor", type=pathlib.Path, action="append", default=[],
                         help="closed series billed to this Heron phase; repeat for each predecessor")
+    parser.add_argument("--interrupted-marker-sha256", help="pinned disk-stop reservation of the closed Part 2 predecessor")
     parser.add_argument("--actor-profiles", type=pathlib.Path, help="fixed visible verification overrides, <task-id>.json")
     parser.add_argument("--arms", nargs="+", default=["plain"], choices=["plain", "map", "map-tests", "airk-hooks", *HERON],
                         help="plain (control), map (session-start map) or map-tests (map plus covering tests after an edit); "
@@ -434,6 +488,9 @@ def main(argv: list[str] | None = None) -> int:
             setattr(args, field, value.resolve())
     args.tasks = [path.resolve(strict=True) for path in args.tasks]
     checked = bool(set(args.arms) & HERON.keys()) or bool(args.heron_fixture)
+    if args.interrupted_marker_sha256 and (args.heron_part != 2 or not args.frozen_predecessor
+            or not re.fullmatch("[a-f0-9]{64}", args.interrupted_marker_sha256)):
+        parser.error("the interrupted billing marker requires its exact SHA-256 and closed Part 2 predecessor")
     if not (args.ceiling.is_finite() and args.ceiling > 0 and args.reserve_per_session.is_finite() and args.reserve_per_session >= 0):
         parser.error("supply a positive ceiling and nonnegative reserve")
     if set(args.arms) & HERON.keys() and not (args.heron_fixture and args.airkctl and args.airkctl.is_file()):
@@ -522,7 +579,7 @@ def run_series(args, checked):
             unpaid = sum(not (args.series / f"{task['id']}.{peer}.r{repeat}" / "session.json").exists()
                          for peer in args.arms) if args.heron_part else 1
             if not receipt.exists() and total + unpaid * args.reserve_per_session > args.ceiling:
-                print(f"STOP before {name}: spent ${total:.2f}, ceiling ${args.ceiling:.2f}")
+                print(f"STOP before {name}: settled spend and reservations ${total:.2f}, ceiling ${args.ceiling:.2f}")
                 return 2
             repo = args.repos / REPOSITORY_FOLDER.get(task["repository"].lower(), task["repository"])
             home = args.snapshots / task["id"]
@@ -582,6 +639,15 @@ def run_series(args, checked):
                     print(f"STOP before {name}: remaining phase balance ${remaining}")
                     return 2
                 cap = min(remaining, args.reserve_per_session) if checked else remaining
+                if study_proof:
+                    from heron_4b_publication import bind_settled_publication
+                    sealed = json.loads(args.study_4b_proof.read_bytes())["serving"][arm]
+                    admission = json.loads(args.study_4b_proof.with_name("admission.json").read_bytes())
+                    live = bind_settled_publication(args.airkctl, ready["control"], publication, name,
+                                            admission["target"], admission["target_hash"])
+                    if any(live[k] != sealed[k] for k in ("index", "binding", "root", "publication", "registration_publication",
+                                                          "settings_digest")):
+                        raise ValueError("actor serving scope changed after deterministic qualification")
                 session = run(["agent_cost_run.py", *arguments, *extra, "--model", args.model, "--max-round-trips", "80",
                                "--max-budget-usd", format(cap, "f"), "--output", str(output)])
             record = {"session": name, "task": task["id"], "arm": arm, "kind": task["kind"], "width": task["width"],
@@ -631,7 +697,9 @@ def run_series(args, checked):
                 guard_receipt(log, after=True)
             print(f"{name}: cost {record.get('cost_usd')} trips {record.get('round_trips')} "
                   f"tests {record.get('test_runs')} passed {record.get('passed')}")
-    print(f"series complete; spent ${phase_spend(args):.2f} counted against ${args.ceiling:.2f}")
+    actual, reserved = phase_spend(args, breakdown=True)
+    print(f"series complete; settled ${actual}, interrupted reserve ${reserved}, "
+          f"counted ${actual + reserved} against ${args.ceiling:.2f}")
     return 0
 
 

@@ -64,6 +64,10 @@ python -B $driver serve @common
 
 Prepare creates the exact two paid working directories through the usual checked session and index publication procedure. Capture exercises both live roots and requires matching native clue strings, returned lines, source-verified paths, method IDs and file hashes. The captured corpus is the input to the local authenticated 4B service. Score submits the bounded hook clues as the entire query and the same eligible native passages as the control. Its receipt records scores, original and reranked order, checkpoint and process identity, clipping, elapsed time, actual scored-pair count and peak GPU memory. Score runs once for this qualification. Serve answers from this frozen receipt under the native 100 ms callback limit. It performs no inference during an actor call. A fresh native session still has to match its arm's root, index, published revision, source hash, returned lines, complete candidate list and clues.
 
+The original registration and first scoped read remain in admission.json. The capture records a separate serving.json with the exact current token from two scoped covering reads around an uncached status read. Discovery and semantic indexing must be ready, every selected artifact complete, and the named selection must return one index ID. A paid admission repeats this check on the same actor root and source hash and requires the exact qualified token. When the first free capture was explicitly refused solely because both initial publications advanced, the checked `settle --failed-capture <fixture-parent>/capture.stderr.txt` action retains that refusal and binds both new ready generations. Score can then recapture the complete matched packets before sending any model input. A successful capture is immutable.
+
+For the separate preregistered second-hint comparison, run `ambiguity` after `qualify` in a broker child with `AIRK_STUDY_4B_SECOND_HINT=1`. Scope this environment setting to that child. The default and paid broker require it to be unset. The opt-in run uses the same authenticated scores and native candidates. It records the literal scores, any qualifying top-two decision, first and second source witnesses, exact extra bytes and the response to a repeated Read in the same fresh session. A diagnostic without a qualifying second fact is retained as such.
+
 Qualify verifies actual rendered text, private native trace, selected ID, exact byte hash, full input binding and live process seals independently on each arm. It writes proof.json only after the real 4B branch and literal branch both delivered a verified fact. Serve then stays attached to the verified launcher's cleanup boundary while the paid wrapper runs the pair against the same two roots and shared Part 1 budget. Stop the broker and fixture once receipts settle. The proof records whether the choices differ. Correctness and subsequent tool use come from the actual actor answers and transcripts. No historical ranks or gold labels enter the scorer.
 
 After the paid actors settle, provide their series and both arm names to
@@ -81,6 +85,12 @@ records show what the actor did next; they do not establish why.
 Use `heron_hook_text.py --series SERIES --arms study-no4b study-4b --out FRESH_PRIVATE_DIRECTORY`
 for a side-by-side HTML view, exact text files and stream line numbers.
 
+If the four preregistered natural controls all return a single hint, run the single frozen Notebook case once before starting the paid broker. Its read window, prompt and three test witnesses were fixed before scoring. Supply the private broker environment with the second-hint variable initially unset. The command verifies the natural-case receipts, scores the actual bounded query once and records the response for both settings and the subsequent repeated Read.
+
+~~~powershell
+python -B scripts/arbiter-answer-eval/heron_4b_notebook.py --fixture $fixture --airkctl $cli --natural $fourCaseDir --output $newNotebookDir --scorer $verified4BState
+~~~
+
 Run the collector controls with bytecode writes disabled.
 
 ~~~powershell
@@ -88,4 +98,4 @@ Set-Location scripts/arbiter-answer-eval
 python -B -m unittest -v test_heron_ranking
 ~~~
 
-The separate four-case control uses one model-free working tree, four fresh native sessions, and the frozen ServiceWire prompts a17, b42, c08 and d63. Run `heron_4b_controls.py prepare`, then `capture` with the private fixture broker environment, then `score` with exclusive access to the owned local scorer. Each action takes `--heron`, `--fixture` and `--airkctl`. The score action also takes `--scorer`. The private `four-case-literal-r1/comparison.json` records both orders over the same six source-backed tests and native bounded clues for each case. These calls use no paid actors.
+The separate four-case control uses one model-free working tree, four fresh native sessions, and the frozen ServiceWire prompts a17, b42, c08 and d63. Run `heron_4b_controls.py prepare`, then `capture` with the private fixture broker environment, then `score` with exclusive access to the owned local scorer. Each action takes `--heron`, `--fixture` and `--airkctl`. The score action also takes `--scorer`. Pass the same fresh `--run` identifier to every action. The private `four-case-literal-<run>/comparison.json` records the order of six source-backed tests for each frozen prompt. A nonempty native clue set also receives a local 4B order over those six tests. An observed `no_clues` fallback retains its native order, a null model order and zero model calls. After sealing that file, run `baseline` with the private broker and then `ambiguity` with `AIRK_STUDY_4B_SECOND_HINT=1` on the second broker process. Both use the original scores. Their receipts record the native addition, and the optional condition also checks the next identical read. These calls use no paid actors.

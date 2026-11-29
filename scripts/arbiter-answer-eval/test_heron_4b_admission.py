@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from heron_4b_broker import MODEL_SHA
-from study_series import four_b_reference, run_series
+from study_series import collection_label, four_b_reference, run_series
 
 
 def encoded(value):
@@ -41,17 +41,32 @@ class FourBAdmissionTests(unittest.TestCase):
                  "task_sha256": digest(self.files[self.task]), "solver_sha256": digest(b"solver"),
                  "tree_sha256": tree, "native_seal_sha256": digest(b"native seal"),
                  "binary_sha256": digest(b"binary"), "fixture": str(self.args.heron_fixture),
-                 "model_sha256": MODEL_SHA, "arms": {}, "prepared": {}}
-        profiles = {}
+                 "model_sha256": MODEL_SHA, "arms": {}, "prepared": {}, "serving": {}}
+        profiles, requests = {}, {}
+        target = "src/Source.cs"
+        target_hash = digest(b"source")
         for arm in ("study-no4b", "study-4b"):
             settings = digest(arm.encode())
             profiles[arm] = {"settings_digest": settings}
             proof["prepared"][arm] = {
                 "ok": True, "profile": arm, "root": str(self.args.series / f"{task_id}.{arm}.r1" / "work"),
-                "binding": arm, "publication": "airk-r1:1", "revision": "airk-r1:1", "settings_digest": settings,
+                "binding": arm, "publication": "airk-r1:" + "a" * 32 + ":6:" + "a" * 64,
+                "revision": "airk-r1:" + "a" * 32 + ":6:" + "a" * 64, "settings_digest": settings,
                 "trace_level": "summary", "map_enabled": False, "map_budget_scale": 1.0,
                 "covering_enabled": True, "covering_on_read": True, "related_enabled": False,
             }
+            publication = proof["prepared"][arm]
+            current = "airk-r1:" + "a" * 32 + ":8:" + "b" * 64
+            name = f"{task_id}.{arm}.r1"
+            proof["serving"][arm] = {**publication, "publication": current, "revision": current,
+                                     "registration_publication": publication["publication"], "index": "native-id",
+                                     "readiness": {"index_state": "available", "discovery": {"state": "ready"},
+                                                   "read_scope": {"source": "named", "index_ids": ["native-id"]},
+                                                   "semantic": {"state": "ready", "completed_artifacts": 5, "selected_artifacts": 5}},
+                                     "publication_observation": {"model_requested": False, "target_sha256": target_hash,
+                                     "selector": "Owned additional " + collection_label(name), "stdout_sha256": "a" * 64}}
+            requests[arm] = {"input": {"index": "native-id", "root": publication["root"],
+                                       "target": target, "target_hash": target_hash, "publication": current}}
             modeled = arm == "study-4b"
             order = ["beta", "alpha"] if modeled else ["alpha", "beta"]
             addition = "Representative test: " + order[0]
@@ -62,8 +77,12 @@ class FourBAdmissionTests(unittest.TestCase):
                 "binding": arm, "model": None,
             }
         self.files[self.args.heron_fixture / "ready.json"] = encoded({"profiles": profiles})
-        admission = encoded({"case_id": "a17", "prepared": proof["prepared"]})
-        capture = encoded({"admission_sha256": digest(admission)})
+        admission = encoded({"case_id": "a17", "prepared": proof["prepared"], "serving": proof["serving"],
+                             "target": target, "target_hash": target_hash})
+        serving = encoded({"admission_sha256": digest(admission), "serving": proof["serving"]})
+        self.files[root / "serving.json"] = serving
+        proof["serving_sha256"] = digest(serving)
+        capture = encoded({"admission_sha256": digest(admission), "requests": requests, "serving_sha256": digest(serving)})
         scores = encoded({"admission_sha256": digest(admission), "capture_sha256": digest(capture),
                           "ordered": ["beta", "alpha"], "original": ["alpha", "beta"]})
         self.files.update({root / "admission.json": admission, root / "capture.json": capture,
@@ -84,7 +103,7 @@ class FourBAdmissionTests(unittest.TestCase):
     def test_rejects_changed_inputs_and_each_sibling_receipt(self):
         for path in (self.task, self.args.airkctl, self.proof_path.with_name("native-receipt.json"),
                      self.proof_path.with_name("admission.json"), self.proof_path.with_name("capture.json"),
-                     self.proof_path.with_name("scores.json")):
+                     self.proof_path.with_name("scores.json"), self.proof_path.with_name("serving.json")):
             with self.subTest(path=path.name), patch.dict(self.files, {path: self.files[path] + b" "}):
                 with self.assertRaises(ValueError):
                     self.reference()

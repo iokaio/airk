@@ -24,7 +24,7 @@ if (Test-Path -LiteralPath $dest) { throw 'Report output already exists' }
 New-Folder $dest
 foreach ($entry in $plan.GetEnumerator()) {
     $parts = $entry.Key.Split('/')
-    if ($entry.Key -notin 'index.html','manifest.json' -and $entry.Key -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*\.r[1-9][0-9]*/(cover-only|edit-only|small-map|default-map)/[0-9]+-[a-zA-Z]+\.txt$') { throw 'Unexpected report entry' }
+    if ($entry.Key -notin 'index.html','manifest.json' -and $entry.Key -notmatch '^[A-Za-z0-9][A-Za-z0-9_.-]*\.r[1-9][0-9]*/(cover-only|edit-only|small-map|default-map|study-no4b|study-4b)/[0-9]+-[a-zA-Z]+\.txt$') { throw 'Unexpected report entry' }
     $path = $dest
     for ($i = 0; $i -lt $parts.Count - 1; $i++) {
         $path = Get-AirkCheckedPath (Join-Path $path $parts[$i]) $dest

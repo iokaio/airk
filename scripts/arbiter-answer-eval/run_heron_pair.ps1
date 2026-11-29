@@ -8,12 +8,16 @@ param(
     [Parameter(Mandatory)][ValidateRange(1,100)][int]$Repeat,
     [Parameter(Mandatory)][string]$Series,
     [string[]]$FrozenPredecessor = @(),
+    [ValidatePattern('^[a-f0-9]{64}$')][string]$InterruptedMarkerSha256,
     [string]$G1TimingReplay,
     [string]$Study4BProof,
     [Parameter(Mandatory)][string]$Fixture,
     [Parameter(Mandatory)][string]$Airkctl,
     [Parameter(Mandatory)][string]$Repositories,
     [Parameter(Mandatory)][long]$SourceVolumeReservation,
+    [ValidateRange(0, [long]::MaxValue)][long]$OtherSourceReservation = 0,
+    [ValidateRange(0, [long]::MaxValue)][long]$OtherCacheReservation = 0,
+    [string]$OtherReservationOwner,
     [Parameter(Mandatory)][long]$CacheVolumeReservation
 )
 $ErrorActionPreference = 'Stop'
@@ -53,8 +57,13 @@ $cacheDrive = [IO.DriveInfo]::new([IO.Path]::GetPathRoot($env:LOCALAPPDATA))
 if ($sourceDrive.Name -eq $cacheDrive.Name) { throw 'Heron reservations require separate source and cache volumes' }
 $startD = $sourceDrive.AvailableFreeSpace
 $startC = $cacheDrive.AvailableFreeSpace
+if (($OtherSourceReservation -gt 0 -or $OtherCacheReservation -gt 0) -and [string]::IsNullOrWhiteSpace($OtherReservationOwner)) {
+    throw 'Name the active owner of concurrent physical-volume reservations'
+}
+$aggregateD = [decimal]$SourceVolumeReservation + $OtherSourceReservation
+$aggregateC = [decimal]$CacheVolumeReservation + $OtherCacheReservation
 if ($SourceVolumeReservation -le 0 -or $CacheVolumeReservation -le 0 -or
-    $startD - $SourceVolumeReservation -lt 200GB -or $startC - $CacheVolumeReservation -lt 100GB) {
+    $startD - $aggregateD -lt 200GB -or $startC - $aggregateC -lt 100GB) {
     throw 'Insufficient space for the requested Heron reservation and free-space floors'
 }
 $null = Assert-AirkOutputPathObservation $seriesPath $private $identity
@@ -98,6 +107,11 @@ if ($G1TimingReplay) {
     $info.ArgumentList.Add('--g1-timing-replay')
     $info.ArgumentList.Add($replayPath)
 }
+if ($InterruptedMarkerSha256) {
+    if ($Part -ne 2 -or -not $FrozenPredecessor) { throw 'A disk-stop marker requires its closed Part 2 predecessor' }
+    $info.ArgumentList.Add('--interrupted-marker-sha256')
+    $info.ArgumentList.Add($InterruptedMarkerSha256)
+}
 foreach ($prior in $FrozenPredecessor) {
     $priorPath = Get-AirkCheckedPath (Resolve-Path -LiteralPath $prior).Path $private
     $info.ArgumentList.Add('--frozen-predecessor')
@@ -114,7 +128,7 @@ try {
         $finished = $child.WaitForExit(1000)
         $minD = [Math]::Min($minD, $sourceDrive.AvailableFreeSpace)
         $minC = [Math]::Min($minC, $cacheDrive.AvailableFreeSpace)
-        $limitHit = ($startD - $minD -gt $SourceVolumeReservation -or $startC - $minC -gt $CacheVolumeReservation)
+        $limitHit = ($minD -lt 200GB -or $minC -lt 100GB -or $startD - $minD -gt $aggregateD -or $startC - $minC -gt $aggregateC)
         if ($limitHit -and -not $finished) {
             $child.Kill($true)
             $child.WaitForExit()
@@ -130,6 +144,7 @@ try {
     $child.Dispose()
     $observation = [ordered]@{
         task=$Task; part=$Part; repeat=$Repeat; airkctl_sha256=$runtimeHash; roster_sha256=(Get-FileHash $rosterPath).Hash
+        other_owner=$OtherReservationOwner; other_source=$OtherSourceReservation; other_cache=$OtherCacheReservation
         start_utc=$stamp; end_utc=[DateTime]::UtcNow.ToString('o'); exit_code=$exitCode; limit_hit=$limitHit
         source_start=$startD; source_min=$minD; source_reservation=$SourceVolumeReservation
         cache_start=$startC; cache_min=$minC; cache_reservation=$CacheVolumeReservation

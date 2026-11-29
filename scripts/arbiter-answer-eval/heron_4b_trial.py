@@ -7,6 +7,7 @@ import uuid
 
 from heron_4b_broker import ARMS, MODEL_SHA, broker, matchable, scoring
 from heron_g1_hook_replay import hook, load, require, sha, trace, tree_hash
+from heron_4b_publication import bind_publication, bind_settled_publication
 from study_series import guard_receipt, prepare_indexed, publish
 
 PROMPTS = "d030fe9e2fb50980f162b823bfe57b647215bb70c545a398b2f7a16aedcbde6b"
@@ -83,7 +84,7 @@ def prepare(args):
         args.series.mkdir()
     guard_receipt(args.series, after=True)
     require(not (args.series / "stop-after-pair").exists(), "series closed to further actor preparation")
-    prepared = {}
+    prepared, serving = {}, {}
     for arm in ARMS:
         name = f"{task['id']}.{arm}.r{args.repeat}"
         out = args.series / name
@@ -92,15 +93,16 @@ def prepare(args):
         require(pub["profile"] == arm and pub["settings_digest"] == ready["profiles"][arm]["settings_digest"]
                 and tree_hash(out / "work") == tree, "actor publication or starting bytes changed")
         prepared[arm] = pub
+        serving[arm] = bind_publication(args.airkctl, ready["control"], pub, name, target, target_hash)
     return {"schema": "airk.private.heron-4b-admission/1", "case_id": "a17", "task_id": task["id"],
             "task_sha256": file_hash(args.task), "solver_sha256": file_hash(home / "solver.json"), "tree_sha256": tree,
             "native_seal_sha256": seal, "binary_sha256": binary, "fixture": str(args.fixture),
-            "prepared": prepared, "intent": intent, "actor_stdin": prompt, "target": target, "target_hash": target_hash,
+            "prepared": prepared, "serving": serving, "intent": intent, "actor_stdin": prompt, "target": target, "target_hash": target_hash,
             "offset": start, "limit": count, "returned": returned, "witnesses": candidates,
             "prompt_roster_sha256": PROMPTS, "blinded_stimuli_sha256": STIMULI}
 
 
-def replay(args, ready, admission, arm):
+def replay(args, ready, admission, arm, *, ambiguity=False, allow_no_clues=False):
     session = str(uuid.uuid4())
     pub = admission["prepared"][arm]
     root = Path(pub["root"])
@@ -123,14 +125,33 @@ def replay(args, ready, admission, arm):
     require(all(r["profile"] == arm for r in events) and not any(o["bytes"] for o in outputs[:-1]),
             "unexpected startup, prompt, pre-read addition or other treatment")
     audits = events[-1]["ranking"]
-    audit, = (a for a in audits if a["mode"] == arm)
+    audit, = (a for a in audits if a["mode"] == arm or
+              (allow_no_clues and a["mode"] == a["source"] == "literal"
+               and a["reason"] == "no_clues" and a["model"] is None))
     require(audit["selected"] and audit["selected"] == audit["ordered"][0], "selected native representative missing")
     witness = admission["witnesses"][audit["selected"]]
     text = outputs[-1]["addition"]
     expected = f"- {witness['path']}:{witness['line']}: {witness['test']} uses {witness['symbol']}"
-    require(text.splitlines() == [f"Representative test for {admission['target']} (AIRK index):", expected],
-            "rendered text disagrees with independent source witness")
-    return {**audit, "session": session, "settings_digest": pub["settings_digest"], "target": admission["target"],
+    expected_lines = [f"Representative test for {admission['target']} (AIRK index):", expected]
+    second = audit.get("selected_second")
+    followup = None
+    if ambiguity:
+        if second:
+            require(second != audit["selected"], "duplicate second selection")
+            w = admission["witnesses"][second]
+            expected_lines.append(f"- {w['path']}:{w['line']}: {w['test']} uses {w['symbol']}")
+        subsequent = []
+        for kind, envelope in envelopes[-2:]:
+            repeat = dict(envelope, session_id=session, cwd=str(root), tool_use_id=session + "-repeat-read")
+            subsequent.append(hook(args, ready["control"], arm, repeat))
+        repeat_trace = trace(ready["control"], session, pub["settings_digest"],
+                             [(e, out["bytes"]) for (e, _), out in zip(envelopes, outputs)]
+                             + [(e, out["bytes"]) for (e, _), out in zip(envelopes[-2:], subsequent)])
+        require(not any(out["bytes"] for out in subsequent), "repeat delivered a previously supplied relationship")
+        followup = {"outputs": subsequent, "trace": repeat_trace[-2:]}
+    require(text.splitlines() == expected_lines and (ambiguity or not second),
+            "rendered text disagrees with independently verified source witnesses")
+    return {**audit, "repeat_read": followup, "session": session, "settings_digest": pub["settings_digest"], "target": admission["target"],
             "addition": text, "addition_sha256": sha(text.encode()), "bytes": len(text.encode()),
             "trace": events, "outputs": outputs}
 
@@ -151,8 +172,38 @@ def run(args):
     require(seal == admission["native_seal_sha256"] and binary == admission["binary_sha256"]
             and str(args.fixture) == admission["fixture"], "private native seal changed")
     capture_path, score_path = folder / "capture.json", folder / "scores.json"
+    settled_path = folder / "serving.json"
+    if args.action == "settle" or (args.action == "capture" and not settled_path.exists()):
+        require(not capture_path.exists() and not score_path.exists(), "cannot rebind after successful capture or scoring")
+        scopes = {arm: bind_settled_publication(args.airkctl, ready["control"], pub,
+                  Path(pub["root"]).parent.name, admission["target"], admission["target_hash"])
+                  for arm, pub in admission["prepared"].items()}
+        refusal = None
+        if getattr(args, "failed_capture", None):
+            import ast
+            failed = args.failed_capture.resolve(strict=True)
+            require(failed == (args.fixture.parent / "capture.stderr.txt").resolve(strict=True), "foreign prior capture log")
+            guard_receipt(failed, after=True)
+            msg = failed.read_text(encoding="utf-8-sig").split("authenticated scope mismatches: ")[-1].strip()
+            rows = ast.literal_eval(msg)
+            require(len(rows) == 2 and {row["arm"] for row in rows} == set(ARMS)
+                    and all(row["mismatches"] == {"publication": {"observed": scopes[row["arm"]]["publication"],
+                            "expected": admission["serving"][row["arm"]]["publication"]}}
+                            and scopes[row["arm"]]["publication"] != admission["serving"][row["arm"]]["publication"] for row in rows),
+                    "prior refusal is not a pure registration-to-settled-publication change")
+            refusal = {"path": str(failed), "sha256": file_hash(failed)}
+        publish(settled_path, {"admission_sha256": file_hash(admission_path), "serving": scopes, "prior_refusal": refusal}, True)
+        if args.action == "settle":
+            return
+    settled = checked(settled_path)
+    require(settled["admission_sha256"] == file_hash(admission_path), "serving scopes belong to a different admission")
+    admission["serving"] = settled["serving"]
+    if args.action == "score" and not capture_path.exists():
+        prior = settled.get("prior_refusal")
+        require(prior and file_hash(Path(prior["path"])) == prior["sha256"], "cannot score without a verified current capture")
+        run(argparse.Namespace(**{**vars(args), "action": "capture"}))
     if args.action == "capture":
-        with broker(admission) as cache:
+        with broker({**admission, "prepared": admission["serving"]}) as cache:
             arms = {arm: replay(args, ready, admission, arm) for arm in ARMS}
             requests = {r["arm"]: r for r in cache.observed(2)}
         require(set(requests) == set(ARMS), "missing capture arm")
@@ -165,10 +216,12 @@ def run(args):
             require(arms[arm]["binding"] == requests[arm]["binding"] and requests[arm]["input"]["index"]
                     and arms[arm]["source"] == "literal" and requests[arm]["input"]["session"]["session"] == arms[arm]["session"],
                     "capture request did not originate from this completed native event")
-        publish(capture_path, {"requests": requests, "arms": arms, "admission_sha256": file_hash(admission_path)}, True)
+        publish(capture_path, {"requests": requests, "arms": arms, "admission_sha256": file_hash(admission_path),
+                               "serving_sha256": file_hash(settled_path)}, True)
         return
     capture = checked(capture_path)
-    require(capture["admission_sha256"] == file_hash(admission_path), "capture belongs to another admission")
+    require(capture["admission_sha256"] == file_hash(admission_path) and capture["serving_sha256"] == file_hash(settled_path),
+            "capture belongs to another admission or serving epoch")
     if args.action == "score":
         require(not score_path.exists(), "score receipt already exists")
         result = scoring(capture["requests"][ARMS[0]], args.scorer)
@@ -178,8 +231,27 @@ def run(args):
     result = checked(score_path)
     require(result["capture_sha256"] == file_hash(capture_path) and result["admission_sha256"] == file_hash(admission_path)
             and result["evidence"] == matchable(capture["requests"][ARMS[0]]["input"]), "scored capture drifted")
-    scopes = {arm: {**p, "index": capture["requests"][arm]["input"]["index"]} for arm, p in admission["prepared"].items()}
+    scopes = admission["serving"]
+    require(all(p["index"] == capture["requests"][arm]["input"]["index"]
+                and p["publication"] == capture["requests"][arm]["input"]["publication"] for arm, p in scopes.items()),
+            "captured native index or serving generation differs from scoped readiness")
     with broker({**admission, "prepared": scopes}, result, file_hash(score_path)) as cache:
+        if args.action == "ambiguity":
+            from heron_second_hint import assess_ambiguity
+            require(cache.second_hint, "ambiguity comparison requires AIRK_STUDY_4B_SECOND_HINT=1")
+            proof = checked(folder / "proof.json")
+            require(proof["qualified"] is True and proof["score_receipt_sha256"] == file_hash(score_path)
+                    and proof["admission_sha256"] == file_hash(admission_path), "baseline proof changed")
+            observed = replay(args, ready, admission, "study-4b", ambiguity=True)
+            req = next(r for r in cache.requests if r["binding"] == observed["binding"])
+            require(req["input"]["session"]["session"] == observed["session"]
+                    and matchable(req["input"]) == result["evidence"] and observed["model"]["receipt_sha256"] == file_hash(score_path),
+                    "unbound second-hint delivery")
+            check = assess_ambiguity(proof["arms"]["study-4b"], observed, result, admission["witnesses"])
+            publish(folder / "ambiguity.json", {"case_id": "a17", "proof_sha256": file_hash(folder / "proof.json"),
+                    "score_receipt_sha256": file_hash(score_path), "observation": observed, "assessment": check}, True)
+            return
+        require(not cache.second_hint, "baseline and paid broker must omit the opt-in second-hint capability")
         if args.action == "serve":
             proof = checked(folder / "proof.json")
             require(proof["qualified"] is True and proof["score_receipt_sha256"] == file_hash(score_path)
@@ -203,16 +275,17 @@ def run(args):
             and scored["model"]["binding"] == scored["binding"]
             and scored["candidates"] == control["candidates"] == result["original"], "4B positive or control failed")
     proof = {k: admission[k] for k in ("case_id", "task_id", "task_sha256", "solver_sha256", "tree_sha256",
-                                        "native_seal_sha256", "binary_sha256", "fixture", "prepared")}
+                                        "native_seal_sha256", "binary_sha256", "fixture", "prepared", "serving")}
     publish(folder / "proof.json", {**proof, "schema": "airk.private.heron-4b-proof/1", "qualified": True,
             "score_receipt_sha256": file_hash(score_path), "admission_sha256": file_hash(admission_path),
-            "model_sha256": MODEL_SHA, "arms": arms}, True)
+            "serving_sha256": file_hash(settled_path), "model_sha256": MODEL_SHA, "arms": arms}, True)
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["prepare", "capture", "score", "qualify", "serve"])
+    parser.add_argument("action", choices=["prepare", "settle", "capture", "score", "qualify", "ambiguity", "serve"])
     parser.add_argument("--repeat", type=int, default=1)
+    parser.add_argument("--failed-capture", type=Path, help="previous pure publication-mismatch rejection in this fixture")
     for opt in ("fixture", "airkctl", "output", "series", "snapshots", "task", "freeze", "scorer"):
         parser.add_argument("--" + opt, type=Path, required=opt in ("fixture", "airkctl", "output"))
     args = parser.parse_args()

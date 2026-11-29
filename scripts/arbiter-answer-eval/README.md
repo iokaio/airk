@@ -70,6 +70,22 @@ Python 3.13, standard library only. Run every script as
 | `smoke_summary.py` | One summary row per Answer of `gate.py smoke` receipts (decision sources, Focus and card calls, records and failures, degradations, model work) |
 | `lifetime_probe.py` | Read-only probes of a ready lifetime: `airk_help` for a topic, `arbiter status-legacy` and `arbiter status`, and `airk_status` for every index |
 
+### Interrupted Heron Part 2 billing
+
+The disk monitor stopped `servicewire-T1.default-map.r1` before a terminal
+billing result. Its actual cost is unknown. The fresh phase budget carries the
+original actor's full $1 admission cap separately from settled charges. It
+keeps the original $20 ceiling.
+
+To issue the private marker, use the checked human shell and run
+`python -B scripts/arbiter-answer-eval/heron_interrupted_billing.py --series <closed-original-series> --issue`.
+The command verifies the exact partial stream, original budget and disk-stop
+receipt and prints the marker digest. Pin that digest in the signed campaign
+ledger. Pass it to `run_heron_pair.ps1 -InterruptedMarkerSha256 <digest>`
+alongside the original `-FrozenPredecessor`. The fresh budget scope records the
+reservation under `interrupted_reservations`. A later billing result requires
+reconciliation before further admission.
+
 ## Paths and tools
 
 | Path (`--path`) | Tools offered, in order | First call |
@@ -1822,6 +1838,8 @@ Export the exact text captured in the Heron client transcript after Part 2. Run 
 python -B scripts/arbiter-answer-eval/heron_hook_text.py --series $part2 --roster $roster --repeat 2 --out $freshPrivateReport
 ```
 
+For Part 2, `heron_hook_text.py --series SERIES --out FRESH_PRIVATE_DIRECTORY --arms small-map default-map` exports both exact startup payloads, one-based stream references, and a line diff. The manifest records each arm's first successful explicit Read result for a source file in its own working tree. Shell commands and searches remain available in the transcript. Missing receipts or startup responses are reported separately; matching bytes establish that the actor received the same map under both settings.
+
 The [ServiceWire hook replay](heron_g1_hook_replay.md) replays the frozen read, search and edit sequence without a model call. The [hook ranking comparisons](heron_ranking.md) cover the fresh native Focus controls and the separate source-bound 4B trial.
 
 For the predeclared a17 pair, use the frozen roster from `prepare_heron_4b_actor.ps1` and the qualified study service. Both actors start with the same prompt and source. Start the pair while the study broker is serving and the private fixture is ready.
@@ -1859,3 +1877,5 @@ For [back-to-rust.md](../../docs/arbiter/back-to-rust.md) sections 5.8 and 5.9.
 For the Phase 6 client delivery probes, run `python -B client_hook_probe.py run --client codex --work-root <new synthetic folder outside any repository> --output <new private receipt folder>` from this directory. Use `--client copilot` for the Copilot CLI or `--calls A B` to select calls. The collector resolves the client on PATH or uses `AIRK_PROBE_CODEX` or `AIRK_PROBE_COPILOT`. Each call retains hook inputs, client output, exit status and the synthetic workspace under the private receipt folder.
 
 On Windows, `run_heron_pair.ps1 -Roster <roster.json> -Task <id> -Part 1 -Repeat 1 -Series <part-one-private-folder> -Fixture <live-fixture-folder> -Airkctl <matched-airkctl.exe> -Repositories <checkouts-folder> -SourceVolumeReservation <bytes> -CacheVolumeReservation <bytes>` runs one matched pair, checks its frozen task and prepared receipt, samples both volumes once a second and saves the observed minima beside the series receipts. Part 2 uses its own series folder. Run one pair at a time and choose reservations from measured task sizes and active build reservations.
+
+For the ServiceWire passage ablation, run `heron_source_window_ablation.py --frozen <frozen-score-inputs.json> --tree <authenticated-ServiceWire-tree> --parser <pinned-CSharp-probe.dll> --output <new-score-inputs.json> --evidence <new-source-audit.json>` with Python -B. The Windows diagnostic DLL exports the tree-sitter C API and tree_sitter_c_sharp from the pinned 0.25.10 core and 0.23.5 grammar. The model-free script preserves the four original case prompts and candidate order, and appends up to 1,536 bytes of assertion and neighboring source lines from the same enclosing method. Its inputs exclude the grade keys. Use heron_score_intents.py to score the new passages.

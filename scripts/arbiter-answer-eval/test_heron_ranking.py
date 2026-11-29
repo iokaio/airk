@@ -14,7 +14,7 @@ class Ranking(unittest.TestCase):
         case = CASES[1]
         refs = case[4]
         ids = [candidate_id(case[2], r[0], r[2]) for r in refs]
-        project = {"publication": {"publication": "current"}}
+        project = {"publication": {"publication": "registered"}, "serving": {"publication": "current"}}
         arms = {}
         for mode in MODES:
             audit = {"mode": mode, "source": "off" if mode == "off" else "literal", "model": None,
@@ -46,6 +46,42 @@ class Ranking(unittest.TestCase):
         arms["literal"]["trace"][0]["ranking"][0]["selected"] = "foreign"
         with self.assertRaises(ValueError):
             assessment(case, project, arms)
+
+
+class SecondHint(unittest.TestCase):
+    def test_predeclared_exact_controls(self):
+        from heron_second_hint import decision
+        for model, literal, expected in (
+            ([3, 3, 1], [0, 0, 0], "exact_model_tie"), ([3, 3, 3], [2, 1, 0], None),
+            ([4, 3, 1], [2, 5, 1], "strict_top_two_reversal"), ([4, 3, 1], [5, 2, 1], None),
+            ([4, 3, 1], [1, 5, 2], None), ([4, 3, 3], [2, 5, 1], None),
+            ([4, 3, 1], [2, 5, 2], None), ([4, 3], [0, 0], None),
+            ([4, 3], [0, 1], "strict_top_two_reversal"), ([5], [4], None)):
+            with self.subTest(model=model, literal=literal):
+                reason, pair = decision(model, literal)
+                self.assertEqual(reason, expected)
+                self.assertEqual(pair, [0, 1] if expected else [])
+
+    def test_contingent_case_requires_four_current_natural_no_triggers(self):
+        from heron_4b_notebook import four_no_triggers
+        from heron_second_hint import CRITERION_SHA256
+        rows = [{"case": key, "selected_second": None, "assessment": {"criterion_sha256": CRITERION_SHA256,
+                 "reason": None, "second": None, "extra_bytes": 0, "repeat_bytes": 0}}
+                for key in ("a17", "b42", "c08", "d63")]
+        summary = {"native_seal": "fresh", "rows": rows}
+        self.assertTrue(four_no_triggers(summary, "fresh"))
+        rows[0]["selected_second"] = "second"
+        rows[0]["assessment"].update(reason="exact_model_tie", second="second", extra_bytes=42)
+        self.assertFalse(four_no_triggers(summary, "fresh"))
+        rows[0]["assessment"]["criterion_sha256"] = "changed"
+        with self.assertRaises(ValueError):
+            four_no_triggers(summary, "fresh")
+
+    def test_invalid_scores_are_never_ambiguity(self):
+        from heron_second_hint import decision
+        for model, literal in (([float("nan"), 1], [1, 2]), ([1, float("inf")], [1, 2]), ([1], [1, 2])):
+            with self.assertRaises(ValueError):
+                decision(model, literal)
 
 
 class FourB(unittest.TestCase):
@@ -103,6 +139,29 @@ class FourB(unittest.TestCase):
             self.data[k] = v
             self.assertEqual(self.cache.reply(self.request(ARMS[1]))["schema"], "airk.study.4b.miss/1")
             self.data[k] = original
+
+    def test_scope_diagnostics_preserve_miss_and_omit_capability_and_clues(self):
+        self.data["publication"] = "other"
+        response = self.cache.reply(self.request(ARMS[1]))
+        self.assertEqual(response["schema"], "airk.study.4b.miss/1")
+        with self.assertRaisesRegex(ValueError, "publication"):
+            self.cache.observed(1)
+        diagnostic = self.cache.rejections[0]
+        self.assertEqual(diagnostic["mismatches"], {"publication": {"observed": "other", "expected": "r"}})
+        self.assertNotIn("token", diagnostic)
+        self.assertNotIn("clues", diagnostic)
+
+    def test_optional_scores_only_reach_the_scoped_model_arm_when_enabled_at_startup(self):
+        for switch, enabled in (("", False), ("0", False), ("true", False), ("1", True)):
+            with self.subTest(switch=switch):
+                with patch.dict("os.environ", {"AIRK_STUDY_4B_SECOND_HINT": switch}):
+                    cache = Cache("x" * 64, self.admission, self.result, "a" * 64)
+                control = cache.reply(self.request("study-no4b"))
+                modeled = cache.reply(self.request("study-4b"))
+                self.assertNotIn("scores", control)
+                self.assertEqual("scores" in modeled, enabled)
+                if enabled:
+                    self.assertEqual(modeled["scores"], [.2, .8])
 
     def test_loopback_exchange_rebinds_for_the_next_study_stage(self):
         import json

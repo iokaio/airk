@@ -2,7 +2,8 @@
 import json
 import unittest
 
-from heron_hook_text import extract, sha
+from pathlib import Path
+from heron_hook_text import extract, first_source_read, map_difference, sha
 from heron_report import actor_intervention
 
 OWNERS = {"SessionStart": [("*", "airk")], "PostToolUse": [("Edit|Write", "guard"), ("*", "airk")]}
@@ -80,6 +81,33 @@ class HookTextTests(unittest.TestCase):
         self.assertFalse(verified([decision], [{**addition, "text": text.rstrip()}]))
         self.assertFalse(verified([decision], [addition, addition]))
         self.assertFalse(verified([decision], [{**addition, "name": "PostToolUse:Edit"}]))
+
+    def test_startup_map_difference_counts_replaced_lines_and_preserves_exact_bytes(self):
+        out = {"s": b"map\nsmall\n", "d": b"map\r\ndefault\nmore\n"}
+        arms = {}
+        for arm, file in (("small-map", "s"), ("default-map", "d")):
+            data = out[file]
+            arms[arm] = {"additions": [dict(event="SessionStart", name="SessionStart:startup",
+                                            file=file, bytes=len(data), sha256=sha(data))]}
+        diff = map_difference({"arms": arms}, out)
+        self.assertEqual((diff["removed_lines"], diff["added_lines"]), (1, 2))
+        self.assertEqual(diff["default_minus_small_bytes"], len(out["d"]) - len(out["s"]))
+        self.assertFalse(diff["same_bytes"])
+        self.assertIsNone(map_difference({"arms": {"small-map": arms["small-map"]}}, out))
+
+    def test_first_source_read_requires_a_successful_in_scope_read_result(self):
+        root = Path.cwd()
+        def call(key, path):
+            return {"type": "assistant", "session_id": "s", "message": {"content": [
+                {"type": "tool_use", "id": key, "name": "Read", "input": {"file_path": str(path)}}]}}
+        def result(key, failed=False):
+            return {"type": "user", "session_id": "s", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": key, "is_error": failed}]}}
+        rows = [call("out", root.parent/"other.rs"), result("out"), call("r", root/"README.md"), result("r"),
+                call("bad", "bad.py"), result("bad", True), call("ok", "src/main.rs"), result("ok")]
+        raw = b"\n".join(json.dumps(row).encode() for row in rows)
+        first = first_source_read(raw, "s", root)
+        self.assertEqual((first["path"], first["request_line"], first["result_line"]), ("src/main.rs", 7, 8))
 
     def test_two_empty_responses_count_once_and_ambiguous_failure_is_disclosed(self):
         name = "PostToolUse:Edit"

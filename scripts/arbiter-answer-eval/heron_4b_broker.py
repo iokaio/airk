@@ -65,6 +65,7 @@ def scoring(capture, state_path):
 class Cache:
     def __init__(self, token, admission, scored=None, score_hash=None):
         self.token, self.admission = token, admission
+        self.second_hint = os.environ.get("AIRK_STUDY_4B_SECOND_HINT") == "1"
         self.scored, self.score_hash = scored, score_hash
         self.requests = []
         self.rejections = []
@@ -102,6 +103,8 @@ class Cache:
         expected = {"root": path_key(scope["root"]), "publication": scope["publication"],
                     "target": self.admission["target"], "target_hash": self.admission["target_hash"],
                     "returned": self.admission["returned"], "has_clues": True, "client": "claude-code", "agent": False}
+        if "index" in scope:
+            actual["index"], expected["index"] = data["index"], scope["index"]
         differences = {k: {"observed": value, "expected": expected[k]} for k, value in actual.items() if value != expected[k]}
         if differences:
             if len(self.rejections) < 8:
@@ -118,7 +121,10 @@ class Cache:
         if (arm == "study-4b" and self.scored and matchable(data) == self.scored["evidence"]
                 and data["index"] == scope["index"]):
             response.update(schema="airk.study.4b.response/1", model=MODEL, model_sha256=MODEL_SHA,
-                            receipt_sha256=self.score_hash, scoring_us=self.scored["scoring_us"], ordered=self.scored["ordered"])
+                            receipt_sha256=self.score_hash, scoring_us=self.scored["scoring_us"],
+                            ordered=self.scored["ordered"])
+            if self.second_hint:
+                response["scores"] = self.scored["scores"]
         return response
 
 

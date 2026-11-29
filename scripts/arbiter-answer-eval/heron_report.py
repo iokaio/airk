@@ -12,6 +12,7 @@ from pathlib import Path
 import session_study
 from heron_4b_broker import ARMS as STUDY_ARMS, encoded
 from heron_hook_text import extract, hook_owners, sha
+from study_series import checked_serving
 
 
 def read(path):
@@ -97,8 +98,13 @@ def actor_intervention(arm, decisions, additions, qualification, binding, proof)
 def paid_study(folder, arm, reference, receipt, task):
     proof_path = Path(reference["path"])
     proof = checked_json(proof_path, reference["sha256"])
+    admission = checked_json(proof_path.with_name("admission.json"), proof["admission_sha256"])
     score = checked_json(proof_path.with_name("scores.json"), proof["score_receipt_sha256"])
     capture = checked_json(proof_path.with_name("capture.json"), score["capture_sha256"])
+    current = checked_json(proof_path.with_name("serving.json"), proof["serving_sha256"])
+    if (capture["serving_sha256"] != proof["serving_sha256"]
+            or current["admission_sha256"] != proof["admission_sha256"] or current["serving"] != proof["serving"]):
+        raise ValueError("paid 4B serving sidecar differs from the captured publication")
     native = receipt["hook_delivery"]
     product = receipt["product_hooks"]
     if (proof["schema"] != "airk.private.heron-4b-proof/1" or not proof["qualified"] or proof["task_id"] != task
@@ -113,6 +119,14 @@ def paid_study(folder, arm, reference, receipt, task):
     # All native bound input fields must match the captured actor workspace.
     # Only substitute the live actor session ID for the separate preflight session.
     captured = capture["requests"][arm]["input"]
+    serving = proof["serving"][arm]
+    checked_serving(proof["prepared"][arm], serving, captured, folder.name, admission["target"], admission["target_hash"])
+    qualified = proof["arms"][arm]
+    witness = admission["witnesses"][qualified["selected"]]
+    expected = [f"Representative test for {admission['target']} (AIRK index):",
+                f"- {witness['path']}:{witness['line']}: {witness['test']} uses {witness['symbol']}"]
+    if qualified["addition"].splitlines() != expected:
+        raise ValueError("qualified text disagrees with the authenticated source witness")
     actor_input = {**captured, "session": {**captured["session"], "session": session}}
     binding = sha(encoded(actor_input))
     additions = [{"name": row["name"], "event": row["event"], "response_line": row["hook_response"],
@@ -120,10 +134,13 @@ def paid_study(folder, arm, reference, receipt, task):
                   "next_decision": row["next_decision"]} for row in rows]
     outcome = actor_intervention(arm, native.get("rank_decisions", []), additions, proof["arms"][arm], binding, proof)
     return {**outcome, "proof_sha256": reference["sha256"], "stream_sha256": sha(raw),
-            "actor_session_id": session, "stream": str(folder / "stream.jsonl")}
+            "actor_session_id": session, "registration_publication": serving["registration_publication"],
+            "serving_publication": serving["publication"], "serving_index": captured["index"],
+            "target": captured["target"], "target_sha256": captured["target_hash"], "stream": str(folder / "stream.jsonl")}
 
 
 def sessions(series, verdicts):
+    series = series.resolve(strict=True)
     journal = series / "series.jsonl"
     seen = set()
     for line in journal.read_text(encoding="utf-8-sig").splitlines():

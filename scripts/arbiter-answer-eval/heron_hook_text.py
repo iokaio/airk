@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+import difflib
 import hashlib
 import html
 import json
@@ -160,6 +161,61 @@ def extract(raw, owners):
     return session, sorted(additions, key=lambda r: r["hook_response"]), groups
 
 
+SOURCE_SUFFIXES = {".rs", ".py", ".cs", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".go", ".java",
+                   ".c", ".h", ".cc", ".cpp", ".hpp", ".swift", ".kt", ".rb", ".php", ".fs", ".vb"}
+
+
+def first_source_read(raw, session, work):
+    """First successful explicit Read result for a source file under this actor's working tree."""
+    pending = {}
+    for number, line in enumerate(raw.splitlines(), 1):
+        row = json.loads(line)
+        if row.get("session_id") != session or row.get("parent_tool_use_id"):
+            continue
+        blocks = (row.get("message") or {}).get("content")
+        if not isinstance(blocks, list):
+            continue
+        for block in blocks:
+            if not isinstance(block, dict):
+                continue
+            if row.get("type") == "assistant" and block.get("type") == "tool_use" and block.get("name") == "Read":
+                args = block.get("input") or {}
+                file = args.get("file_path")
+                if not isinstance(file, str) or not file:
+                    continue
+                path = Path(hook_path(file))
+                # Resolve lexical actor paths only; a session may have already cleaned its work copy.
+                path = Path(os.path.abspath(work / path))
+                relative = path.relative_to(work) if path.is_relative_to(work) else None
+                if relative and relative.suffix.lower() in SOURCE_SUFFIXES:
+                    pending[block["id"]] = {"path": relative.as_posix(), "request_line": number,
+                                            "offset": args.get("offset"), "limit": args.get("limit")}
+            elif row.get("type") == "user" and block.get("type") == "tool_result":
+                call = pending.get(block.get("tool_use_id"))
+                if call and not block.get("is_error"):
+                    return {**call, "result_line": number, "tool_use_id": block["tool_use_id"]}
+    return None
+
+
+def map_difference(pair, outputs):
+    maps = {}
+    for arm in ("small-map", "default-map"):
+        additions = pair["arms"].get(arm, {}).get("additions", [])
+        start = [a for a in additions if a["event"] == "SessionStart"
+                 and a["name"].partition(":")[2].lower() in ("", "startup")]
+        if len(start) != 1:
+            return None
+        maps[arm] = start[0]
+    a, b = maps.values()
+    left, right = (outputs[item["file"]].decode("utf-8").splitlines() for item in (a, b))
+    changes = difflib.SequenceMatcher(a=left, b=right, autojunk=False).get_opcodes()
+    return {"small": a["file"], "default": b["file"], "same_bytes": a["sha256"] == b["sha256"],
+            "default_minus_small_bytes": b["bytes"] - a["bytes"],
+            "removed_lines": sum(j - i for tag, i, j, _, __ in changes if tag != "equal"),
+            "added_lines": sum(j - i for tag, _, __, i, j in changes if tag != "equal"),
+            "diff": list(difflib.unified_diff(left, right, fromfile="small-map", tofile="default-map", lineterm=""))}
+
+
 def scan(folder, arm, outputs, prefix):
     stream, settled = folder / "stream.jsonl", folder / "session.json"
     if not stream.is_file() or not settled.is_file():
@@ -191,7 +247,8 @@ def scan(folder, arm, outputs, prefix):
     seen = {service_kind(name.partition(":")[0]) for name in groups}
     missing = sorted((set(native) | {"session_start"}) - seen)
     return {"status": "observed" if evidence.get("valid") is True else "invalid or unverified native treatment",
-            "session_id": session, "stream": str(stream), "stream_sha256": sha(raw), "receipt": str(settled),
+            "session_id": session, "first_source_read": first_source_read(raw, session, folder.resolve() / "work"),
+            "stream": str(stream), "stream_sha256": sha(raw), "receipt": str(settled),
             "receipt_sha256": sha(settled.read_bytes()), "groups": groups, "service_count_differences": differences, "events_without_client_records": missing,
             "additions": additions}
 
@@ -224,6 +281,10 @@ def view(manifest, outputs, destination):
                 if item["events_without_client_records"]:
                     fragments.append("<p>Events without client lifecycle records: " +
                                      esc(", ".join(item["events_without_client_records"])) + ".</p>")
+                first = item.get("first_source_read")
+                if first:
+                    fragments.append(f'<p>First returned source Read: <code>{esc(first["path"])}</code> · '
+                                     f'<a href="{src}#L{first["result_line"]}">line {first["result_line"]}</a></p>')
                 if item["service_count_differences"]:
                     fragments.append("<p>Service counts differ from captured client additions; see manifest.</p>")
                 fragments.append("<details><summary>Zero, failed and missing responses by hook</summary><pre>")
@@ -246,6 +307,11 @@ def view(manifest, outputs, destination):
                     fragments.append("<p>No nonempty successful AIRK hook stdout captured.</p>")
             fragments.append("</td>")
         fragments.append("</tr></table>")
+        comparison = pair.get("startup_map_comparison")
+        if comparison:
+            fragments.append(f'<details><summary>Startup map line diff · '
+                             f'{comparison["added_lines"]} added, {comparison["removed_lines"]} removed '
+                             f'(default versus small)</summary><pre>{esc(chr(10).join(comparison["diff"]))}</pre></details>')
     return "\n".join(fragments).encode("utf-8")
 
 
@@ -289,6 +355,7 @@ def main():
         for arm in args.arms:
             folder = series / f"{task}.{arm}.r{repeat}"
             pair["arms"][arm] = scan(folder, arm, outputs, f"{task}.r{repeat}/{arm}")
+        pair["startup_map_comparison"] = map_difference(pair, outputs)
         manifest["pairs"].append(pair)
     outputs["index.html"] = view(manifest, outputs, dest)
     outputs["manifest.json"] = json.dumps(manifest, indent=2).encode("utf-8")

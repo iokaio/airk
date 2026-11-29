@@ -7,6 +7,7 @@ import uuid
 
 from heron_g1_hook_replay import PIN, hook, load, require, sha, trace, tree_hash
 from heron_g1_preedit_replay import METHOD, TARGET, TEST
+from heron_4b_publication import bind_settled_publication
 from study_series import guard_receipt, prepare_indexed, publish
 
 MODES = ("off", "literal", "qwen")
@@ -131,7 +132,7 @@ def assessment(case, project, arms):
         if applied:
             hex64 = lambda value: isinstance(value, str) and re.fullmatch("[a-fA-F0-9]{64}", value)
             require(mode == "qwen" and audit["reason"] == "applied" and isinstance(model, dict)
-                    and model["publication"] == project["publication"]["publication"] and model["inference_us"] > 0
+                    and model["publication"] == project["serving"]["publication"] and model["inference_us"] > 0
                     and hex64(model["input_digest"]) and len(model["native_original_order"]) == len(roster)
                     and len(model["native_ranked_order"]) == len(roster)
                     and set(model["native_original_order"]) == set(model["native_ranked_order"])
@@ -174,17 +175,23 @@ def main(args):
     dest = args.output / "comparison.json"
     guard_receipt(dest)
     require(not dest.exists(), "choose a fresh comparison directory")
+    current = {}
+    for name, target in (("g1", TARGET), ("notebook", PAGE)):
+        project = prep["projects"][name]
+        live = bind_settled_publication(args.airkctl, ready["control"], project["publication"], name + "-" + args.output.name,
+                                target, sha((Path(project["root"]) / target).read_bytes()))
+        current[name] = {**project, "serving": live}
     cases = {}
     for case in CASES:
         label = case[0]
-        project = prep["projects"]["g1" if label == "g1" else "notebook"]
+        project = current["g1" if label == "g1" else "notebook"]
         require(tree_hash(Path(project["root"])) == project["tree_sha256"], "published source drift")
         arms = {mode: observed_case(args, ready, case, project, profiles[mode]) for mode in MODES}
         cases[label] = {"prompt": case[1], "target": case[2], "read_line": case[3],
                         "expected_test": case[-1], "arms": arms, "scores": assessment(case, project, arms)}
     actual = all(c["scores"]["qwen"]["actual_native_inference"] for c in cases.values()
                  if c["scores"]["qwen"]["competitive"])
-    publish(dest, {"schema": "airk.private.heron-focus-comparison/1", "preparation": prep, "cases": cases,
+    publish(dest, {"schema": "airk.private.heron-focus-comparison/1", "preparation": prep, "serving_scopes": current, "cases": cases,
                    "qwen_qualified": actual}, True)
     require(actual, "Qwen fell back; retained diagnostic comparison")
 
