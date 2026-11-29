@@ -52,3 +52,20 @@ The user reviewed and approved the Bearing plan and directed execution to begin.
 - Remaining balance: $300.00. Spent: $0.00.
 
 Checkpoint on `feat/bearing` at `30f34b38`, clean. The checked guard verified TYAI\tdotn, user, default owner and session-1 interactive owner SID S-1-5-21-3678370870-3858642417-826968105-1002 at 2026-11-29T21:39:00Z. D: free 1,246,930,853,888 bytes against the 214,748,364,800-byte floor. munarium, askthefiles and ServiceWire are present under `D:\code\Github`. No worker launched yet; next action is the per-seat dispatch checks, then the four-seat calibration.
+
+## 29 November 2026 — Seat checks and first dispatch
+
+Correction to the entry above: Codex’s paid-credit setting is unconfirmed, not “overage off”. Only Copilot and Grok have the user’s overage confirmation.
+
+Seat checks, observed 2026-11-29 ~21:45Z in the coordinator’s environment. No Anthropic, OpenAI, Copilot/GitHub-token or Grok override variables are present (names checked only).
+
+| Seat | Launcher and version | Login and model | Status |
+| --- | --- | --- | --- |
+| Claude (coordinator, worker) | `%APPDATA%\npm\claude.ps1`, Claude Code 2.1.330 | claude.ai login, first-party provider, Max 20x; session model `claude-opus-5-5`. Settings hooks are Orca’s agent hook only; no API key helper. | Ready. Paid usage enabled for the $300 study budget (see above). |
+| Codex | `%LOCALAPPDATA%\Programs\OpenAI\Codex\bin\codex.exe`, codex-cli 0.171.0 | Logged in with ChatGPT; `gpt-6.2-sol` in `codex debug models`. The CLI exposes no usage or credit view. | **Held**: no confirmation that purchased-credit spend after the included limit is off. Asked the user. |
+| Copilot | `%APPDATA%\npm\copilot.ps1`, Copilot CLI 1.0.117 | Stored login, no providers file. Default model set to `claude-sonnet-5.5` with `copilot config model` (writes `~/.copilot/settings.json`, owner TYAI\tdotn); `continueOnAutoMode` unset (default false). | Ready; nothing to dispatch until C2 input from Codex or sealed N8 keys exist. |
+| Grok | `~\.grok\bin\grok.exe`, grok 1.0.92 | grok.com login, default `grok-4.7`. `~/.grok/config.toml` has only marketplace and CLI-updater keys. | Ready. |
+
+Allowance headroom for every seat is unknown (no usage view observed). Orca had no live workers. Evaluation pins: munarium `9948345d`, askthefiles `f8081f52`, ServiceWire `c0f99923` (one uncommitted change; packets cite committed bytes only). Packets live in `artifacts/bearing/packets/`, sealed keys in `artifacts/bearing/sealed/`, both ignored and human-owned.
+
+**Dispatch intent — N8-oracle-1 (ready → dispatched).** Grok, `grok-4.7`, new child worktree `bearing-grok` from `dbbedb9c`. Oracle-only: seal N8 false-default and true-historical controls from the three repositories; return the key only in the report, plus a public producer task. Includes the identity probe. Packet `artifacts/bearing/packets/N8-oracle-1.md`, SHA-256 `4EEF0FE8…12DB`. Started ~21:50Z: run `run_edfbec15a4b7`, task `task_fb8c2a283999`, dispatch `ctx_394f06c8a3f9`; receipt agent `grok`, model `grok-4.7`. Worktree `C:/Users/tdotn/orca/workspaces/airk/bearing-grok` (on C:, a source checkout without build outputs). Next: review the return, audit the probe owner, seal the key in `artifacts/bearing/sealed/`, then dispatch Copilot’s N8 producer packet with the public task only.
