@@ -169,6 +169,36 @@ def dotnet_run_settings(project, exact, windows):
     return ["--", *settings] if settings else []
 
 
+def unresolved_calls(folder, verification):
+    """Return outstanding process slots after verifying the original G4 input rejection."""
+    pending = verification.get("incomplete_calls", [])
+    if (pending != ["1"] or folder is None or folder.name != "munarium-G4.small-map.r1"
+            or folder.parent.name != "Heron-part2-r4-product-b"):
+        return pending
+    # Original stream 346/364 binds the two-package request to the pre-launch validation error.
+    # The immutable terminal receipt lists three real runs; all three must also survive on disk.
+    pinned = {
+        "session.json": "51db16ad5f64c5460b674c67299dc8da52b1e36bc6e15d63a0fa6288a7d842f4",
+        "stream.jsonl": "d074230259b30907f3aa72f8beafd42dd6da9af91a8d27447f999582dfce1a52",
+    }
+    for name, digest in pinned.items():
+        if hashlib.sha256((folder / name).read_bytes()).hexdigest() != digest:
+            return pending
+    if verification != json.loads((folder / "session.json").read_bytes()).get("verification"):
+        return pending
+    calls = folder / "verification"
+    if ({p.name for p in calls.iterdir()} != {"1", "2", "3", "4"}
+            or {p.relative_to(calls / "1").as_posix() for p in (calls / "1").rglob("*")} != {"tmp"}
+            or not (calls / "1" / "tmp").is_dir()):
+        return pending
+    for number, run in enumerate(verification["runs"], 2):
+        path = calls / str(number)
+        if (json.loads((path / "result.json").read_bytes()) != run
+                or hashlib.sha256((path / "output.log").read_bytes()).hexdigest() != run["sha256"]):
+            return pending
+    return []
+
+
 def guard(mode, session, number=None):
     argv = ["pwsh", "-NoProfile", "-File", str(HERE / "checked_cost_fixture.ps1"),
             "-Mode", mode, "-Session", str(session)]
@@ -211,13 +241,6 @@ class Server:
             # "Run everything" runs the listed modules present in the checkout. A study task may list a hidden
             # check module that only grading lays back; naming it here would fail every unselected run.
             selected = [module for module in selected if (self.work / module).is_file()] or selected
-        self.calls += 1
-        folder = self.records / str(self.calls)
-        scratch = folder / "tmp"
-        if self.guarded:
-            guard("BeforeVerification", self.session, self.calls)
-        else:
-            scratch.mkdir(parents=True)
         # Pass the actual source paths only to the worker. The acting agent selects tests, never argv.
         kind = self.data["kind"]
         paths = (self.data["modules"] if kind == "pytest" else self.data["projects"] if kind == "dotnet-test"
@@ -271,6 +294,13 @@ class Server:
                     "--experimental-vm-modules", "--disable-warning=ExperimentalWarning", str(worker)]
             cases = {case["name"]: case for case in self.data["cases"]}
             payload = {"module": str(subject), "exported": self.data["export"], "cases": [cases[s] for s in selected]}
+        self.calls += 1
+        folder = self.records / str(self.calls)
+        scratch = folder / "tmp"
+        if self.guarded:
+            guard("BeforeVerification", self.session, self.calls)
+        else:
+            scratch.mkdir(parents=True)
         env = {key: os.environ[key] for key in ("SYSTEMROOT", "WINDIR", "COMSPEC", "SystemDrive") if key in os.environ}
         env.update({"TEMP": str(scratch), "TMP": str(scratch), "TMPDIR": str(scratch),
                     "PYTEST_DISABLE_PLUGIN_AUTOLOAD": "1", "NO_COLOR": "1", "PATH": str(Path(exe).parent)})

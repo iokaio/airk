@@ -285,11 +285,13 @@ def checked_delivery(data, arm):
     return evidence["events"]
 
 
-def check_verification(data, arguments):
+def check_verification(data, arguments, folder=None):
+    from session_verify import unresolved_calls
+
     if "--verification" in arguments:
         verification = data.get("verification") or {}
         profile_path = pathlib.Path(arguments[arguments.index("--verification") + 1])
-        if (not verification.get("surface_valid") or verification.get("incomplete_calls")
+        if (not verification.get("surface_valid") or unresolved_calls(folder, verification)
                 or verification.get("source_sha256") != hashlib.sha256(profile_path.read_bytes()).hexdigest()):
             raise ValueError("visible verification incomplete or profile changed")
 
@@ -316,7 +318,7 @@ def timing_reference(args, task, repeat, journal, arguments):
             or pathlib.Path(actor["prepared_workspace"]["baseline"]).resolve() != (args.snapshots / task["id"] / "tree").resolve()):
         raise ValueError("early G1 receipt, snapshot, model or grade is unavailable or inconsistent")
     check_grade(graded, task, prepared["task_sha256"])
-    check_verification(actor, arguments)
+    check_verification(actor, arguments, folder)
     product = actor["product_hooks"]
     checked_publication(product["fixture_publication"], folder / "work", "cover-only")
     if row.get("hook_events") != checked_delivery(actor, "cover-only"):
@@ -564,7 +566,7 @@ def run_series(args, checked):
                     if original.get("task_sha256") != task_digest:
                         raise ValueError(f"{name}: prepared task changed")
                     fixed = actor_arguments(original["runner_arguments"], args.actor_profiles, task)
-                    check_verification(previous, fixed)
+                    check_verification(previous, fixed, output)
                     if arm == "edit-only" and row.get("g1_timing_reference") != timing_reference(args, task, repeat, done, fixed):
                         raise ValueError("timing reference changed since the paid comparison")
                 if arm in HERON:
@@ -665,7 +667,7 @@ def run_series(args, checked):
                 if arm in HERON and data.get("product_hooks") != hook_config:
                     raise ValueError(f"{name}: session receipt lacks the selected treatment")
                 if checked:
-                    check_verification(data, arguments)
+                    check_verification(data, arguments, output)
                 hooks = (data.get("study_hooks") or {}).get("events") or []
                 record.update(hook_added_bytes=sum(e.get("added_bytes") or 0 for e in hooks),
                               hook_additions=sum(1 for e in hooks if e.get("added_bytes")))

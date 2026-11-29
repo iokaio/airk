@@ -6,12 +6,33 @@ from pathlib import Path
 import subprocess
 import sys
 import unittest
+from unittest.mock import patch
 
 import agent_cost_run as runner
 import session_verify as verify
 
 
 class VerificationTest(unittest.TestCase):
+    def test_cross_package_validation_rejects_before_reserving_a_process_slot(self):
+        server = verify.Server.__new__(verify.Server)
+        server.session = server.work = server.records = Path.cwd()
+        server.guarded, server.calls = True, 0
+        server.data = {"kind": "cargo-test", "runtime": "cargo", "packages": ["core", "store"]}
+        with patch.object(verify, "guard") as guard, patch.object(subprocess, "Popen") as launch:
+            with self.assertRaisesRegex(ValueError, "Run one project or package a call"):
+                server.execute({"selectors": ["core", "store"]})
+            guard.assert_not_called()
+            launch.assert_not_called()
+        self.assertEqual(server.calls, 0)
+
+    def test_unpinned_incomplete_process_slots_stay_unresolved(self):
+        pending = {"incomplete_calls": ["1"]}
+        root = Path.cwd() / "Heron-part2-r4-product-b" / "munarium-G4.small-map.r1"
+        self.assertEqual(verify.unresolved_calls(root.with_name("other"), pending), ["1"])
+        with patch.object(Path, "read_bytes", return_value=b"unrelated evidence"):
+            self.assertEqual(verify.unresolved_calls(root, pending), ["1"])
+        self.assertEqual(verify.unresolved_calls(root, {"incomplete_calls": ["1", "2"]}), ["1", "2"])
+
     def test_selector_validation(self):
         module = "clients/python/tests/test_sse.py"
         profile = {"kind": "pytest", "modules": [module]}

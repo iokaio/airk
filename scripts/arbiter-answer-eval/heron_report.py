@@ -10,6 +10,7 @@ from collections import Counter, defaultdict
 from pathlib import Path
 
 import session_study
+from session_verify import unresolved_calls
 from heron_4b_broker import ARMS as STUDY_ARMS, encoded
 from heron_hook_text import extract, hook_owners, sha
 from study_series import checked_serving
@@ -151,6 +152,8 @@ def sessions(series, verdicts):
         seen.add(name)
         folder = series / name
         receipt = read(folder / "session.json")
+        verification = receipt.get("verification") or {}
+        incomplete = unresolved_calls(folder, verification)
         grade = read(folder / "grade" / "grade.json")
         if grade["task"] != row["task"] or receipt["completed"] != row["completed"]:
             raise ValueError(f"Receipt or grade disagrees with journal: {name}")
@@ -190,7 +193,8 @@ def sessions(series, verdicts):
             "test_results_truncated": sum("[... middle of test output omitted ...]" in call["result"] for call in calls),
             "test_runs": len(runs), "all_configured_runs": sum(run["all_configured"] for run in runs),
             "failed_runs": sum(bool(run["exit_code"] or run["timed_out"] or run["output_limit_hit"]) for run in runs),
-            "incomplete_test_calls": len((receipt.get("verification") or {}).get("incomplete_calls", [])),
+            "incomplete_test_calls": len(incomplete),
+            "prelaunch_rejections_reconciled": len(verification.get("incomplete_calls", [])) - len(incomplete),
         }
 
 
