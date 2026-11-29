@@ -90,6 +90,7 @@ impl NativeController for FocusOwner {
     fn focus_rank(
         &self,
         request: NativeFocusRequest,
+        _: bool,
         _: Instant,
     ) -> Result<Option<NativeFocusResponse>> {
         request.validate(request.worker, request.authority, clock(), 1000)?;
@@ -395,9 +396,10 @@ impl NativeController for StaleFocus {
     fn focus_rank(
         &self,
         request: NativeFocusRequest,
+        resident_only: bool,
         deadline: Instant,
     ) -> Result<Option<NativeFocusResponse>> {
-        let response = self.owner.focus_rank(request, deadline)?;
+        let response = self.owner.focus_rank(request, resident_only, deadline)?;
         self.revision.store(2, std::sync::atomic::Ordering::SeqCst);
         Ok(response)
     }

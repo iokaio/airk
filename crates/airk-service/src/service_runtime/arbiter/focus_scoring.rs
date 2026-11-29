@@ -7,15 +7,19 @@ impl Owner {
     pub(in crate::service_runtime) async fn focus_rank(
         &self,
         request: NativeFocusRequest,
+        resident_only: bool,
         supervisor: &airk_supervisor::project_supervisor::Supervisor,
     ) -> Result<Option<NativeFocusResponse>> {
-        self.focus.focus_rank(request, supervisor).await
+        self.focus
+            .focus_rank(request, resident_only, supervisor)
+            .await
     }
 }
 impl StageOwner {
     async fn focus_rank(
         &self,
         request: NativeFocusRequest,
+        resident_only: bool,
         supervisor: &airk_supervisor::project_supervisor::Supervisor,
     ) -> Result<Option<NativeFocusResponse>> {
         let started = Instant::now();
@@ -53,7 +57,7 @@ impl StageOwner {
         // claims the stage afterwards sees it in flight (or this call sees the
         // stage not Ready).
         #[cfg(feature = "local-inference")]
-        let _model_use = if request.resident_only {
+        let _model_use = if resident_only {
             let Some(guard) = super::idle::try_resident_use(&self.lifecycle)? else { return Ok(None) };
             guard
         } else {
@@ -218,7 +222,7 @@ impl StageOwner {
                     self.score_request(
                         &handle,
                         ScoreRequest {
-                        only_if_idle: request.resident_only,
+                            only_if_idle: resident_only,
                             worker: request.worker.worker,
                             scope: request.scope.clone(),
                             task: Task::FocusRank,

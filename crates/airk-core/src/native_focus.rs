@@ -86,9 +86,6 @@ impl NativeFocusCandidate {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct NativeFocusRequest {
-    /// Hook prefetch may only reuse a Ready stage. It must never start a reload.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub resident_only: bool,
     pub read_attempt: ReadAttemptBudget,
     pub parent_budget: Budget,
     pub worker: WorkerIdentity,

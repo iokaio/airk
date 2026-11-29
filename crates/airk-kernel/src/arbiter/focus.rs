@@ -678,7 +678,6 @@ impl crate::Kernel {
             );
         }
         let request = NativeFocusRequest {
-            resident_only,
             read_attempt: attempt,
             parent_budget: parent,
             worker: context.worker,
@@ -730,7 +729,9 @@ impl crate::Kernel {
                 *cap = cap.saturating_sub(score_count);
             }
         }
-        let returned = context.owner.focus_rank(request.clone(), deadline);
+        let returned = context
+            .owner
+            .focus_rank(request.clone(), resident_only, deadline);
         let mut ranking = match returned {
             Ok(Some(returned)) if returned.validate(&request).is_ok() => {
                 let mut held = state(context)?;

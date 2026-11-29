@@ -148,6 +148,10 @@ pub enum ControlMethod {
     ArbiterFocusRank {
         request: Box<crate::native_focus::NativeFocusRequest>,
     },
+    /// Admit only an already-resident, idle Focus runtime; never reload or wait in its queue.
+    ArbiterResidentFocusRank {
+        request: Box<crate::native_focus::NativeFocusRequest>,
+    },
     /// Answer /3: the Context model that would score loop card calls now.
     ArbiterCardModel {
         worker: WorkerIdentity,
@@ -699,7 +703,7 @@ impl ControlMethod {
         // The console never receives an evidence bearer credential. Evidence
         // brokerage remains on the dedicated scoped read transports.
         match method {
-            Self::Arbiter { .. } | Self::ArbiterDeviceRead { .. } | Self::ArbiterApplication { .. } | Self::ArbiterNextRead { .. } | Self::ArbiterContextAction { .. } | Self::ArbiterFocusApplication { .. } | Self::ArbiterFocusRank { .. } | Self::ArbiterCardModel { .. } | Self::ArbiterScoreCards { .. } | Self::ArbiterFocusBatch { .. } | Self::ArbiterImport { .. } | Self::ArbiterImportDevice { .. } => {
+            Self::Arbiter { .. } | Self::ArbiterDeviceRead { .. } | Self::ArbiterApplication { .. } | Self::ArbiterNextRead { .. } | Self::ArbiterContextAction { .. } | Self::ArbiterFocusApplication { .. } | Self::ArbiterFocusRank { .. } | Self::ArbiterResidentFocusRank { .. } | Self::ArbiterCardModel { .. } | Self::ArbiterScoreCards { .. } | Self::ArbiterFocusBatch { .. } | Self::ArbiterImport { .. } | Self::ArbiterImportDevice { .. } => {
                 return Some("console_private_setup_forbidden");
             }
             Self::Connect { .. } => {
@@ -1116,6 +1120,7 @@ impl ControlMethod {
             | Self::ArbiterDeviceRead { .. }
             | Self::ArbiterFocusApplication { .. }
             | Self::ArbiterFocusRank { .. }
+            | Self::ArbiterResidentFocusRank { .. }
             | Self::ArbiterCardModel { .. }
             | Self::ArbiterScoreCards { .. }
             | Self::ArbiterFocusBatch { .. }
@@ -1143,6 +1148,7 @@ impl ControlMethod {
             | Self::ArbiterContextAction { .. }
             | Self::ArbiterFocusApplication { .. }
             | Self::ArbiterFocusRank { .. }
+            | Self::ArbiterResidentFocusRank { .. }
             | Self::ArbiterCardModel { .. }
             | Self::ArbiterScoreCards { .. }
             | Self::ArbiterFocusBatch { .. }

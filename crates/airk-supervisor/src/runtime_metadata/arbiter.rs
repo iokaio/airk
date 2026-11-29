@@ -240,6 +240,7 @@ impl NativeController for Controller {
     fn focus_rank(
         &self,
         mut request: airk_core::native_focus::NativeFocusRequest,
+        resident_only: bool,
         deadline: Instant,
     ) -> Result<Option<airk_core::native_focus::NativeFocusResponse>> {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -272,8 +273,14 @@ impl NativeController for Controller {
                 tokio::time::Instant::from_std(deadline),
                 airk_installer::control_client::request_for_version_and_instance_once(
                     &self.0,
-                    ControlMethod::ArbiterFocusRank {
-                        request: Box::new(request),
+                    if resident_only {
+                        ControlMethod::ArbiterResidentFocusRank {
+                            request: Box::new(request),
+                        }
+                    } else {
+                        ControlMethod::ArbiterFocusRank {
+                            request: Box::new(request),
+                        }
                     },
                     env!("CARGO_PKG_VERSION"),
                     worker.service,

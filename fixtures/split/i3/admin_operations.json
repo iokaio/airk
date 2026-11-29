@@ -2215,6 +2215,7 @@
     "ArbiterContextAction",
     "ArbiterFocusApplication",
     "ArbiterFocusRank",
+    "ArbiterResidentFocusRank",
     "ArbiterImport",
     "ArbiterImportDevice"
    ],

@@ -3151,6 +3151,8 @@ delivery, not benefit.
 
 #### Windows qualification evidence for the Heron candidate
 
+The hook originally placed its resident-only instruction in the signed Focus request source, changing eight derived policy identities. The private worker control now carries the scheduling choice separately. The Focus request file matches pre-hook Git blob `4c88efb6cee8a3489f82b8bc008a4694863c8285`. Native tests passed for policy identity, private routing, rejection of cold and busy stages, and the public HTTP exclusion. The broader corrective group passed 32 of 42 selectors. Six Answer assertions, two CPU admission checks and two CLI expectations still failed in that run.
+
 The complete workspace Cargo run recorded 5,553 passing tests, 313 failures and 234 ignored tests. The installer EOF case also failed to finish. The first failing release assertion and its same-binary reproduction are documented below. Use the recorded target and selectors to validate corrective changes. A provider reset or a successful map comparison does not close this gate.
 
 The separate current-version service-client preflight used the matched 1.8.209 service and CLI. It passed in 275.52 seconds across three clients and six connections, with 16 indexed fixture files in each of two roots. The receipt verifies the three advertised tools, complete equivalent response content, published snapshot and shutdown. Optional Answer validation was outside this run. Receipts under the private qualification directory include `20261129T095758569Z-windows-workspace-all-features-complete-coverage.json` and `service-client-preflight-current.json` (SHA-256 `37c2d854ff147ade1b6cfcddea8857cf7b76a41921c430560f189b1cfa0d5c19`).

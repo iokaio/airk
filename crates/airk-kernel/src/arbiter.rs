@@ -43,6 +43,7 @@ pub trait NativeController: Send + Sync {
     fn focus_rank(
         &self,
         _request: airk_core::native_focus::NativeFocusRequest,
+        _resident_only: bool,
         _deadline: Instant,
     ) -> Result<Option<airk_core::native_focus::NativeFocusResponse>> {
         Ok(None)

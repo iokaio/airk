@@ -172,6 +172,7 @@ impl NativeController for Controller {
     fn focus_rank(
         &self,
         request: NativeFocusRequest,
+        _: bool,
         _: Instant,
     ) -> Result<Option<airk_core::native_focus::NativeFocusResponse>> {
         request.validate(

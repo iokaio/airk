@@ -616,6 +616,7 @@ fn canonical_control(
             return Ok((ControlResponse::Failure { code: code.into() }, false));
         }
         let mut shutdown = matches!(method, ControlMethod::Shutdown);
+        let resident_only = matches!(method, ControlMethod::ArbiterResidentFocusRank { .. });
         let response = match method {
             method @ (ControlMethod::AdminNativeOpen { .. }
             | ControlMethod::AdminNativeCall { .. }
@@ -812,8 +813,12 @@ fn canonical_control(
                     code: "arbiter_catalog_required".into(),
                 },
             },
-            ControlMethod::ArbiterFocusRank { request } => match &state.arbiter {
-                Some(owner) => match owner.focus_rank(*request, &state.supervisor).await {
+            ControlMethod::ArbiterFocusRank { request }
+            | ControlMethod::ArbiterResidentFocusRank { request } => match &state.arbiter {
+                Some(owner) => match owner
+                    .focus_rank(*request, resident_only, &state.supervisor)
+                    .await
+                {
                     Ok(response) => ControlResponse::ArbiterFocusRank {
                         response: response.map(Box::new),
                     },

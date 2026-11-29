@@ -437,8 +437,10 @@ the clues. The service uses a finished result only for the original scope,
 publication, matching candidates and still-resident profile. Partial, tied,
 cold, busy and late results leave the deterministic order in place.
 
-The internal `NativeFocusRequest.resident_only` flag defaults to false and
-is omitted for ordinary reads. For a hook, both the lifecycle owner and the
+The internal `ArbiterResidentFocusRank` control method carries the ordinary
+Focus model input with the original worker, authority, publication and deadline.
+An older service rejects the unknown method. Ordinary reads use `ArbiterFocusRank`.
+For a hook, both the lifecycle owner and the
 queue refuse competing work without acquiring a reload. `hook_ranking`
 carries the actual Focus profile identity, native input and candidate IDs,
 measured inference time, the original and ranked native digest orders and the complete permutation. Source and prompt

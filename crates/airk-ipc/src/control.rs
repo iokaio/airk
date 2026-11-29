@@ -54,7 +54,8 @@ pub async fn request_once(
         Duration::from_secs(5)
     };
     let original_deadline = match &method {
-        ControlMethod::ArbiterFocusRank { request } => {
+        ControlMethod::ArbiterFocusRank { request }
+        | ControlMethod::ArbiterResidentFocusRank { request } => {
             let sampled_at = tokio::time::Instant::now();
             let remaining = arbiter_remaining(
                 Some(request.read_attempt),

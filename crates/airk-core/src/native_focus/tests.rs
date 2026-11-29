@@ -30,7 +30,6 @@ fn request() -> Result<NativeFocusRequest> {
     )?;
     let candidates = vec![candidate];
     Ok(NativeFocusRequest {
-        resident_only: false,
         read_attempt: ReadAttemptBudget {
             schema: 1,
             request_id: Incarnation::from_bytes([22; 16]),
@@ -337,5 +336,46 @@ fn ordinary_focus_only_allowance_retains_actual_focus_attempt_index_and_delivery
     let mut foreign = original;
     foreign.partition.as_mut().unwrap().attempt = Incarnation::from_bytes([99; 16]);
     assert!(validate(&foreign).is_err());
+    Ok(())
+}
+
+#[test]
+fn resident_focus_control_preserves_model_input_and_cannot_downgrade_to_normal_admission()
+-> Result<()> {
+    use crate::service::ControlMethod;
+    let request = request()?;
+    let normal = ControlMethod::ArbiterFocusRank {
+        request: Box::new(request.clone()),
+    };
+    let resident = ControlMethod::ArbiterResidentFocusRank {
+        request: Box::new(request.clone()),
+    };
+    let normal_value = serde_json::to_value(&normal)?;
+    let resident_value = serde_json::to_value(&resident)?;
+    let input = serde_json::to_value(&request)?;
+    assert_eq!(normal_value["arbiter_focus_rank"]["request"], input);
+    assert_eq!(
+        resident_value["arbiter_resident_focus_rank"]["request"],
+        input
+    );
+    assert_eq!(
+        resident.metadata_relay_refusal(),
+        Some("console_private_setup_forbidden")
+    );
+    assert_eq!(
+        resident.request_frame_budget(),
+        normal.request_frame_budget()
+    );
+    assert_eq!(
+        resident.response_frame_budget(),
+        normal.response_frame_budget()
+    );
+    assert!(matches!(
+        serde_json::from_value::<ControlMethod>(resident_value)?,
+        ControlMethod::ArbiterResidentFocusRank { .. }
+    ));
+    let mut old_hook = normal_value;
+    old_hook["arbiter_focus_rank"]["request"]["resident_only"] = true.into();
+    assert!(serde_json::from_value::<ControlMethod>(old_hook).is_err());
     Ok(())
 }

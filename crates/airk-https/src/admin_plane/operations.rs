@@ -178,6 +178,7 @@ mod arbiter_tests {
         assert!(table.never_over_http(&serde_json::json!({"arbiter_context_action":{}})));
         assert!(table.never_over_http(&serde_json::json!({"arbiter_focus_application":{}})));
         assert!(table.never_over_http(&serde_json::json!({"arbiter_focus_rank":{}})));
+        assert!(table.never_over_http(&serde_json::json!({"arbiter_resident_focus_rank":{}})));
         assert!(table.never_over_http(&serde_json::json!({"arbiter_import":{}})));
         assert!(table.never_over_http(&serde_json::json!({"arbiter_import_device":{}})));
     }

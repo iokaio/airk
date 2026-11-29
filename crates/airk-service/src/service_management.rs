@@ -1113,6 +1113,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::ArbiterContextAction { .. }
         | ControlMethod::ArbiterFocusApplication { .. }
         | ControlMethod::ArbiterFocusRank { .. }
+        | ControlMethod::ArbiterResidentFocusRank { .. }
         | ControlMethod::ArbiterCardModel { .. }
         | ControlMethod::ArbiterScoreCards { .. }
         | ControlMethod::ArbiterFocusBatch { .. }
