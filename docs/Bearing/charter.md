@@ -1,5 +1,7 @@
 # AIRK Bearing charter
 
+**AIRK Bearing is AIRK’s committed developer-assistance product.** AIRK remains the indexing and retrieval kernel. Bearing is the product built on it that brings evidence into the developer’s existing agent. Qualification decides which interventions ship, on which clients, and with which defaults.
+
 **Bearing helps an AI agent decide what to do next by bringing it one repository fact that matters to the task at hand.** Sometimes the right result is silence. The first users are developers and maintainers who ask an agent to change software, review a patch, explain a failure, write a guide or report what has actually been verified.
 
 **Bearing’s primary goal is a better outcome for the user at a reasonable cost.** A fix that survives an upgrade, a review that catches a consequential regression, or a guide that works on the first attempt can justify extra tokens, compute or time. Judge the improvement against the task’s stakes and the user’s budget. When two approaches deliver work of comparable quality, prefer the one that costs less.
@@ -27,9 +29,13 @@ The naming discussion produced three finalists. **Bearing** describes the whole 
 
 AIRK began with an indexing and retrieval kernel. Arbiter explored how an agent finds useful code and context, what an index or repository map can supply, and whether local ranking can improve the selection. Client hook work then made a different question testable: **can AIRK volunteer one verified fact before an agent spends a turn finding it for itself?** Session evidence, direct source witnesses, bounded delivery and duplicate suppression became part of the answer.
 
-In the ServiceWire G1 replay a source read could surface a relevant test location before the agent's later search. That demonstrated a timing opportunity. In a separate live 4B comparison, the reranker found the right file but suggested the wrong method. Both agents searched next and scored 3/3 in five trips. In Heron Part 2 the small map passed 19/22 and the default map 18/22; ten pairs received identical text. Both arms had AIRK. These results establish delivery and expose a precision problem. The open product question is how often timely evidence improves an actual decision compared with the ordinary agent. [First-read replay](../arbiter/back-to-rust.md#first-read-treatment-and-same-binary-control) · [4B comparison](../arbiter/back-to-rust.md#what-the-delivered-hints-changed) · [Paired map results](../arbiter/back-to-rust.md#completed-part-2-results)
+In the ServiceWire G1 replay a source read could surface a 201-byte verified test relationship before the agent's later search. That demonstrated a timing opportunity. In a separate live 4B comparison, the reranker found the right file but suggested the wrong method. Both agents searched next and scored 3/3 in five trips. In Heron Part 2 the small map passed 19/22 and the default map 18/22; ten pairs received identical text. Both arms had AIRK. These results establish delivery and expose a precision problem. The open product question is how often timely evidence improves an actual decision compared with the ordinary agent. [First-read replay](../arbiter/back-to-rust.md#first-read-treatment-and-same-binary-control) · [4B comparison](../arbiter/back-to-rust.md#what-the-delivered-hints-changed) · [Paired map results](../arbiter/back-to-rust.md#completed-part-2-results)
 
 Arbiter remains the name on its experiments, receipts, code identities and Phase 7 decisions. Bearing names the next product effort and inherits the evidence, including negative results. The retained private studies remain in their existing locations under the [study-data retention rules](../arbiter/study-data-retention.md).
+
+## First installable release
+
+The first beta delivers individually switchable assistance for named client versions, event surfaces, repository ecosystems and platforms. Its first release unit is one attributable test receipt on one supported surface, interpreted for coding, coverage review or status reporting. A supported row names the witness Bearing requires and the cases in which it stays silent. Generated-source ownership and effective configuration are the next repository-specific capabilities. The 52 catalog entries guide expansion; published support follows the qualified rows in the [product roadmap](product-roadmap.md#support-boundary).
 
 ## The product that follows
 
@@ -41,14 +47,14 @@ Arbiter remains the name on its experiments, receipts, code identities and Phase
 
 **Earn the first product milestone.** Give three actors the same successful command receipt showing zero executed tests. For a coding request, the useful action is to run the intended test. For a review, it is to qualify the unsupported verification claim. For a status report, it is to distinguish command success from test coverage. Repeat with a valid passing receipt and with an already obvious result. Grade the final result first. Running the missing test may add a trip and still be the most valuable action in the session. Record the added cost and whether it was reasonable for the verification gained. This compares three uses of one fact before investing in a general classifier.
 
-Bearing could become the foundation of a standalone AI developer tool. Its durable asset would be the relationship between the user's purpose, the evidence available at a particular revision, and the actor's next decision. A separate agent loop is a later product choice. Revisit it if matched studies show that useful interventions repeatedly succeed when Bearing sees the event and fail to reach the actor because existing hosts hide it. Until then, host independence lets us test the same idea across agents and learn which part of the system contributed the benefit.
+Bearing ships through existing hosts first. Its durable asset is the relationship between the user's purpose, the evidence available at a particular revision, and the actor's next decision. A separate agent loop is a later product choice. Revisit it if matched studies show that useful interventions repeatedly succeed when Bearing sees the event and fail to reach the actor because existing hosts hide it. Until then, host independence lets us test the same idea across agents and learn which part of the system contributed the benefit.
 
 ## Execution and branch handoff
 
 1. **Finish the current Arbiter work and Phase 7 on `feat/arbiter-final`.** Use the Arbiter plan, its qualification record and the required user review to establish completion. The Bearing planning documents do not close an Arbiter gate. [Arbiter completion checklist](../arbiter/back-to-rust.md)
 2. **Record the starting commit.** After completion, confirm the accepted Phase 7 work and the intended Bearing planning baseline are committed on `feat/arbiter-final`. Record its full commit ID in the handoff. Preserve unrelated local work separately; never carry a dirty index or worktree into the new branch.
 3. **Cut `feat/bearing` cleanly from that exact `feat/arbiter-final` commit.** Verify that both refs initially resolve to the recorded ID and that the Bearing checkout is clean. Use the explicit branch name. Subsequent Bearing product work belongs on that branch. This charter describes a future cut.
-4. **Begin with the receipt experiment.** Use the roadmap's dependencies and independent controls. Advance each intervention on demonstrated actor benefit, recording technical delivery, clean-case silence, costs and unresolved limitations separately.
+4. **Deliver the receipt milestone.** Use the roadmap's dependencies and independent controls. Advance each intervention on demonstrated actor benefit, recording technical delivery, clean-case silence, costs and unresolved limitations separately.
 
 ## Working documents
 
@@ -56,4 +62,4 @@ Bearing could become the foundation of a standalone AI developer tool. Its durab
 - [Coding playbook](coding-playbook.md) owns the ten coding scenarios, their independent witnesses and their local-model experiments.
 - [Review, writing and investigation playbook](developer-work-playbook.md) owns the 42 broader developer workflows, task recognition, client coverage and scenario-specific evidence.
 
-The catalogs describe hypotheses. A scenario earns its place in Bearing when the actor can use its evidence in time, the work improves against a fair baseline, and the gain justifies the total cost. Savings on equivalent work are a worthwhile secondary benefit.
+The catalogs define Bearing’s development portfolio. Each entry carries a testable claim about the benefit of that intervention. A scenario earns its place in Bearing when the actor can use its evidence in time, the work improves against a fair baseline, and the gain justifies the total cost. Savings on equivalent work are a worthwhile secondary benefit.
