@@ -12,6 +12,7 @@ pub mod hook;
 mod prompt;
 pub mod locate;
 pub mod map;
+pub mod receipt;
 pub mod session;
 pub mod settings;
 pub mod test_catalog;

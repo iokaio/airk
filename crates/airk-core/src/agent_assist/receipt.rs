@@ -1,0 +1,557 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Pure, bounded parsing of an attributable command result. The adapter owns
+//! capture and provenance. The service owns authorization and candidate checks.
+use crate::identity::{Sha256Digest, framed_digest};
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+mod cargo;
+
+#[cfg(test)]
+mod tests;
+
+const SCHEMA: &str = "airk.agent.command-result/1";
+const TOOLCHAIN: &str = "1.98.0";
+const MAX_OUTPUT_BYTES: usize = 64 * 1024;
+const MAX_RECORD_BYTES: usize = 4 * 1024;
+const MAX_RECORDS: usize = 1_024;
+const MAX_OBSERVATION_BYTES: usize = 16 * 1024;
+const MAX_TARGETS: usize = 16;
+const MAX_NAMED: usize = 32;
+const MAX_SELECTORS: usize = 16;
+const MAX_NAME: usize = 128;
+const MAX_TEST_NAME: usize = 256;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Runner {
+    Cargo,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ResultFormat {
+    CargoLibtestText,
+    #[serde(rename = "libtest-json-plus")]
+    LibtestJsonPlus,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ToolVersions {
+    pub cargo: String,
+    pub rust: String,
+    pub harness: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum ExecutionDirectory {
+    HookCwd,
+    Relative { path: String },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Termination {
+    Exit { code: i32 },
+    Signal { number: u16 },
+    Cancellation,
+    Timeout,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Completion {
+    FinishedTests,
+    BuildFailed,
+    BuildOnly,
+    DiscoveryOnly,
+    Interrupted,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CaptureState {
+    Complete,
+    Missing,
+    Truncated,
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Overflow {
+    pub strings: bool,
+    pub rows: bool,
+    pub counts: bool,
+    pub bytes: bool,
+}
+
+impl Overflow {
+    fn any(self) -> bool {
+        self.strings || self.rows || self.counts || self.bytes
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Capture {
+    pub state: CaptureState,
+    pub overflow: Overflow,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Coverage {
+    Complete,
+    Partial,
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetIdentity {
+    pub package: String,
+    pub target: String,
+    /// Normalized, relative executable label attributed by the caller.
+    pub executable: String,
+}
+
+impl TargetIdentity {
+    fn valid(&self) -> bool {
+        code_token(&self.package, MAX_NAME)
+            && code_token(&self.target, MAX_NAME)
+            && relative_path(&self.executable, MAX_TEST_NAME)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TestOutcome {
+    Passed,
+    Failed,
+    Ignored,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct NamedOutcome {
+    pub name: String,
+    pub outcome: TestOutcome,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TargetRow {
+    pub identity: TargetIdentity,
+    pub coverage: Coverage,
+    pub selected: Option<u32>,
+    pub executed: Option<u32>,
+    pub ignored: Option<u32>,
+    pub named: Vec<NamedOutcome>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CargoAction {
+    Test,
+    BuildOnly,
+    DiscoveryOnly,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum IgnoreMode {
+    #[default]
+    Default,
+    IncludeIgnored,
+    OnlyIgnored,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum TestFilter {
+    All,
+    Exact { name: String },
+    Substring { digest: Sha256Digest },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum CargoTargetSelector {
+    Lib,
+    Tests,
+    Test { name: String },
+    Bin { name: String },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CargoSelection {
+    pub action: CargoAction,
+    pub packages: Vec<String>,
+    pub targets: Vec<CargoTargetSelector>,
+    pub target_triple: Option<String>,
+    pub profile: String,
+    pub features: Vec<String>,
+    pub default_features: bool,
+    pub all_features: bool,
+    pub filter: TestFilter,
+    pub ignore_mode: IgnoreMode,
+}
+
+impl CargoSelection {
+    fn valid(&self) -> bool {
+        self.packages.len() <= MAX_SELECTORS
+            && self.targets.len() <= MAX_SELECTORS
+            && self.features.len() <= MAX_SELECTORS
+            && self.packages.iter().all(|name| code_token(name, MAX_NAME))
+            && self.targets.iter().all(|target| match target {
+                CargoTargetSelector::Test { name } | CargoTargetSelector::Bin { name } => {
+                    code_token(name, MAX_NAME)
+                }
+                CargoTargetSelector::Lib | CargoTargetSelector::Tests => true,
+            })
+            && self.features.iter().all(|name| feature_name(name))
+            && self
+                .target_triple
+                .as_ref()
+                .is_none_or(|target| code_token(target, MAX_NAME))
+            && code_token(&self.profile, MAX_NAME)
+            && match &self.filter {
+                TestFilter::Exact { name } => test_name(name),
+                _ => true,
+            }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "cargo",
+    rename_all = "snake_case",
+    deny_unknown_fields
+)]
+pub enum Selection {
+    Known(CargoSelection),
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WitnessClock {
+    WindowsPerformanceCounter,
+    UnixMonotonic,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutableSeal {
+    pub target: TargetIdentity,
+    pub sha256: Sha256Digest,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionWitness {
+    pub clock: WitnessClock,
+    pub started_ms: u64,
+    pub completed_ms: u64,
+    pub wall_completed_ms: Option<u64>,
+    pub build_and_test_observed: bool,
+    pub executables: Vec<ExecutableSeal>,
+}
+
+impl ExecutionWitness {
+    fn valid(&self) -> bool {
+        self.started_ms <= self.completed_ms
+            && self.executables.len() <= MAX_TARGETS
+            && self.executables.iter().all(|seal| seal.target.valid())
+            && self
+                .executables
+                .iter()
+                .map(|seal| &seal.target)
+                .collect::<BTreeSet<_>>()
+                .len()
+                == self.executables.len()
+    }
+}
+
+/// The result fields that a qualified host observed for a single invocation.
+/// Raw tokens, execution IDs and streams have no serialization interface.
+pub struct CommandResultInput<'a> {
+    pub runner: Runner,
+    pub format: ResultFormat,
+    pub versions: &'a ToolVersions,
+    pub argv: &'a [&'a str],
+    pub host_execution_id: &'a str,
+    pub execution_dir: &'a ExecutionDirectory,
+    pub termination: Termination,
+    pub capture: CaptureState,
+    pub stdout: &'a str,
+    pub stderr: &'a str,
+    /// Independently attributed executable roster, in Cargo's run order.
+    pub expected_targets: Option<&'a [TargetIdentity]>,
+    pub execution_witness: Option<&'a ExecutionWitness>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CommandResultObservation {
+    pub schema: String,
+    pub runner: Runner,
+    pub format: ResultFormat,
+    pub versions: ToolVersions,
+    pub invocation_id: Sha256Digest,
+    pub execution_dir: ExecutionDirectory,
+    pub selection: Selection,
+    pub termination: Termination,
+    pub completion: Completion,
+    pub capture: Capture,
+    pub target_coverage: Coverage,
+    pub targets: Vec<TargetRow>,
+    pub execution_witness: Option<ExecutionWitness>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UnknownReason {
+    UnsupportedRunnerOrFormat,
+    InvalidInvocation,
+    UnattributedTargets,
+    MalformedOutput,
+    InconsistentCounts,
+    InvalidObservation,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CommandResult {
+    Observed(Box<CommandResultObservation>),
+    Unknown(UnknownReason),
+}
+
+impl CommandResultObservation {
+    /// Check the semantic and byte bounds after strict JSON decoding.
+    pub fn validate(&self) -> Result<(), UnknownReason> {
+        let named: usize = self.targets.iter().map(|row| row.named.len()).sum();
+        let unique: BTreeSet<_> = self.targets.iter().map(|row| &row.identity).collect();
+        let selection_valid = match &self.selection {
+            Selection::Known(selection) => selection.valid(),
+            Selection::Unknown => self.targets.is_empty(),
+        };
+        let executed_evidence = self.capture.state == CaptureState::Complete
+            && !self.capture.overflow.any()
+            && self.runner == Runner::Cargo
+            && self.format == ResultFormat::CargoLibtestText
+            && pinned_versions(&self.versions)
+            && matches!(self.termination, Termination::Exit { .. })
+            && matches!(&self.selection, Selection::Known(selection) if selection.action == CargoAction::Test);
+        let coverage_valid = match self.target_coverage {
+            Coverage::Complete => {
+                !self.targets.is_empty()
+                    && self
+                        .targets
+                        .iter()
+                        .all(|row| row.coverage == Coverage::Complete)
+            }
+            Coverage::Partial => {
+                self.targets
+                    .iter()
+                    .any(|row| row.coverage == Coverage::Complete)
+                    && self
+                        .targets
+                        .iter()
+                        .any(|row| row.coverage != Coverage::Complete)
+            }
+            Coverage::Unknown => self.targets.is_empty(),
+        };
+        let valid = self.schema == SCHEMA
+            && valid_versions(&self.versions)
+            && valid_dir(&self.execution_dir)
+            && valid_termination(self.termination)
+            && selection_valid
+            && self
+                .execution_witness
+                .as_ref()
+                .is_none_or(ExecutionWitness::valid)
+            && self.targets.len() <= MAX_TARGETS
+            && unique.len() == self.targets.len()
+            && named <= MAX_NAMED
+            && self.targets.iter().all(valid_row)
+            && (self.targets.is_empty()
+                || (executed_evidence && self.completion == Completion::FinishedTests))
+            && coverage_valid
+            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_OBSERVATION_BYTES);
+        if valid {
+            Ok(())
+        } else {
+            Err(UnknownReason::InvalidObservation)
+        }
+    }
+}
+
+/// Read one qualified Cargo invocation without filesystem or process access.
+pub fn parse_command_result(input: CommandResultInput<'_>) -> CommandResult {
+    // TODO(0E): independently qualify Nextest's libtest-json-plus stream.
+    if input.runner != Runner::Cargo
+        || input.format != ResultFormat::CargoLibtestText
+        || !pinned_versions(input.versions)
+    {
+        return CommandResult::Unknown(UnknownReason::UnsupportedRunnerOrFormat);
+    }
+    if !bounded_text(input.host_execution_id, 256)
+        || !valid_dir(input.execution_dir)
+        || !valid_termination(input.termination)
+        || !input.execution_witness.is_none_or(ExecutionWitness::valid)
+        || !cargo::direct_test_command(input.argv)
+    {
+        return CommandResult::Unknown(UnknownReason::InvalidInvocation);
+    }
+
+    let selection = cargo::selection(input.argv).map_or(Selection::Unknown, Selection::Known);
+    let overflow = output_overflow(input.stdout, input.stderr);
+    let mut result = CommandResultObservation {
+        schema: SCHEMA.into(),
+        runner: input.runner,
+        format: input.format,
+        versions: input.versions.clone(),
+        invocation_id: framed_digest(
+            b"airk.command.invocation/1",
+            &[input.host_execution_id.as_bytes()],
+        ),
+        execution_dir: input.execution_dir.clone(),
+        selection,
+        termination: input.termination,
+        completion: Completion::Unknown,
+        capture: Capture {
+            state: input.capture,
+            overflow,
+        },
+        target_coverage: Coverage::Unknown,
+        targets: Vec::new(),
+        execution_witness: input.execution_witness.cloned(),
+    };
+    match input.termination {
+        Termination::Signal { .. } | Termination::Cancellation | Termination::Timeout => {
+            result.completion = Completion::Interrupted;
+        }
+        Termination::Exit { code }
+            if input.capture == CaptureState::Complete && !result.capture.overflow.any() =>
+        {
+            match cargo::parse(&input, code, &mut result) {
+                Ok(()) => {}
+                Err(cargo::ParseError::Unknown(reason)) => return CommandResult::Unknown(reason),
+                Err(cargo::ParseError::Overflow(overflow)) => result.capture.overflow = overflow,
+            }
+        }
+        _ => {}
+    }
+    if serde_json::to_vec(&result).is_ok_and(|bytes| bytes.len() > MAX_OBSERVATION_BYTES) {
+        result.capture.overflow.bytes = true;
+        result.target_coverage = Coverage::Unknown;
+        result.targets.clear();
+    }
+    match result.validate() {
+        Ok(()) => CommandResult::Observed(Box::new(result)),
+        Err(reason) => CommandResult::Unknown(reason),
+    }
+}
+
+fn output_overflow(stdout: &str, stderr: &str) -> Overflow {
+    let mut overflow = Overflow::default();
+    if stdout.len().saturating_add(stderr.len()) > MAX_OUTPUT_BYTES {
+        overflow.bytes = true;
+        return overflow;
+    }
+    for (index, record) in stdout.lines().chain(stderr.lines()).enumerate() {
+        if index == MAX_RECORDS {
+            overflow.rows = true;
+            break;
+        }
+        overflow.strings |= record.len() > MAX_RECORD_BYTES;
+    }
+    overflow
+}
+
+fn valid_row(row: &TargetRow) -> bool {
+    let unique: BTreeSet<_> = row.named.iter().map(|case| &case.name).collect();
+    let counts_valid = match (row.coverage, row.selected, row.executed, row.ignored) {
+        (Coverage::Complete, Some(selected), Some(executed), Some(ignored)) => {
+            executed.checked_add(ignored) == Some(selected)
+                && row.named.len() as u64 == u64::from(selected)
+                && row
+                    .named
+                    .iter()
+                    .filter(|case| case.outcome == TestOutcome::Ignored)
+                    .count() as u64
+                    == u64::from(ignored)
+        }
+        (Coverage::Partial | Coverage::Unknown, None, None, None) => row.named.is_empty(),
+        _ => false,
+    };
+    row.identity.valid()
+        && unique.len() == row.named.len()
+        && row.named.iter().all(|case| test_name(&case.name))
+        && counts_valid
+}
+
+fn valid_versions(versions: &ToolVersions) -> bool {
+    [&versions.cargo, &versions.rust, &versions.harness]
+        .into_iter()
+        .all(|version| version.is_ascii() && bounded_text(version, 48))
+}
+
+fn pinned_versions(versions: &ToolVersions) -> bool {
+    versions.cargo == TOOLCHAIN && versions.rust == TOOLCHAIN && versions.harness == TOOLCHAIN
+}
+
+fn valid_dir(directory: &ExecutionDirectory) -> bool {
+    match directory {
+        ExecutionDirectory::HookCwd => true,
+        ExecutionDirectory::Relative { path } => relative_path(path, 512),
+    }
+}
+
+fn valid_termination(termination: Termination) -> bool {
+    !matches!(termination, Termination::Signal { number: 0 })
+}
+
+fn bounded_text(text: &str, limit: usize) -> bool {
+    !text.is_empty() && text.len() <= limit && !text.chars().any(char::is_control)
+}
+
+fn relative_path(path: &str, limit: usize) -> bool {
+    bounded_text(path, limit)
+        && path.split('/').all(|part| {
+            !matches!(part, "" | "." | "..")
+                && part.trim() == part
+                && !part.ends_with('.')
+                && !part.contains(['\\', ':'])
+        })
+}
+
+fn code_token(text: &str, limit: usize) -> bool {
+    bounded_text(text, limit)
+        && text
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_.-".contains(&byte))
+        && text.as_bytes()[0].is_ascii_alphanumeric()
+}
+
+fn feature_name(name: &str) -> bool {
+    name.len() <= MAX_NAME && name.split('/').all(|part| code_token(part, MAX_NAME))
+}
+
+fn test_name(name: &str) -> bool {
+    bounded_text(name, MAX_TEST_NAME)
+        && name.split("::").all(|part| {
+            let mut chars = part.chars();
+            chars.next().is_some_and(|c| c == '_' || c.is_alphabetic())
+                && chars.all(|c| c == '_' || c.is_alphanumeric())
+        })
+}

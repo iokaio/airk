@@ -173,6 +173,66 @@ after edits. Observation state follows session isolation, expiry and compaction.
 The persisted supplied-fact list retains its existing format. Only facts
 delivered within the output budget are marked supplied.
 
+### A4 amendment: completed command results, `airk.agent.command-result/1`
+
+Accepted 29 November 2026. The bounded `command_result` extension belongs
+on an attributable terminal `PostToolUse` event for `Other`. The
+[approved proposal](../../../../docs/Bearing/0R-receipt-observation-proposal.md)
+owns the field meanings, budgets and [0E surface pin](../../../../docs/Bearing/0R-receipt-observation-proposal.md#0e-surface-pin).
+The adapter parses the observed invocation and output once through the
+[Core parser](receipt.rs) and sends only its typed observation. A bounded
+unknown result carries no inferred execution. The read/search observation
+format continues to carry only locations and fingerprints.
+
+The observation binds the Cargo runner and dialect, versions, invocation
+identity, effective directory and selection, exit and completion state,
+capture completeness, overflow and the attributable target roster. Each
+target has typed optional selected, executed and ignored counts and named
+outcomes. An exit code alone cannot supply a count. Complete zero or named
+absence requires a complete roster and reconciled summaries. An ignored
+test counts as selected when the runner includes it in the selection.
+Terminal passes and failures count as executed. Nextest is a recognized
+dialect with an unsupported result pending separate 0E qualification.
+
+Keep the 1 MiB adapter input ceiling. The parser accepts up to 64 KiB of
+combined output, 4 KiB per record and 1,024 records. An observation allows
+at most 16 target rows and 32 named outcomes in total. Use the proposal's
+field limits and checked `u32` counts. Typed observations fit within
+16 KiB and the I1 request within its 64 KiB frame. Structs and tagged
+enums reject unknown fields. Receivers also check semantic bounds and
+count consistency after decoding. Partial capture and overflow remain
+visible and cannot establish a zero.
+
+The adapter, I1 and service pieces are implemented in 1A part 2. A new
+adapter first asks the stateless `AgentHookCapabilities` read for
+`command_result/1` within 50 ms and the original hook budget. Only a
+positive response allows the extension on an instance-fenced `AgentHook`
+call. An unsupported or unreachable capability preserves the ordinary
+hook request. A typed pre-admission instance change permits the ordinary
+call once within the same deadline. An uncertain send is never replayed.
+The old adapter shape remains valid for a newer service. Hook exit
+behavior, reply shape and deadlines follow A4 and A14.
+
+The service verifies scope, invocation and target before attaching the
+completion worktree witness. It uses A15's live per-file checks, hashes
+the admitted Cargo inputs and effective build selection within the
+proposal's limits, and rechecks the same scope before delivery. Candidate
+evidence requires an observed Cargo build and test, attributable
+executables and coverage of the build interval through the completion
+snapshot. Older, changed or unverifiable inputs leave an invocation
+claim only. A verified executable seal can support a claim scoped to
+that executable. Named-candidate status stays unknown without candidate
+evidence.
+
+Receipts and deduplication keys live in memory, keyed by actor, authorized
+root and invocation. Apply the 16-per-actor, 256-global and 30-minute
+limits, oldest-first eviction, and clear on session end, explicit clear,
+logical reset, service restart or loss of scope. A new prompt clears intent
+clues and can reuse the same actor's receipt. There is no inheritance.
+The persisted session file, existing digest inputs and A14 settings stamp
+stay unchanged. Opt-in full trace still records rendered additions. Raw
+streams, argv and receipt objects are outside persisted state and traces.
+
 ## Decision A6: from a working folder to an index
 
 - The service lists every live index's enabled source folders and aliases

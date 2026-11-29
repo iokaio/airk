@@ -130,6 +130,35 @@ truncated, interrupted and repeated cases. 0E freezes the complete
 member and target identities, expected decisions and delivery windows
 against the real event and records the ordinary baseline before implementation.
 
+## 0E surface pin
+
+The qualification target is Windows Claude Code 2.1.330, a foreground `Bash`
+call and its `PostToolUse` event for direct `cargo test`. The official hook
+reference describes the general event and Bash result shape. The exact raw
+Windows 2.1.330 payload remains unverified without a version-matched capture.
+
+| Item | Evidence at the pin |
+| --- | --- |
+| Event and correlation | The reference documents `hook_event_name`, `tool_name`, `tool_input`, `tool_response`, `tool_use_id`, and common `session_id` and `cwd`. Bash's documented input is a `tool_input.command` string. `tool_use_id` identifies the tool call. The parser needs attribution to one actual process invocation. |
+| Successful Bash result | The documented structured Bash result has strings `tool_response.stdout` and `tool_response.stderr`, plus booleans `tool_response.interrupted` and `tool_response.isImage`. Their exact presence and whether the two strings carry separate, complete process streams in the pinned build are unverified. |
+| Exit and failure | A numeric Bash process exit-code field is unverified. The reference documents a separate `PostToolUseFailure` event with top-level `error` text and `is_interrupt`. Its illustrative exit code is text. Neither a tool success event nor the exit status of the hook command establishes Cargo's process exit. `PostToolUseFailure` is outside this first surface. |
+| Capture limits | The tools reference documents bounded Bash output read-back and excerpts or saved-output previews. Whether the pinned hook receives the same shortened output and which fields reliably indicate truncation are unverified. Short text or an absent flag cannot establish completeness. |
+| Directory and arguments | The adapter can observe the reported command string, session directory and tool-call ID. The reference does not establish child `argv`, shell expansion, resolved executable, or the child's effective directory. A `cd`, wrapper, alias, pipeline or background command cannot qualify from this envelope alone. |
+
+The current Claude Code normalizer maps `Bash` to `Other`, takes `cwd`
+from the envelope and leaves command output out of read/search observations.
+An eligible live capture must separately establish a direct invocation
+and its effective scope, process termination, complete capture and target
+roster. Until then the parser fixtures establish grammar and limits only.
+[Hook input](https://code.claude.com/docs/en/hooks#posttooluse-input) · [Bash result shape](https://code.claude.com/docs/en/hooks#posttooluse-decision-control) · [Failure input](https://code.claude.com/docs/en/hooks#posttoolusefailure-input) · [Bash output limits](https://code.claude.com/docs/en/tools-reference#output-limits) · [AIRK normalizer](../../crates/airkctl/src/hook.rs) · [Observation extractor](../../crates/airkctl/src/hook/observations.rs)
+
+Fixtures pin Cargo 1.98.0 (`797e8a9bc`) and libtest's uncolored `pretty`
+format from rustc 1.98.0 (`88d9e12ae`), matching the repository toolchain.
+The synthetic captures keep Cargo's executable announcements separate from
+libtest's per-case and summary lines. Nextest's recognized `libtest-json-plus`
+tag remains unsupported until its own 0E qualification.
+[Repository pin](../../rust-toolchain.toml) · [Cargo test](https://doc.rust-lang.org/cargo/commands/cargo-test.html) · [Libtest output](https://doc.rust-lang.org/rustc/tests/index.html)
+
 ## Completion worktree witness
 
 Compute the candidate digest in the service while accepting a completed
