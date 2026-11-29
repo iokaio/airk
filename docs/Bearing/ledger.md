@@ -651,3 +651,5 @@ The register and roadmap 0E/1A status are updated.
 - **Already covered:** sign in on replica A, then a CSRF-protected action on B, by `console_sessions_are_shared_and_revocable_across_replicas_on_postgres`.
 
 The coordinator checked the CI lines. Report: `artifacts/bearing/returns/N30-fixture-copilot-1.report.md` (`7B40D29D…`). Grok seals the key after N36. The register now lists 15 fixtured IDs.
+
+**Dispatch — N34-fixture-copilot-1.** Copilot, dispatch `ctx_b2730ea202d8`. Audit fixture: an obligation, the evidence that satisfies it, an exception with its expiry, and a control that is either unobserved or lapsed.
