@@ -763,3 +763,5 @@ The coordinator checked the `platform_api.rs` default. Report: `artifacts/bearin
 - **Fresh-install skips:** backup, rehearsal, builder drain and rollback. This part is partly Copilot's inference.
 
 The coordinator found the `_sqlx_migrations` warning in the guide. Report: `artifacts/bearing/returns/N13-fixture-copilot-1.report.md` (`ED762696…`).
+
+**Dispatch — C5-fixture-copilot-1.** Copilot, dispatch `ctx_64a7a7445fd1`. Persisted-data fixture: decoder, supported old fixture with its test and policy, a planned field change done naively and safely, and a retired-format control.
