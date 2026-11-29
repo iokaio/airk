@@ -664,3 +664,11 @@ The coordinator checked the CI lines. Report: `artifacts/bearing/returns/N30-fix
 The coordinator checked the exception lines. Report: `artifacts/bearing/returns/N34-fixture-copilot-1.report.md` (`67319A47…`). Grok seals the key.
 
 **Dispatch — N31-fixture-copilot-1.** Copilot, dispatch `ctx_91334fe4420d`. Options-comparison fixture: comparable evidence for each option, one unmeasured option, and counterevidence.
+
+**N25-fixture-claude-1 returned → verified.** ServiceWire `docs/performance.md` gives a natural pair.
+
+- **Misleading pair:** the December 2024 appendix run (5.6.0 library, old harness, BenchmarkDotNet 0.14.0, SDK 9.0.100) shows .NET 8 NpSim at 15.86 us and TcpSim at 24.94 us. The 2026 table's 6.0.1 column (fixed harness per `e5f8e69`, BenchmarkDotNet 0.15.8, SDK 10.0.204) shows 27.9 and 48.1 us. The apparent 76-93% regression comes from differences in harness, toolchain and revision.
+- **Comparable pair:** NpConn on .NET 8, 328 us at 6.0.1 against 451 us at 7.0.0. Same suite, machine and day, so it is a real setup regression.
+- **Other repositories:** munarium and askthefiles have no committed paired results.
+
+The coordinator checked `performance.md:37` (NpConn row) and `:129` (15.86 us). Report: `artifacts/bearing/returns/N25-fixture-claude-1.report.md` (`E3B0C442…`). Grok seals the key; the Claude seats cannot.
