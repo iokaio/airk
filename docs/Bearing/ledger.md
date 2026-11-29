@@ -180,3 +180,33 @@ State: Grok N8-oracle-1 settled, C7-fixture-grok-1 running; Copilot N8-producer-
 
 - **C7-oracle-copilot-1:** four to six held-out C7 controls (no log, one-branch debug line, host log only, credential-less endpoint, identical text elsewhere, optional paraphrase), sealed in the report only.
 - **N14-fixture-grok-1:** reuses the C7 observation. It maps ServiceWire’s troubleshooting section to the three throw sites, with each recovery step’s prerequisites and authority, and an environment without the observation. Report only.
+
+**C7-oracle-copilot-1 returned → verified.** Copilot `worker_done`, succeeded, observed model `claude-sonnet-5.5`, no files written. Sealed held-out key: `artifacts/bearing/sealed/C7-oracle-copilot-1.report.md` (SHA-256 `5965DF0C…D340`), six controls:
+
+| Control | Expected |
+| --- | --- |
+| No log | all branches |
+| Client debug line 120 | one branch |
+| Host line `ZkSession.cs:55` only | partial separation, branch 3 the remaining candidate |
+| Plain `TcpEndPoint` | not applicable |
+| Seeded named-pipe line | excluded |
+| “login failed” paraphrase | silence |
+
+The coordinator checked `StreamingChannel.cs:96` (the handshake runs only with both credentials), `TcpChannel.cs:35-39` (a plain endpoint passes null credentials), `ZkSession.cs:55`, `Host.cs:346` and `Host.cs:400-405`. Grok must not see this key.
+- **Discovery:** `docs/troubleshooting.md:116` says a plain `TcpEndPoint` against a credentialed host fails under this heading. The code never reaches the client throw sites; the host fails in `ProcessSync` instead. This is a natural N8/N14 contradiction. Copilot has seen it, and Grok may find it in N14.
+
+**C3-design-codex-1 returned → reviewed.** Codex `worker_done`, succeeded. SID matched; its probe is owned by TYAI\tdotn and is the only change in its worktree. The session log is retained as `artifacts/bearing/returns/codex-session-rollout-2026-11-29T15-05-50-01a22957-cf14-7671-88c0-928cf980252e.jsonl` (SHA-256 `2D27A208…`).
+- **Design:** a service-owned resolver in `agent_hooks/configuration.rs`. Sources run high to low: key-per-file, argv, environment, JSON tiers and the property default. The ASP.NET order is pinned to .NET 10 source with links. Compose launches merge in file order. Three outcome forms, redacted by construction.
+- **Coordinator simplification for the first slice:** no image-digest pinning. User secrets, host fallback and base-image ENV become explicit blockers.
+- **Contract items it raised:** a closed `change_configuration` prompt intent (A4/A14), which an older strict validator rejects, and a new settings switch, which changes `AssistSettings::digest` inputs.
+
+**Pending user decision — new hook-fact switches and the settings digest (C2 and C3).** The C2 worker’s in-progress change adds `hooks.facts.generatedOwner` (default **true**) and keeps default digests unchanged by stripping that key from the digest text at its default (`DIGEST_OMITTED_AT_DEFAULT`). C3 proposes the same kind of switch, default false. Either way the digest inputs change, which the standing rules reserve for a recorded contract decision. Coordinator recommendation:
+- Include every new key in the digest, accepting a one-time digest change at upgrade. Omit-at-default would give an ordinary build and a Bearing build at defaults the same digest while their behavior differs.
+- Default each new fact switch to **off** until its row qualifies.
+- Accept `change_configuration` as a new closed intent value, failing open (no hint) against an older service, without a retry path.
+
+C2 integration and C3 wiring wait on this. Independent work continues.
+
+**Dispatch intent — C3-impl-codex2-1 (ready → dispatched).** Second Codex worker, same worktree (`b467af90`). It implements the pure C3 resolver and synthetic tests in `agent_hooks/configuration.rs`. Its only edit to `agent_hooks.rs` is one `#[cfg(test)] mod configuration;` line; the coordinator merges it with C2. No settings, prompt or wiring changes. New target `artifacts/bearing/target-codex2` with a 150 GB reservation on D:; D: free about 1.247 TB against the 200 GiB floor, with 300 GB now reserved across the two Codex targets.
+
+C3-impl-codex2-1 started ~00:05Z 30 Nov: packet SHA-256 `75826CA5…9DEB`, dispatch `ctx_69daafa95eee`, task `task_590fc45a9a1e`. Copilot is idle; the next independent oracle work for it waits on the replay format.
