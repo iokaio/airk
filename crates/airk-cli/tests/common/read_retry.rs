@@ -146,7 +146,6 @@ fn evidence_read_tool(name: &str) -> bool {
             | "airk_context"
             | "airk_outline"
             | "airk_imports"
-            | "airk_changes"
             | "airk_query_scope"
             | "airk_recommendations"
             | "airk_help"

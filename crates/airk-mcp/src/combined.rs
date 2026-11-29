@@ -229,11 +229,6 @@ pub fn validate_native_arguments(
                 "relationship hops must be1..3"
             );
         }
-        "changes" => {
-            let args = typed!(crate::ChangesArgs);
-            evidence!(args);
-            args.request()?.validate()?;
-        }
         "status" | "diagnostics" => {
             typed!(crate::StatusArgs);
         }

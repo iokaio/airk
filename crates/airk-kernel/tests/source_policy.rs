@@ -2,7 +2,6 @@
 //! Permanent exclusions through real native readers and publication paths.
 use airk_core::{
     FactQuery, RelationshipQuery, SearchQuery,
-    changes::{ChangesRequest, RememberedSelector},
     evidence::EvidenceReadOptions,
     extraction::IndexDetail,
     identity::Incarnation,
@@ -1007,21 +1006,6 @@ fn permanent_trim_native_read_families_and_conditional_tokens_exclude_blocked_ev
         65_536,
         &remembered_options,
     ));
-    assert_native_denial(bound.changes(&ChangesRequest {
-        selectors: vec![RememberedSelector::Path {
-            path: "private/secret.ts".into(),
-        }],
-        ..Default::default()
-    }));
-    let changes = bound.changes(&ChangesRequest {
-        since: Some(old_token),
-        include_symbols: true,
-        include_documents: true,
-        limit: 100,
-        max_bytes: 65_536,
-        ..Default::default()
-    })?;
-    assert_no_private(&changes)?;
     assert!(
         bound
             .read_file_conditional(

@@ -75,7 +75,7 @@ async fn single_required_member_busy_read_keeps_exact_retry_basis_through_native
     // one-index open read (no combined member wrapper). One deliberate
     // negative observation each through MCP and the pipe's open read of the
     // same scope: the same complete refusal, never a replay loop.
-    let open = super::changes_verification::open_arguments(&arguments)?;
+    let open = super::open_read_support::open_arguments(&arguments)?;
     let wire = mcp.transport.request_until(
         2,
         "tools/call",

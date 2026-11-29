@@ -20,13 +20,10 @@ use airk_core::{
             RelatedReply, RelatedRequest, RelatedRole, RelatedTarget, RelatedTest, query_name,
         },
     },
-    changes::ChangesRequest,
     code::terminal_call_name,
-    identity::RevisionToken,
 };
 use std::{
     collections::HashMap,
-    str::FromStr,
     time::{Duration, Instant},
 };
 
@@ -136,13 +133,6 @@ impl Kernel {
             }
             _ => {}
         }
-        let since = match request.since.as_deref() {
-            Some(text) => Some(
-                RevisionToken::from_str(text)
-                    .map_err(|_| AgentToolError::invalid("since is not a revision from a reply"))?,
-            ),
-            None => None,
-        };
         let purpose = request.purpose.unwrap_or_default();
         let read = reader(self)?;
         let mut reply = RelatedReply {
@@ -294,43 +284,8 @@ impl Kernel {
                 .collect();
         }
 
-        // What changed: live edits not yet indexed, and republications after `since`.
-        let mut changed: BTreeSet<String> = live.changed().into_iter().collect();
-        if let Some(since) = since {
-            let cited: BTreeSet<&str> = reply
-                .locations
-                .iter()
-                .map(|l| l.path.as_str())
-                .chain(reply.tests.iter().map(|t| t.path.as_str()))
-                .collect();
-            match self.changes(&ChangesRequest {
-                since: Some(since),
-                limit: 64,
-                max_bytes: 65_536,
-                ..ChangesRequest::default()
-            }) {
-                Ok(response) => {
-                    for change in response.changes {
-                        for endpoint in [&change.before, &change.after].into_iter().flatten() {
-                            let path = endpoint.citation_path.as_deref().unwrap_or(&endpoint.path);
-                            if cited.contains(path) {
-                                changed.insert(path.to_owned());
-                            }
-                        }
-                    }
-                    if response.truncated {
-                        reply.note = Some(
-                            "More changes happened since that revision than one reply lists."
-                                .into(),
-                        );
-                    }
-                }
-                Err(_) => {
-                    reply.note =
-                        Some("Changes since that revision are not available in this scope.".into())
-                }
-            }
-        }
+        // What changed: cited files whose live bytes differ from the index (decision A15).
+        let changed: BTreeSet<String> = live.changed().into_iter().collect();
         reply.changed = changed.into_iter().collect();
         reply.outcome = Outcome::Found;
         let cap = if request.detail {

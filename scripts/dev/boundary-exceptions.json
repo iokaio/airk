@@ -368,7 +368,7 @@
     {
       "kind": "path",
       "file": "crates/airk-cli/tests/combined_reads.rs",
-      "value": "combined_reads/changes_verification.rs",
+      "value": "combined_reads/open_read_support.rs",
       "reason_class": "integration-test-root-child",
       "reason": "Declared by an integration-test, bench or example root; at its canonical location beside the root it would become another Cargo target."
     },

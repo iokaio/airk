@@ -71,7 +71,7 @@ impl OpenStatusSession {
             || result.get("isError").and_then(Value::as_bool) == Some(true)
             || matches!(
                 airk_core::tool_names::operation(tool),
-                "status" | "diagnostics" | "capabilities" | "changes"
+                "status" | "diagnostics" | "capabilities"
             )
             || explicit_status(
                 object,

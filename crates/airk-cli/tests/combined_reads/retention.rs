@@ -365,7 +365,7 @@ async fn actual_helper_retention_migration_rebinds_evidence_without_new_embeddin
         // U110: MCP reads the session's index whole as an open read and
         // compares in full with the same open read through the pipe.
         let mut mcp = McpSession::start(&f)?;
-        let wire = super::changes_verification::mcp_matches_open_pipe(
+        let wire = super::open_read_support::mcp_matches_open_pipe(
             &f,
             &mut mcp,
             10,
@@ -382,7 +382,7 @@ async fn actual_helper_retention_migration_rebinds_evidence_without_new_embeddin
             let info_args = json!({"path":"api/policy.md","reply_detail":reply_detail,"include_profile_families":true,"project_ids":[f.projects[2]],"index_ids":[f.indexes[2]],"member_availability":"require","verification":"off","response_mode":"full"});
             let info = native_read(backend.as_ref(), "airk_file_info", &info_args).await?;
             let cli = f.cli("airk_file_info", &info_args).await?;
-            let wire = super::changes_verification::mcp_matches_open_pipe(
+            let wire = super::open_read_support::mcp_matches_open_pipe(
                 &f,
                 &mut mcp,
                 call_id,

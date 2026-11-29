@@ -261,7 +261,7 @@ fn step_takes_limit(tool: &str) -> bool {
 fn needs_origin(tool: &str) -> bool {
     matches!(
         tool,
-        "file_info" | "read_file" | "context" | "imports" | "outline" | "relationships" | "changes"
+        "file_info" | "read_file" | "context" | "imports" | "outline" | "relationships"
     )
 }
 

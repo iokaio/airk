@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Real scoped workers, native frontend, CLI call/console/info, and stdio MCP.
-use super::changes_verification::{open_arguments, open_pipe};
+use super::open_read_support::{open_arguments, open_pipe};
 use super::*;
 
 const MAX_HELPER_OUTPUT_BYTES: usize = 1 << 20;

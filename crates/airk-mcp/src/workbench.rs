@@ -76,7 +76,6 @@ impl AirkServer {
             "imports" => read!(imports),
             "code_facts" => read!(code_facts),
             "document_facts" => read!(document_facts),
-            "changes" => read!(changes),
             "context" => read!(context),
             "relationships" => read!(relationships),
             "status" => read!(status),
@@ -652,10 +651,6 @@ mod tests {
             ("imports", json!({"compact":false})),
             ("code_facts", json!({"name":"Queue","compact":false})),
             ("document_facts", json!({"compact":false})),
-            (
-                "changes",
-                json!({"since":revision,"include_symbols":true,"include_documents":true}),
-            ),
             ("context", json!({"path":"queue.rs","line":1})),
             ("relationships", json!({"symbol":"Queue"})),
             ("status", json!({})),
