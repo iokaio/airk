@@ -123,6 +123,64 @@ fn python_tests_are_linked_and_run_by_file_and_a_test_file_has_no_tests_of_its_o
 }
 
 #[test]
+fn hook_mention_without_a_test_definition_carries_the_indexed_digest() -> Result<()> {
+    use sha2::{Digest, Sha256};
+    let text = "from pkg.parser import parse_header\n";
+    let (_root, _data, kernel) = indexed(&[
+        ("pkg/parser.py", "def parse_header():\n    return 1\n"),
+        ("tests/test_other.py", text),
+    ])?;
+    let read = || kernel.covering_tests(&target("pkg/parser.py"));
+    let ordinary = read()?;
+    assert_eq!(ordinary.links.len(), 1);
+    assert!(ordinary.links[0].content_hash.is_none());
+    let hook = airk_kernel::with_assist(
+        airk_core::agent_assist::settings::resolve(None, None),
+        airk_kernel::AssistCaller::Hook { model: false },
+        read,
+    )?;
+    assert_eq!(hook.links.len(), 1);
+    let link = &hook.links[0];
+    assert_eq!(link.evidence, LinkEvidence::Mention);
+    assert!(link.witnesses.is_empty());
+    assert_eq!(
+        link.content_hash,
+        Some(format!("{:x}", Sha256::digest(text.as_bytes())))
+    );
+    Ok(())
+}
+
+#[test]
+fn hook_file_command_selects_only_a_literal_file_level_relationship() -> Result<()> {
+    let (_root, _data, kernel) = indexed(&[
+        ("pkg/parser.py", "def parse_header():\n    return 1\n"),
+        ("tests/test_parser.py", "def test_one():\n    assert True\n"),
+        (
+            "tests/$other/test_parser.py",
+            "def test_two():\n    assert True\n",
+        ),
+        (
+            "tests/test_tasks.py",
+            "def test_header():\n    assert parse_header() == 1\n",
+        ),
+        ("pyproject.toml", "[project]\nname = 'pkg'\n"),
+    ])?;
+    let reply = airk_kernel::with_assist(
+        airk_core::agent_assist::settings::resolve(None, None),
+        airk_kernel::AssistCaller::Hook { model: false },
+        || kernel.covering_tests(&target("pkg/parser.py")),
+    )?;
+    assert_eq!(reply.links.len(), 3, "{:?}", reply.links);
+    assert_eq!(reply.commands.len(), 1, "{:?}", reply.commands);
+    let command = &reply.commands[0];
+    assert_eq!(command.command, "python -m pytest tests/test_parser.py");
+    assert_eq!(command.selects, ["tests/test_parser.py"]);
+    assert!(command.whole_file);
+    assert!(command.method.is_none());
+    Ok(())
+}
+
+#[test]
 fn rust_integration_tests_run_by_test_target_and_unlinked_code_says_so() -> Result<()> {
     let (_root, _data, kernel) = indexed(&[
         (

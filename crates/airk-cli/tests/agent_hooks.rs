@@ -35,6 +35,7 @@ fn event(cwd: &str, kind: HookEventKind) -> ControlMethod {
             cwd: cwd.into(),
             event: kind,
             profile: None,
+            observations: Vec::new(),
         },
     }
 }
@@ -126,8 +127,8 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     assert_eq!(
         first.add.as_deref(),
         Some(
-            "Tests that cover src/App/Widget.cs (AIRK index):\n- tests/App.Tests/WidgetTests.cs: MakesOne use Make, WidgetBuilder\n\
-             To run only these: dotnet test tests/App.Tests/App.Tests.csproj --filter FullyQualifiedName~WidgetTests"
+            "Tests that cover src/App/Widget.cs (AIRK index):\n- tests/App.Tests/WidgetTests.cs: MakesOne uses Make, WidgetBuilder\n\
+             Run MakesOne: dotnet test tests/App.Tests/App.Tests.csproj --filter FullyQualifiedName=App.Tests.WidgetTests.MakesOne"
         )
     );
     let again = reply(service.request(edit()))?;
@@ -164,7 +165,12 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
         .iter()
         .find(|s| s.key.session == "session-1")
         .context("session listed")?;
-    assert_eq!(ours.supplied, ["map", "tests:src/App/Widget.cs"]);
+    assert!(ours.supplied.iter().any(|fact| fact == "map"));
+    assert_eq!(
+        ours.supplied.len(),
+        3,
+        "map, covering relationship and exact command"
+    );
     assert!(ours.working_state);
 
     let ended = reply(service.request(event(&cwd, HookEventKind::SessionEnd)))?;
@@ -360,6 +366,295 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     service.shutdown_reviewed()?;
     // Fail open: with the service stopped the adapter prints nothing and exits 0.
     assert_eq!(adapter(claude_edit(&cwd, &edited))?, (true, String::new()));
+    Ok(())
+}
+
+// An original fictional fixture reproduces the sequence of tool results without the study sources.
+#[test]
+fn covering_hook_replays_read_search_and_edit_without_resupplying_known_facts() -> Result<()> {
+    use serde_json::json;
+    let root = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    let target = "src/Notebook/PageCursor.cs";
+    let known_file = "tests/Notebook.Tests/BookmarkTests.cs";
+    let fresh_file = "tests/Notebook.Tests/MarginTests.cs";
+    const PROJECT: &str = "tests/Notebook.Tests/Notebook.Tests.csproj";
+    const KNOWN: &str = r#"using Xunit;
+namespace Notebook.Tests;
+public class BookmarkTests
+{
+    [Fact]
+    public void KeepsBookmark()
+    {
+        Assert.Equal(1, new PageCursor().AdvancePage());
+    }
+    [Fact]
+    public void RestoresPlace()
+    {
+        Assert.Equal(1, new PageCursor().AdvancePage());
+    }
+}
+"#;
+    const FRESH: &str = r#"using Xunit;
+namespace Notebook.Tests;
+public class MarginTests
+{
+    [Fact]
+    public void FindsMargin()
+    {
+        Assert.Equal(1, new PageCursor().AdvancePage());
+    }
+    [Fact]
+    public void FindsMarginNotes()
+    {
+        Assert.Equal(2, 1 + 1);
+    }
+}
+"#;
+    write(
+        root.path(),
+        target,
+        "namespace Notebook;\npublic sealed class PageCursor\n{\n    public int AdvancePage() => 1;\n}\n",
+    )?;
+    write(
+        root.path(),
+        "src/Notebook/Notebook.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup></Project>",
+    )?;
+    write(
+        root.path(),
+        PROJECT,
+        r#"<Project Sdk="Microsoft.NET.Sdk"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><PackageReference Include="xunit" Version="2.9.3"/><PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0"/><ProjectReference Include="../../src/Notebook/Notebook.csproj"/></ItemGroup></Project>"#,
+    )?;
+    write(root.path(), known_file, KNOWN)?;
+    write(root.path(), fresh_file, FRESH)?;
+    let service = common::Service::reviewed(root.path(), state.path(), "default");
+    common::call(root.path(), state.path(), "default", &["index"])?;
+    // Replay the cover-only arm. Read and search still record observations but do not emit related facts.
+    use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
+    let current = service.request(ControlMethod::AgentSettings {
+        section: String::new(),
+    });
+    let ControlResponse::AgentSettings { document } = current else {
+        anyhow::bail!("missing fixture settings")
+    };
+    let configured = service.request(ControlMethod::AgentSettingsApply {
+        request: SettingsApply {
+            expected_revision: document.revision,
+            section: String::new(),
+            changes: [
+                "hooks.facts.related",
+                "hooks.facts.map",
+                "hooks.facts.subagentMap",
+            ]
+            .into_iter()
+            .map(|key| SettingChange {
+                key: key.into(),
+                value: Some(false.into()),
+            })
+            .collect(),
+            restore_all: false,
+            remove_section: false,
+        },
+    });
+    anyhow::ensure!(
+        matches!(configured, ControlResponse::AgentSettings { .. }),
+        "cover-only setup refused"
+    );
+    let cwd = folder(root.path())?;
+    let control = service.control.to_str().context("control path")?;
+    let known = format!("{cwd}/{known_file}");
+    let fresh = format!("{cwd}/{fresh_file}");
+    let edited = format!("{cwd}/{target}");
+    let call = |session: &str,
+                tool: &str,
+                input: serde_json::Value,
+                response: Option<serde_json::Value>|
+     -> Result<Option<String>> {
+        let mut event = json!({"cwd": cwd, "session_id": session, "hook_event_name":"PostToolUse",
+            "tool_name":tool,"tool_input":input});
+        if let Some(response) = response {
+            event["tool_response"] = response;
+        }
+        let output = common::ctl::Ctl::new()
+            .args(["--service-runtime-dir", control, "hook", "claude-code"])
+            .input(serde_json::to_vec(&event)?)
+            .output()?;
+        anyhow::ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        if output.stdout.is_empty() {
+            return Ok(None);
+        }
+        let result: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+        anyhow::ensure!(
+            result["hookSpecificOutput"]["hookEventName"] == "PostToolUse",
+            "{result}"
+        );
+        Ok(Some(
+            result["hookSpecificOutput"]["additionalContext"]
+                .as_str()
+                .context("hook addition")?
+                .to_owned(),
+        ))
+    };
+    let read = |session: &str,
+                path: &str,
+                source: &str,
+                start: usize,
+                count: usize|
+     -> Result<()> {
+        let content = source
+            .lines()
+            .skip(start - 1)
+            .take(count)
+            .collect::<Vec<_>>()
+            .join("\n");
+        call(
+            session,
+            "Read",
+            json!({"file_path":path, "offset":start, "limit":count}),
+            Some(
+                json!({"type":"text","file":{"filePath":path, "startLine":start,"numLines":count,
+                "totalLines":source.lines().count(),"content":content}}),
+            ),
+        )?;
+        Ok(())
+    };
+    let edit = |session: &str| {
+        call(
+            session,
+            "Edit",
+            json!({"file_path":edited, "old_string":"=> 1", "new_string":"=> 2"}),
+            Some(json!({"filePath":edited,"oldString":"=> 1","newString":"=> 2"})),
+        )
+    };
+
+    // The test inventory is independent of the index. The non-covering sibling is a deliberate
+    // substring collision: a broad class, file, project or method-name filter would select it.
+    const METHODS: [&str; 4] = [
+        "Notebook.Tests.BookmarkTests.KeepsBookmark",
+        "Notebook.Tests.BookmarkTests.RestoresPlace",
+        "Notebook.Tests.MarginTests.FindsMargin",
+        "Notebook.Tests.MarginTests.FindsMarginNotes",
+    ];
+    let assert_delivery = |context: &str, relationship_ids: &[usize], command_ids: &[usize]| {
+        let mut selected = Vec::new();
+        let mut rows = Vec::new();
+        for line in context.lines() {
+            if let Some((label, command)) = line.split_once(": dotnet test ") {
+                let advertised = label
+                    .strip_prefix("Run ")
+                    .expect("method name advertised by this command");
+                let filter = command
+                    .strip_prefix(&format!("{PROJECT} --filter "))
+                    .unwrap_or_else(|| panic!("unexpected project or unfiltered command: {line}"))
+                    .trim_matches(['\'', '"']);
+                let name = filter
+                    .strip_prefix("FullyQualifiedName=")
+                    .unwrap_or_else(|| panic!("selector can include unadvertised tests: {line}"));
+                let index = METHODS
+                    .iter()
+                    .position(|method| *method == name)
+                    .unwrap_or_else(|| panic!("command names an undiscovered method: {line}"));
+                assert_eq!(
+                    METHODS[index].rsplit('.').next(),
+                    Some(advertised),
+                    "wrong advertised method: {line}"
+                );
+                selected.push(index);
+            } else {
+                assert!(
+                    !line.starts_with("Run ") && !line.contains("dotnet test"),
+                    "unverified command: {line}"
+                );
+                rows.push(line);
+            }
+        }
+        selected.sort_unstable();
+        assert_eq!(
+            selected, command_ids,
+            "wrong exact command selection: {context}"
+        );
+        let rows = rows.join("\n");
+        for (index, method) in METHODS.iter().enumerate() {
+            let name = method.rsplit('.').next().unwrap();
+            let named = rows
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                .any(|word| word == name);
+            assert_eq!(
+                named,
+                relationship_ids.contains(&index),
+                "relationship {name}: {context}"
+            );
+        }
+    };
+
+    let recorded = "replay-recorded";
+    read(recorded, &known, KNOWN, 1, KNOWN.lines().count())?;
+    call(
+        recorded,
+        "Grep",
+        json!({"pattern":"PageCursor","path":cwd,"output_mode":"files_with_matches"}),
+        Some(json!({"mode":"files_with_matches","filenames":[fresh],"numFiles":1})),
+    )?;
+    let novel = edit(recorded)?.context("unseen covering relationship")?;
+    assert_delivery(&novel, &[2], &[0, 1, 2]);
+    assert_eq!(edit(recorded)?, None, "repeat edit should deliver no text");
+
+    // Seeing only a declaration leaves its relationship unknown. A returned matching source line
+    // from another method establishes that method's link. An absent or failed result adds nothing.
+    let partial = "replay-partial";
+    read(partial, &known, KNOWN, 6, 1)?;
+    call(
+        partial,
+        "Grep",
+        json!({"pattern":"AdvancePage","path":known,"output_mode":"content"}),
+        Some(
+            json!({"mode":"content","content":format!("{known}:13:        Assert.Equal(1, new PageCursor().AdvancePage());"),"filenames":[]}),
+        ),
+    )?;
+    call(partial, "Read", json!({"file_path":fresh}), None)?;
+    call(
+        partial,
+        "Read",
+        json!({"file_path":known}),
+        Some(json!({"is_error":true,"error":"read failed"})),
+    )?;
+    // A genuine result from earlier file content cannot prove the current relationship.
+    call(
+        partial,
+        "Read",
+        json!({"file_path":fresh, "offset":8, "limit":1}),
+        Some(
+            json!({"type":"text","file":{"filePath":fresh,"startLine":8,"numLines":1,
+            "totalLines":FRESH.lines().count(),"content":"        Assert.True(true);"}}),
+        ),
+    )?;
+    let remaining = edit(partial)?.context("unseen partial-read relationships")?;
+    assert_delivery(&remaining, &[0, 2], &[0, 1, 2]);
+    assert_eq!(edit(partial)?, None);
+    let independent =
+        edit("replay-independent")?.context("fresh session covering relationships")?;
+    assert_delivery(&independent, &[0, 1, 2], &[0, 1, 2]);
+    assert_eq!(edit("replay-independent")?, None);
+    let all_known = "replay-all-known";
+    read(all_known, &known, KNOWN, 1, KNOWN.lines().count())?;
+    read(all_known, &fresh, FRESH, 1, FRESH.lines().count())?;
+    let commands_only = edit(all_known)?.context("exact commands are independently useful")?;
+    assert!(
+        !commands_only.contains("Tests that cover"),
+        "{commands_only}"
+    );
+    assert_delivery(&commands_only, &[], &[0, 1, 2]);
+    assert_eq!(
+        edit(all_known)?,
+        None,
+        "previously delivered commands must be silent"
+    );
+    service.shutdown_reviewed()?;
     Ok(())
 }
 

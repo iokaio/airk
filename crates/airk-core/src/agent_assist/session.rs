@@ -11,7 +11,7 @@
 //! prompt text and no file content; 24 hours after the last event, kept in a
 //! small state file). Both end at once when the client reports the session
 //! ended. Caps apply as well as time; the oldest sessions go first.
-use super::hook::HookClient;
+use super::hook::{HookClient, Observation};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -73,6 +73,9 @@ pub struct SessionKey {
 pub struct Working {
     pub read: BTreeSet<String>,
     pub edited: BTreeSet<String>,
+    /// Returned filenames and ranges qualified by working tree. Never serialized.
+    observations: BTreeMap<(String, String), BTreeMap<u32, String>>,
+    observation_lines: usize,
     /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
     pub names: BTreeSet<String>,
 }
@@ -176,6 +179,105 @@ impl Sessions {
         }
     }
 
+    /// Returned paths and line fingerprints are independently bounded by the working path cap.
+    pub fn note_observation(
+        &mut self,
+        policy: &Policy,
+        key: &SessionKey,
+        root: &str,
+        new: Observation,
+    ) {
+        let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) else {
+            return;
+        };
+        if !new.valid() {
+            return;
+        }
+        let id = (root.to_owned(), new.path);
+        if working.observations.len() >= policy.max_paths && !working.observations.contains_key(&id)
+        {
+            return;
+        }
+        let lines = working.observations.entry(id).or_default();
+        if let Some(first) = new.first_line {
+            for (offset, digest) in new.line_sha256.into_iter().enumerate() {
+                let line = first + offset as u32;
+                if let Some(old) = lines.get_mut(&line) {
+                    *old = digest;
+                } else if working.observation_lines < policy.max_paths {
+                    lines.insert(line, digest);
+                    working.observation_lines += 1;
+                }
+            }
+        }
+    }
+
+    pub fn observed_live_range(
+        &self,
+        key: &SessionKey,
+        root: &str,
+        path: &str,
+        first: u32,
+        last: u32,
+        source: &str,
+    ) -> bool {
+        if first == 0 || last < first {
+            return false;
+        }
+        let Some(lines) = self
+            .records
+            .get(key)
+            .and_then(|r| r.working.as_ref())
+            .and_then(|w| w.observations.get(&(root.to_owned(), path.to_owned())))
+        else {
+            return false;
+        };
+        let count = (last - first) as usize + 1;
+        if count > lines.len() {
+            return false;
+        }
+        let mut source = source.split('\n').skip(first as usize - 1);
+        (first..=last).all(|line| {
+            lines.get(&line).is_some_and(|digest| {
+                source
+                    .next()
+                    .is_some_and(|text| *digest == super::hook::line_sha256(text))
+            })
+        })
+    }
+
+    pub fn observed_path(&self, key: &SessionKey, root: &str, path: &str) -> bool {
+        self.records
+            .get(key)
+            .and_then(|r| r.working.as_ref())
+            .is_some_and(|w| {
+                w.observations
+                    .contains_key(&(root.to_owned(), path.to_owned()))
+            })
+    }
+
+    pub fn forget_observations(&mut self, key: &SessionKey) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.observations.clear();
+            working.observation_lines = 0;
+        }
+    }
+
+    pub fn forget_edited_ranges(&mut self, root: &str, paths: &[String]) {
+        for record in self.records.values_mut() {
+            if let Some(working) = &mut record.working {
+                for path in paths {
+                    if let Some(lines) = working
+                        .observations
+                        .remove(&(root.to_owned(), path.clone()))
+                    {
+                        working.observation_lines -= lines.len();
+                    }
+                }
+            }
+        }
+    }
+
     /// Keep names from a prompt in the working state, within the path cap.
     pub fn note_names(&mut self, policy: &Policy, key: &SessionKey, names: &[String]) {
         let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) else {
@@ -227,22 +329,47 @@ impl Sessions {
         Decision::Supply
     }
 
-    /// Record that `fact` was added at `now`.
+    /// Record one delivery containing any number of fact IDs. Charge the budget once.
+    pub fn supplied_batch(
+        &mut self,
+        policy: &Policy,
+        key: &SessionKey,
+        facts: &[String],
+        now: u64,
+    ) {
+        self.record_delivery(policy, key, facts.iter().map(String::as_str), now);
+    }
+
     pub fn supplied(&mut self, policy: &Policy, key: &SessionKey, fact: &str, now: u64) {
+        self.record_delivery(policy, key, std::iter::once(fact), now);
+    }
+
+    fn record_delivery<'a>(
+        &mut self,
+        policy: &Policy,
+        key: &SessionKey,
+        facts: impl ExactSizeIterator<Item = &'a str>,
+        now: u64,
+    ) {
+        if facts.len() == 0 {
+            return;
+        }
         let Some(record) = self.records.get_mut(key) else {
             return;
         };
         record.request_additions += 1;
         record.session_additions += 1;
-        if let Some(existing) = record.supplied.iter_mut().find(|s| s.fact == fact) {
-            existing.at = now;
-            existing.possibly_forgotten = false;
-        } else if record.supplied.len() < policy.max_facts {
-            record.supplied.push(Supplied {
-                fact: fact.to_owned(),
-                at: now,
-                possibly_forgotten: false,
-            });
+        for fact in facts {
+            if let Some(existing) = record.supplied.iter_mut().find(|s| s.fact == fact) {
+                existing.at = now;
+                existing.possibly_forgotten = false;
+            } else if record.supplied.len() < policy.max_facts {
+                record.supplied.push(Supplied {
+                    fact: fact.to_owned(),
+                    at: now,
+                    possibly_forgotten: false,
+                });
+            }
         }
     }
 

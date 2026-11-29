@@ -7,6 +7,66 @@ use airk_core::agent_assist::hook::{
 };
 use serde_json::json;
 
+#[test]
+fn observed_results_record_returned_bounds_and_no_source_text() {
+    let mut event = json!({"session_id":"s","cwd":"D:/work","hook_event_name":"PostToolUse",
+        "tool_name":"Read","tool_input":{"file_path":"other","offset":1,"limit":300},
+        "tool_response":{"type":"text","file":{"filePath":"seen.rs","content":"abc","startLine":40,"numLines":1,"totalLines":90}}});
+    let read = translate_claude(&event).unwrap();
+    let row = &read.observations[0];
+    assert_eq!(
+        (&*row.path, row.first_line, row.last_line),
+        ("seen.rs", Some(40), Some(40))
+    );
+    assert_eq!(
+        row.line_sha256,
+        ["ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"]
+    );
+    assert!(!serde_json::to_string(&read).unwrap().contains("\"abc\""));
+    event["tool_response"]["file"]["numLines"] = json!(4);
+    assert!(translate_claude(&event).unwrap().observations.is_empty());
+    event["tool_name"] = json!("Grep");
+    event["tool_input"] = json!({"path":"src"});
+    event["tool_response"] = json!({"mode":"content","content":"D:\\work\\tests.rs:17:abc\nambiguous text\nsrc/mod.rs-12 context"});
+    let grep = translate_claude(&event).unwrap();
+    assert_eq!(grep.observations.len(), 1);
+    assert_eq!(
+        (
+            grep.observations[0].path.as_str(),
+            grep.observations[0].first_line
+        ),
+        (r"D:\work\tests.rs", Some(17))
+    );
+    assert_eq!(grep.observations[0].line_sha256, row.line_sha256);
+    event["tool_response"] = json!({"mode":"files_with_matches","filenames":["test.rs"]});
+    assert!(
+        translate_claude(&event).unwrap().observations[0]
+            .first_line
+            .is_none()
+    );
+    event["tool_response"]["is_error"] = json!(true);
+    assert!(translate_claude(&event).unwrap().observations.is_empty());
+    event["hook_event_name"] = json!("PreToolUse");
+    assert!(translate_claude(&event).unwrap().observations.is_empty());
+}
+
+#[test]
+fn copilot_file_result_is_weak_and_failure_provides_no_observation() {
+    let mut input = json!({"sessionId":"s","cwd":"D:/w","toolName":"rg","toolArgs":{"paths":".","output_mode":"files_with_matches"},
+        "toolResult":{"resultType":"success","textResultForLlm":".\\notes.txt"}});
+    let post = |input: &serde_json::Value| {
+        translate(HookClient::Copilot, Some("postToolUse"), input).unwrap()
+    };
+    let seen = post(&input);
+    assert_eq!(seen.observations.len(), 1);
+    assert_eq!(
+        (&*seen.observations[0].path, seen.observations[0].first_line),
+        (r".\notes.txt", None)
+    );
+    input["toolResult"]["resultType"] = json!("failure");
+    assert!(post(&input).observations.is_empty());
+}
+
 /// Claude Code 2.1.330, probe hooks-r2.
 #[test]
 fn claude_code_inputs_translate_to_neutral_events() {

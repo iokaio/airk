@@ -53,6 +53,18 @@ Rules:
 - A derived view of the current publication: nothing is stored, no index
   format or digest input changes (question 24 of section 6.10). It honors the
   read scope: the target must be readable in the scope.
+- For hook reads, each returned link may additionally carry up to 32
+  `witnesses` in line order. Each witness identifies the enclosing `test`,
+  target `symbol` and one-based reference `line` within that test file.
+  Every hook link, including a mention or naming link without a witness, carries the indexed raw file's SHA-256 as
+  `content_hash`. The hook consumer compares the digest with the working
+  copy before relying on a previously observed line. An omitted witness
+  provides no evidence for suppression.
+- A hook command selecting a single xUnit method carries its short name in
+  `method`. Its equality selector uses the qualified declaration in the
+  indexed source. A literal file selector may instead carry `whole_file: true` for
+  an explicitly file-level recommendation. Omit ambiguous or broader commands. Explicit covering-test
+  requests retain their existing file-level command shapes.
 - Evidence strength: a use inside a test definition is `reference`; a use
   elsewhere in a test file is `mention`; a paired file name with no use is
   `naming`. Confidence is `high` for a reference with two or more names used
@@ -120,6 +132,27 @@ It is reachable from `airkctl tools call` for people and tools. It is not in
 - `airkctl agents sessions` lists the records (key, folder, last event,
   whether working state is held, facts given); `--clear` clears all, or one
   with `--client` and `--session`.
+
+### A4/A5 amendment: observations and covering-test delivery
+
+A successful read or search may carry up to 32 observations on its post-tool
+event. Each observation carries a path and optionally both ends of an inclusive,
+one-based line range proven by the returned result. Omission of the field is
+the original event shape. Missing, failed, truncated or unrecognized results
+establish at most the locations actually visible. For range evidence the adapter
+sends one SHA-256 fingerprint per returned line, up to 256 lines across the
+event. Suppressing a relationship requires matching fingerprints against the
+current working copy and a confirmed indexed reference. The service accepts only
+in-scope paths and retains bounded metadata in the session's working state.
+Raw result text is never forwarded in this field or persisted.
+
+Covering-test delivery checks the evidence for each test relationship and tracks
+each delivered relationship and command separately. A filename alone cannot
+suppress a relationship. A command's stated selections must agree with its
+actual scope. Earlier observations of a file cease to establish its contents
+after edits. Observation state follows session isolation, expiry and compaction.
+The persisted supplied-fact list retains its existing format. Only facts
+delivered within the output budget are marked supplied.
 
 ## Decision A6: from a working folder to an index
 

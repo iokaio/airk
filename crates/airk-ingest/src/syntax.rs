@@ -9,6 +9,9 @@ use airk_core::{CodeEvidence, CodeSpan, DocumentLocation, EvidenceBasis, Fact};
 use std::path::Path;
 use tree_sitter::{Language, Node, Parser};
 
+mod xunit;
+pub use xunit::xunit_method_selectors;
+
 pub struct Analysis {
     pub language: String,
     pub status: String,

@@ -4,12 +4,13 @@
 //! A4 to A7). One neutral event a call, from `airkctl hook <client> <event>`:
 //! resolve the working folder to an index, keep the session record, and after
 //! an edit add the tests that cover each changed file and the command that runs
-//! only those, once a file a session, confirmed against the live working folder.
+//! individual tests, confirmed against the live working folder.
 //!
 //! Reads go through the canonical open read (`open_reads`), so a hook addition
 //! and an `airk_covering_tests` reply are the same facts. Nothing here runs a
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
+mod covering;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, SettingsStamp, ToolKind},
@@ -18,6 +19,7 @@ use airk_core::agent_assist::{
     session::{Decision, PersistedSessions, Policy, SessionKey, SessionSummary, Sessions},
     settings::{self, AssistSettings},
 };
+use covering::covering_after_edit;
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
 
@@ -346,6 +348,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 return plain(HookReply::nothing(HookReason::Ended));
             }
             HookEventKind::PreCompact => {
+                hooks.sessions.forget_observations(&key);
                 // `hooks.repeat.factsAfterCompact`: earlier facts may be given once more.
                 if s.repeat_facts_after_compact {
                     hooks.sessions.compacting(&key);
@@ -367,7 +370,17 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
             }
-            HookEventKind::SessionStart { .. } | HookEventKind::SubagentStart { .. } | HookEventKind::PostToolUse { .. } => {
+            HookEventKind::SessionStart { source } => {
+                hooks.sessions.observe(&policy, &key, &event.cwd, now);
+                if matches!(
+                    source,
+                    airk_core::agent_assist::hook::StartSource::Compact
+                        | airk_core::agent_assist::hook::StartSource::Clear
+                ) {
+                    hooks.sessions.forget_observations(&key);
+                }
+            }
+            HookEventKind::SubagentStart { .. } | HookEventKind::PostToolUse { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
             }
         }
@@ -434,6 +447,27 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         }
         HookEventKind::PostToolUse { tool, paths } => {
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
+            if !event.observations.is_empty() || *tool == ToolKind::Edit {
+                let mut hooks = state
+                    .agent_hooks
+                    .lock()
+                    .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+                let policy = hook_policy(&s);
+                if *tool == ToolKind::Edit {
+                    hooks.sessions.forget_edited_ranges(&working_root, &inside);
+                }
+                for item in &event.observations {
+                    if let Some(path) =
+                        observed_relative(&item.path, &event.cwd, &folder.index, &working_root)
+                    {
+                        let mut item = item.clone();
+                        item.path = path;
+                        hooks
+                            .sessions
+                            .note_observation(&policy, &key, &working_root, item);
+                    }
+                }
+            }
             let folder = locate::Located { root: working_root, ..folder };
             after_tool(&cx, *tool, &folder, &inside).await?
         }
@@ -480,6 +514,27 @@ fn inside_paths(paths: &[String], cwd: &str, index: &str, working_root: &str) ->
                 .filter(|relative| !relative.is_empty())
         })
         .collect()
+}
+
+/// A reported search root or an unresolved parent component does not identify a returned file.
+fn observed_relative(path: &str, cwd: &str, index: &str, working_root: &str) -> Option<String> {
+    use std::path::{Component, PathBuf};
+    let path = Path::new(path);
+    if path.components().any(|c| matches!(c, Component::ParentDir))
+        || (!path.is_absolute()
+            && path
+                .components()
+                .any(|c| matches!(c, Component::Prefix(_) | Component::RootDir)))
+    {
+        return None;
+    }
+    let path: PathBuf = path
+        .components()
+        .filter(|c| !matches!(c, Component::CurDir))
+        .collect();
+    inside_paths(&[path.to_str()?.to_owned()], cwd, index, working_root)
+        .into_iter()
+        .next()
 }
 
 /// The arguments of the read an after-tool event makes for `tool` on `relative`.
@@ -837,65 +892,6 @@ fn cut_to(text: &mut String, max: usize, note: bool) {
     }
 }
 
-async fn covering_after_edit(cx: &Context<'_>, folder: &locate::Located, edited: &[String]) -> anyhow::Result<HookReply> {
-    let mut parts = Vec::new();
-    let mut facts = Vec::new();
-    let mut last_reason = HookReason::NothingToAdd;
-    let deadline = std::time::Duration::from_millis(cx.s.deadline_after_tool_ms);
-    let options = CoveringOptions {
-        wording: cx.wording,
-        max_tests: settings::usize_of(cx.s.covering_max_tests),
-        include_command: cx.s.covering_include_command,
-        working_folder_only: cx.s.covering_working_folder_only,
-    };
-    for relative in edited {
-        let fact = format!("tests:{relative}");
-        let decision = {
-            let mut hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-            let policy = hooks.policy.clone();
-            hooks.sessions.note_paths(&policy, cx.key, &[], std::slice::from_ref(relative));
-            hooks.sessions.decide(&policy, cx.key, &fact)
-        };
-        match decision {
-            Decision::AlreadySupplied => {
-                last_reason = HookReason::AlreadySupplied;
-                continue;
-            }
-            Decision::BudgetSpent => {
-                last_reason = HookReason::BudgetSpent;
-                break;
-            }
-            Decision::Supply => {}
-        }
-        let Some((tool, arguments)) = after_tool_read(cx, ToolKind::Edit, relative) else { continue };
-        let Some(response) = read_within(cx, &folder.index, tool, arguments, deadline).await else {
-            last_reason = HookReason::Late;
-            continue;
-        };
-        let Some(reply) = tool_reply(&response, airk_core::agent_assist::TESTS_SCHEMA) else { continue };
-        if let Some(text) = render_with(&reply, &folder.root, relative, &options) {
-            parts.push(text);
-            facts.push(fact);
-        }
-    }
-    if parts.is_empty() {
-        return Ok(HookReply::nothing(last_reason));
-    }
-    let mut text = parts.join("\n");
-    cut_to(&mut text, cx.wording.max_bytes, true);
-    if !fits_prompt_bytes(cx, &text) {
-        return Ok(HookReply::nothing(HookReason::BudgetSpent));
-    }
-    let mut hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-    let policy = hooks.policy.clone();
-    for fact in &facts {
-        hooks.sessions.supplied(&policy, cx.key, fact, cx.now);
-    }
-    hooks.sessions.add_bytes(cx.key, text.len());
-    hooks.save(cx.control);
-    Ok(HookReply::added(text))
-}
-
 /// The reply object of `schema` inside a tool envelope, wherever the scoped reply put it.
 fn tool_reply(response: &airk_core::service::ControlResponse, schema: &str) -> Option<Value> {
     let airk_core::service::ControlResponse::ToolResult { result } = response else { return None };
@@ -913,85 +909,6 @@ fn find_schema<'a>(value: &'a Value, schema: &str) -> Option<&'a Value> {
         Value::Array(items) => items.iter().find_map(|v| find_schema(v, schema)),
         _ => None,
     }
-}
-
-/// How covering tests are chosen and worded.
-pub(super) struct CoveringOptions {
-    pub(super) wording: Wording,
-    pub(super) max_tests: usize,
-    pub(super) include_command: bool,
-    pub(super) working_folder_only: bool,
-}
-
-/// A short statement of fact with the default settings.
-#[cfg(test)]
-pub(super) fn render(reply: &Value, root: &str, relative: &str) -> Option<String> {
-    let defaults = AssistSettings::default();
-    render_with(
-        reply,
-        root,
-        relative,
-        &CoveringOptions {
-            wording: Wording::of(&defaults),
-            max_tests: settings::usize_of(defaults.covering_max_tests),
-            include_command: defaults.covering_include_command,
-            working_folder_only: defaults.covering_working_folder_only,
-        },
-    )
-}
-
-/// A short statement of fact: each covering test file confirmed to exist in the working folder
-/// (`hooks.covering.workingFolderOnly`), why it covers the change, and the command that runs only
-/// those (`hooks.covering.includeCommand`). `None` when nothing is confirmed.
-pub(super) fn render_with(reply: &Value, root: &str, relative: &str, options: &CoveringOptions) -> Option<String> {
-    let wording = options.wording;
-    let links = reply.get("links")?.as_array()?;
-    let mut lines = Vec::new();
-    let mut confirmed = Vec::new();
-    for link in links.iter().take(options.max_tests) {
-        let path = link.get("path")?.as_str()?;
-        // Live confirmation: a test AIRK cannot find in the working folder is left out.
-        if options.working_folder_only && !Path::new(root).join(path).is_file() {
-            continue;
-        }
-        let uses: Vec<&str> = link.get("uses")?.as_array()?.iter().filter_map(Value::as_str).take(3).collect();
-        let tests: Vec<&str> = link.get("tests").and_then(Value::as_array).map_or_else(Vec::new, |t| t.iter().filter_map(Value::as_str).take(3).collect());
-        let evidence = link.get("evidence").and_then(Value::as_str).unwrap_or("");
-        let why = match (evidence, tests.is_empty()) {
-            ("reference", false) => format!("{} use {}", tests.join(", "), uses.join(", ")),
-            ("naming", _) => "is named after it".to_owned(),
-            _ => format!("uses {}", uses.join(", ")),
-        };
-        lines.push(format!("- {}: {why}", wording.path(path)));
-        confirmed.push(path.to_owned());
-    }
-    if lines.is_empty() {
-        return None;
-    }
-    let mut text = format!("Tests that cover {}{}:\n{}", wording.path(relative), wording.source(), lines.join("\n"));
-    let commands: Vec<String> = reply
-        .get("commands")
-        .and_then(Value::as_array)
-        .map(|commands| {
-            commands
-                .iter()
-                .filter(|command| {
-                    command.get("selects").and_then(Value::as_array).is_some_and(|selects| {
-                        selects.iter().filter_map(Value::as_str).any(|path| confirmed.iter().any(|c| c == path))
-                    })
-                })
-                .filter_map(|command| command.get("command").and_then(Value::as_str).map(str::to_owned))
-                .take(3)
-                .collect()
-        })
-        .unwrap_or_default();
-    if options.include_command && !commands.is_empty() {
-        text.push_str(&format!("\nTo run only these: {}", commands.join(" ; ")));
-    }
-    if wording.full {
-        text.push_str("\nThese test files exercise the code just edited; running only them checks the change.");
-    }
-    Some(text)
 }
 
 /// `airkctl agents sessions`: list, or clear one session or all.
@@ -1016,7 +933,7 @@ pub(super) fn sessions(state: &Arc<State>, clear: Option<Option<(String, String)
 
 #[cfg(test)]
 mod tests {
-    use super::{render, render_related};
+    use super::render_related;
     use serde_json::json;
 
     #[test]
@@ -1053,30 +970,5 @@ mod tests {
             render_related(&reply, root, "src/price.rs", &|p| p == "src/read.rs", &|id| id != "related-at:src/lib.rs:2"),
             None
         );
-    }
-
-    #[test]
-    fn an_addition_names_only_test_files_present_in_the_working_folder() {
-        let root = tempfile::tempdir().unwrap();
-        std::fs::create_dir_all(root.path().join("tests")).unwrap();
-        std::fs::write(root.path().join("tests/WidgetTests.cs"), "x").unwrap();
-        let reply = json!({
-            "schema": "airk.agent.tests/1",
-            "links": [
-                {"path": "tests/WidgetTests.cs", "evidence": "reference", "uses": ["WidgetBuilder"], "tests": ["BuildsOne"]},
-                {"path": "tests/GoneTests.cs", "evidence": "mention", "uses": ["WidgetBuilder"], "tests": []}
-            ],
-            "commands": [
-                {"command": "dotnet test tests/App.Tests.csproj --filter FullyQualifiedName~WidgetTests", "selects": ["tests/WidgetTests.cs"]},
-                {"command": "dotnet test tests/App.Tests.csproj --filter FullyQualifiedName~GoneTests", "selects": ["tests/GoneTests.cs"]}
-            ]
-        });
-        assert_eq!(
-            render(&reply, root.path().to_str().unwrap(), "src/Widget.cs").unwrap(),
-            "Tests that cover src/Widget.cs (AIRK index):\n- tests/WidgetTests.cs: BuildsOne use WidgetBuilder\n\
-             To run only these: dotnet test tests/App.Tests.csproj --filter FullyQualifiedName~WidgetTests"
-        );
-        let gone = json!({"links": [{"path": "tests/GoneTests.cs", "evidence": "mention", "uses": ["X"]}], "commands": []});
-        assert_eq!(render(&gone, root.path().to_str().unwrap(), "src/Widget.cs"), None);
     }
 }

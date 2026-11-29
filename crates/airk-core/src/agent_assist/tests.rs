@@ -142,6 +142,46 @@ mod hook_session_locate {
     }
 
     #[test]
+    fn observed_ranges_require_matching_live_lines_and_are_transient_and_bounded() {
+        use crate::agent_assist::hook::Observation;
+        let policy = Policy {
+            max_paths: 2,
+            ..Policy::default()
+        };
+        let session = key(None);
+        let mut state = Sessions::default();
+        state.observe(&policy, &session, "root", 1);
+        let digest = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let row = |line: u32| Observation {
+            path: "a.cs".into(),
+            first_line: Some(line),
+            last_line: Some(line),
+            line_sha256: vec![digest.into()],
+        };
+        for line in [2, 3, 4] {
+            state.note_observation(&policy, &session, "root", row(line));
+        }
+        assert!(state.observed_live_range(&session, "root", "a.cs", 2, 3, "first\r\nabc\r\nabc"));
+        assert!(!state.observed_live_range(&session, "root", "a.cs", 2, 3, "first\nabc\nchanged"));
+        assert!(!state.observed_live_range(&session, "root", "a.cs", 3, 4, "first\nabc\nabc\nabc"));
+        assert!(!state.observed_live_range(&session, "other", "a.cs", 2, 2, "first\nabc"));
+        assert!(!state.observed_path(&key(Some("child")), "root", "a.cs"));
+        assert!(
+            !serde_json::to_string(&state.persisted())
+                .unwrap()
+                .contains(digest)
+        );
+        state.forget_edited_ranges("root", &["a.cs".into()]);
+        assert!(!state.observed_path(&session, "root", "a.cs"));
+        state.note_observation(&policy, &session, "root", row(2));
+        state.forget_observations(&session);
+        assert!(!state.observed_path(&session, "root", "a.cs"));
+        state.supplied_batch(&policy, &session, &["one".into(), "two".into()], 2);
+        assert_eq!(state.get(&session).unwrap().session_additions, 1);
+        assert!(state.was_supplied(&session, "two"));
+    }
+
+    #[test]
     fn a_fact_is_supplied_once_and_again_only_after_a_compaction() {
         let policy = Policy::default();
         let mut sessions = Sessions::default();
@@ -322,6 +362,7 @@ mod hook_session_locate {
             event: HookEventKind::SessionStart {
                 source: StartSource::Startup,
             },
+            observations: Vec::new(),
             profile: None,
         };
         assert!(event.validate().is_ok());

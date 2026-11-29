@@ -11,6 +11,17 @@ pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
 pub const MAX_TOOL_ADDITION_BYTES: usize = 1_600;
 /// Paths one event may name; more are cut, never silently: the count is kept.
 pub const MAX_EVENT_PATHS: usize = 32;
+/// Upper bound on line fingerprints in one hook request.
+pub const MAX_OBSERVED_LINES: usize = 256;
+
+/// Fingerprints contain no file text. A CR before LF belongs to the line ending.
+pub fn line_sha256(line: &str) -> String {
+    use sha2::{Digest, Sha256};
+    format!(
+        "{:x}",
+        Sha256::digest(line.strip_suffix('\r').unwrap_or(line).as_bytes())
+    )
+}
 /// Bytes of one identifier or path field.
 pub const MAX_FIELD_BYTES: usize = 4_096;
 
@@ -93,6 +104,43 @@ pub enum HookEventKind {
     SessionEnd,
 }
 
+/// A filename or inclusive one-based range actually returned by a successful read or search.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Observation {
+    pub path: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub first_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_line: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub line_sha256: Vec<String>,
+}
+
+impl Observation {
+    pub fn valid(&self) -> bool {
+        !self.path.is_empty()
+            && self.path.len() <= MAX_FIELD_BYTES
+            && !self.path.chars().any(char::is_control)
+            && match (self.first_line, self.last_line) {
+                (None, None) => self.line_sha256.is_empty(),
+                (Some(first), Some(last)) => {
+                    first > 0
+                        && first <= last
+                        && self.line_sha256.len() <= MAX_OBSERVED_LINES
+                        && self.line_sha256.len() as u64 == u64::from(last - first) + 1
+                        && self.line_sha256.iter().all(|digest| {
+                            digest.len() == 64
+                                && digest
+                                    .bytes()
+                                    .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+                        })
+                }
+                _ => false,
+            }
+    }
+}
+
 /// One client hook event, in neutral form.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -107,6 +155,8 @@ pub struct HookEvent {
     /// The client's working folder, absolute.
     pub cwd: String,
     pub event: HookEventKind,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub observations: Vec<Observation>,
     /// The settings profile the session runs under (`AIRK_ASSIST_PROFILE`; decision A14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
@@ -205,6 +255,25 @@ impl HookEvent {
                 "hook event field out of bounds"
             );
             anyhow::ensure!(!field.contains('\0'), "hook event field contains NUL");
+        }
+        if !self.observations.is_empty() {
+            anyhow::ensure!(
+                matches!(
+                    self.event,
+                    HookEventKind::PostToolUse {
+                        tool: ToolKind::Read | ToolKind::Search,
+                        ..
+                    }
+                ) && self.observations.len() <= MAX_EVENT_PATHS
+                    && self.observations.iter().all(Observation::valid)
+                    && self
+                        .observations
+                        .iter()
+                        .map(|o| o.line_sha256.len())
+                        .sum::<usize>()
+                        <= MAX_OBSERVED_LINES,
+                "invalid hook observations"
+            );
         }
         if let Some(profile) = &self.profile {
             anyhow::ensure!(

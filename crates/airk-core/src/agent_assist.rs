@@ -65,6 +65,15 @@ pub enum Confidence {
     Low,
 }
 
+/// An indexed target symbol on a particular line of an enclosing definition in the linked file.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestWitness {
+    pub test: String,
+    pub symbol: String,
+    pub line: usize,
+}
+
 /// One test file that covers the target, with the names it uses and the tests inside it that use them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -77,6 +86,12 @@ pub struct TestLink {
     /// Test definitions (functions, methods, classes) whose ranges use them, in file order; bounded.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub tests: Vec<String>,
+    /// Hook evidence for checking whether a returned line already showed this particular relationship.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub witnesses: Vec<TestWitness>,
+    /// SHA-256 of the indexed test file for each hook link, including links without line witnesses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<String>,
     /// The framework the catalog recognized in the file, when one was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub framework: Option<String>,
@@ -100,6 +115,12 @@ pub enum CommandTrust {
 pub struct TestCommand {
     pub command: String,
     pub trust: CommandTrust,
+    /// Exact xUnit method selected by a hook command, unique within its one selected file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub method: Option<String>,
+    /// The runner selects this one test file directly, for a file-level hook relationship.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub whole_file: bool,
     /// The project file the command runs, when the ecosystem has one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub project: Option<String>,

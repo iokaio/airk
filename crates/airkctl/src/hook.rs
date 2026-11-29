@@ -22,6 +22,8 @@ use airk_core::agent_assist::hook::{
 };
 use serde_json::{Value, json};
 
+mod observations;
+
 /// Bytes of client input read; a larger input is not an event AIRK acts on.
 const MAX_INPUT_BYTES: usize = 1024 * 1024;
 
@@ -159,6 +161,7 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         session,
         agent: text("agent_id"),
         cwd,
+        observations: observations::returned(client, &event, input),
         event,
         profile: None,
     })
@@ -230,6 +233,7 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
         session,
         agent: text("agentId"),
         cwd,
+        observations: observations::returned(HookClient::Copilot, &kind, input),
         event: kind,
         profile: None,
     })

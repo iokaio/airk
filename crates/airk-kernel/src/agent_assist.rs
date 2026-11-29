@@ -14,9 +14,8 @@
 //! Nothing here runs a test.
 use super::*;
 use airk_core::agent_assist::{
-    settings,
     CommandTrust, Confidence, CoveringTests, FileRole, LinkEvidence, MAX_LINKS, TESTS_SCHEMA,
-    TestCommand, TestLink, TestsTarget,
+    TestCommand, TestLink, TestWitness, TestsTarget, settings,
     test_catalog::{self, CatalogEntry},
 };
 use airk_store::current::{CurrentRead, postings::Lookup};
@@ -324,7 +323,9 @@ impl Kernel {
             .collect();
         let mut tests = Vec::new();
         let mut inside = false;
-        for line in lines_using.keys() {
+        let mut witnesses = Vec::new();
+        let include_witnesses = matches!(caller(), Caller::Hook { .. });
+        for (line, names) in &lines_using {
             let innermost = definitions
                 .iter()
                 .filter(|fact| fact.start_line <= *line && *line <= fact.end_line)
@@ -333,6 +334,15 @@ impl Kernel {
                 inside = true;
                 if !tests.contains(&fact.name) && tests.len() < max_tests_per_link() {
                     tests.push(fact.name.clone());
+                }
+                if include_witnesses && tests.contains(&fact.name) {
+                    for name in names.iter().take(32usize.saturating_sub(witnesses.len())) {
+                        witnesses.push(TestWitness {
+                            test: fact.name.clone(),
+                            symbol: name.clone(),
+                            line: *line,
+                        });
+                    }
                 }
             }
         }
@@ -349,7 +359,9 @@ impl Kernel {
             evidence,
             confidence,
             uses: uses.into_iter().collect(),
+            content_hash: include_witnesses.then_some(artifact.content_hash),
             tests,
+            witnesses,
             framework: entry.framework_in(&framework_text).map(|f| f.id.clone()),
         }))
     }
@@ -367,6 +379,19 @@ impl Kernel {
         let mut out: Vec<TestCommand> = Vec::new();
         for link in links {
             let project = self.project_for(read, entry, &link.path)?;
+            if matches!(caller(), Caller::Hook { .. }) {
+                if let Some(project) = &project
+                    && entry.id == "dotnet"
+                    && link.framework.as_deref() == Some("xunit")
+                    && !link.witnesses.is_empty()
+                {
+                    let artifact = self.current_artifact(read, &link.path, true)?;
+                    out.extend(xunit_commands(link, &project.path, &artifact));
+                } else if let Some(command) = file_command(entry, link, project.as_ref()) {
+                    out.push(command);
+                }
+                continue;
+            }
             let (stem, _) = test_catalog::stem_and_extension(&link.path);
             let mut values = BTreeMap::new();
             values.insert("file", link.path.clone());
@@ -408,6 +433,8 @@ impl Kernel {
             out.push(TestCommand {
                 command,
                 trust,
+                method: None,
+                whole_file: false,
                 project: project.map(|p| p.path),
                 selects: vec![link.path.clone()],
                 preconditions: Vec::new(),
@@ -476,6 +503,104 @@ impl Kernel {
             .collect::<Vec<_>>()
             .join("\n"))
     }
+}
+
+/// Commands shown by an edit hook have an exact method manifest. A class or
+/// project selector can run unrelated tests in the same fixture.
+fn xunit_commands(
+    link: &TestLink,
+    project: &str,
+    artifact: &airk_core::Artifact,
+) -> Vec<TestCommand> {
+    use sha2::{Digest, Sha256};
+
+    let Some(shell_path) = shell_argument(project) else {
+        return Vec::new();
+    };
+    if !project.ends_with(".csproj")
+        || artifact.chunks.iter().map(|c| c.text.len()).sum::<usize>() > MAX_TEST_BYTES
+    {
+        return Vec::new();
+    }
+    let source: String = artifact.chunks.iter().map(|c| c.text.as_str()).collect();
+    if format!("{:x}", Sha256::digest(source.as_bytes())) != artifact.content_hash {
+        return Vec::new();
+    }
+    airk_ingest::syntax::xunit_method_selectors(&source, &link.tests)
+        .into_iter()
+        .map(|(method, selector)| TestCommand {
+            command: format!("dotnet test {shell_path} --filter FullyQualifiedName={selector}"),
+            method: Some(method),
+            whole_file: false,
+            project: Some(project.to_owned()),
+            selects: vec![link.path.clone()],
+            trust: CommandTrust::Consistent,
+            preconditions: Vec::new(),
+        })
+        .collect()
+}
+
+/// Runner options that select the literal test file. A directory, target name or
+/// module root (such as Zig's test build) can select additional test files.
+fn file_command(
+    entry: &CatalogEntry,
+    link: &TestLink,
+    project: Option<&Project>,
+) -> Option<TestCommand> {
+    if !link.tests.is_empty()
+        || !matches!(
+            entry.id.as_str(),
+            "python"
+                | "ruby"
+                | "php"
+                | "dart"
+                | "beam"
+                | "perl"
+                | "lua"
+                | "powershell"
+                | "shell"
+                | "solidity"
+        )
+    {
+        return None;
+    }
+    let template = entry.commands.as_ref()?.file.as_ref()?;
+    let prefix = template.strip_suffix(" {file}")?;
+    if prefix.contains(['{', '}']) {
+        return None;
+    }
+    let file = shell_argument(&link.path)?;
+    Some(TestCommand {
+        command: format!("{prefix} {file}"),
+        method: None,
+        whole_file: true,
+        project: project.map(|p| p.path.clone()),
+        selects: vec![link.path.clone()],
+        trust: if project.is_some() {
+            entry.trust().min(CommandTrust::Consistent)
+        } else {
+            CommandTrust::Catalog
+        },
+        preconditions: Vec::new(),
+    })
+}
+
+/// The hook prints a command for use across shells. Keep wildcard, option and
+/// shell expansion syntax out of every path; quote paths containing spaces.
+fn shell_argument(path: &str) -> Option<String> {
+    if path.starts_with('-')
+        || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        || !path
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b" /_.-".contains(&b))
+    {
+        return None;
+    }
+    Some(if path.contains(' ') {
+        format!("\"{path}\"")
+    } else {
+        path.to_owned()
+    })
 }
 
 struct Project {
