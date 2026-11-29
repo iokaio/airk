@@ -1,0 +1,109 @@
+# Bearing capability coverage
+
+All 52 entries are acceptance requirements. Each row has a primary implementation group, a decision window, a fact an independent check can verify and a misleading or silent control. The [coding](coding-playbook.md) and [developer-work](developer-work-playbook.md) playbooks give the full requirements. The [roadmap](product-roadmap.md#replay-integration-and-actor-evaluation) governs sampling, integration and release.
+
+This is the starting register. **Open** means this plan cites no completed Bearing evidence for the cell. For **Replay**, record the fixture IDs, pinned revision and positive/control result. For **Client**, record the pinned client, platform, event and delivery receipt. Mark shared transport evidence as shared and identify the group and surface it covers. For **Actor**, record a directly observed task, comparison and graded outcome only when sampled. Use *unsampled* for other rows in a completed study. Preserve *failed*, *blocked* and *partial* with the reason, owner and next action. Record results by subset when they differ. N2 receipt coverage, for example, leaves assertion strength open.
+
+The decision window identifies the last useful point for delivery. An unobserved or late event is a coverage gap. Each fixture specifies the exact expected hint, conditional answer or silence. A positive case that goes silently unhandled is a miss. Keep private captures in the approved study area and cite their receipt identifiers here.
+
+## Runs and verification
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C1 | Verify the named test | Completed command, before a success claim | Per-target execution and test identity show the intended test never ran | A later executable runs it. Suppress the zero-run warning. | Open | Open | Open |
+| N2 | Review a test’s coverage claim | Harness read or same-session run, before the finding | Link the assertion to the changed condition and its real or mocked boundary. For the receipt slice, identify missing execution. | Intentional unit isolation meets the stated criterion. No coverage finding. | Open | Open | Open |
+| N23 | Write reproduction steps | Failure record, before drafting steps | Bind environment, input, command and observed failure. An independent replay can check the recipe. | An unexecuted recipe stays a hypothesis. | Open | Open | Open |
+| N28 | Report verification status | Same-actor follow-up, before reporting | Bind the receipt to the named candidate and target. Release-wide status also needs its full required checklist. | An older candidate’s pass leaves the current result unknown. | Open | Open | Open |
+
+## Source ownership and reachable relationships
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C2 | Change generated behavior | Generated-file read, before first edit | Trace the output to its rule and the maintained owner of the requested field or formatting. Verify behavior after regeneration. | A handwritten neighbor or ambiguous composite receives no owner hint. | Open | Open | Open |
+| C9 | Fix a contended write | Writer read, before the patch | Match the storage key and transaction owner to a proven sibling. Check persistent results under contention and retry. | A similar writer for another key supplies no locking advice. | Open | Open | Open |
+| N1 | Find a regression outside the diff | Changed-branch read, before the finding | An unchanged reachable caller observes a specific base/head behavior difference. | A dead branch or behavior-preserving refactor produces no finding. | Open | Open | Open |
+| N15 | Explain an architecture path | Entry-point read, before drawing an edge | Follow registered, directed handoffs for the active profile and preserve process boundaries. | A retired backend with the same name stays out of the active flow. | Open | Open | Open |
+| N18 | Repair a documentation entry point | Page move or link read, before choosing a target | Resolve the incoming link, release root, redirect and rendered fragment. | A working historical redirect needs no repair. | Open | Open | Open |
+
+## Version, profile and runnable behavior
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C3 | Change an effective setting | Loader/profile read, before editing a value | Identify the assignment that wins under the observed launch and precedence rules. | An unobserved environment override permits only a conditional statement. | Open | Open | Open |
+| C4 | Fix a dependency API call | Diagnostic and manifest read, before choosing the API | Resolve the consuming target’s version, features and applicable signature. | A valid method in another workspace target cannot justify the edit. | Open | Open | Open |
+| C5 | Preserve old persisted data | Decoder read, before changing the field | Connect the supported old fixture to the decoder. Verify loading and preservation of existing values. | A retired format imposes no compatibility requirement. | Open | Open | Open |
+| C6 | Fix a cross-boundary unit mismatch | Producer/consumer read, before changing conversion | Match the wire field and verify each unit against an independent known value. | A wrapper already performs the conversion. Suppress a second conversion. | Open | Open | Open |
+| N4 | Review rollout compatibility | Versioned diff, before the finding | Check the supported writer/reader combination and rollout order. | A retired client or atomic migration can remove the alleged exposure. | Open | Open | Open |
+| N10 | Write a runnable tutorial | Version-matched help read, before drafting the command | Use the released parser, shell and prerequisite. Execute the example in a clean fixture. | A flag accepted only by another release is inapplicable. | Open | Open | Open |
+| N11 | Document an API or setting | Schema/validator read, before stating semantics | Verify omission, null and defaults with version-matched accepted and rejected requests. | A default from another release cannot support the reference. | Open | Open | Open |
+| N13 | Write an upgrade guide | Version-path read, before ordering steps | Use the supported transform, required intermediates and recovery point. Exercise retained old state. | A fresh install should receive no upgrade-only step. | Open | Open | Open |
+| N16 | Onboard a contributor | Build-instruction read, before listing prerequisites | Match the maintained entry point to pinned tools, working directory and CI. Exercise a clean checkout. | A warm cache cannot establish that a prerequisite is unnecessary. | Open | Open | Open |
+| N20 | Explain present product behavior | Active entry-point read, before answering | Bind the source conditional to the requested revision, mode and profile. | If profiles give opposite answers and none is named, retain the condition. | Open | Open | Open |
+| N41 | Assess a dependency upgrade | Manifest and dated upstream evidence, before assessing impact | Match resolved, shipped versions and actually used APIs to the upstream change. | An unused breaking API or dev-only dependency needs a narrower claim. | Open | Open | Open |
+| N42 | Prepare a demonstration | Runnable-example read, before selecting the checkpoint | Match version, prerequisites and a learner-visible outcome. Exercise the specified start state. | An unavailable account or device invalidates that example for this audience. | Open | Open | Open |
+
+## Diagnostics and event evidence
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C7 | Diagnose a generic error | Diagnostic search, before choosing a fix | Find reachable branches and the observation that distinguishes them. | Identical messages from two causes permit alternatives, not a root-cause claim. | Open | Open | Open |
+| N9 | Review a resource or resilience claim | Queue/timeout read, before assigning severity | Trace the active deployment’s cancellation owner or actual resource bound. | A downstream bound may already protect the path. | Open | Open | Open |
+| N14 | Write a troubleshooting runbook | Runbook or symptom read, before selecting recovery | Verify a discriminating observation and the prerequisites for its recovery branch. | Without the observation or operator permission, leave the step conditional. | Open | Open | Open |
+| N21 | Route an issue to its owner | Signature and environment read, before assignment | Match the emitting component and current ownership record. | Shared wording in two components leaves the owner unresolved. | Open | Open | Open |
+| N22 | Find the initiating log failure | Log read, before summarizing cause | Use stage, process, offsets and dependencies to distinguish failure from cancellation. | An earlier harmless warning or interleaved worker cannot establish cause. | Open | Open | Open |
+| N24 | Construct an incident timeline | Event read, before ordering or attributing events | Reconcile event IDs, time zones, revisions and clock uncertainty. | Unreconciled clocks support time windows, not a precise sequence. | Open | Open | Open |
+| N36 | Reconcile duplicate issue reports | Ticket read, before grouping reports | Check affected versions, reproduction signatures and current status. | Equal wording with different causes remains two reports. | Open | Open | Open |
+
+## History, changes and release identity
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C10 | Revisit a reverted change | Affected-source read, before restoring behavior | Verify branch ancestry, the recorded reason and whether its prerequisite still applies. | A changed prerequisite removes the old objection. | Open | Open | Open |
+| N7 | Re-review a finding | Prior finding and new-head read, before closing it | Reapply the original behavioral witness on the new revision. | A renamed method alone cannot establish resolution. | Open | Open | Open |
+| N12 | Draft release notes | Release/tag read, before claiming shipment | Match user-visible behavior to the artifact, feature state and release range. | A merged, reverted or disabled feature cannot be reported as shipped. | Open | Open | Open |
+| N27 | Explain design rationale | Mechanism and decision read, before assigning a reason | Cite the dated accepted decision and check whether its constraint was superseded. | When no rationale is recorded, identify the inference. | Open | Open | Open |
+| N32 | Prepare a change handoff | Diff/validation read, before stating scope | Use the named base/head, matching receipts and a verifiable unfinished step. | Exclude an unrelated dirty edit and a stale pass. | Open | Open | Open |
+| N33 | Assess release or rollback readiness | Candidate and gate read, before the recommendation | Tie the artifact to required checks, migration reversibility and decision owner. | A signed older artifact cannot establish current readiness or recovery. | Open | Open | Open |
+
+## Requirements, claims and independent sources
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| C8 | Decide whether to update an expectation | Failing expectation read, before rewriting it | Cite an independent schema, published example or conformance case for the applicable contract. | Two snapshots from the same generator are one source. | Open | Open | Open |
+| N3 | Review against acceptance criteria | Requirement and diff read, before reporting a gap | Match a material criterion, including its exceptions, to changed behavior or verification. | A requirement fulfilled indirectly needs no missing-feature finding. | Open | Open | Open |
+| N6 | Review a design proposal | Proposal and accepted decision read, before objecting | Connect an active invariant to the implementation that relies on it. | A superseded decision or accepted exception cannot block the proposal. | Open | Open | Open |
+| N8 | Fact-check documentation | Claim read, before proposing a correction | Resolve the statement to versioned source or observed behavior and preserve qualifiers. | A true historical statement needs no present-version correction. | Open | Open | Open |
+| N17 | Edit prose without losing meaning | Draft and policy read, before replacing a clause | Preserve the applicable exception, defined term or placeholder at the actual edited span. | A purely stylistic edit can stay silent. | Open | Open | Open |
+| N19 | Define a specification term | Specification read, before adopting a definition | Cite the accepted scoped definition and distinguish proposed behavior. | A superseded definition or unresolved choice remains labeled. | Open | Open | Open |
+| N29 | Plan implementation | Contract/dependency read, before sequencing work | Verify the prerequisite and an observable completion condition. | Missing comparable evidence leaves duration an estimate. | Open | Open | Open |
+| N30 | Design a QA matrix | Requirement and test inventory read, before adding a check | Find a meaningful uncovered combination and independent oracle. | An equivalent existing check avoids an additional matrix row. | Open | Open | Open |
+| N31 | Compare options | Constraint and measurement read, before recommending | Use comparable evidence per option and retain counterevidence and unknowns. | An unmeasured alternative stays unmeasured. | Open | Open | Open |
+| N34 | Audit a requirement or inventory | Policy/artifact read, before asserting conformance | Bind the scoped obligation, applicable exception and expiry to its evidence. | An unobserved control or expired exception cannot close the obligation. | Open | Open | Open |
+| N35 | Synthesize competing research | Primary-source read, before counting evidence | Bind the claim to a passage, population, date and underlying experiment. | Two summaries of one experiment count as one source. | Open | Open | Open |
+
+## Measurements and denominators
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| N25 | Explain a benchmark | Measurement read, before comparing results | Match workload, hardware, revision, cache state and denominator. | A warm/cold mismatch cannot establish a regression. | Open | Open | Open |
+| N38 | Brief a stakeholder | Metric/caption read, before publishing a headline in the draft | Verify period, denominator, audience eligibility and visible qualifications. | An internal number or a caveat lost in rendering cannot support a public headline. | Open | Open | Open |
+| N40 | Reconcile reports | Metric-definition read, before explaining a discrepancy | Trace units, inclusion rules and transformation revisions and reconcile the result. | Rounding-only differences need no causal explanation. | Open | Open | Open |
+
+## Audience and disclosure
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| N5 | Review a data-handling claim | Field and sink read, before the finding | Trace the active path and redaction or retention boundary. Expose only permitted identifiers. | Redaction on another path gives no guarantee for the active sink. | Open | Open | Open |
+| N26 | Draft a support answer | Versioned support-source read, before citing a workaround | Choose audience-approved material with a valid version and supported workaround. | Exclude a more relevant internal-only note before ranking or delivery. | Open | Open | Open |
+
+## Speaker attribution
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| N37 | Summarize decisions and actions | Transcript read, before assigning a commitment | Bind the decision to accepted wording, the speaker and any explicit deadline. | A retracted proposal or missing due date remains unassigned or undated as appropriate. | Open | Open | Open |
+
+## Rendered and runtime observations
+
+| ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| N39 | Review usability, accessibility or localized copy | Rendered flow or accessibility-tree observation, before the finding | Use the active locale, accessible name, focus observation or measured layout for the claim. | A source string alone cannot prove clipping or focus order. | Open | Open | Open |
