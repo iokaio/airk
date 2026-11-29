@@ -522,3 +522,9 @@ All five are recorded in `docs/Bearing/0R-receipt-observation-proposal.md` (deci
 *Integration rule.* Attempt 3 (dispatch `ctx_3a5d301a0efa`) is already running. It is integrated when it returns, after one review pass limited to the hook-path safety items in challenge 3, which must not ship broken even behind a default-off switch. The switch default and digest handling are applied as decisions 1–2. Nothing else waits on C2.
 
 **Moving on.** Next milestones: 0E plus the 1A pure receipt parser (Codex); C3 wiring after C2 lands (Codex2); continued fixtures and held-out controls (Copilot, Grok).
+
+**Dispatch — 1A-parser-codex-1.** Codex, dispatch `ctx_e489f4596fc8`, task `task_ab0eaf09739d`, base `b448cf49`, packet SHA-256 `D8AC2E83…`.
+
+- **0E pin:** the Claude Code 2.1.330 PostToolUse Bash payload, written on paper in the proposal.
+- **Parser:** the pure Cargo libtest parser in `airk-core/src/agent_assist/receipt.rs`, with independent R1–R5 fixtures and the CONTRACT A4 amendment marked accepted.
+- **Not in this packet:** wiring (1A part 2), which waits for C2.
