@@ -728,3 +728,5 @@ The coordinator spot-checked the v1.2.1 CONTRIBUTING `-Enterprise` line. N10 and
 - **Duration evidence:** none.
 
 The coordinator checked ledger line 218. Report: `artifacts/bearing/returns/N29-fixture-copilot-1.report.md` (`C4EAA0C0…`). Grok seals the key later.
+
+**Dispatch — N35-fixture-copilot-1.** Copilot, dispatch `ctx_a20305ce04f2`. A research-synthesis fixture: same-source groups versus independent evidence. Copilot may report a coverage gap and seed the statements instead. This is the last case in Copilot's group without a fixture.
