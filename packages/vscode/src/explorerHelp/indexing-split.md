@@ -4,7 +4,7 @@ title: Indexing - Split review and recovery
 route:
 area: explorer
 aliases: split, partition, recovery
-related_airk_help: indexing
+related_airk_help: index-folder
 ---
 # Indexing - Split review and recovery
 

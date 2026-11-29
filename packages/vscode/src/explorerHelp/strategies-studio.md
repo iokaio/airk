@@ -4,7 +4,7 @@ title: Strategy Studio
 route: strategies/studio
 area: strategies
 aliases: prompt compiler, evidence pipeline, run strategy, export strategy, import strategy
-related_airk_help: workflows, search
+related_airk_help: workbench-what, search-modes
 ---
 # Strategy Studio
 

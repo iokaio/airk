@@ -4,7 +4,7 @@ title: Tester workflow
 route:
 area: roles
 aliases: tester, QA, quality, acceptance, requirements, regression, tests, test plan, indexing purpose
-related_airk_help: roles, indexing-choices, documents, code, freshness
+related_airk_help: what-is-airk, index-detail, index-documents, find-code-what, ts-stale
 ---
 # Tester workflow
 

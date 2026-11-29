@@ -4,7 +4,7 @@ title: Agent suggestions inbox
 route:
 area: explorer
 aliases: inbox, agent drafts, proposals, suggest search, suggest strategy, suggest plan
-related_airk_help: workflows
+related_airk_help: workbench-what
 ---
 # Agent suggestions inbox
 

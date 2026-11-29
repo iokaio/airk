@@ -4,7 +4,7 @@ title: Indexes — Search scope
 route: indexing/window
 area: explorer
 aliases: search scope, active indexes, window selection, description, edit description, workspace default
-related_airk_help: indexing
+related_airk_help: index-folder
 ---
 # Search scope
 

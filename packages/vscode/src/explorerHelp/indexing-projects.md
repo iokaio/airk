@@ -4,7 +4,7 @@ title: Indexes — Index sets
 route: indexing/projects
 area: explorer
 aliases: index sets, saved selections, memberships, Projects
-related_airk_help: indexing
+related_airk_help: index-folder
 ---
 # Indexes — Index sets
 

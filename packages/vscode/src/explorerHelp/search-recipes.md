@@ -4,7 +4,7 @@ title: Saved Searches
 route: search/recipes
 area: explorer
 aliases: saved search, recipe, preset
-related_airk_help: search
+related_airk_help: search-modes
 ---
 # Saved Searches
 

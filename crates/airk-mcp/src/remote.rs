@@ -691,8 +691,12 @@ impl ServerHandler for Bridge {
                 .backend
                 .catalog()
                 .into_iter()
-                .filter(|tool| airk_core::tool_names::on_mcp(&tool.name))
-                .map(crate::tool_catalog::agent_view)
+                .filter(|tool| airk_core::tool_names::on_mcp(airk_core::tool_names::mcp_name(&tool.name)))
+                .map(|tool| {
+                    let mut tool = crate::tool_catalog::agent_view(tool);
+                    tool.name = airk_core::tool_names::mcp_name(&tool.name).to_owned().into();
+                    tool
+                })
                 .collect(),
             ..Default::default()
         })
@@ -711,6 +715,9 @@ impl ServerHandler for Bridge {
                 .expect("static unknown-tool envelope")
                 .into());
         }
+        // `airk_help` on MCP is the catalog's `help` (question 29).
+        let mut request = request;
+        request.name = airk_core::tool_names::catalog_name(&request.name).to_owned().into();
         let client = self.client.unwrap_or_else(|| {
             context
                 .client_info()
@@ -2167,15 +2174,14 @@ mod tests {
                 );
                 assert_eq!(value["include_status"], true);
             }
-            // MCP offers no help tool (27 November 2026); the CLI keeps it.
+            // Question 29 (28 November 2026): MCP offers help as airk_help.
             let help = client
                 .call_tool(
                     CallToolRequestParams::new("airk_help").with_arguments(Default::default()),
                 )
                 .await?;
-            let help: serde_json::Value =
-                serde_json::from_str(&help.content[0].as_text().unwrap().text)?;
-            assert_eq!(help["error"]["code"], "UNKNOWN_TOOL");
+            let help = help.content[0].as_text().unwrap().text.clone();
+            assert!(!help.contains("UNKNOWN_TOOL"), "{help}");
             client.close().await?;
             server.close().await?;
         }

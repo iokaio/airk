@@ -4,7 +4,7 @@ title: Service and runtime
 route: manage/service
 area: management
 aliases: start, stop, restart, upgrade, rollback, embedding, resources, Focus, Arbiter, Qwen, MiniLM
-related_airk_help: service, upgrades, resources, models, arbiter
+related_airk_help: service-what, upgrade-airk, service-check, model-what, model-stages
 ---
 # Service and runtime
 

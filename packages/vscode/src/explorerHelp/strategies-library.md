@@ -4,7 +4,7 @@ title: Strategy Library
 route: strategies/library
 area: strategies
 aliases: templates, blueprints, core pack, runnable, preview
-related_airk_help: workflows
+related_airk_help: workbench-what
 ---
 # Strategy Library
 

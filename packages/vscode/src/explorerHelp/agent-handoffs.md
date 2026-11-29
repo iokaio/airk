@@ -4,7 +4,7 @@ title: Share a reviewed snapshot
 route:
 area: guidance
 aliases: share, handoff, token, complete prompt, agent transfer, planner task, studio snapshot, expiry, revoke
-related_airk_help: explorer, workflows, freshness, limits
+related_airk_help: explorer-what, workbench-what, ts-stale, reply-limits
 ---
 # Share a reviewed snapshot
 

@@ -4,7 +4,7 @@ title: Indexing activity
 route: manage/activity
 area: management
 aliases: jobs, progress, cancel, retry, why is indexing slow, pause, resume
-related_airk_help: jobs, job-management
+related_airk_help: index-progress, index-pause
 ---
 # Indexing activity
 

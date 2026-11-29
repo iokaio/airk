@@ -4,7 +4,7 @@ title: Review changed files
 route: review/changes
 area: explorer
 aliases: review, changed files, git diff, git changes
-related_airk_help: workflows
+related_airk_help: workbench-what
 ---
 # Review changed files
 

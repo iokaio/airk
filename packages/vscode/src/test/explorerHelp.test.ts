@@ -34,7 +34,7 @@ test('offline help includes every native engine topic, four role journeys, index
         assert.equal(topic.source, 'crates/airk-mcp/src/help/content.json'); assert.equal(topic.applicability, 'implemented'); assert.ok(topic.body.length > 40);
     }
     for (const role of ['developer', 'tester', 'architect', 'writer']) {
-        const topic = index.topic(`role-${role}`)!; assert.ok(topic); assert.match(topic.body, /## Steps/); assert.ok(topic.relatedAirkHelp.includes('indexing-choices'));
+        const topic = index.topic(`role-${role}`)!; assert.ok(topic); assert.match(topic.body, /## Steps/); assert.ok(topic.relatedAirkHelp.includes('index-detail'));
         assert.ok(index.search(role).some(entry => entry.topic.id === topic.id));
     }
     const choices = index.topic('indexing-choices')!.body;
@@ -49,11 +49,11 @@ test('offline help includes every native engine topic, four role journeys, index
 
 test('the catalog build rejects unknown routes, unknown engine topics, links and stale planned text', () => {
     const cases: [string, RegExp][] = [
-        ['---\nid: bad.route\ntitle: T\nroute: nowhere/x\narea: explorer\naliases: a\nrelated_airk_help: search\n---\nBody', /not in the route manifest/],
+        ['---\nid: bad.route\ntitle: T\nroute: nowhere/x\narea: explorer\naliases: a\nrelated_airk_help: search-modes\n---\nBody', /not in the route manifest/],
         ['---\nid: bad.engine\ntitle: T\nroute: search/query\narea: explorer\naliases: a\nrelated_airk_help: not-a-topic\n---\nBody', /unknown airk_help topic/],
-        ['---\nid: bad.link\ntitle: T\nroute: search/query\narea: explorer\naliases: a\nrelated_airk_help: search\n---\nSee [x](../y.md)', /without links/],
-        ['---\nid: bad.planned\ntitle: T\nroute: search/query\narea: explorer\naliases: a\nrelated_airk_help: search\n---\nUntil this screen ships, wait.', /replace the planned text/],
-        ['---\nid: bad.key\ntitle: T\nroute: search/query\narea: explorer\naliases: a\nrelated_airk_help: search\nextra: x\n---\nBody', /invalid front matter/],
+        ['---\nid: bad.link\ntitle: T\nroute: search/query\narea: explorer\naliases: a\nrelated_airk_help: search-modes\n---\nSee [x](../y.md)', /without links/],
+        ['---\nid: bad.planned\ntitle: T\nroute: search/query\narea: explorer\naliases: a\nrelated_airk_help: search-modes\n---\nUntil this screen ships, wait.', /replace the planned text/],
+        ['---\nid: bad.key\ntitle: T\nroute: search/query\narea: explorer\naliases: a\nrelated_airk_help: search-modes\nextra: x\n---\nBody', /invalid front matter/],
     ];
     for (const [text, message] of cases) {
         const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'airk-help-'));

@@ -4,7 +4,7 @@ title: Inspect a citation
 route: evidence/inspector
 area: explorer
 aliases: verify citation, content hash, is this file current
-related_airk_help: freshness, limits
+related_airk_help: ts-stale, reply-limits
 ---
 # Inspect a citation
 

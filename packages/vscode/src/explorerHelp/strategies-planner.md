@@ -4,7 +4,7 @@ title: Strategy Planner
 route: strategies/planner
 area: strategies
 aliases: plan, tasks, handoff, save plan, dependencies, completion
-related_airk_help: workflows
+related_airk_help: workbench-what
 ---
 # Strategy Planner
 

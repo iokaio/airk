@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 #[cfg(test)]
 mod content_cases;
+mod docs;
 mod topics;
 type CliCatalog = BTreeMap<String, String>;
 static CLI: OnceLock<CliCatalog> = OnceLock::new();
@@ -26,6 +27,9 @@ fn embedded_cli_help() -> CliCatalog {
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct HelpArgs {
+    /// A question in plain words, such as "how do I install the hooks?": returns the help documents that best match it.
+    #[serde(default)]
+    pub question: Option<String>,
     /// Omit for overview and the topic catalog; use topics to list available guidance.
     pub topic: Option<String>,
     /// Exact airkctl command path, e.g. service status, tools call or usage report. Never executed.
@@ -44,11 +48,12 @@ pub struct HelpArgs {
 fn first_line() -> usize {
     1
 }
+/// `help.maxBytes` of the agent settings (decision A14); 8192 by default.
 fn default_budget() -> usize {
-    8192
+    airk_core::agent_assist::settings::usize_of(airk_core::agent_assist::settings::current().help_max_bytes)
 }
 
-#[derive(Serialize)]
+#[derive(Clone, Copy, Serialize)]
 pub(super) struct Topic {
     pub id: &'static str,
     pub title: &'static str,
@@ -59,12 +64,67 @@ pub(super) struct Topic {
 fn answer(args: HelpArgs) -> Result<Value, &'static str> {
     answer_with_catalog(args, None)
 }
+
+/// The structural topics, then the help documents (`docs.md`).
+fn all_topics() -> Vec<Topic> {
+    let mut all: Vec<Topic> = topics::TOPICS.to_vec();
+    for doc in docs::docs() {
+        if !all.iter().any(|t| t.id == doc.topic.id) {
+            all.push(doc.topic);
+        }
+    }
+    all
+}
+
+/// `question=`: the documents that best match, as many as `help.documents` and the budget allow.
+fn answer_question(question: &str, max_bytes: usize) -> Result<Value, &'static str> {
+    let question = question.trim();
+    if question.is_empty() || question.len() > docs::MAX_QUESTION_BYTES || question.chars().any(char::is_control) {
+        return Err("invalid_help_question");
+    }
+    let wanted = airk_core::agent_assist::settings::usize_of(airk_core::agent_assist::settings::current().help_documents).max(1);
+    let found = docs::search(question);
+    let mut result = json!({"schema":1,"version":env!("CARGO_PKG_VERSION"),"source":"bundled_usage_guidance",
+        "question":question,"documents":[],"more":[],"truncated":false});
+    let mut taken = 0;
+    for (doc, _) in &found {
+        if taken == wanted {
+            break;
+        }
+        let entry = json!({"id":doc.topic.id,"title":doc.topic.title,"text":doc.topic.text});
+        result["documents"].as_array_mut().expect("array").push(entry);
+        if serde_json::to_vec(&result).map_err(|_| "help_serialization_failed")?.len() > max_bytes {
+            result["documents"].as_array_mut().expect("array").pop();
+            result["truncated"] = json!(true);
+            break;
+        }
+        taken += 1;
+    }
+    for (doc, _) in found.iter().skip(taken).take(5) {
+        result["more"].as_array_mut().expect("array").push(json!({"id":doc.topic.id,"title":doc.topic.title}));
+    }
+    if found.is_empty() {
+        result["note"] = json!("No help document matched. Ask in other words, or call airk_help with topic=topics for the list.");
+    } else if taken == 0 {
+        result["note"] = json!("The best document does not fit max_bytes; read it with topic=<id>.");
+    }
+    if serde_json::to_vec(&result).map_err(|_| "help_serialization_failed")?.len() > max_bytes {
+        result["more"] = json!([]);
+    }
+    Ok(result)
+}
 fn answer_with_catalog(
     mut args: HelpArgs,
     tools: Option<Vec<rmcp::model::Tool>>,
 ) -> Result<Value, &'static str> {
     if !(4096..=32768).contains(&args.max_bytes) || args.start_line == 0 {
         return Err("invalid_help_budget_or_start_line");
+    }
+    if let Some(question) = &args.question {
+        if args.topic.is_some() || args.command.is_some() || args.tool.is_some() || args.start_line != 1 {
+            return Err("conflicting_help_selectors");
+        }
+        return answer_question(question, args.max_bytes);
     }
     if args.topic.as_ref().is_some_and(|topic| topic.len() > 80)
         || args
@@ -88,7 +148,8 @@ fn answer_with_catalog(
         })
         .to_ascii_lowercase()
         .replace('_', "-");
-    let selected = topics::TOPICS
+    let every = all_topics();
+    let selected = *every
         .iter()
         .find(|entry| entry.id == topic)
         .ok_or("unknown_help_topic")?;
@@ -171,7 +232,8 @@ fn answer_with_catalog(
         "topic":selected.id,"title":selected.title,"command":args.command,"tool":args.tool,
         "cli_catalog_available":catalog.is_some(),"content":"","start_line":args.start_line,
         "end_line":args.start_line-1,"total_lines":lines.len(),"next_line":args.start_line,"truncated":true,
-        "topics":if show_topics { serde_json::to_value(topics::TOPICS).map_err(|_| "help_serialization_failed")? } else {json!([])}});
+        "topics":if show_topics { serde_json::to_value(topics::TOPICS).map_err(|_| "help_serialization_failed")? } else {json!([])},
+        "documents":if show_topics { json!(docs::docs().iter().map(|d| d.topic.id).collect::<Vec<_>>()) } else {json!([])}});
     let mut text = String::new();
     let mut end = args.start_line - 1;
     for line in lines.iter().skip(end) {
@@ -413,46 +475,39 @@ mod tests {
 
     #[test]
     fn every_topic_is_bounded_and_can_be_read_without_a_collection() {
-        assert!(topics::TOPICS.len() >= 25);
-        for topic in topics::TOPICS {
+        assert!(all_topics().len() >= 25);
+        assert!(serde_json::to_vec(&answer(args(json!({"topic":"topics","max_bytes":4096}))).unwrap()).unwrap().len() <= 4096);
+        for topic in all_topics() {
             let value = answer(args(json!({"topic":topic.id,"max_bytes":4096}))).unwrap();
             assert!(serde_json::to_vec(&value).unwrap().len() <= 4096);
             assert!(!value["content"].as_str().unwrap().is_empty());
         }
-        assert!(
-            answer(args(json!({}))).unwrap()["topics"]
-                .as_array()
-                .unwrap()
-                .len()
-                >= 25
-        );
+        let catalog = answer(args(json!({}))).unwrap();
+        assert!(catalog["topics"].as_array().unwrap().len() >= 6);
+        assert!(catalog["documents"].as_array().unwrap().len() >= 25);
     }
     #[test]
-    fn role_and_purpose_guidance_distinguishes_evidence_from_execution() {
-        let roles = answer(args(json!({"topic":"roles","max_bytes":32768}))).unwrap();
-        let text = roles["content"].as_str().unwrap();
-        for role in ["Developer", "Tester", "Architect", "Writer"] {
-            assert!(text.contains(role));
-        }
-        let choices = answer(args(json!({"topic":"indexing-choices","max_bytes":32768}))).unwrap();
-        let text = choices["content"].as_str().unwrap();
-        for choice in [
-            "essential",
-            "agent_lean",
-            "balanced",
-            "detailed",
-            "independent",
-            "OCR",
+    fn a_plain_question_finds_the_documents_that_answer_it() {
+        // Literal expectations: the words people use, not the ids.
+        for (question, expected) in [
+            ("How do I install the hooks for Claude Code?", "hooks-install"),
+            ("which index does my agent read", "scope-which-index"),
+            ("restore a setting to its default in Admin", "settings-restore"),
+            ("the service is not running", "ts-service-down"),
+            ("how do I connect codex", "connect-agent"),
         ] {
-            assert!(text.contains(choice));
+            let value = answer(args(json!({"question": question}))).unwrap();
+            let ids: Vec<&str> = value["documents"].as_array().unwrap().iter().map(|d| d["id"].as_str().unwrap()).collect();
+            assert!(ids.contains(&expected), "{question}: {ids:?}");
+            assert!(ids.len() <= 3);
+            assert!(serde_json::to_vec(&value).unwrap().len() <= 8192);
         }
-        let explorer = answer(args(json!({"topic":"explorer","max_bytes":32768}))).unwrap();
-        let text = explorer["content"].as_str().unwrap();
-        assert!(text.contains("running MCP catalog"));
-        assert!(text.contains("schemas"));
-        assert!(!text.contains("28 unprefixed tools"));
-        assert!(text.contains("offline"));
-        assert!(text.contains("Suggestions wait for the user; applied never means executed"));
+        let none = answer(args(json!({"question": "zzzz qqqq"}))).unwrap();
+        assert!(none["documents"].as_array().unwrap().is_empty() && none["note"].is_string());
+        assert_eq!(answer(args(json!({"question": "hooks", "topic": "overview"}))), Err("conflicting_help_selectors"));
+        assert_eq!(answer(args(json!({"question": " "}))), Err("invalid_help_question"));
+        let read = answer(args(json!({"topic": "hooks-install"}))).unwrap();
+        assert!(read["content"].as_str().unwrap().contains("airkctl agents hooks"));
     }
     #[test]
     fn tool_help_uses_live_schema_and_rejects_unknown_or_unsafe_selectors() {

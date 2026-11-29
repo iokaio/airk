@@ -4,7 +4,7 @@ title: Indexing settings
 route:
 area: management
 aliases: watching, pause, detail, vectors, extraction policy, scan limits, model
-related_airk_help: indexing-choices, indexing, configuration, models, formats
+related_airk_help: index-detail, index-folder, index-exclude, model-what, index-what-indexed
 ---
 # Indexing settings
 

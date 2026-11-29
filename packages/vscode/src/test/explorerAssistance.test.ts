@@ -51,7 +51,7 @@ const byId = (responses: Response[], id: number) => responses.find(response => r
 const structured = (responses: Response[], id: number) => byId(responses, id).result.structuredContent;
 
 test('role, purpose, format and native engine guidance plus About are available offline through the real help tools', async () => {
-    const ids = ['role-developer', 'role-tester', 'role-architect', 'role-writer', 'indexing-choices', 'document-types', 'assistance-tools', 'agent-handoffs', 'about-airk', 'engine.roles', 'engine.indexing-choices'];
+    const ids = ['role-developer', 'role-tester', 'role-architect', 'role-writer', 'indexing-choices', 'document-types', 'assistance-tools', 'agent-handoffs', 'about-airk', 'engine.what-is-airk', 'engine.index-detail'];
     const { responses, stderr, code } = await exchange([INIT, ...ids.map((topic_id, at) => call(at + 1, 'airk_explorer_help_get', { topic_id }))]);
     assert.equal(code, 0); assert.equal(stderr, '');
     for (const [at, id] of ids.entries()) {
@@ -104,7 +104,7 @@ test('the server answers help offline with no process, socket or file effects', 
     assert.match(topic.topic_revision, /^[0-9a-f]{16}$/);
     assert.equal(topic.source_id, 'packages/vscode/src/explorerHelp/manage-repair.md');
     assert.ok(topic.steps.length >= 3 && topic.steps[0].includes('**Recovery**'));
-    assert.ok(topic.related_airk_help.includes('maintenance'));
+    assert.ok(topic.related_airk_help.includes('index-rebuild'));
 
     const status = structured(responses, 5);
     assert.equal(status.ui.attached, false);

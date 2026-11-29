@@ -4,7 +4,7 @@ title: Search indexed evidence
 route: search/query
 area: explorer
 aliases: find text, lexical search, semantic search, hybrid search, vector search, grep the index
-related_airk_help: search, tool-selection, models, arbiter
+related_airk_help: search-modes, tools, model-what, model-stages
 ---
 # Search indexed evidence
 

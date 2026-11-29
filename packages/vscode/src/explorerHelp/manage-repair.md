@@ -4,7 +4,7 @@ title: Diagnose and repair
 route: manage/repair
 area: management
 aliases: repair, verify, rebuild, recover, reconcile, diagnose
-related_airk_help: maintenance, request-recovery
+related_airk_help: index-rebuild, request-recovery
 ---
 # Diagnose and repair
 

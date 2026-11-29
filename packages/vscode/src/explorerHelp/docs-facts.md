@@ -4,7 +4,7 @@ title: Document facts
 route: docs/facts
 area: explorer
 aliases: requirements, decisions, dates, tables, pdf, word, excel, powerpoint
-related_airk_help: documents, formats
+related_airk_help: index-documents, index-what-indexed
 ---
 # Document facts
 

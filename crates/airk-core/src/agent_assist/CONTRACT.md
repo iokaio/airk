@@ -315,6 +315,12 @@ it, and the running Gecko series checks its digest, so it is left in place
 and its removal is a follow-up for the harness owner. Help for people
 (`airk_help`, CLI help, Explorer help) keeps every operation.
 
+Amended 28 November 2026 (question 29, approved for Phase 5): `airk_help` is
+a third MCP tool. It answers how AIRK works from the bundled help documents
+(`airk-mcp/src/help/CONTRACT.md`) and retrieves no code, so it does not compete
+with the two agent tools. Its cost is one short definition in each session's
+cached prefix.
+
 After a search or a read on tracing work, the after-tool hook offers two to
 four `related_code` locations with `basis: fact` (decision A10), confirmed in
 the working folder, once each a session and never a file the agent has

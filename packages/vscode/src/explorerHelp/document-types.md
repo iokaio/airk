@@ -4,7 +4,7 @@ title: Document types and extraction
 route:
 area: guidance
 aliases: formats, file types, pdf, scanned pdf, image, OCR, Markdown, docx, xlsx, spreadsheet, pptx, slides, requirements, source code
-related_airk_help: documents, formats, indexing-choices, code, configuration
+related_airk_help: index-documents, index-what-indexed, index-detail, find-code-what, index-exclude
 ---
 # Document types and extraction
 

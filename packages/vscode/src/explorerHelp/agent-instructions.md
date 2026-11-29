@@ -4,7 +4,7 @@ title: Project instructions for AI agents
 route:
 area: management
 aliases: CLAUDE.md, AGENTS.md, copilot-instructions.md, deferred tools, missing tools, agent rules, instruction files
-related_airk_help: agent-setup, mcp
+related_airk_help: connect-agent, mcp
 ---
 # Project instructions for AI agents
 

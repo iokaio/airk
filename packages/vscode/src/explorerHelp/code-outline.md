@@ -4,7 +4,7 @@ title: Outline of the selected file
 route: code/outline
 area: explorer
 aliases: file structure, outline
-related_airk_help: code
+related_airk_help: find-code-what
 ---
 # Outline of the selected file
 

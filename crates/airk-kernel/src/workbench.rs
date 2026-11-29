@@ -1382,7 +1382,7 @@ fn fields(tool: &str) -> &'static [&'static str] {
             "limit",
             "max_bytes",
         ],
-        "help" => &["topic", "command", "tool", "start_line", "max_bytes"],
+        "help" => &["question", "topic", "command", "tool", "start_line", "max_bytes"],
         "relationships" => &[
             "symbol",
             "direction",

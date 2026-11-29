@@ -4,7 +4,7 @@ title: Change impact checklist
 route: review/impact
 area: explorer
 aliases: impact, affected code, references, blast radius
-related_airk_help: code
+related_airk_help: find-code-what
 ---
 # Change impact checklist
 

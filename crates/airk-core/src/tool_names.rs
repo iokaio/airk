@@ -23,6 +23,27 @@ pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 9] = [
     ("status", "index_status"),
 ];
 
+/// `(catalog, mcp)`: the one tool MCP names differently from the unified catalog. Question 29
+/// of `docs/arbiter/back-to-rust.md` (28 November 2026): help is `airk_help` on MCP, since a bare
+/// `help` reads as the client's own. The catalog, CLI and Explorer keep `help`.
+pub const MCP_ALIASES: [(&str, &str); 1] = [("help", "airk_help")];
+
+/// The name MCP lists a catalog tool under.
+pub fn mcp_name(catalog: &str) -> &str {
+    MCP_ALIASES
+        .iter()
+        .find(|(name, _)| *name == catalog)
+        .map_or(catalog, |(_, mcp)| mcp)
+}
+
+/// The catalog tool an MCP call names.
+pub fn catalog_name(mcp: &str) -> &str {
+    MCP_ALIASES
+        .iter()
+        .find(|(_, name)| *name == mcp)
+        .map_or(mcp, |(catalog, _)| catalog)
+}
+
 /// The public tools an MCP client sees and may call: the two agent tools
 /// (`agent_assist/CONTRACT.md` decision A13). The user's decision on
 /// question 22 of `docs/arbiter/back-to-rust.md` section 6.10 (28 November
@@ -30,7 +51,10 @@ pub const RENAMED_PUBLIC_TOOLS: [(&str, &str); 9] = [
 /// other operation, those seven included, stays in the CLI, Admin, Explorer
 /// and Workbench; an MCP call to it is refused as an unknown tool, under its
 /// public or its native name.
-pub const MCP_TOOLS: [&str; 2] = ["find_code", "related_code"];
+///
+/// The user approved a third, `airk_help`, for Phase 5 (question 29): it answers how AIRK works
+/// from the bundled help documents and retrieves no code.
+pub const MCP_TOOLS: [&str; 3] = ["find_code", "related_code", "airk_help"];
 
 /// Whether an MCP client may see and call `name`: one of [`MCP_TOOLS`], or
 /// the native `airk_*` name of one. An old public name selects nothing.
@@ -106,7 +130,7 @@ mod tests {
             "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",
             "renamed": renamed,
             "mcp_tools": MCP_TOOLS,
-            "mcp_decision": "28 November 2026 (question 22): MCP advertises and accepts only find_code and related_code; the seven earlier retrieval tools were dropped outright",
+            "mcp_decision": "28 November 2026 (question 22): MCP advertises and accepts only find_code and related_code; the seven earlier retrieval tools were dropped outright. Question 29 added airk_help, the help documents, for Phase 5",
         });
         let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
         if std::env::var_os("AIRK_WRITE_PUBLIC_TOOL_NAMES").as_deref()
@@ -121,6 +145,19 @@ mod tests {
             text,
             "regenerate with AIRK_WRITE_PUBLIC_TOOL_NAMES=1"
         );
+    }
+
+    #[test]
+    fn airk_help_keeps_its_native_name_on_mcp() {
+        // Question 29, 28 November 2026: the third MCP tool is advertised as airk_help.
+        assert_eq!(mcp_name("help"), "airk_help");
+        assert_eq!(catalog_name("airk_help"), "help");
+        assert_eq!(mcp_name("find_code"), "find_code");
+        assert_eq!(catalog_name("find_code"), "find_code");
+        assert_eq!(operation("airk_help"), "help");
+        assert!(on_mcp("airk_help"));
+        assert!(!on_mcp("help"), "the bare spelling selects nothing on MCP");
+        assert_eq!(MCP_TOOLS, ["find_code", "related_code", "airk_help"]);
     }
 
     #[test]
@@ -167,11 +204,13 @@ mod tests {
     }
 
     #[test]
-    fn mcp_offers_exactly_the_two_agent_tools_under_either_spelling() {
+    fn mcp_offers_exactly_the_agent_tools_and_help_under_their_spellings() {
         // Literal list from the user's decision of 28 November 2026 (question 22).
         let kept = [
             ("find_code", "airk_find_code"),
             ("related_code", "airk_related_code"),
+            // Question 29: help, under its native name only.
+            ("airk_help", "airk_help"),
         ];
         for (public, native) in kept {
             assert!(on_mcp(public), "{public}");
@@ -184,7 +223,7 @@ mod tests {
             "validate_draft", "proposal_status", "get_handoff", "suggest_view",
             "airk_capabilities", "airk_changes", "airk_code_facts", "airk_relationships",
             "airk_imports", "airk_document_facts", "airk_parse", "airk_query_scope",
-            "airk_help", "airk_diagnostics", "airk_explorer_suggest_search",
+            "airk_diagnostics", "airk_explorer_suggest_search",
             "find_references", "search", "references", "status",
             // Removed the same day: the CLI keeps context, file_info and status.
             "read_around", "file_info", "index_status", "airk_context", "airk_file_info",

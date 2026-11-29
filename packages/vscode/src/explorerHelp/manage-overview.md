@@ -4,7 +4,7 @@ title: Manage project indexing
 route: manage/overview
 area: management
 aliases: management, setup, search mode, pause indexing, update index, semantic disabled
-related_airk_help: indexing, jobs, models
+related_airk_help: index-folder, index-progress, model-what
 ---
 # Manage project indexing
 

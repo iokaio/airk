@@ -4,7 +4,7 @@ title: Usage and savings
 route: manage/usage
 area: management
 aliases: usage report, savings, clients, explorer usage
-related_airk_help: usage
+related_airk_help: usage-report
 ---
 # Usage and savings
 

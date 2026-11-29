@@ -4,7 +4,7 @@ title: Agent connections
 route: manage/agents
 area: management
 aliases: connect codex, connect claude, copilot, mcp setup, response mode, cli, workspace default, scope, mcp roots, list_scopes
-related_airk_help: agent-setup, mcp
+related_airk_help: connect-agent, mcp
 ---
 # Agent connections
 

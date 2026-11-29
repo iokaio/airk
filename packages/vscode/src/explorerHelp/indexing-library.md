@@ -4,7 +4,7 @@ title: Indexes — Index library
 route: indexing/library
 area: explorer
 aliases: indexes, sources, catalog
-related_airk_help: indexing
+related_airk_help: index-folder
 ---
 # Indexes — Index library
 

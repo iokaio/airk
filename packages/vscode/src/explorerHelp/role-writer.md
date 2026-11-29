@@ -4,7 +4,7 @@ title: Writer workflow
 route:
 area: roles
 aliases: writer, technical writer, documentation, specification, research, citations, release notes, indexing purpose
-related_airk_help: roles, indexing-choices, documents, formats, search
+related_airk_help: what-is-airk, index-detail, index-documents, index-what-indexed, search-modes
 ---
 # Writer workflow
 

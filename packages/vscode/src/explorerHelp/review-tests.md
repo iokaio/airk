@@ -4,7 +4,7 @@ title: Declared test candidates
 route: review/tests
 area: explorer
 aliases: tests, test candidates, affected tests
-related_airk_help: code
+related_airk_help: find-code-what
 ---
 # Declared test candidates
 

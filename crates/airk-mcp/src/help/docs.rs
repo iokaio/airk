@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: Apache-2.0
+//! The help documents (`docs.md`): small documents, one question each, with a title and the words
+//! people use for it (`docs/arbiter/back-to-rust.md` step 5.3; contract `help/CONTRACT.md`).
+//! `airk_help question=...` returns the documents that best match a plain-language question.
+use super::Topic;
+use std::collections::{BTreeMap, BTreeSet};
+use std::sync::OnceLock;
+
+const SOURCE: &str = include_str!("docs.md");
+/// The longest question accepted.
+pub(super) const MAX_QUESTION_BYTES: usize = 500;
+
+/// One parsed document.
+pub(super) struct Doc {
+    pub(super) topic: Topic,
+    pub(super) words: Vec<&'static str>,
+    title_terms: BTreeSet<String>,
+    word_terms: BTreeSet<String>,
+    body_terms: BTreeMap<String, usize>,
+}
+
+/// The documents, parsed once. A malformed document is skipped, never served half-read; the
+/// `docs_are_well_formed` test keeps the file clean.
+pub(super) fn docs() -> &'static [Doc] {
+    static DOCS: OnceLock<Vec<Doc>> = OnceLock::new();
+    DOCS.get_or_init(|| parse(SOURCE).into_iter().filter_map(Result::ok).collect())
+}
+
+/// Every document of `source`, or why one is malformed.
+pub(super) fn parse(source: &'static str) -> Vec<Result<Doc, String>> {
+    let mut out = Vec::new();
+    for block in source.split("\n## ").skip(1) {
+        out.push(parse_one(block));
+    }
+    out
+}
+
+fn parse_one(block: &'static str) -> Result<Doc, String> {
+    let (id, rest) = block.split_once('\n').ok_or("a document needs a body")?;
+    let id = id.trim();
+    if id.is_empty()
+        || id.len() > 40
+        || !id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    {
+        return Err(format!("bad id {id:?}"));
+    }
+    let rest = rest.trim_start_matches('\n');
+    let (title_line, rest) = rest.split_once('\n').ok_or(format!("{id}: no title"))?;
+    let title = title_line.strip_prefix("title:").ok_or(format!("{id}: no title line"))?.trim();
+    let (words_line, body) = rest.split_once('\n').ok_or(format!("{id}: no words"))?;
+    let words: Vec<&'static str> = words_line
+        .strip_prefix("words:")
+        .ok_or(format!("{id}: no words line"))?
+        .split(',')
+        .map(str::trim)
+        .filter(|w| !w.is_empty())
+        .collect();
+    let body = body.trim();
+    if title.is_empty() || words.is_empty() || body.is_empty() {
+        return Err(format!("{id}: empty title, words or body"));
+    }
+    let mut body_terms = BTreeMap::new();
+    for term in terms(body) {
+        *body_terms.entry(term).or_insert(0) += 1;
+    }
+    Ok(Doc {
+        topic: Topic { id, title, text: body },
+        title_terms: terms(title).collect(),
+        word_terms: words.iter().flat_map(|w| terms(w)).collect(),
+        words,
+        body_terms,
+    })
+}
+
+const STOP: &[&str] = &[
+    "a", "an", "the", "and", "or", "of", "to", "in", "on", "for", "is", "it", "be", "do", "does", "how",
+    "what", "why", "when", "where", "which", "who", "can", "i", "my", "me", "we", "you", "your", "with",
+    "this", "that", "are", "was", "not", "no", "from", "at", "by", "as", "if", "so", "there", "about",
+    "airk", "get", "use", "using", "should", "would", "will", "into", "out", "up", "any",
+];
+
+/// Lower-case word stems, without the commonest words.
+fn terms(text: &str) -> impl Iterator<Item = String> + '_ {
+    text.split(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .filter(|w| !w.is_empty())
+        .map(str::to_lowercase)
+        .filter(|w| !STOP.contains(&w.as_str()))
+        .map(|w| stem(&w))
+}
+
+fn stem(word: &str) -> String {
+    for suffix in ["ing", "ed", "es", "s"] {
+        if word.len() > suffix.len() + 3
+            && let Some(base) = word.strip_suffix(suffix)
+        {
+            return base.to_owned();
+        }
+    }
+    word.to_owned()
+}
+
+/// The documents for a question, best first, each with its score; only those that match at all.
+pub(super) fn search(question: &str) -> Vec<(&'static Doc, f64)> {
+    let docs = docs();
+    let asked: BTreeSet<String> = terms(question).collect();
+    let lower = question.to_lowercase();
+    let n = docs.len().max(1) as f64;
+    let mut scored: Vec<(&'static Doc, f64)> = docs
+        .iter()
+        .map(|doc| {
+            let mut score = 0.0;
+            for term in &asked {
+                let df = docs
+                    .iter()
+                    .filter(|d| d.title_terms.contains(term) || d.word_terms.contains(term) || d.body_terms.contains_key(term))
+                    .count()
+                    .max(1) as f64;
+                let idf = (1.0 + n / df).ln();
+                let mut weight = 0.0;
+                if doc.title_terms.contains(term) {
+                    weight += 3.0;
+                }
+                if doc.word_terms.contains(term) {
+                    weight += 3.0;
+                }
+                weight += 0.5 * doc.body_terms.get(term).copied().unwrap_or(0).min(3) as f64;
+                score += idf * weight;
+            }
+            // A whole phrase people use for the document, said in the question.
+            for phrase in &doc.words {
+                if phrase.contains(' ') && lower.contains(&phrase.to_lowercase()) {
+                    score += 4.0;
+                }
+            }
+            (doc, score)
+        })
+        .filter(|(_, score)| *score > 0.0)
+        .collect();
+    scored.sort_by(|a, b| b.1.total_cmp(&a.1).then(a.0.topic.id.cmp(b.0.topic.id)));
+    scored
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn docs_are_well_formed_unique_and_small() {
+        let parsed = parse(SOURCE);
+        let bad: Vec<_> = parsed.iter().filter_map(|r| r.as_ref().err()).collect();
+        assert!(bad.is_empty(), "malformed help documents: {bad:?}");
+        let mut ids = BTreeSet::new();
+        for doc in docs() {
+            assert!(ids.insert(doc.topic.id), "duplicate help document id {}", doc.topic.id);
+            assert!(doc.topic.text.len() <= 2_000, "{} is {} bytes; split it", doc.topic.id, doc.topic.text.len());
+            assert!(doc.topic.title.ends_with('?'), "{} title should be a question", doc.topic.id);
+        }
+        assert!(docs().len() >= 20, "only {} help documents", docs().len());
+    }
+
+    #[test]
+    fn stems_and_stop_words() {
+        assert_eq!(terms("How do I install the hooks?").collect::<Vec<_>>(), ["install", "hook"]);
+        assert_eq!(stem("indexing"), "index");
+        assert_eq!(stem("runs"), "runs", "short words keep their ending");
+    }
+}

@@ -4,7 +4,7 @@ title: Logs and diagnostics
 route: manage/logs
 area: management
 aliases: logs, diagnostic report, troubleshooting
-related_airk_help: troubleshooting, privacy
+related_airk_help: ts-not-indexed, privacy-local
 ---
 # Logs and diagnostics
 

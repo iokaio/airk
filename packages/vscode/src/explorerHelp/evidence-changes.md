@@ -4,7 +4,7 @@ title: Changes since a publication
 route: evidence/changes
 area: explorer
 aliases: what changed, diff index, since token
-related_airk_help: freshness, workflows
+related_airk_help: ts-stale, workbench-what
 ---
 # Changes since a publication
 

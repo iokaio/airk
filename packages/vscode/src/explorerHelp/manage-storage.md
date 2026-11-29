@@ -4,7 +4,7 @@ title: Storage and cleanup
 route: manage/storage
 area: management
 aliases: storage, quota, unregister, cleanup, delete index, legacy
-related_airk_help: storage, maintenance
+related_airk_help: index-remove, index-rebuild
 ---
 # Storage and cleanup
 

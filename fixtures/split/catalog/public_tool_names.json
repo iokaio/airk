@@ -1,9 +1,10 @@
 {
   "decision": "completion plan decision 12, 26 November 2026: clean rename at 1.9",
-  "mcp_decision": "28 November 2026 (question 22): MCP advertises and accepts only find_code and related_code; the seven earlier retrieval tools were dropped outright",
+  "mcp_decision": "28 November 2026 (question 22): MCP advertises and accepts only find_code and related_code; the seven earlier retrieval tools were dropped outright. Question 29 added airk_help, the help documents, for Phase 5",
   "mcp_tools": [
     "find_code",
-    "related_code"
+    "related_code",
+    "airk_help"
   ],
   "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",
   "renamed": [

@@ -4,7 +4,7 @@ title: Developer workflow
 route:
 area: roles
 aliases: developer, programmer, bug, API, implementation, refactor, source code, indexing purpose
-related_airk_help: roles, indexing-choices, code, workflows, freshness
+related_airk_help: what-is-airk, index-detail, find-code-what, workbench-what, ts-stale
 ---
 # Developer workflow
 

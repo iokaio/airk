@@ -4,7 +4,7 @@ title: Overview and status
 route: overview
 area: explorer
 aliases: status, readiness, is airk ready, status pill, health
-related_airk_help: index-health, freshness, service
+related_airk_help: index-health, ts-stale, service-what
 ---
 # Overview and status
 

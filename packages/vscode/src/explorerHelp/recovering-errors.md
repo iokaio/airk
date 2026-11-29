@@ -4,7 +4,7 @@ title: Recover from an error
 route:
 area: guidance
 aliases: error, retry, disconnected, timeout, stale, failure, recover, invalid file, permission, lost acknowledgment
-related_airk_help: troubleshooting, index-health, request-recovery, freshness, maintenance
+related_airk_help: ts-not-indexed, index-health, request-recovery, ts-stale, index-rebuild
 ---
 # Recover from an error
 

@@ -1926,7 +1926,7 @@ mod tests {
             call(
                 &u,
                 "help",
-                json!({"topic":"workbench","response_mode":"full"})
+                json!({"topic":"workbench-what","response_mode":"full"})
             )
             .await["isError"],
             true

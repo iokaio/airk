@@ -4,7 +4,7 @@ title: Architect workflow
 route:
 area: roles
 aliases: architect, architecture, dependency, boundaries, ADR, decision, impact, indexing purpose
-related_airk_help: roles, indexing-choices, code, documents, freshness
+related_airk_help: what-is-airk, index-detail, find-code-what, index-documents, ts-stale
 ---
 # Architect workflow
 

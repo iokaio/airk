@@ -2864,8 +2864,7 @@ section or step named holds the detail. Update this list as work closes.
   a new publication pays the generation
 - [x] 3.3 Session start, sub-agent start by type and `compact`
   (`airk-cli/tests/agent_hooks.rs`, 11 passed through a reviewed service)
-- [ ] 3.4 The map shown in the CLI and Explorer: CLI done (`airkctl map`);
-  Explorer moves to 5.2
+- [x] 3.4 The map shown in the CLI and Explorer (`airkctl map`; Explorer in 5.2)
 - [ ] Series Heron, part 2
 - [ ] Gate C: Heron reviewed by the user
 
@@ -2882,8 +2881,8 @@ section or step named holds the detail. Update this list as work closes.
 ### Phase 5: the same facts for people
 
 - [x] 5.1 CLI commands and reference (28 November 2026: `airkctl tests`, `find`, `related`, `map`; `agents sessions` from Phase 2; reference regenerated; checked through a reviewed service in `airk-cli/tests/agent_hooks.rs`)
-- [ ] 5.2 Explorer and Workbench views
-- [ ] 5.3 Help as small documents, served by `airk_help` (question 29, approved)
+- [x] 5.2 Explorer and Workbench views (28 November 2026: Code › Outline "What AIRK gives agents" with covering tests, related code and the map, per-row Tests and Related; Management › Agents tracked sessions, read only; Workbench "Agent facts…"; tested on recorded replies, not a live service; `find_code` has no Explorer view)
+- [x] 5.3 Help as small documents, served by `airk_help` (question 29, approved; 28 November 2026: 106 documents in `airk-mcp/src/help/docs.md`, `question=` ranking, `airk_help` the third MCP tool; Explorer guides relinked to the documents)
 
 ### Phase 6: Codex and Copilot
 

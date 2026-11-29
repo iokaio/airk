@@ -4,7 +4,7 @@ title: Find textual occurrences
 route: code/references
 area: explorer
 aliases: references, usages, where is it used
-related_airk_help: code
+related_airk_help: find-code-what
 ---
 # Find textual occurrences
 

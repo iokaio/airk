@@ -4,7 +4,7 @@ title: Choose indexing by purpose
 route:
 area: guidance
 aliases: purpose, detail, agent lean, rich structure, search only, essential, balanced, detailed, vectors, indexing choices, developer tester architect writer
-related_airk_help: indexing-choices, indexing, configuration, models, formats
+related_airk_help: index-detail, index-folder, index-exclude, model-what, index-what-indexed
 ---
 # Choose indexing by purpose
 

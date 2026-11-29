@@ -4,7 +4,7 @@ title: About AIRK
 route:
 area: about
 aliases: about, author, built by, Ioka, Ioka LLC, Munarium, VCP, origins, history, repository, license, Discord, community, support, issues, bugs, contribute
-related_airk_help: overview, explorer, versions
+related_airk_help: overview, explorer-what, verify-install
 ---
 # About AIRK
 

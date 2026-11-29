@@ -4,7 +4,7 @@ title: Choose evidence tools
 route: search/tools
 area: explorer
 aliases: evidence tools, inspect citation, check citation, code outline, document facts, review tests, strategy planner
-related_airk_help: freshness, limits
+related_airk_help: ts-stale, reply-limits
 ---
 # Choose evidence tools
 

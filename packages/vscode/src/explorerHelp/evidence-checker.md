@@ -4,7 +4,7 @@ title: Check citations in a report
 route: evidence/checker
 area: explorer
 aliases: validate agent report, check plan citations, verify pr description
-related_airk_help: limits
+related_airk_help: reply-limits
 ---
 # Check citations in a report
 

@@ -12,11 +12,12 @@ fn help_content_manifest_matches_native_owners() {
         assert!(serde_json::from_value::<HelpArgs>(args).is_ok());
     }
     assert!(serde_json::from_value::<HelpArgs>(json!({"topic":42})).is_err());
-    let topics = topics::TOPICS
+    let every = all_topics();
+    let topics = every
         .iter()
         .map(|topic| json!({"id":topic.id,"title":topic.title,"text":topic.text}))
         .collect::<Vec<_>>();
-    let ids = topics::TOPICS
+    let ids = every
         .iter()
         .map(|topic| topic.id)
         .collect::<std::collections::BTreeSet<_>>();
@@ -25,22 +26,26 @@ fn help_content_manifest_matches_native_owners() {
         topics.len(),
         "topic identities must remain unique"
     );
+    // Structural topics, then the help documents of step 5.3 (28 November 2026).
     for required in [
         "overview",
-        "quickstart",
+        "topics",
         "cli",
         "commands",
         "mcp",
         "tools",
-        "installation",
-        "agent-setup",
-        "usage",
-        "workbench",
+        "install-airk",
+        "connect-agent",
+        "usage-report",
+        "workbench-what",
         "request-recovery",
-        "privacy",
-        "portable",
-        "trust",
-        "arbiter",
+        "privacy-local",
+        "portable-setup",
+        "admin-what",
+        "model-stages",
+        "help-airk-help",
+        "hooks-install",
+        "settings-admin",
     ] {
         assert!(
             ids.contains(required),
@@ -94,86 +99,35 @@ fn help_content_manifest_matches_native_owners() {
 #[test]
 fn current_help_tasks_have_complete_native_guides_and_continuations() {
     // Independently required tasks/error terms, not derived from the topic catalog.
+    // Each task's terms, in the help documents that now hold them (the old topics were split into
+    // documents on 28 November 2026; `list_scopes` left with the MCP surface, question 22).
     for (topic, required) in [
+        ("install-airk", vec!["Windows", "exit 11"]),
+        ("install-silent", vec!["--silent", "Windows", "Linux", "macOS", "--acknowledge-reset"]),
         (
-            "installation",
-            vec![
-                "--silent",
-                "Windows",
-                "Linux",
-                "macOS",
-                "--acknowledge-reset",
-                "exit 11",
-            ],
+            "portable-setup",
+            vec!["service setup --portable --program", "--data", "--state", "--cache", "--logs", "without adding PATH"],
         ),
+        ("admin-what", vec!["single-use"]),
+        ("mcp", vec!["HTTP", "127.0.0.1", "no certificate to trust", "no token", "scope_required"]),
+        ("scope-default", vec!["airkctl scope default --workspace"]),
+        ("connect-repair", vec!["agents repair"]),
+        ("scope-which-index", vec!["scope_required", "MCP roots"]),
+        ("request-recovery", vec!["unknown outcome", "original", "identity"]),
         (
-            "portable",
-            vec![
-                "service setup --portable --program",
-                "--data",
-                "--state",
-                "--cache",
-                "--logs",
-                "without adding PATH",
-            ],
+            "model-stages",
+            vec!["MiniLM", "Focus", "Arbiter", "separate switches", "retired", "Qwen3-Reranker-0.6B", "Qwen3-1.7B"],
         ),
-        (
-            "trust",
-            vec!["HTTP", "single-use", "127.0.0.1", "no certificate to trust"],
-        ),
-        (
-            "agent-setup",
-            vec![
-                "airkctl scope default --workspace",
-                "no token",
-                "agents repair",
-            ],
-        ),
-        (
-            "mcp",
-            vec!["no token", "scope_required", "list_scopes", "MCP roots"],
-        ),
-        (
-            "request-recovery",
-            vec!["unknown outcome", "original", "identity"],
-        ),
-        (
-            "arbiter",
-            vec![
-                "off by default",
-                "immutable-index",
-                "MiniLM",
-                "Focus",
-                "Arbiter",
-                "separate switches",
-                "retired",
-                "Qwen3-Reranker-0.6B",
-                "Qwen3-1.7B",
-                "selected versus active",
-                "offline import",
-                "no universal RAM minimum",
-                "excluded indexes",
-                "gaps",
-                "independent",
-            ],
-        ),
-        (
-            "usage",
-            vec!["1..30 days", "31-day request refuses", "decimal strings"],
-        ),
-        (
-            "index-health",
-            vec![
-                "not readable: no index set",
-                "memberships",
-                "Publication identity",
-            ],
-        ),
+        ("model-enrollment", vec!["off by default", "immutable-index", "excluded indexes", "gaps"]),
+        ("model-limits", vec!["selected versus active", "offline import", "no universal RAM minimum"]),
+        ("usage-report", vec!["1..30 days", "31-day request refuses", "decimal strings"]),
+        ("index-health", vec!["not readable: no index set", "memberships", "Publication identity"]),
     ] {
-        let guide = topics::TOPICS
+        let every = all_topics();
+        let guide = every
             .iter()
             .find(|entry| entry.id == topic)
-            .unwrap();
+            .unwrap_or_else(|| panic!("no help document {topic}"));
         for term in required {
             assert!(
                 guide.text.contains(term),

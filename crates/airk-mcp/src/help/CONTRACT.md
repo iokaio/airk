@@ -72,3 +72,32 @@ existing Help selector/continuation/schema regressions. Regenerate the parser
 catalog first when public command paths change. After Help text changes,
 regenerate its native pilot payload and the I2/I3 projections before frontend
 qualification; unchanged Usage input keeps its original identity.
+
+## Help documents and `airk_help` (28 November 2026)
+
+`docs/arbiter/back-to-rust.md` step 5.3 and question 29, both decided by the
+user on 28 November 2026.
+
+- **The documents.** `docs.md` holds small documents, one question each:
+  `## <id>`, then `title:` (the question), `words:` (the words people use
+  for it), then the body. `docs.rs` parses it once; a malformed document is
+  skipped and the `docs_are_well_formed_unique_and_small` test fails, so the
+  file stays clean. Ids are unique; bodies stay under 2,000 bytes. `topics.rs`
+  keeps only the structural topics the selectors need (`overview`, `topics`,
+  `cli`, `commands`, `mcp`, `tools`). Every document is a topic: `topic=<id>`
+  reads it, and the topic catalog lists it, so the shared content
+  (`content.json`) and the Explorer Help catalog carry the documents too.
+- **`question`.** `HelpArgs.question` (at most 500 bytes, no control
+  characters, exclusive with `topic`, `command`, `tool` and a continuation)
+  returns `{schema, version, source, question, documents[{id,title,text}],
+  more[{id,title}], truncated, note?}`. Documents are ranked by their terms:
+  common words are dropped and endings stripped. Title and `words:` matches
+  weigh most, body matches less, each scaled by how rare the term is, and a
+  whole `words:` phrase in the question adds to the score. At most
+  `help.documents` documents are returned (agent settings, default 3), whole
+  and within `max_bytes` (default `help.maxBytes`, 8192). The next five
+  candidates are named in `more`. Nothing matching is a `note`, not an error.
+- **MCP.** The native `airk_help` is the third MCP tool, advertised under its
+  native name (`airk-core::tool_names`: the rename row `help → airk_help`, and
+  `MCP_TOOLS`). The bare spelling `help` selects nothing. It reads no
+  collection, so it answers without an index.

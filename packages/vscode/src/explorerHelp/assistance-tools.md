@@ -4,7 +4,7 @@ title: Work with an AI agent
 route:
 area: guidance
 aliases: AI agent, MCP, explorer assistance tools, template discovery, validation, proposals, navigation, setup, codex, claude, copilot, list_scopes, workspace default, mcp roots
-related_airk_help: explorer, roles, agent-setup, mcp, workflows, arbiter
+related_airk_help: explorer-what, what-is-airk, connect-agent, mcp, workbench-what, model-stages
 ---
 # Work with an AI agent
 

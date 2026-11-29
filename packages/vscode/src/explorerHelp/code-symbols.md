@@ -4,7 +4,7 @@ title: Find symbols and candidate relationships
 route: code/symbols
 area: explorer
 aliases: definitions, go to definition, callers, callees, call graph
-related_airk_help: code, tool-selection
+related_airk_help: find-code-what, tools
 ---
 # Find symbols and candidate relationships
 
