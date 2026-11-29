@@ -82,7 +82,7 @@ class ServiceClientTests(unittest.TestCase):
                   "arch": "x86_64", "airk_sha256": "a" * 64}
         versions = (None, True, 10816, "", "1.8.13", "1.7.99", "0.9.99", "1.8", "1.8.16.1",
                     "1.8.16-rc.1", "1.8.16+build", "01.8.16", "1.08.16", "1.8.016",
-                    " 1.8.16", "1.8.16\n", "ÃƒÂ¯Ã‚Â¼Ã¢â‚¬Ëœ.ÃƒÂ¯Ã‚Â¼Ã‹Å“.ÃƒÂ¯Ã‚Â¼Ã¢â‚¬ËœÃƒÂ¯Ã‚Â¼Ã¢â‚¬â€œ", "-1.8.16")
+                    " 1.8.16", "1.8.16\n", "１.８.１６", "-1.8.16")
         cases = [None, [], "metadata", 2]
         cases += [{**modern, "version": version} for version in versions]
         cases += [{**modern, "schema": schema} for schema in (None, True, False, "2", 2.0, 0, 3)]

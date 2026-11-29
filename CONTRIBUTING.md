@@ -194,6 +194,10 @@ Run from the repository root with pinned toolchains and provisioned inputs. Sele
 | Package compiled universal VSIX | `python scripts/package-extension.py --channel stable --output artifacts/<fresh-output>` |
 | Repository / whitespace checks | `pwsh -NoProfile -File scripts/check-repo.ps1`; `git diff --check` |
 
+For a transport-parity failure on a retained 16-file Windows client fixture, the fixture owner may start its existing private installation and run
+`python scripts/check-service-clients.py --runtime-dir <matched-debug-pair-dir> --retained-agent-parity <fixture-root> --report <fresh-private-json>`.
+The diagnostic verifies service, CLI, and source identities and captures both native agent reads on MCP, the local JSON API, and CLI. The owner starts and stops the private installation separately.
+
 Nextest is pinned to `0.9.148`; the `ci` profile disables retries and excludes long campaigns by default. Final qualification restores excluded campaigns with `--ignore-default-filter` when using Nextest and runs doctests separately.
 
 Build the matched debug pair with `python scripts/build-service-runtime.py --destination <matched-debug-pair-dir> --profile debug` after provisioning model/static ORT inputs and sealing Admin assets. See [required qualification](CONTRIBUTING.md#required-qualification) and [split build order](docs/ci-and-builds.md). The builder stages matching `airk`/`airkctl` images and metadata; do not mix binaries from separate builds. Packaging consumes tested artifacts; full local build wrappers are in CONTRIBUTING.md.
