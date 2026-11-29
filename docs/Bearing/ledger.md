@@ -717,3 +717,5 @@ No seat seals a case it built.
 - **N36:** #90 against the 7.0.0 TCP timeout as look-alikes; the `string[]` compression duplicate group with the #82 decoy; the stale `SocketAsyncEventArgs` line at `README:142`.
 
 The coordinator spot-checked the v1.2.1 CONTRIBUTING `-Enterprise` line. N10 and N36 are now ready.
+
+**Dispatch — N29-fixture-copilot-1.** Copilot, dispatch `ctx_d20cf762b738`. Implementation-plan fixture: prerequisites and their actual state, an observable completion condition, a mismatch, and whether any duration evidence exists.
