@@ -60,6 +60,58 @@ def validate(root, pin):
     return {"session": SESSION, "marker_sha256": pin, "reserved_usd": "1", "actual_usd": None}
 
 
+PROVIDER_SERIES = "Heron-part2-r4-product-b"
+PROVIDER_SESSION = "munarium-G4.small-map.r2"
+PROVIDER_TASK = "ac8655da82f5017c3b1b5e41920989d5e371aa868dc5dde1c106a5bd6a8f17d9"
+PROVIDER_INPUTS = {
+    "budget-scope.json": "2bea7523c1906b6816cfb7f826441c12325aadce1dc2d2ee100af62c0623df5d",
+    "series.jsonl": "ee6c75c22cab5c0bad20b56687928533495db4b543c5d9a26b0a9eb23130f24e",
+    f"{PROVIDER_SESSION}/session.json": "9b9f010575c973fa8a93a3e0c95c4816158f20f699db378b59e1114850ca7a75",
+    f"{PROVIDER_SESSION}/stream.jsonl": "3f7923400743d614d0f4435fecc62666748d07e68f7325c9cebfe28e2ee465a0",
+    "disk-munarium-G4-r2-20261129T0921380356513Z.json": "87c5dbb193f16c51af9d8258f34d8ed3142b075790fca9a3d63aae8fd5fda272",
+}
+
+
+def provider_refusal(root, fixture, native_hash):
+    """Authenticate the billed terminal refusal before a successor reuses the same task/repeat."""
+    if root.name != PROVIDER_SERIES:
+        return None
+    inputs = {name: (root / name).read_bytes() for name in PROVIDER_INPUTS}
+    if {name: sha(data) for name, data in inputs.items()} != PROVIDER_INPUTS:
+        raise ValueError("provider refusal evidence changed")
+    scope = json.loads(inputs["budget-scope.json"])
+    if (scope["phase"] != 2 or scope["ceiling_usd"] != "20" or scope["fixture"] != str(fixture)
+            or scope["native_receipt_sha256"] != native_hash
+            or (root / PROVIDER_SESSION / "grade/grade.json").exists()):
+        raise ValueError("provider refusal has a different fixture, phase or subsequent grade")
+    # These exact receipts jointly bind model exit 1, the upstream monthly-spend refusal,
+    # observed rejected quota, the final billed amount and a wrapper with no disk-stop.
+    return {"session": PROVIDER_SESSION, "reason": "provider_monthly_spend_limit",
+            "settled_usd": "0.21175", "graded": False, "weekly_reset_utc": "2026-11-29T14:00:00Z",
+            "model": "claude-sonnet-5-5", "task_sha256": PROVIDER_TASK, "evidence_sha256": PROVIDER_INPUTS}
+
+
+def recovered_rows(args):
+    """Reuse journaled rows from closed ancestors; never synthesize entries for failed attempts."""
+    roots = sorted(set(getattr(args, "frozen_predecessor", ())))
+    if not any(root.name == PROVIDER_SERIES for root in roots):
+        return {}
+    result = {}
+    for root in roots:
+        rows = [json.loads(line) for line in (root / "series.jsonl").read_bytes().splitlines()]
+        if len({row["session"] for row in rows}) != len(rows):
+            raise ValueError("duplicate predecessor row in recovery")
+        result.update({row["session"]: (root, row) for row in rows})
+    return result
+
+
+def check_provider_pair(args, task, repeat, digest):
+    if task == "munarium-G4" and repeat == 2 and (
+            digest != PROVIDER_TASK or args.model != "claude-sonnet-5-5" or args.heron_part != 2
+            or tuple(args.arms) != ("small-map", "default-map")):
+        raise ValueError("provider-refused attempt requires the original task, model, repeat and matched arms")
+
+
 def main():
     from study_series import guard_receipt
 

@@ -69,6 +69,42 @@ class InterruptedBilling(unittest.TestCase):
         self.assertEqual(charge["reserved_usd"], "1")
         self.assertEqual(charge["marker_sha256"], self.args.interrupted_marker_sha256)
 
+    def test_provider_recovery_requires_exact_scope_and_preserves_the_paid_failure(self):
+        b = self.old.parent / interrupted.PROVIDER_SERIES
+        raw_scope = raw({"phase": 2, "ceiling_usd": "20", "fixture": str(self.args.heron_fixture),
+                         "native_receipt_sha256": "native"})
+        inputs = {key: b"fixture" for key in interrupted.PROVIDER_INPUTS}
+        inputs["budget-scope.json"] = raw_scope
+        inputs["series.jsonl"] = raw({"session": "g4.small-map.r1", "completed": True})
+        inputs[interrupted.PROVIDER_SESSION + "/session.json"] = b'{"completed":false,"cost_usd":0.21175}'
+        self.files.update({b / k: v for k, v in inputs.items()})
+        self.files[b / "g4.small-map.r1/session.json"] = b'{"cost_usd":0.25}'
+        self.files[self.old / "series.jsonl"] = raw({"session": "earlier", "completed": True})
+        self.args.frozen_predecessor = [self.old, b]
+        with patch.object(interrupted, "PROVIDER_INPUTS", {k: digest(v) for k, v in inputs.items()}):
+            stamp = interrupted.provider_refusal(b, self.args.heron_fixture, "native")
+            self.assertEqual(stamp["settled_usd"], "0.21175")
+            self.assertFalse(stamp["graded"])
+            self.assertEqual(series.spent([b]), Decimal("0.46175"))
+            self.assertEqual(set(interrupted.recovered_rows(self.args)), {"g4.small-map.r1", "earlier"})
+            with self.assertRaises(ValueError):
+                interrupted.provider_refusal(b, self.args.heron_fixture, "changed")
+            with patch.dict(self.files, {b / interrupted.PROVIDER_SESSION / "grade/grade.json": b"{}"}):
+                with self.assertRaises(ValueError):
+                    interrupted.provider_refusal(b, self.args.heron_fixture, "native")
+            with patch.dict(self.files, {b / interrupted.PROVIDER_SESSION / "stream.jsonl": b"changed"}):
+                with self.assertRaises(ValueError):
+                    interrupted.provider_refusal(b, self.args.heron_fixture, "native")
+
+    def test_provider_retry_requires_the_original_model_task_and_ordered_pair(self):
+        args = SimpleNamespace(heron_part=2, model="claude-sonnet-5-5", arms=["small-map", "default-map"])
+        interrupted.check_provider_pair(args, "munarium-G4", 2, interrupted.PROVIDER_TASK)
+        with self.assertRaises(ValueError):
+            interrupted.check_provider_pair(args, "munarium-G4", 2, "different")
+        args.arms.reverse()
+        with self.assertRaises(ValueError):
+            interrupted.check_provider_pair(args, "munarium-G4", 2, interrupted.PROVIDER_TASK)
+
     def test_abstains_on_mutation_new_receipt_or_another_unsettled_actor(self):
         for path in (self.stream, self.disk, self.scope, self.marker, self.old / "stop-after-pair"):
             with self.subTest(path=path), patch.dict(self.files, {path: self.files[path] + b" "}):

@@ -145,7 +145,7 @@ def phase_spend(args, *, breakdown=False):
     if not args.heron_part:
         actual = spent([args.series, *args.count_spend])
         return (actual, Decimal(0)) if breakdown else actual
-    from heron_interrupted_billing import MARKER, validate
+    from heron_interrupted_billing import MARKER, provider_refusal, validate
 
     pin = getattr(args, "interrupted_marker_sha256", None)
     reserved = Decimal(0)
@@ -176,6 +176,9 @@ def phase_spend(args, *, breakdown=False):
             {"session": name, "sha256": digest, "usd": str(amount)} for name, digest, amount in rows]}
         if reservation:
             predecessor["interrupted_reservations"] = [reservation]
+        refusal = provider_refusal(root, args.heron_fixture, scope["native_receipt_sha256"])
+        if refusal:
+            predecessor["provider_refusal"] = refusal
         scope["predecessors"].append(predecessor)
     if pin and not reserved:
         raise ValueError("interrupted marker pin has no matching closed predecessor")
@@ -532,6 +535,12 @@ def run_series(args, checked):
     done = {row["session"]: row for row in rows}
     if len(done) != len(rows):
         raise ValueError("duplicate session in series log")
+    from heron_interrupted_billing import check_provider_pair, recovered_rows
+
+    previous_rows = recovered_rows(args)
+    if previous_rows.keys() & done.keys():
+        raise ValueError("recovery series duplicates an already journaled predecessor row")
+    done.update({name: row for name, (_, row) in previous_rows.items()})
     if checked and args.reserve_per_session <= 0:
         raise ValueError("checked series require a positive per-session reserve and cap")
     for repeat in range(args.first_repeat, args.first_repeat + args.repeats):
@@ -540,10 +549,12 @@ def run_series(args, checked):
             name = f"{task['id']}.{arm}.r{repeat}"
             if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", task["id"]):
                 raise ValueError("unsafe task ID")
-            output = args.series / name
+            output = (previous_rows[name][0] if name in previous_rows else args.series) / name
             receipt = output / "session.json"
             grade = output / "grade" / "grade.json"
             task_digest = hashlib.sha256(task_file.read_bytes()).hexdigest()
+            if previous_rows:
+                check_provider_pair(args, task["id"], repeat, task_digest)
             study_proof = four_b_reference(args, task_file, repeat) if arm in STUDY_4B_ARMS else None
             if name in done:
                 if study_proof and done[name].get("study_4b_reference") != study_proof:
@@ -578,8 +589,9 @@ def run_series(args, checked):
                         raise ValueError(f"{name}: logged treatment differs from the actor receipt")
                 continue
             total = phase_spend(args)
-            unpaid = sum(not (args.series / f"{task['id']}.{peer}.r{repeat}" / "session.json").exists()
-                         for peer in args.arms) if args.heron_part else 1
+            pair = [f"{task['id']}.{peer}.r{repeat}" for peer in args.arms]
+            unpaid = sum(n not in done and not (args.series / n / "session.json").exists()
+                         for n in pair) if args.heron_part else 1
             if not receipt.exists() and total + unpaid * args.reserve_per_session > args.ceiling:
                 print(f"STOP before {name}: settled spend and reservations ${total:.2f}, ceiling ${args.ceiling:.2f}")
                 return 2
