@@ -800,6 +800,11 @@ export const WEBVIEW_MESSAGES = {
     'code.references': { name: { kind: 'string', min: 1, max: 256 }, pathPrefix: { kind: 'string', max: 1024, optional: true }, limit: { kind: 'int', min: 1, max: 100 } },
     'code.relationships': { symbol: REF, direction: { kind: 'enum', values: ['incoming', 'outgoing'] }, hops: { kind: 'int', min: 1, max: 3 }, limit: { kind: 'int', min: 1, max: 100 } },
     'code.outline': { ref: { ...REF, optional: true } },
+    /** Step 5.2: the agent facts for the chosen source file (or the outline row `ref`); `symbol` narrows tests or names a related symbol. */
+    'agent.tests': { ref: { ...REF, optional: true }, symbol: { kind: 'string', min: 1, max: 512, optional: true } },
+    'agent.related': { ref: { ...REF, optional: true }, symbol: { kind: 'string', min: 1, max: 512, optional: true },
+        change: { kind: 'string', min: 1, max: 1024, maxBytes: 1024, optional: true }, purpose: { kind: 'enum', values: ['change', 'trace'], optional: true }, detail: { kind: 'bool', optional: true } },
+    'agent.map': { focus: { kind: 'enum', values: ['full', 'components', 'testing'] } },
     'list.more': { more: REF },
     'help.engine': { topic: { kind: 'string', min: 1, max: 64, pattern: /^[a-z][a-z0-9-]*$/, optional: true },
         command: { kind: 'string', min: 1, max: 160, pattern: /^[a-z0-9][a-z0-9-]*(?: [a-z0-9][a-z0-9-]*)*$/, optional: true },
@@ -831,6 +836,8 @@ export const WEBVIEW_MESSAGES = {
     'work.usage': { days: { kind: 'int', min: 1, max: 365 } },
     /** U103: recent activity: this window's session status/job events and `airkctl service logs`. */
     'work.activity': {},
+    /** Step 5.2: the client sessions AIRK is tracking and what each was given (`airkctl agents sessions`; read only). */
+    'work.sessions': {},
     /** U104, U110: Management › Agents: this window folder's agent entries (`airkctl agents list --no-user`), the endpoint
      * (`airkctl agents endpoint`), the workspace defaults of this window's folders (`airkctl scope defaults`) and the window scope. */
     'agents.read': {},

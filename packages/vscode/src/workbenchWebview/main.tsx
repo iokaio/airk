@@ -10,6 +10,8 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'preact/ho
 import { applyWorkbenchUpdate, defaultWorkbenchFormDraft, normalizeWorkbenchFormDraft, object, openSelectionLines, parseWorkbenchMessage, toolFormArguments, validateOpenSelection, Value, EvidenceCard, WorkbenchFormDraft, WorkbenchMessage, WorkbenchState, WorkbenchTurn, workbenchToolFields } from '../workbenchContracts';
 import {verificationLabel} from '../sourceVerification';
 import { canonical, combinedReadDetails, discoveryDetails, markdown, materializeCapabilityMember, openSelectionArgv, searchExecutionLabel, workbenchStepReportOmissions } from '../workbenchRender';
+import { agentFactViewOfTurn, MAP_FOCI, RELATED_PURPOSES, type AgentFactRead, type MapFocus, type RelatedPurpose } from '../agentFacts';
+import { AgentFacts } from '../explorerWebview/agentFactsView';
 import './style.css';
 declare function acquireVsCodeApi(): { postMessage(message:WorkbenchMessage):void };
 const vscode=acquireVsCodeApi(),send=(message:WorkbenchMessage)=>vscode.postMessage(message);
@@ -126,6 +128,7 @@ function Turn({turn,state}:{turn:WorkbenchTurn;state:WorkbenchState}){
     const planText=useMemo(()=>canonical(plan),[turn.envelope]);
     const formatted=useMemo(()=>format==='json'?canonical(envelope):format==='markdown'?markdown(turn,undefined,state.metadataViews?.[turn.id]??turn.envelope):'', [format,turn]);
     const publicationNotice=publicationRelationLabel(state.publicationRelations?.[turn.id]??'unknown');
+    const agentView=agentFactViewOfTurn(turn.request,state.metadataViews?.[turn.id]??turn.envelope);
     const runPlan=(prepare:boolean)=>{try{const parsed=JSON.parse(draft);if(prepare){parsed.digest='';}send({type:'run',input:turn.input,prepare,plan:parsed});setIssue('');}catch{setIssue('Enter a valid JSON plan.');}};
     return <article class="turn">
         <div class="input">{turn.input}</div><time>{new Date(turn.at).toLocaleTimeString()}</time>
@@ -140,7 +143,13 @@ function Turn({turn,state}:{turn:WorkbenchTurn;state:WorkbenchState}){
             <footer><button onClick={()=>send({type:'copy',turn:turn.id,format:'json'})}>Copy JSON</button><button onClick={()=>send({type:'copy',turn:turn.id,format:'markdown'})}>Copy Markdown</button><button onClick={()=>send({type:'export',turn:turn.id,format:'json'})}>Save JSON export...</button><button onClick={()=>send({type:'export',turn:turn.id,format:'markdown'})}>Save Markdown export...</button></footer>
         </section>}
 
-        {!!turn.envelope&&<>
+        {agentView&&<section class="result" aria-label="Agent facts result">
+            <AgentFacts view={agentView}/>
+            <footer><button disabled={state.busy} onClick={()=>send({type:'rerun',turn:turn.id})}>Read again with current evidence</button>
+                <button onClick={()=>send({type:'copy',turn:turn.id,format:'json'})}>Copy JSON</button><button onClick={()=>send({type:'copy',turn:turn.id,format:'markdown'})}>Copy Markdown</button>
+                <button onClick={()=>send({type:'export',turn:turn.id,format:'json'})}>Save JSON export…</button><button onClick={()=>send({type:'export',turn:turn.id,format:'markdown'})}>Save Markdown export…</button></footer>
+        </section>}
+        {!!turn.envelope&&!agentView&&<>
             <details><summary>Plan and evidence details</summary><button disabled={state.busy} onClick={()=>send({type:'rerun',turn:turn.id})}>Re-run with current evidence</button><pre>{planText}</pre><button onClick={()=>{setEdit(!edit);setDraft(planText);}}>Edit plan</button><button onClick={()=>send({type:'remember',turn:turn.id})}>Remember accepted inputs</button><button onClick={()=>send({type:'saveStrategy',turn:turn.id})}>Save compatible inputs to Strategies…</button></details>
             {Array.isArray(plan.steps)&&plan.steps.length>0&&['prepared','needs_input'].includes(String(envelope.status))&&<button disabled={state.busy} onClick={()=>{setEdit(true);setDraft(planText);}}>Review proposed plan</button>}
             {edit&&<div class="editor"><label>Plan JSON<textarea value={draft} onInput={e=>setDraft(e.currentTarget.value)} spellcheck={false}/></label><button onClick={()=>runPlan(true)}>Prepare edited plan</button><button disabled={state.busy} onClick={()=>runPlan(false)}>Run plan</button>{issue&&<p role="alert">{issue}</p>}</div>}
@@ -184,7 +193,36 @@ function Turn({turn,state}:{turn:WorkbenchTurn;state:WorkbenchState}){
             :'Collecting evidence…'}</p>:<button disabled={state.busy} onClick={()=>send({type:'rerun',turn:turn.id})}>Re-run with current evidence</button>)}
     </article>;
 }
-type Menu = 'history' | 'settings' | 'add' | 'selection' | 'context' | 'options' | 'forms';
+/** Step 5.2: the facts AIRK gives agents, as turns of this session (the same reads the Explorer shows). */
+function AgentFactsForm({state,onDone}:{state:WorkbenchState;onDone:()=>void}){
+    const [read,setRead]=useState<AgentFactRead>('tests'),[path,setPath]=useState(''),[symbol,setSymbol]=useState(''),[change,setChange]=useState(''),[purpose,setPurpose]=useState<RelatedPurpose>('change'),[detail,setDetail]=useState(false),[focus,setFocus]=useState<MapFocus>('full'),[issue,setIssue]=useState('');
+    const submit=()=>{
+        const trimmed={path:path.trim(),symbol:symbol.trim(),change:change.trim()};
+        const message=parseWorkbenchMessage({type:'agentFact',read,
+            ...(read==='tests'?{...(trimmed.path?{path:trimmed.path}:{}),...(trimmed.symbol?{symbol:trimmed.symbol}:{})}:{}),
+            ...(read==='related'?{...(trimmed.change?{change:trimmed.change}:{...(trimmed.path?{path:trimmed.path}:{}),...(trimmed.symbol?{symbol:trimmed.symbol}:{})}),purpose,...(detail?{detail:true}:{})}:{}),
+            ...(read==='map'?{focus}:{})});
+        if(!message){setIssue('Review the values: each is a single line within its limit.');return;}
+        if(read==='tests'&&!trimmed.path){setIssue('Give the collection-relative indexed path of the code under test.');return;}
+        if(read==='related'&&!trimmed.change&&!trimmed.path&&!trimmed.symbol){setIssue('Give a path or a symbol, or describe a change.');return;}
+        send(message);setIssue('');onDone();
+    };
+    return <form onSubmit={e=>{e.preventDefault();submit();}}>
+        <label>Read<select aria-label="Agent fact" value={read} onChange={e=>setRead(e.currentTarget.value as AgentFactRead)}>
+            <option value="tests">Covering tests of a file or symbol</option><option value="related">What belongs with a file, symbol or change</option>
+            <option value="map">Session map of this index</option><option value="sessions">Tracked agent sessions</option></select></label>
+        {(read==='tests'||read==='related')&&<label>Path<input aria-label="Indexed path" maxLength={1024} placeholder="src/component/file.ts" value={path} onInput={e=>setPath(e.currentTarget.value)}/></label>}
+        {(read==='tests'||read==='related')&&<label>Symbol<input aria-label="Symbol" maxLength={512} placeholder={read==='tests'?'Optional: a name the file defines':'Optional: looked up across the index'} value={symbol} onInput={e=>setSymbol(e.currentTarget.value)}/></label>}
+        {read==='related'&&<><label>or Change<input aria-label="Described change" maxLength={1024} placeholder="One or two sentences: what is to be changed" value={change} onInput={e=>setChange(e.currentTarget.value)}/></label>
+            <label>Purpose<select aria-label="Purpose" value={purpose} onChange={e=>setPurpose(e.currentTarget.value as RelatedPurpose)}>{RELATED_PURPOSES.map(value=><option value={value}>{value==='trace'?'trace (call path in order)':'change (what belongs together)'}</option>)}</select></label>
+            <label>Detail<input type="checkbox" checked={detail} onChange={e=>setDetail(e.currentTarget.checked)}/></label></>}
+        {read==='map'&&<label>Focus<select aria-label="Map focus" value={focus} onChange={e=>setFocus(e.currentTarget.value as MapFocus)}>{MAP_FOCI.map(value=><option value={value}>{value}</option>)}</select></label>}
+        <p class="note">{read==='sessions'?'Read only: the sessions AIRK tracks are not specific to an index.':'Sent through the same session as every other read; the reply and every cut it reports are kept in this turn.'}</p>
+        <button type="submit" class="context-submit" disabled={!state.project||state.busy}>{state.busy?'Reading…':'Read'}</button>
+        {issue&&<p role="alert">{issue}</p>}
+    </form>;
+}
+type Menu = 'history' | 'settings' | 'add' | 'selection' | 'context' | 'options' | 'forms' | 'agent';
 /** (U105) Choose explicitly named indexes and index sets (read whole, as a union) instead of the window's search scope. */
 function SelectionPicker({state,onDone}:{state:WorkbenchState;onDone:()=>void}){
     const choices=state.scopeChoices,current=state.openSelection;
@@ -242,7 +280,7 @@ function App(){
     };
     const setScope=(scope:string)=>changeForm({scope}),setRecipe=(recipe:string)=>changeForm({recipe});
     const composer=useRef<HTMLTextAreaElement>(null),transcript=useRef<HTMLDivElement>(null),menuTrigger=useRef<string>(),openMenu=useRef<Menu>();
-    const plusOpen=menu==='add'||menu==='context'||menu==='options'||menu==='forms';
+    const plusOpen=menu==='add'||menu==='context'||menu==='options'||menu==='forms'||menu==='agent';
     const closeMenu=(restore=false)=>{setMenu(undefined);if(restore)requestAnimationFrame(()=>document.querySelector<HTMLButtonElement>(`button[aria-controls="${menuTrigger.current}"]`)?.focus());};
     const showContext=()=>{setContextQuestion(question=>question||input.trim());setContextIssue('');setMenu('context');};
     const gatherContext=(custom=false)=>{
@@ -260,7 +298,7 @@ function App(){
     };
     useLayoutEffect(()=>{
         if(!plusOpen)return;
-        const panel=document.getElementById('evidence-options'),selector=menu==='add'?'[role="menuitem"]:not(:disabled)':menu==='context'?'[aria-label="Context question"]':menu==='options'?'input':'[aria-label="Operation"]';
+        const panel=document.getElementById('evidence-options'),selector=menu==='add'?'[role="menuitem"]:not(:disabled)':menu==='context'?'[aria-label="Context question"]':menu==='options'?'input':menu==='agent'?'[aria-label="Agent fact"]':'[aria-label="Operation"]';
         (panel?.querySelector<HTMLElement>(selector)??panel?.querySelector<HTMLButtonElement>('button'))?.focus();
     },[menu]);
     const latest=state.session?.turns.at(-1);
@@ -306,19 +344,20 @@ function App(){
                 if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing){e.preventDefault();run();}
                 if(e.key==='ArrowUp'&&!input&&state.session?.turns.length){e.preventDefault();const next=history<0?state.session.turns.length-1:Math.max(0,history-1);setHistory(next);setInput(state.session.turns[next].input);}
             }}/>
-            <div class="compose-actions"><div class="menu-anchor add-anchor"><button class="icon-button add-button" title="Evidence options" aria-label="Evidence options" aria-haspopup={menu==='context'||menu==='options'||menu==='forms'?'dialog':'menu'} aria-expanded={plusOpen} aria-controls="evidence-options" onClick={e=>plusOpen?closeMenu():toggle('add',e)}><Icon name="plus"/></button>
+            <div class="compose-actions"><div class="menu-anchor add-anchor"><button class="icon-button add-button" title="Evidence options" aria-label="Evidence options" aria-haspopup={menu==='context'||menu==='options'||menu==='forms'||menu==='agent'?'dialog':'menu'} aria-expanded={plusOpen} aria-controls="evidence-options" onClick={e=>plusOpen?closeMenu():toggle('add',e)}><Icon name="plus"/></button>
                 {menu==='add'&&<section class="popover above evidence-menu" id="evidence-options" role="menu" aria-label="Evidence options" onKeyDown={menuKeys}>
                     <h2 role="presentation">Evidence options</h2>
                     <div role="group" aria-label="Collect"><h3 role="presentation">Collect</h3>
                         <button type="button" role="menuitem" disabled={!state.project||state.busy} onClick={showContext}>Gather cited context…</button>
-                        <button type="button" role="menuitem" disabled={!state.project||state.busy} onClick={()=>{setMenu('forms');send({type:'forms'});}}>Tool forms…</button></div>
+                        <button type="button" role="menuitem" disabled={!state.project||state.busy} onClick={()=>{setMenu('forms');send({type:'forms'});}}>Tool forms…</button>
+                        <button type="button" role="menuitem" disabled={!state.project||state.busy} onClick={()=>setMenu('agent')}>Agent facts…</button></div>
                     <div role="group" aria-label="Request options"><h3 role="presentation">Request options</h3>
                         <button type="button" role="menuitem" disabled={!state.session} onClick={()=>setMenu('options')}>Scope and recipe…</button>
                         <button type="button" role="menuitem" disabled={!state.project||state.busy||!input.trim()&&!recipe} onClick={()=>run(true)}>Prepare plan before running</button></div>
                     <div role="group" aria-label="Help"><button type="button" role="menuitem" onClick={()=>action({type:'help'})}>Commands and help</button></div>
                 </section>}
-                {plusOpen&&menu!=='add'&&<section class="popover above evidence-panel" id="evidence-options" role="dialog" aria-label={menu==='context'?'Gather cited context':menu==='options'?'Scope and recipe':'Tool forms'}>
-                    <div class="popover-heading"><button type="button" class="icon-button" aria-label="Back to evidence options" title="Back to evidence options" onClick={()=>setMenu('add')}>←</button><h2>{menu==='context'?'Gather cited context':menu==='options'?'Scope and recipe':'Tool forms'}</h2><button type="button" class="icon-button" aria-label="Close evidence options" title="Close" onClick={()=>closeMenu(true)}>×</button></div>
+                {plusOpen&&menu!=='add'&&<section class="popover above evidence-panel" id="evidence-options" role="dialog" aria-label={menu==='context'?'Gather cited context':menu==='options'?'Scope and recipe':menu==='agent'?'Agent facts':'Tool forms'}>
+                    <div class="popover-heading"><button type="button" class="icon-button" aria-label="Back to evidence options" title="Back to evidence options" onClick={()=>setMenu('add')}>←</button><h2>{menu==='context'?'Gather cited context':menu==='options'?'Scope and recipe':menu==='agent'?'Agent facts':'Tool forms'}</h2><button type="button" class="icon-button" aria-label="Close evidence options" title="Close" onClick={()=>closeMenu(true)}>×</button></div>
                     {menu==='context'?<>
                         <label>Question<textarea aria-label="Context question" maxLength={16384} value={contextQuestion} onInput={e=>setContextQuestion(e.currentTarget.value)}/></label>
                         <p class="note">Collects cited evidence with bounded canonical reads and reports gaps. Optional Arbiter models require explicit Service enrollment.</p>
@@ -330,7 +369,7 @@ function App(){
                     </>:menu==='options'?<>
                         <label>Scope<input aria-label="Literal collection-relative path prefix" placeholder="Project root, or src/component/" maxLength={1024} value={scope} onInput={e=>setScope(e.currentTarget.value)}/></label>
                         <label>Recipe<select aria-label="Recipe" value={recipe} onChange={e=>setRecipe(e.currentTarget.value)}><option value="">Command or supported request</option>{RECIPES.map(([id,label])=><option value={id}>{label}</option>)}</select></label>
-                    </>:state.operations?<ToolForm state={state} issue={formIssue} currentDraft={currentDraft} onSelect={tool=>changeForm({tool})} onField={(tool,name,value)=>changeForm({tool,field:{name,value}})} onReset={tool=>changeForm({tool},true)} onIssue={setFormIssue}/>:<><p role="status">Loading tool forms…</p><button type="button" disabled={!state.project||state.busy} onClick={()=>send({type:'forms'})}>Retry tool forms</button></>}
+                    </>:menu==='agent'?<AgentFactsForm state={state} onDone={()=>setMenu(undefined)}/>:state.operations?<ToolForm state={state} issue={formIssue} currentDraft={currentDraft} onSelect={tool=>changeForm({tool})} onField={(tool,name,value)=>changeForm({tool,field:{name,value}})} onReset={tool=>changeForm({tool},true)} onIssue={setFormIssue}/>:<><p role="status">Loading tool forms…</p><button type="button" disabled={!state.project||state.busy} onClick={()=>send({type:'forms'})}>Retry tool forms</button></>}
                 </section>}
             </div><small title="Requests read the local index.">Sources read-only</small>{state.busy?<button class="icon-button send-button" aria-label="Stop collecting evidence" title="Stop" onClick={()=>send({type:'stop'})}><Icon name="stop"/></button>:<button class="icon-button send-button" aria-label="Run request" title="Run · Enter (Shift+Enter for a new line)" disabled={!state.project||!input.trim()&&!recipe} onClick={()=>run()}><Icon name="send"/></button>}</div>
         </div><div class="sr-only" aria-live="polite">{state.busy?'Collecting evidence':'Ready'}</div>

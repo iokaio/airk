@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 import { READ_TRANSPORT_DEADLINE_MS } from './generated/arbiterBudget';
+import { AGENT_REQUEST_SCHEMA, agentFactRequest, recordedAgentFactRequest, SESSIONS_ARGV, type AgentFactRead, type AgentFactRequest } from './agentFacts';
 import { answerRequest, ANSWER_REQUEST_SCHEMA, runAnswer } from './workbenchAnswerClient';
 import { answerSourceBinding, isAnswerEnvelope } from './workbenchAnswerNavigation';
 import {NativeMetadataProjectionCache} from './nativeMetadata';
@@ -298,6 +299,38 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             if (generation === this.generation && session === this.session) { this.busy = false; session.updatedAt = Date.now(); this.save(session); this.send(); }
         }
     }
+    /** Step 5.2: one agent fact as a turn: the tests, related code, session map or tracked sessions of this window's reviewed selection. */
+    private async agentFact(read:AgentFactRead,request:AgentFactRequest|undefined,input:string):Promise<void>{
+        this.authorized();if(!this.session){throw new Error('Choose a project or explicit index selection first.');}
+        this.stop();
+        const session=this.session,client=this.evidence(),generation=this.generation,identity=this.clientIdentity;
+        const named=this.selectedSpec()?.openSelection;
+        const turn:WorkbenchTurn={id:randomUUID(),at:Date.now(),input:input.slice(0,4096),format:'structured',
+            request:request?{schema:AGENT_REQUEST_SCHEMA,read,tool:request.tool,arguments:structuredClone(request.arguments)}:{schema:AGENT_REQUEST_SCHEMA,read,argv:[...SESSIONS_ARGV]},
+            ...(named?{selection:{indexes:[...named.indexes],sets:[...named.sets]}}:{})};
+        session.turns.push(turn);if(session.turns.length===1){session.title=turn.input.replaceAll('\n',' ').slice(0,80);}
+        this.busy=true;this.notice=undefined;this.send();
+        const current=()=>generation===this.generation&&session===this.session&&client===this.client&&identity===this.clientIdentity&&identity===this.evidenceIdentity()&&this.permitted();
+        try{
+            if(request){
+                const result=await client.call(request.tool,request.arguments,{timeout:READ_TRANSPORT_DEADLINE_MS});
+                if(!current())return;
+                turn.envelope=result.rawPayload??result.payload;if(result.rawPayload)this.metadata.remember(result.rawPayload,result.payload);
+            }else{
+                // `airkctl agents sessions` is not index-scoped; its complete command outcome is the retained reply.
+                if(!this.host.agentSessions)throw new Error('Tracked sessions are not available in this window.');
+                const outcome=await this.host.agentSessions();
+                if(!current())return;
+                turn.envelope=structuredClone(outcome) as unknown as Value;
+            }
+            this.turnAuthorities.set(turn,identity!);
+        }catch(error){
+            if(generation===this.generation&&session===this.session){
+                turn.error=error instanceof Error?error.message:String(error);
+                if(error instanceof EvidenceFailure&&error.nativeResponse){turn.error=explorerError(error.error.code).message;turn.nativeFailure=structuredClone(error.nativeResponse);}
+            }
+        }finally{if(generation===this.generation&&session===this.session){this.busy=false;session.updatedAt=Date.now();this.save(session);this.send();}}
+    }
     private async run(input:string,prepare=false,recipe?:string,plan?:Value,pathPrefix?:string):Promise<void>{
         this.authorized();if(!this.session){throw new Error('Choose a project first.');}
         // Validate before electing a client or stopping an outstanding request.
@@ -413,7 +446,23 @@ export class WorkbenchView implements vscode.WebviewViewProvider, vscode.Disposa
             case 'delete':await this.deleteRecent(message.id);break;
             case 'rename':if(this.session){this.session.title=message.title;this.save(this.session);this.send();}break;
             case 'run':await this.run(message.input,message.prepare,message.recipe,message.plan,message.pathPrefix);break;
-            case 'rerun':{const turn=this.session?.turns.find(t=>t.id===message.turn);if(turn){
+            case 'agentFact':{
+                if(message.read==='sessions'){await this.agentFact('sessions',undefined,'Tracked agent sessions');break;}
+                let request:AgentFactRequest;
+                try{request=agentFactRequest({read:message.read,...(message.path?{path:message.path}:{}),...(message.symbol?{symbol:message.symbol}:{}),...(message.change?{change:message.change}:{}),
+                    ...(message.purpose?{purpose:message.purpose}:{}),...(message.detail?{detail:true}:{}),...(message.focus?{focus:message.focus}:{})});}
+                catch(error){this.notice=error instanceof Error?error.message:String(error);this.send();break;}
+                const subject=request.read==='map'?String(request.arguments.focus):String(request.arguments.target??request.arguments.change??request.arguments.path);
+                await this.agentFact(request.read,request,`${request.read==='tests'?'Covering tests':request.read==='related'?(request.arguments.purpose==='trace'?'Call path':'Related code'):'Session map'} · ${subject}${request.read==='tests'&&request.arguments.symbol?` · ${String(request.arguments.symbol)}`:''}`);
+                break;
+            }
+            case 'rerun':{const turn=this.session?.turns.find(t=>t.id===message.turn);if(turn&&object(turn.request).schema===AGENT_REQUEST_SCHEMA){
+                const recorded=object(turn.request),read=recorded.read as AgentFactRead;
+                if(read==='sessions'){await this.agentFact('sessions',undefined,turn.input);break;}
+                const request=recordedAgentFactRequest(turn.request);
+                if(!request)throw new Error('This saved read cannot be sent again; run it from the agent facts form.');
+                await this.agentFact(request.read,request,turn.input);break;
+            }if(turn){
                 // Parsed text can also have produced an exact native symbol ID;
                 // inspect its retained plan before discarding any revision fence.
                 assertPortablePlanInputs(object(object(turn.envelope).plan));

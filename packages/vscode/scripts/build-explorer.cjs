@@ -12,7 +12,7 @@ const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 // Native Help can contain meaningful trailing whitespace; encode it in strings.
 const JAVASCRIPT_SUPPORTED = Object.freeze({ 'template-literal': false });
 // Pure contract modules shared by the host, the webview and the Assistance server.
-const CONTRACTS = ['src/adminUiContract.ts', 'src/explorerContracts.ts', 'src/uiPilotContract.ts', 'src/explorerRoutes.ts', 'src/explorerFeatures.ts', 'src/explorerErrors.ts', 'src/explorerStatus.ts', 'src/explorerStrategies.ts', 'src/explorerStrategyDrafts.ts', 'src/explorerStrategyPlanner.ts', 'src/explorerDrafts.ts', 'src/indexingCatalog.ts', 'src/indexingSplit.ts', 'src/publications.ts'];
+const CONTRACTS = ['src/adminUiContract.ts', 'src/explorerContracts.ts', 'src/uiPilotContract.ts', 'src/explorerRoutes.ts', 'src/explorerFeatures.ts', 'src/explorerErrors.ts', 'src/explorerStatus.ts', 'src/explorerStrategies.ts', 'src/explorerStrategyDrafts.ts', 'src/explorerStrategyPlanner.ts', 'src/explorerDrafts.ts', 'src/indexingCatalog.ts', 'src/indexingSplit.ts', 'src/agentFacts.ts', 'src/publications.ts'];
 const PILOT_RUNTIME_SOURCES = ['packages/ui/src/nativePilot.ts', 'packages/ui/src/pilotContract.ts', 'packages/vscode/src/uiPilotContract.ts', 'packages/vscode/scripts/build-explorer.cjs'];
 const SHARED_MANAGEMENT_INPUTS = [
     ...['activity.tsx', 'activityRequests.ts', 'agents.tsx', 'api.ts', 'app.tsx', 'arbiter.tsx', 'bundledHelp.tsx',
@@ -250,7 +250,7 @@ async function build() {
     checkInputs('Webview', webview.metafile, [/^src\/explorerWebview\//, ...CONTRACTS, ...SHARED_MANAGEMENT_INPUTS, /^node_modules\/preact\//, /^airk-explorer-help:/, /^airk-shared-admin-css:/]);
     const workbench = await esbuild.build({ ...common, entryPoints: ['src/workbenchWebview/main.tsx'], outfile: 'out/workbenchWebview.js',
         format: 'iife', platform: 'browser', target: 'es2022', jsx: 'automatic', jsxImportSource: 'preact', banner: { js: preactBanner() } });
-    checkInputs('Workbench', workbench.metafile, [/^src\/workbenchWebview\//, 'src/answerPresentation.ts', 'src/workbenchAnswerClient.ts', '../ui/src/answerBudget.ts', '../../fixtures/split/arbiter/answer_loop_cases.json', '../ui/src/nativeMetadataCodec.ts', 'src/workbenchAnswerNavigation.ts', 'src/workbenchContracts.ts', 'src/generated/arbiterBudget.ts', 'src/workbenchRender.ts', 'src/sourceVerification.ts', 'src/publications.ts', /^node_modules\/preact\//]);
+    checkInputs('Workbench', workbench.metafile, [/^src\/workbenchWebview\//, 'src/answerPresentation.ts', 'src/workbenchAnswerClient.ts', '../ui/src/answerBudget.ts', '../../fixtures/split/arbiter/answer_loop_cases.json', '../ui/src/nativeMetadataCodec.ts', 'src/workbenchAnswerNavigation.ts', 'src/workbenchContracts.ts', 'src/generated/arbiterBudget.ts', 'src/workbenchRender.ts', 'src/sourceVerification.ts', 'src/publications.ts', 'src/agentFacts.ts', 'src/explorerWebview/agentFactsView.tsx', /^node_modules\/preact\//]);
     const assistance = await esbuild.build({
         ...common,
         entryPoints: ['src/explorerAssistance/main.ts'],

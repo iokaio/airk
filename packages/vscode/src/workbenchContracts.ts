@@ -3,6 +3,7 @@
 import type { PublicationRelation } from './publications';
 import type {CapabilityFieldDisplay} from './nativeMetadataCodec';
 import type { BudgetV3 } from './generated/arbiter';
+import { MAP_FOCI, RELATED_PURPOSES, type AgentFactRead, type MapFocus, type RelatedPurpose } from './agentFacts';
 export type Value = Record<string, unknown>;
 /** The generated BudgetV3 field names, checked both ways at compile time: a regenerated field breaks the build here. */
 export const ANSWER_BUDGET_FIELDS = ['calls', 'candidates', 'context_calls', 'deadline_ms', 'fanout', 'focus_calls', 'focus_pairs', 'input_tokens',
@@ -216,7 +217,9 @@ export type WorkbenchMessage =
     /** (U105) Read explicitly named indexes and index sets instead of the window's search scope. */
     | { type:'openSelection'; indexes:string[]; sets:string[] }
     /** Load the window's search-scope choices (names for the explicit selection). */
-    | { type:'scopeChoices' };
+    | { type:'scopeChoices' }
+    /** Step 5.2: one of the agent facts (tests, related code, session map, tracked sessions) as a new turn. */
+    | { type:'agentFact'; read:AgentFactRead; path?:string; symbol?:string; change?:string; purpose?:RelatedPurpose; detail?:boolean; focus?:MapFocus };
 export const object = (v: unknown): Value => v && typeof v === 'object' && !Array.isArray(v) ? v as Value : {};
 export function parseWorkbenchMessage(raw: unknown): WorkbenchMessage | undefined {
     const v = object(raw), type = v.type;
@@ -242,6 +245,10 @@ export function parseWorkbenchMessage(raw: unknown): WorkbenchMessage | undefine
         try{const selection=validateOpenSelection({indexes:v.indexes,sets:v.sets});
             if(JSON.stringify(selection)===JSON.stringify({indexes:v.indexes,sets:v.sets}))return v as WorkbenchMessage;}catch{return;}
     }
+    if(type==='agentFact'&&exact(['type','read','path','symbol','change','purpose','detail','focus'])&&['tests','related','map','sessions'].includes(String(v.read))
+        &&(v.path===undefined||str('path',1024))&&(v.symbol===undefined||str('symbol',512))&&(v.change===undefined||str('change',1024))
+        &&(v.purpose===undefined||(RELATED_PURPOSES as readonly unknown[]).includes(v.purpose))&&(v.detail===undefined||typeof v.detail==='boolean')
+        &&(v.focus===undefined||(MAP_FOCI as readonly unknown[]).includes(v.focus)))return v as WorkbenchMessage;
     if (['project','recent','delete'].includes(type) && exact(['type','id']) && str('id')) { return v as WorkbenchMessage; }
     if (type === 'rename' && exact(['type','title']) && str('title',80)) { return v as WorkbenchMessage; }
     if (type === 'run' && exact(['type','input','prepare','recipe','plan','pathPrefix']) && str('input',4096) && typeof v.prepare === 'boolean' && (v.pathPrefix===undefined || str('pathPrefix',1024))

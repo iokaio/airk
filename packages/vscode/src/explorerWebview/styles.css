@@ -419,3 +419,11 @@ body.vscode-light:not(.vscode-high-contrast):not(.vscode-high-contrast-light) .a
 .rail .rail-divider { border-top: 1px solid var(--airk-border); margin-top: .5rem; padding-top: .5rem; }
 .rail .rail-help { margin-top: auto; padding-top: .5rem; }
 @media (max-width: 480px) { .rail > ul { flex-direction: row; } .rail .rail-divider { border-top: 0; border-left: 1px solid var(--airk-border); margin: 0 .25rem; padding: 0 .25rem; } .rail .rail-help { margin: 0; padding: 0; } }
+/* Step 5.2: the agent facts (agentFactsView.tsx) */
+.agent-panel { margin-top: 1.5rem; }
+.agent-facts h3, .agent-facts h4 { margin: 0.6rem 0 0.3rem; }
+.agent-facts-list { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 0.2rem 1rem; margin: 0.5rem 0; }
+.agent-facts-list > div { display: contents; }
+.agent-facts-list dt { color: var(--airk-muted); }
+.agent-facts-list dd { margin: 0; overflow-wrap: anywhere; }
+.agent-map-text, .agent-facts .complete-native pre { white-space: pre-wrap; overflow-wrap: anywhere; max-height: 28rem; overflow: auto; border: 1px solid var(--airk-border); border-radius: 6px; padding: 0.6rem; }

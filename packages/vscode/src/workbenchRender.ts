@@ -2,6 +2,7 @@
 import {DISPLAY_PROJECTION_TURNS} from './nativeMetadataCodec';
 export {SHARED_CAPABILITY_REFERENCE,shareableCapabilityField,materializeCapabilityMember,DISPLAY_PROJECTION_TURNS} from './nativeMetadataCodec';
 import { ANSWER_SCHEMA, answerEvidenceRows, answerPartitions, isAnswerEnvelope } from './workbenchAnswerNavigation';
+import { agentFactViewOfTurn } from './agentFacts';
 import { answerNodeMarkdown, answerPresentation, answerStatusLine } from './answerPresentation';
 import type { ContextResponseV3 } from './generated/arbiter';
 import {nativeVerification,readResultBody,selectedVerification,verificationLabel} from './sourceVerification';
@@ -340,8 +341,11 @@ export function markdown(turn: WorkbenchTurn, selected?: Set<string>,projection=
     const answer=!selected&&isAnswerEnvelope(e)?answerPartitions(e).map(partition=>`${partition.member===undefined?'':`### Index ${escape(partition.indexId??'unavailable')} · member ${partition.member} · ${escape(partition.outcome)}\n\n`}${partition.packet
         ?answerNodeMarkdown(answerPresentation(partition.packet,`${turn.id}${partition.member===undefined?'':`-member-${partition.member}`}`))
         :'No valid locally bound current Answer packet was returned for this member; the complete response below retains it.'}`):[];
+    // The agent facts state every cut and refusal before the complete request and response that follow.
+    const agent=!selected?agentFactViewOfTurn(turn.request,e):undefined;
+    const agentLines=agent?[`### ${escape(agent.headline)}\n\n${[...(agent.error?[`Refusal: ${escape(agent.error.code??'error')}${agent.error.message?` - ${escape(agent.error.message)}`:''}`]:[]),...agent.cuts.map(cut=>`Cut: ${escape(cut)}`),...(agent.note?[`Note: ${escape(agent.note)}`]:[])].join('\n\n')||'No cut or refusal was reported.'}`]:[];
     return [`## ${escape(turn.input.replaceAll('\n',' '))}`, `Status: ${escape(e.schema===ANSWER_SCHEMA?answerStatusLine(e as unknown as ContextResponseV3):String(e.status ?? e.stop ?? object(e.context).termination ?? turn.error ?? 'trimmed'))}`, `Publication: ${escape(String(e.publication ?? object(object(e.scope).publication).token ?? (isAnswerEnvelope(e)&&e.schema==='airk.combined-read/1'?'Independent member publication vector retained in complete response':'not available')))}`,
-        `Scope: ${escape(String(object(e.plan).path_prefix ?? ''))}`, ...(turn.selection ? [`Explicit selection: ${escape(openSelectionArgv(turn.selection).join(' '))}`] : []), ...(turn.trimmed ? ['Saved result was trimmed; re-run to collect current evidence.'] : []), ...answer, ...content,
+        `Scope: ${escape(String(object(e.plan).path_prefix ?? ''))}`, ...(turn.selection ? [`Explicit selection: ${escape(openSelectionArgv(turn.selection).join(' '))}`] : []), ...(turn.trimmed ? ['Saved result was trimmed; re-run to collect current evidence.'] : []), ...answer, ...agentLines, ...content,
         ...(e.scope_observation!==undefined?[`### Recorded scope observation\n\n${fenced(canonical(e.scope_observation))}`]:[]),
         ...(selected?[`### ${selectedChecks?.requested?'Selected evidence and dated source observations':'Selected evidence'}\n\n${fenced(canonical({evidence:selectedRows,...(selectedChecks?.requested?{source_verification_observations:selectedChecks.observations,selected_verification_accounting:selectedChecks.accounting}:{})}))}`]:[]),
         ...metadata,...(turn.request ? [`### Complete original request\n\n${fenced(canonical(turn.request))}`] : []),

@@ -11,6 +11,8 @@ import { FEATURES } from './explorerFeatures';
 import { ExplorerPanel } from './explorerPanel';
 import { formatRoute, parseRoute, WORKSPACES } from './explorerRoutes';
 import { continueFacts, FactHandles, runFacts, scoped } from './explorerFacts';
+import { agentFactRequest, sessionsView, type AgentFactInput, type AgentFactView } from './agentFacts';
+import { invalidAgentFactInput, runAgentFact } from './explorerAgentFacts';
 import { changesSince, checkCitations, inspect } from './explorerInspect';
 import { managementView, panelDetails } from './explorerManagement';
 import { originArgs, originatingResult, passageView, RefRegistry, searchArgs, searchView } from './explorerSearch';
@@ -73,6 +75,8 @@ export interface ExplorerHost {
     readonly onDidChangeWindowContext?: vscode.Event<void>;
     /** U103: `airkctl usage report` for one index of this window (complete native outcome). */
     usage?(project: string, days: number): Promise<CommandOutcome>;
+    /** Step 5.2: `airkctl agents sessions` (read only): the client sessions AIRK tracks, as the complete command outcome. */
+    agentSessions?(): Promise<CommandOutcome>;
     /** U103: this window's session status/job events and the service's recent log records. */
     activity?(): Promise<{ events: Record<string, unknown>[]; eventsOmitted: boolean; logs: CommandOutcome }>;
     /** U103: one everyday index action as an `airkctl` command (complete native outcome, refused or not). */
@@ -609,6 +613,12 @@ export class ExplorerController implements vscode.Disposable {
         const route = this.host.readRoute?.();
         return route && ['not_readable', 'checking', 'failed'].includes(route.state) && !this.host.windowScope?.identity() ? route : undefined;
     }
+    /** One agent fact read: validated first, then sent through the evidence session; a refusal returns with its native reply. */
+    private async agentFact(input: AgentFactInput): Promise<AgentFactView> {
+        let request;
+        try { request = agentFactRequest(input); } catch (error) { throw invalidAgentFactInput(error); }
+        return (await runAgentFact(this.session(), request, `agent:${request.read}`)).view;
+    }
     /** The evidence session for the selected project, created lazily. */
     protected session(): EvidenceClient {
         this.requireAuthorization(true);
@@ -722,7 +732,7 @@ export class ExplorerController implements vscode.Disposable {
             const catalogManagement=message.type.startsWith('indexing.')&&!message.type.startsWith('indexing.recommendations')||message.type==='library.read';
             // Using recommended advice and applying an agent search draft select the window search
             // scope themselves, which starts a new evidence epoch; their own committed outcome stands.
-            const managementOrLocal=['admin.session','admin.call','admin.close','pilot.read','admin.open','manage.command','work.action','work.usage','work.activity','agents.read','agents.connect','agents.disconnect','notice.dismiss','details.copy','workbench.toggle','workbench.focus','extension.reload','indexing.recommendations.use','suggestions.resolve'].includes(message.type);
+            const managementOrLocal=['admin.session','admin.call','admin.close','pilot.read','admin.open','manage.command','work.action','work.usage','work.activity','work.sessions','agents.read','agents.connect','agents.disconnect','notice.dismiss','details.copy','workbench.toggle','workbench.focus','extension.reload','indexing.recommendations.use','suggestions.resolve'].includes(message.type);
             if (epoch !== this.selectionEpoch && !catalogManagement&&!managementOrLocal&&!['project.select', 'status.refresh', 'source.choose'].includes(message.type)) { throw new EvidenceFailure(explorerError('REQUEST_SUPERSEDED')); }
             if (message.type !== 'ready' && panelGeneration === this.panel.generation) { this.respond(message.requestId, { data: data ?? null }); }
         } catch (error) {
@@ -929,6 +939,12 @@ export class ExplorerController implements vscode.Disposable {
                 if(!this.host.activity)throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED','Activity is not available in this window.'));
                 return this.host.activity();
             }
+            // Step 5.2: the tracked client sessions; the complete command outcome maps to the shared view.
+            case 'work.sessions': {
+                this.requireAuthorization(true);
+                if(!this.host.agentSessions)throw new EvidenceFailure(explorerError('CAPABILITY_DISABLED','Tracked sessions are not available in this window.'));
+                return sessionsView(await this.host.agentSessions());
+            }
             // U104, U105: Management › Agents. Failures keep their native code (scopeWork).
             case 'agents.read':
             case 'agents.connect':
@@ -1047,6 +1063,25 @@ export class ExplorerController implements vscode.Disposable {
                 const path = ref?.path ?? this.activeRelativePath();
                 if (!path) { throw new EvidenceFailure(explorerError('NO_SOURCE_FILE')); }
                 return runFacts(this.session(), this.facts, project, { tool: 'airk_outline', limit: 100, args: { path, limit: 100, max_bytes: 32768, ...originArgs(ref?.origin) } });
+            }
+            // Step 5.2: the agent facts of the chosen file, an outline row or a symbol, through `tools call` like every read.
+            case 'agent.tests': {
+                const typed = message as WebviewMessageOf<'agent.tests'>, project = this.requireProject();
+                const ref = typed.ref ? this.refs.get(typed.ref, project) : undefined;
+                return this.agentFact({ read: 'tests', ...(ref?.path ?? this.activeRelativePath() ? { path: ref?.path ?? this.activeRelativePath() } : {}), ...(typed.symbol ? { symbol: typed.symbol } : {}) });
+            }
+            case 'agent.related': {
+                const typed = message as WebviewMessageOf<'agent.related'>, project = this.requireProject();
+                const ref = typed.ref ? this.refs.get(typed.ref, project) : undefined;
+                const path = ref?.path ?? this.activeRelativePath();
+                // A described change names no file; an outline row names its line; a typed symbol names itself; else the file.
+                return this.agentFact(typed.change ? { read: 'related', change: typed.change, ...(typed.purpose ? { purpose: typed.purpose } : {}), ...(typed.detail ? { detail: true } : {}) }
+                    : { read: 'related', ...(path ? { path } : {}), ...(ref ? { line: ref.startLine } : {}), ...(typed.symbol ? { symbol: typed.symbol } : {}),
+                        ...(typed.purpose ? { purpose: typed.purpose } : {}), ...(typed.detail ? { detail: true } : {}) });
+            }
+            case 'agent.map': {
+                this.requireProject();
+                return this.agentFact({ read: 'map', focus: (message as WebviewMessageOf<'agent.map'>).focus });
             }
             case 'docs.facts': {
                 const typed = message as WebviewMessageOf<'docs.facts'>, project = this.requireProject();

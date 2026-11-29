@@ -17,6 +17,7 @@ import { LibraryScreen, StudioScreen } from './strategies';
 import { IndexingScreen } from './indexing';
 import { ActivityScreen, UsageScreen } from './manageViews';
 import { AgentsScreen } from './agents';
+import { TrackedSessions } from './agentFacts';
 import { editorDestination, MAIN_DESTINATIONS, evidenceToolsPresentation, isEvidenceToolRoute, type EvidenceToolsNode } from '../../../ui/src/navigation';
 import { SharedManagement } from './sharedManagement';
 
@@ -133,9 +134,10 @@ export function WorkspaceView(props: ScreenProps) {
             {queryPage && <button type="button" class="ghost" aria-expanded={advancedTools}
                 aria-controls="management-tasks" onClick={() => setAdvancedTools(open => !open)}>Advanced native tools</button>}
             {props.state.adminManagement ? <section id="management-tasks" hidden={!sharedPage}>
-                {key === 'manage/agents' && props.state.adminManagement.available && <AgentsScreen {...props} />}
+                {key === 'manage/agents' && props.state.adminManagement.available && <><AgentsScreen {...props} /><TrackedSessions {...props} /></>}
                 <SharedManagement state={props.state} page={sharedPage} target={target} active={!!sharedPage} onUseScope={props.openScope} onPageChange={page => {
-                    props.go(MANAGEMENT_ROUTES[page]);
+                    // The Admin's Agent settings view is part of its Agents destination; settings are edited in Admin, not here.
+                    props.go(MANAGEMENT_ROUTES[page === 'agent-settings' ? 'agents' : page]);
                 }} />
             </section> : sharedPage ? <p id="management-tasks" role="status">These controls require a compatible local AIRK Service, a trusted workspace, and enabled native execution.</p> : null}
             {retained&&RetainedScreen?<section hidden={hub} data-retained-evidence-view={routeKey(retained.route)}><RetainedScreen key={`${routeKey(retained.route)}:${retained.state.selectedProject}:${retained.state.selectionEpoch}:${retained.navigation?.route===routeKey(retained.route)?retained.navigation.serial:''}`} {...retained}/></section>:null}

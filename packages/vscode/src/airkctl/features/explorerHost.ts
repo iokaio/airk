@@ -31,6 +31,7 @@ import { libraryCommands, openSelectionSpec, WindowScope } from './windowScope';
 import { WindowAgents } from './windowAgents';
 import { HANDOFF_CAPABILITY, WindowAssistance, WindowHandoffs } from './windowAssistance';
 import { commandOutcome, LiveStatus, liveRow, LOGS_ARGV, usageArgv, workActionArgv, type CommandOutcome, type LiveObservation } from './liveStatus';
+import { SESSIONS_ARGV } from '../../agentFacts';
 import { createUiPilotReader } from '../../uiPilotHost';
 import { AdminUiHost } from '../../adminUiHost';
 import type { AdminUiContext } from '../../adminUiContract';
@@ -375,6 +376,11 @@ export class AirkctlExplorerHost implements ExplorerHost, vscode.Disposable {
         if (!this.specs().some(spec => spec.service?.project === binding)) { throw Object.assign(new Error('Choose an index of this window.'), { code: 'NO_PROJECT' }); }
         const argv = usageArgv(binding, days);
         return commandOutcome(argv, await this.airkctl.session.invoke(argv, { deadlineMs: 60_000 }));
+    }
+    /** `airkctl agents sessions` (read only; clearing stays a CLI action): the client sessions AIRK tracks, as the complete outcome. */
+    async agentSessions(): Promise<CommandOutcome> {
+        this.requireReadyState();
+        return commandOutcome(SESSIONS_ARGV, await this.airkctl.session.invoke(SESSIONS_ARGV, { deadlineMs: 30_000 }));
     }
     /** Recent activity: this window's session status/job events and the service's recent log records. */
     async activity(): Promise<{ events: RecordValue[]; eventsOmitted: boolean; logs: CommandOutcome }> {

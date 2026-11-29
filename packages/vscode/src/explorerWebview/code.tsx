@@ -5,6 +5,7 @@ import { FactItemView, FactListView } from '../explorerContracts';
 import { request } from './api';
 import { FactList, useAsync } from './facts';
 import type { ScreenProps } from './workspaces';
+import { AgentFilePanel, AgentRowActions, useAgentFacts } from './agentFacts';
 import { navigationFilters } from '../explorerDrafts';
 
 function Relationships(props: { symbol: string }) {
@@ -86,6 +87,7 @@ export function ReferencesScreen(props: ScreenProps) {
 
 export function OutlineScreen(props: ScreenProps) {
     const result = useAsync<FactListView>();
+    const agent = useAgentFacts();
     const load = () => result.run(() => request<FactListView>('code.outline', {}));
     useEffect(() => { if (props.state.sourceFile) { void load(); } }, [props.state.sourceFile]);
     return (
@@ -96,7 +98,8 @@ export function OutlineScreen(props: ScreenProps) {
             </div>
             {!props.state.sourceFile && <p class="callout">Choose a source file above to see its indexed outline. You can keep Explorer open while choosing.</p>}
             {result.error && <Notice noticeKey={noticeKey("code-error", result.error)} role="alert"><p>{result.error}</p></Notice>}
-            {result.value && <FactList list={result.value} inspect={props.inspect} empty="The index holds no outline facts for this file." actions={item => <SymbolActions item={item} />} />}
+            {result.value && <FactList list={result.value} inspect={props.inspect} empty="The index holds no outline facts for this file." actions={item => <><SymbolActions item={item} /><AgentRowActions item={item} facts={agent} /></>} />}
+            <AgentFilePanel {...props} facts={agent} />
         </div>
     );
 }
