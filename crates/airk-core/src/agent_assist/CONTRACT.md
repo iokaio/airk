@@ -78,6 +78,11 @@ Rules:
   unambiguous package export. Verified pytest calls can carry the catalog's
   exact `file::test` selector. Dynamic dispatch, indirect helper calls,
   unproven import roots and ambiguous names leave that evidence absent.
+  For a C# parser error at a conditional expression-bodied property, the
+  lookup can recover one simple `#if`/`#else` pair by retaining each branch
+  separately at its original offsets. Both complete trees must parse without
+  errors and yield identical evidence. The same proof governs xUnit command
+  selectors. Unresolved syntax elsewhere keeps the hook conservative.
   A lexical witness alone cannot establish a source-read recommendation.
 - Evidence strength: a use inside a test definition is `reference`; a use
   elsewhere in a test file is `mention`; a paired file name with no use is
@@ -531,11 +536,26 @@ has no settings editor.
 
 The flag `hooks.facts.coveringTests` controls all covering-test additions.
 With that flag enabled, `hooks.covering.onRead` (default true) offers at
-most one previously unseen relationship on a successful source read whose
-returned lines establish the relevant definition. Read hints contain no run
+most one previously unseen relationship by default on a successful source
+read whose returned lines establish the relevant definition. Read hints contain no run
 command. `hooks.covering.includeCommand` controls commands after an edit.
 The existing file and section formats accept either flag independently.
 An older settings file inherits the new flag's compiled default.
+
+The private scored 4B study permits one additional first-read relationship
+when its scoped broker starts with `AIRK_STUDY_4B_SECOND_HINT=1`. The switch
+defaults off. The shipping reranker reports ordinal positions only, so this
+experiment has no public setting while its utility is being evaluated. Both
+candidates must independently pass the same live proof and visibility checks.
+The authenticated model scores must select an exclusive leading tie, or the
+model and literal overlap scores must strictly prefer opposite winners from the
+same unique top two. A third tie at the boundary disqualifies that pair. The
+literal winner must have positive overlap for a reversal. Source order and
+missing scores cannot establish ambiguity. The reply uses the existing byte,
+test and session budgets and records only complete delivered rows. A trace for
+an opted-in scored ranking records literal overlap counts aligned to candidate IDs.
+An eligible pair records its reason and IDs, and includes `selected_second`
+only if the runner-up reached the hook reply.
 
 The independent setting `hooks.prompt.ranking` accepts `off` (the default),
 `literal` and `qwen`. The last two modes may rank the existing verified

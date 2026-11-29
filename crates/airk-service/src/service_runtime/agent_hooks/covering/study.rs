@@ -46,6 +46,15 @@ impl Broker {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum TopPair {
+    Unbounded,
+    Tie,
+    Strict,
+}
+
+type Ranked = (Vec<String>, Value, Option<TopPair>);
+
 #[derive(Debug)]
 pub(super) struct Decision {
     target: String,
@@ -54,7 +63,7 @@ pub(super) struct Decision {
     target_hash: Value,
     ids: Vec<String>,
     binding: String,
-    response: Result<(Vec<String>, Value), &'static str>,
+    response: Result<Ranked, &'static str>,
 }
 
 async fn exchange(
@@ -95,7 +104,7 @@ fn verify(
     token: &str,
     binding: &str,
     ids: &[String],
-) -> Result<(Vec<String>, Value), &'static str> {
+) -> Result<Ranked, &'static str> {
     if response["token"] != token || response["binding"] != binding {
         return Err("study_wrong_binding");
     }
@@ -124,10 +133,40 @@ fn verify(
     {
         return Err("study_invalid_order");
     }
+    // Older frozen brokers report order only and remain eligible for the original single hint.
+    let pair = if let Some(raw) = response.get("scores") {
+        let values: Vec<f64> =
+            serde_json::from_value(raw.clone()).map_err(|_| "study_invalid_scores")?;
+        if values.len() != ids.len() || !values.iter().all(|v| (0.0..=1.0).contains(v)) {
+            return Err("study_invalid_scores");
+        }
+        let mut indices: Vec<_> = (0..ids.len()).collect();
+        indices.sort_by(|&a, &b| values[b].partial_cmp(&values[a]).unwrap());
+        if !indices.iter().map(|&i| &ids[i]).eq(order.iter()) {
+            return Err("study_invalid_scores");
+        }
+        match indices.as_slice() {
+            [first, second, rest @ ..]
+                if rest
+                    .first()
+                    .is_none_or(|&next| values[*second] > values[next]) =>
+            {
+                Some(if values[*first] == values[*second] {
+                    TopPair::Tie
+                } else {
+                    TopPair::Strict
+                })
+            }
+            _ => Some(TopPair::Unbounded),
+        }
+    } else {
+        None
+    };
     Ok((
         order,
         json!({"model":MODEL,"model_sha256":MODEL_SHA256,"receipt_sha256":response["receipt_sha256"],
         "scoring_us":response["scoring_us"],"binding":binding}),
+        pair,
     ))
 }
 
@@ -229,6 +268,30 @@ pub(super) async fn evaluate(
     })
 }
 
+fn ambiguity(
+    pair: Option<TopPair>,
+    order: &[String],
+    scores: &[(usize, &ranking::Candidate)],
+) -> Option<&'static str> {
+    let [first, second, ..] = order else {
+        return None;
+    };
+    match pair? {
+        TopPair::Unbounded => None,
+        TopPair::Tie => Some("exact_model_tie"),
+        TopPair::Strict => {
+            let [(a, winner), (b, runner), rest @ ..] = scores else {
+                return None;
+            };
+            (a > b
+                && rest.first().is_none_or(|(c, _)| b > c)
+                && winner.id == *second
+                && runner.id == *first)
+                .then_some("strict_top_two_reversal")
+        }
+    }
+}
+
 pub(super) fn apply(
     cx: &Context<'_>,
     reply: &Value,
@@ -249,8 +312,21 @@ pub(super) fn apply(
     } else {
         Err("study_input_drift")
     };
+    let mut ambiguous = None;
+    let mut literal = None;
     let (source, reason, model) = match result {
-        Ok((order, model)) => {
+        Ok((order, model, pair)) => {
+            if pair.is_some() {
+                let scores = ranking::literal_scores(query, rows);
+                let by_id: std::collections::BTreeMap<_, _> =
+                    scores.iter().map(|(n, row)| (&row.id, n)).collect();
+                literal = Some(rows.iter().map(|r| *by_id[&r.id]).collect::<Vec<_>>());
+                if cx.s.covering_max_tests >= 2
+                    && let Some(reason) = ambiguity(pair, &order, &scores)
+                {
+                    ambiguous = Some((reason, [order[0].clone(), order[1].clone()]));
+                }
+            }
             files.order = order
                 .iter()
                 .filter_map(|id| rows.iter().find(|r| &r.id == id))
@@ -262,6 +338,13 @@ pub(super) fn apply(
     };
     let mut audit = ranking::audit(arm, source, rows, &files.order, model, reason);
     audit["binding"] = json!(decision.binding);
+    if let Some(scores) = literal {
+        audit["literal_scores"] = json!(scores);
+    }
+    if let Some((reason, pair)) = ambiguous {
+        audit["ambiguity"] = json!(reason);
+        audit["ambiguous_pair"] = json!(pair);
+    }
     Some(audit)
 }
 
@@ -285,10 +368,60 @@ fn study_order_requires_bound_real_model_evidence_and_an_exact_permutation() {
         ("ordered", json!(["first", "first"])),
         ("ordered", json!(["second"])),
         ("ordered", json!(["second", "foreign"])),
+        ("scores", json!([0.7])),
+        ("scores", json!([1.2, 0.7])),
+        ("scores", json!([0.8, 0.3])),
     ] {
         let mut changed = good.clone();
         changed[key] = bad;
         assert!(check(&changed).is_err(), "accepted tampered {key}");
+    }
+}
+
+#[test]
+fn second_hint_matches_the_ten_preregistered_ambiguity_examples() {
+    // Numeric examples from the prospective independent criterion. Divide ordinal model values
+    // by five to use the broker's probability scale; the policy compares order and equality.
+    let cases: &[(&[u8], &[usize], bool)] = &[
+        (&[3, 3, 1], &[0, 0, 0], true),
+        (&[3, 3, 3], &[2, 1, 0], false),
+        (&[4, 3, 1], &[2, 5, 1], true),
+        (&[4, 3, 1], &[5, 2, 1], false),
+        (&[4, 3, 1], &[2, 1, 5], false),
+        (&[4, 3, 3], &[2, 5, 1], false),
+        (&[4, 3, 1], &[1, 5, 1], false),
+        (&[4, 3], &[0, 0], false),
+        (&[4, 3], &[0, 1], true),
+        (&[5], &[4], false),
+    ];
+    let clues = ["one", "two", "three", "four", "five"];
+    for &(scores, literal, expected) in cases {
+        let rows: Vec<_> = literal
+            .iter()
+            .enumerate()
+            .map(|(i, n)| ranking::Candidate {
+                id: i.to_string(),
+                path: "tests".into(),
+                test: i.to_string(),
+                document: clues[..*n].join(" "),
+            })
+            .collect();
+        let ids: Vec<_> = rows.iter().map(|row| row.id.clone()).collect();
+        let values: Vec<_> = scores.iter().map(|&v| f64::from(v) / 5.0).collect();
+        let response = json!({"schema":"airk.study.4b.response/1","token":"token","binding":"request",
+            "model":MODEL,"model_sha256":MODEL_SHA256,"receipt_sha256":"1".repeat(64),"scoring_us":1,
+            "ordered":ids,"scores":values});
+        let (order, _, pair) = verify(&response, "study-4b", "token", "request", &ids).unwrap();
+        assert_eq!(
+            ambiguity(
+                pair,
+                &order,
+                &ranking::literal_scores(&clues.join(" "), &rows)
+            )
+            .is_some(),
+            expected,
+            "model={scores:?}, literal={literal:?}"
+        );
     }
 }
 

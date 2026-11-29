@@ -201,6 +201,8 @@ struct Addition {
     named_paths: BTreeSet<String>,
     skipped: usize,
     chosen: Option<String>,
+    ambiguous_pair: Option<[String; 2]>,
+    second: Option<String>,
 }
 
 impl Addition {
@@ -215,7 +217,7 @@ impl Addition {
         true
     }
 
-    /// One ranked, proved example for a source member returned by the current Read.
+    /// Render the first proved example and, for an explicitly ambiguous study pair, its runner-up.
     fn representative(
         &mut self,
         reply: &Value,
@@ -262,22 +264,46 @@ impl Addition {
             {
                 continue;
             }
+            let candidate = fact_id("cover-candidate", &[target, path, test]);
+            if self.chosen.is_some()
+                && self
+                    .ambiguous_pair
+                    .as_ref()
+                    .is_none_or(|pair| pair[1] != candidate)
+            {
+                continue;
+            }
             let fact = fact_id("cover-test", &[root, target, path, test]);
             if known(&fact) {
                 self.already_supplied = true;
                 return;
             }
-            let text = format!(
-                "Representative test for {}{}:\n- {}:{line}: {test} uses {symbol}",
-                wording.path(target),
-                wording.source(),
-                wording.path(path)
-            );
-            if self.append(&text, wording.max_bytes) {
-                self.facts.insert(fact);
-                self.chosen = Some(fact_id("cover-candidate", &[target, path, test]));
+            let bullet = format!("- {}:{line}: {test} uses {symbol}", wording.path(path));
+            let text = if self.chosen.is_some() {
+                bullet
+            } else {
+                format!(
+                    "Representative test for {}{}:\n{bullet}",
+                    wording.path(target),
+                    wording.source()
+                )
+            };
+            if !self.append(&text, wording.max_bytes) {
+                return;
             }
-            return;
+            self.facts.insert(fact);
+            if self.chosen.is_some() {
+                self.second = Some(candidate);
+                return;
+            }
+            let seek_second = self
+                .ambiguous_pair
+                .as_ref()
+                .is_some_and(|pair| pair[0] == candidate);
+            self.chosen = Some(candidate);
+            if !seek_second {
+                return;
+            }
         }
     }
 
@@ -894,6 +920,9 @@ pub(super) async fn covering_after_tool(
                 .observed_live_range(cx.key, &folder.root, path, line, line, source)
         };
         if let Some(lines) = returned {
+            addition.ambiguous_pair = audit
+                .as_ref()
+                .and_then(|a| serde_json::from_value(a.get("ambiguous_pair")?.clone()).ok());
             addition.representative(
                 &reply,
                 &files,
@@ -912,6 +941,9 @@ pub(super) async fn covering_after_tool(
         }
         if let Some(mut audit) = audit.take() {
             audit["selected"] = serde_json::json!(addition.chosen.take());
+            if let Some(second) = addition.second.take() {
+                audit["selected_second"] = serde_json::json!(second);
+            }
             audits.push(audit);
         }
         if read.is_some() && !addition.facts.is_empty() {
@@ -1072,6 +1104,61 @@ mod tests {
         native["ranked"] = json!([1, 0]);
         native["candidates"][1]["test_hash"] = json!("stale");
         assert!(ranking::native_order(&reply, &files, &rows, &native).is_none());
+    }
+
+    #[test]
+    fn second_hint_requires_a_delivered_leader_and_an_unseen_complete_verified_runner_up() {
+        let (root, reply) = fixture();
+        let alpha = fact_id("cover-candidate", &["Widget.cs", "Spec.cs", "Alpha"]);
+        let beta = fact_id("cover-candidate", &["Widget.cs", "Spec.cs", "Beta"]);
+        let beta_fact = fact_id("cover-test", &["root", "Widget.cs", "Spec.cs", "Beta"]);
+        let read = |pair, limit, known_beta, seen_beta| {
+            let mut addition = Addition {
+                ambiguous_pair: pair,
+                ..Default::default()
+            };
+            let files = WorkingFiles::read(&reply, root.path());
+            addition.representative(
+                &reply,
+                &files,
+                ("root", "Widget.cs"),
+                (
+                    &BTreeSet::from([2]),
+                    Wording {
+                        max_bytes: limit,
+                        ..Wording::default()
+                    },
+                ),
+                |fact| known_beta && fact == beta_fact,
+                |_, line, _| seen_beta && line == 4,
+            );
+            addition
+        };
+        let baseline = read(None, 4096, false, false);
+        assert_eq!(baseline.facts.len(), 1);
+        let pair = || Some([alpha.clone(), beta.clone()]);
+        let both = read(pair(), 4096, false, false);
+        assert_eq!(both.chosen, Some(alpha.clone()));
+        assert_eq!(both.second, Some(beta.clone()));
+        assert!(both.text.starts_with(&baseline.text));
+        assert!(both.text.ends_with("Spec.cs:4: Beta uses Widget"));
+        assert_eq!(both.facts.len(), 2);
+        for suppressed in [
+            read(pair(), both.text.len() - 1, false, false),
+            read(pair(), 4096, true, false),
+            read(pair(), 4096, false, true),
+            read(Some([beta.clone(), alpha]), 4096, false, false),
+        ] {
+            assert_eq!(suppressed.text, baseline.text);
+            assert_eq!(suppressed.facts, baseline.facts);
+            assert_eq!(suppressed.second, None);
+        }
+        std::fs::write(root.path().join("Spec.cs"), "stale").unwrap();
+        assert!(
+            read(Some([String::new(), beta]), 4096, false, false)
+                .facts
+                .is_empty()
+        );
     }
 
     #[test]

@@ -110,7 +110,10 @@ fn tokens(text: &str, out: &mut BTreeSet<String>) {
     }
 }
 
-pub(super) fn literal_order(clues: &str, rows: &[Candidate]) -> Vec<(String, String)> {
+pub(super) fn literal_scores<'a>(
+    clues: &str,
+    rows: &'a [Candidate],
+) -> Vec<(usize, &'a Candidate)> {
     let mut query = BTreeSet::new();
     tokens(clues, &mut query);
     let mut scores = Vec::new();
@@ -118,13 +121,16 @@ pub(super) fn literal_order(clues: &str, rows: &[Candidate]) -> Vec<(String, Str
         let mut features = BTreeSet::new();
         tokens(&row.document, &mut features);
         let score = query.intersection(&features).count();
-        if score > 0 {
-            scores.push((score, row));
-        }
+        scores.push((score, row));
     }
     scores.sort_by_key(|(score, _)| std::cmp::Reverse(*score));
     scores
+}
+
+pub(super) fn literal_order(clues: &str, rows: &[Candidate]) -> Vec<(String, String)> {
+    literal_scores(clues, rows)
         .into_iter()
+        .filter(|(score, _)| *score > 0)
         .map(|(_, row)| (row.path.clone(), row.test.clone()))
         .collect()
 }
