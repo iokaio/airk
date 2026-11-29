@@ -879,6 +879,67 @@ total (study so far $17.8, Gecko $80, Heron $45, Ibis $45) under $200. The
 series runs in two parallel streams by repository; results follow when it
 ends.
 
+#### Series Gecko results (gate A), 28 November 2026
+
+All 144 sessions ran: 16 tasks, three arms, three sessions each, Sonnet,
+$63.97 against the $70 ceiling (`agent-cost/Gecko/series.jsonl`, the first
+line with a cost for each session). Arms: **plain** (the control), **map**
+(the hand-made session map of step 0.3 at session start) and **map-tests**
+(the map, plus the covering tests and command after each edit). Both were
+delivered by a real hook (`study_hook.py`), not a prompt prefix.
+
+| Tasks | Arm | Cost | Against plain | Round trips | Test runs | Checks passed |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 12 coding | plain | $16.28 | | 10.5 | 2.92 | 30 / 36 |
+| | map | $14.83 | −8.9% | 10.4 | 2.44 | 29 / 35 |
+| | map-tests | $15.36 | −5.6% | 10.7 | 2.67 | 29 / 35 |
+| 4 tracing | plain | $6.19 | | 8.9 | | not graded |
+| | map | $5.78 | −6.6% | 8.3 | | not graded |
+| | map-tests | $5.54 | −10.4% | 8.3 | | not graded |
+| All 16 | plain | $22.47 | | 10.1 | | |
+| | map | $20.60 | −8.3% | 9.9 | | |
+| | map-tests | $20.91 | −6.9% | 10.1 | | |
+
+By task, the map arm cost less than plain on 13 of the 16 tasks and
+map-tests on 12. Mean wall time per coding session fell from 206 s to
+177 s with the map. The map added 2.2 to 4.4 KB at session start, and
+map-tests added up to 1.1 KB more after edits.
+
+What the series shows:
+
+- **The map lowers cost with correctness held.** The saving, about 8%, is
+  real but half the 15% goal of section 10.1. Checks are unchanged:
+  askthefiles-G3 and G4 fail in every arm and every session, and the other
+  ten coding tasks pass everywhere.
+- **Covering tests after an edit add nothing over the map on these tasks.**
+  map-tests is between plain and map on cost. It ran fewer tests than plain
+  but more than map, and its checks are the same. The agents mostly found and
+  ran the right tests already: plain averages under three test runs a session.
+- **Round trips barely move** (10.5 to 10.4 on coding tasks). The saving comes
+  from smaller turns, not fewer of them.
+
+Limits:
+
+- Three sessions a cell. The median spread of cost within a cell is $0.033,
+  so a per-task difference under about $0.05 is noise. Only the totals and
+  the 13-of-16 count carry weight.
+- The maps were made by hand by the rules of section 6.10. The built
+  generator (Phase 3) is measured by Heron.
+- Two coding sessions finished but have no grade: munarium-G3 map r1 and
+  munarium-G4 map-tests r2. They count as neither passed nor failed above.
+- askthefiles-G3 and G4 failing in all nine sessions each points at the
+  tasks or their checks rather than the arms. They are to be re-proved before
+  Heron uses them.
+- The 12 tracing answers per arm are not yet graded by their rubrics, so
+  only their cost is reported.
+
+Gate A reading, by the rule of Phase 0 ("if the map and the covering tests
+do not lower cost with correctness held, the phases below are reconsidered"):
+the map does lower cost with correctness held; the covering-tests addition
+does not add to it on these tasks. The phases continue; Heron part 1 measures
+the built map and the hook's covering tests with the product's own hooks.
+This is for the user's review.
+
 ### 5.9 Phase 1 results (from 28 November 2026)
 
 #### Accuracy by running (step 1.7)
@@ -2763,7 +2824,7 @@ section or step named holds the detail. Update this list as work closes.
 - [x] 0.2 Sixteen harder tasks with proven hidden checks
 - [x] 0.3 Hand-written maps and covering-test facts for the study repositories
 - [ ] 0.4 Series Gecko, three arms (running; price probe done, ceiling restated to $80)
-- [ ] Gate A: results in section 5, reviewed by the user
+- [ ] Gate A: results in section 5, reviewed by the user (results written into 5.8, 28 November 2026; review pending)
 
 ### Phase 1: the test facts, for every language
 
