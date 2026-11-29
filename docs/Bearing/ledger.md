@@ -641,3 +641,5 @@ The register and roadmap 0E/1A status are updated.
 - **Audit:** no foreign-owned files and no compilers. `D:\code\Github\airk\target` is back with the coordinator.
 - **Artifacts:** patch `artifacts/bearing/returns/C2-impl-claude-3.patch` (`16337370…`); report `…/C2-impl-claude-3-report.md`.
 - **Safety-only review:** Codex (`bearing-codex3`), dispatch `ctx_57c926ad3e4a`, items 1–6 (containment, blocking, turn and session integrity, no regression, fail-open, tests). The exceptions the user accepted are out of scope for this review.
+
+**Dispatch — N25-fixture-claude-1.** Claude worker, dispatch `ctx_9a8b625b5076`. Benchmark comparability fixture: a misleading pair with its explaining difference, a comparable pair, and the denominator for each. Copilot or Grok seals the key.
