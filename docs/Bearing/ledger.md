@@ -740,3 +740,5 @@ The coordinator checked ledger line 218. Report: `artifacts/bearing/returns/N29-
 - **Possibly stale:** the explanation of the connect mechanism at `performance.md:39` against `README:123`.
 
 The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N35-fixture-copilot-1.report.md` (`24472640…`). **Every case in Copilot's group now has a fixture.** Grok seals the key later.
+
+**Dispatch — N12-fixture-copilot-1.** Copilot, dispatch `ctx_85b254a754db`. Release-notes fixture for a Codex-owned case: release range, shipped changes, a trap change that was reverted, disabled or landed after the tag, and the existing notes checked. Copilot now authors fixtures for Codex cases; Grok seals their keys.
