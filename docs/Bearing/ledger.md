@@ -454,3 +454,5 @@ The coordinator checked both cited lines. Report: `artifacts/bearing/returns/C8-
 - **Proposal:** composed; it violates only the invariant.
 
 The coordinator checked the decision and both COMPAT-T3 versions. Report: `artifacts/bearing/returns/N6-fixture-copilot-1.report.md` (SHA-256 `AC753325…`). Copilot owns N6, so Grok seals it after C8.
+
+**Dispatch — N19-fixture-copilot-1.** Copilot, dispatch `ctx_0fe83083d6c5`, task `task_97597c33dbe7`, packet SHA-256 `56F3717A…`. It covers the accepted, the superseded or proposed, and the unresolved definition of one term.
