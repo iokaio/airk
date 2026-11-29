@@ -211,7 +211,7 @@ C2 integration and C3 wiring wait on this. Independent work continues.
 
 C3-impl-codex2-1 started ~00:05Z 30 Nov: packet SHA-256 `75826CA5…9DEB`, dispatch `ctx_69daafa95eee`, task `task_590fc45a9a1e`. Copilot is idle; the next independent oracle work for it waits on the replay format.
 
-## 30 November 2026 — C2 and runner returns, held-out keys, native inference blocker
+## 29 November 2026 — C2 and runner returns, held-out keys, native inference blocker
 
 **C2-impl-claude-1 returned (awaiting Codex review).** The Claude worker reported `worker_done`, succeeded, on base `101f67d4`.
 
@@ -280,3 +280,14 @@ Grading note: the runner refuses expectation files inside the build checkout. Se
 **N9-oracle-copilot-1 returned → verified.** Sealed key `artifacts/bearing/sealed/N9-oracle-copilot-1.report.md` (SHA-256 `224BE0AE…0667`) holds five controls: protected_downstream_unbounded_queue, genuinely_unbounded_inline, windows_platform_difference, config_edge_queue_secs_zero_and_concurrency and wrong_documentation_defaults. The coordinator confirmed that `IsolatedPdfLimits::validate` (munarium `isolated/mod.rs:104-121`) checks memory, CPU, wall clock, the output cap and concurrency between 1 and 64, but not `queue_wait`. Grok must not see this key.
 
 **Scratch cleanup.** The C2 worker has settled and its patch is exported. Its `%TEMP%` helpers were removed after checking each is owned by TYAI\tdotn: `c2fix.py`, `c2wire.py`, `c2contract.py`, `c2fmt.py`, `base_hooks.rs`, `base_settings.rs`, `new_hooks.rs`, `head.rs`, `tail.rs`. The retained copy of Codex’s `%TEMP%` report is gone too, and its fmt log moved to `artifacts/bearing/returns/0G-runner-codex-1-cargo-fmt.log`.
+
+**Correction: clock times.** The “~HH:MMZ” dispatch times in the entries above were the coordinator’s estimates, not observations, and they are wrong. The C3-impl-codex2-1 entry, the “Dispatches (~00:40Z)” and “(~01:00Z)” lines, and the previous section heading said 30 November. The observed time at this correction is 2026-11-29 22:28 UTC, and the heading now reads 29 November. Orca’s dispatch records hold the real start times. From here on, the ledger records only observed times.
+
+**INF-provision-codex-1 returned (partial).**
+
+- **Model: verified in place.** The `minilm-l6-v2-fp16-v1` profile at `artifacts/indexing-plan/minilm-fp16-build-inputs-r1/minilm-l6-v2-fp16-v1` passed the checked-in provisioner’s hash and size checks. Its `model.json` matches the pinned manifest byte for byte, and its native policy matches the catalog. Use `AIRK_BUNDLED_MODEL_DIR=D:\code\Github\airk\artifacts\indexing-plan\minilm-fp16-build-inputs-r1`.
+- **Static ORT: blocked.** `provision-static-onnx-runtime.py` failed at its first fetch with HTTP 404. The pinned source is `https://codeload.github.com/microsoft/onnxruntime/tar.gz/f2c39fe2f838cf35ce7da92824f5a5e3ee6e88a7` (278,646,793 bytes, SHA-256 `1b4ec55f…6c48`). It made one attempt with no retry. Nothing was written apart from receipts under `artifacts/bearing/static-onnx-runtime/` (report `inf-provision-codex-1-report.md`, `provision.*`). D: free was unchanged (about 1.2399 TB).
+- **Native replay and feature-enabled Clippy:** not run, 0 selected.
+- **Process check:** the Clippy run Codex saw in `target-codex` was its own earlier runner check (`bearing_replay`, timings `cargo-timing-20261129T2217…`). Codex2 builds only in `target-codex2`. No target had two owners at once.
+
+Next action: look for a verified local copy of that exact archive, or a verified static ORT build, from earlier campaigns before anything else.
