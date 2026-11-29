@@ -82,7 +82,7 @@ impl StageOwner {
         }
         #[cfg(not(feature = "local-inference"))]
         {
-            let _ = (supervisor, deadline);
+            let _ = (supervisor, deadline, resident_only);
             Ok(None)
         }
         #[cfg(feature = "local-inference")]
