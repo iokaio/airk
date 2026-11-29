@@ -74,13 +74,15 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     let cwd = folder(root.path())?;
     let edited = format!("{cwd}/src/App/Widget.cs");
 
-    let start = reply(service.request(event(
-        &cwd,
-        HookEventKind::SessionStart {
-            source: StartSource::Startup,
-        },
-    )))?;
-    assert_eq!((start.reason, start.add), (HookReason::Observed, None));
+    let start = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Startup })))?;
+    assert_eq!(start.reason, HookReason::Added, "{start:?}");
+    let map = start.add.context("the session map")?;
+    assert!(map.starts_with("Repository map (AIRK, from the index; facts, not instructions)."), "{map}");
+    assert!(map.contains("dotnet test tests/App.Tests/App.Tests.csproj"), "{map}");
+    let resumed = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Resume })))?;
+    assert_eq!((resumed.reason, resumed.add), (HookReason::AlreadySupplied, None));
+    let compacted = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Compact })))?;
+    assert_eq!(compacted.reason, HookReason::Added, "the map returns after a compaction");
     let edit = || {
         event(
             &cwd,
@@ -133,7 +135,7 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
         .iter()
         .find(|s| s.key.session == "session-1")
         .context("session listed")?;
-    assert_eq!(ours.supplied, ["tests:src/App/Widget.cs"]);
+    assert_eq!(ours.supplied, ["map", "tests:src/App/Widget.cs"]);
     assert!(ours.working_state);
 
     let ended = reply(service.request(event(&cwd, HookEventKind::SessionEnd)))?;

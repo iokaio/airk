@@ -14,6 +14,7 @@ use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, MAX_TOOL_ADDITION_BYTES, ToolKind},
     locate::{self, IndexRoot},
+    map::{MAP_SCHEMA, MapFocus},
     session::{Decision, PersistedSessions, Policy, SessionKey, SessionSummary, Sessions},
 };
 use serde_json::{Map, Value, json};
@@ -131,19 +132,15 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<HookRepl
                 hooks.sessions.prompt(&key);
                 return Ok(HookReply::nothing(HookReason::Observed));
             }
-            HookEventKind::SessionStart { .. } | HookEventKind::SubagentStart { .. } | HookEventKind::PreToolUse { .. } => {
+            HookEventKind::PreToolUse { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
-                // The session map arrives in Phase 3; the first version adds nothing here.
                 return Ok(HookReply::nothing(HookReason::Observed));
             }
-            HookEventKind::PostToolUse { .. } => {
+            HookEventKind::SessionStart { .. } | HookEventKind::SubagentStart { .. } | HookEventKind::PostToolUse { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
             }
         }
     }
-    let HookEventKind::PostToolUse { tool, paths } = &event.event else {
-        return Ok(HookReply::nothing(HookReason::Observed));
-    };
     if locate::silenced(&silent_folders(&control), &event.cwd, case_insensitive()) {
         return Ok(HookReply::nothing(HookReason::Silenced));
     }
@@ -165,6 +162,22 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<HookRepl
             Some(found) => found,
             None => return Ok(HookReply::nothing(HookReason::NotIndexed)),
         },
+    };
+    // Session start and sub-agent start: the session map, once a record (decision A8).
+    let paths = match &event.event {
+        HookEventKind::SessionStart { source } => {
+            let again = *source == airk_core::agent_assist::hook::StartSource::Compact;
+            return map_at_start(state, &control, &key, &folder.index, MapFocus::Full, again, now).await;
+        }
+        HookEventKind::SubagentStart { agent_type } => {
+            let focus = MapFocus::for_agent_type(agent_type.as_deref());
+            return map_at_start(state, &control, &key, &folder.index, focus, false, now).await;
+        }
+        HookEventKind::PostToolUse { paths, .. } => paths,
+        _ => return Ok(HookReply::nothing(HookReason::Observed)),
+    };
+    let HookEventKind::PostToolUse { tool, .. } = &event.event else {
+        return Ok(HookReply::nothing(HookReason::Observed));
     };
     // Edited paths inside the working tree, relative to its top, which is also their indexed path.
     let tree = IndexRoot { index: folder.index.clone(), root: working_root.clone() };
@@ -201,6 +214,56 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<HookRepl
         ToolKind::Other => Ok(HookReply::nothing(HookReason::NothingToAdd)),
         ToolKind::Edit => covering_after_edit(state, &control, &key, &folder, &inside, now).await,
     }
+}
+
+/// The session map for a new session or sub-agent, through the canonical read of the located index.
+/// Given once a record; after a compaction (the client's `compact` start, or a marked record) again.
+async fn map_at_start(
+    state: &Arc<State>,
+    control: &Path,
+    key: &SessionKey,
+    index: &str,
+    focus: MapFocus,
+    again: bool,
+    now: u64,
+) -> anyhow::Result<HookReply> {
+    let fact = "map";
+    let decision = {
+        let hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+        hooks.sessions.decide(&hooks.policy, key, fact)
+    };
+    if decision == Decision::AlreadySupplied && !again {
+        return Ok(HookReply::nothing(HookReason::AlreadySupplied));
+    }
+    let mut arguments = Map::new();
+    arguments.insert("focus".into(), serde_json::to_value(focus)?);
+    let response = open_reads::response(
+        state,
+        open_reads::OpenCall {
+            index_names: vec![index.to_owned()],
+            set_names: Vec::new(),
+            workspace: None,
+            configured_scope: None,
+            tool: "airk_session_map".into(),
+            arguments,
+            mode: airk_core::service::ToolResponseMode::Full,
+            client: airk_core::usage::ClientFamily::ClaudeCode,
+        },
+    )
+    .await;
+    let Some(map) = tool_reply(&response, MAP_SCHEMA) else {
+        return Ok(HookReply::nothing(HookReason::NothingToAdd));
+    };
+    let Some(text) = map.get("text").and_then(Value::as_str).filter(|text| !text.is_empty()) else {
+        return Ok(HookReply::nothing(HookReason::NothingToAdd));
+    };
+    let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+    let policy = hooks.policy.clone();
+    hooks.sessions.supplied(&policy, key, fact, now);
+    // The map is a session's own starting context, not a per-request addition.
+    hooks.sessions.prompt(key);
+    hooks.save(control);
+    Ok(HookReply::added(text.to_owned()))
 }
 
 /// Files the session must have read, with nothing edited, before reads count as tracing work.

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 
 pub mod hook;
 pub mod locate;
+pub mod map;
 pub mod session;
 pub mod test_catalog;
 pub mod tools;

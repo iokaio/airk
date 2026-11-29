@@ -4903,6 +4903,96 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "The repository map AIRK gives an agent at session start, from index structure only: what the repository is, how to test each test project, where tests live, and the main components with their entry points, sized by the map rule. focus=components or testing gives the smaller map a sub-agent of that kind receives.",
+      "inputSchema": {
+        "$defs": {
+          "MapFocus": {
+            "description": "Which parts a map carries: everything at session start; a smaller map for a sub-agent, by its kind.",
+            "oneOf": [
+              {
+                "enum": [
+                  "full"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "components",
+                "description": "For a sub-agent that explores: what the repository is and its components.",
+                "type": "string"
+              },
+              {
+                "const": "testing",
+                "description": "For a sub-agent that changes code: what the repository is and how to test.",
+                "type": "string"
+              }
+            ]
+          },
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "focus": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MapFocus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "full (the default), components or testing: the parts a sub-agent of that kind is given."
+          },
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "project": {
+            "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          }
+        },
+        "type": "object"
+      },
+      "name": "session_map"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. On a combined connection it reports each selected project and index. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
@@ -9144,6 +9234,91 @@
         "openWorldHint": false,
         "readOnlyHint": true
       },
+      "description": "The repository map AIRK gives an agent at session start, from index structure only: what the repository is, how to test each test project, where tests live, and the main components with their entry points, sized by the map rule. focus=components or testing gives the smaller map a sub-agent of that kind receives.",
+      "inputSchema": {
+        "$defs": {
+          "MapFocus": {
+            "description": "Which parts a map carries: everything at session start; a smaller map for a sub-agent, by its kind.",
+            "oneOf": [
+              {
+                "enum": [
+                  "full"
+                ],
+                "type": "string"
+              },
+              {
+                "const": "components",
+                "description": "For a sub-agent that explores: what the repository is and its components.",
+                "type": "string"
+              },
+              {
+                "const": "testing",
+                "description": "For a sub-agent that changes code: what the repository is and how to test.",
+                "type": "string"
+              }
+            ]
+          },
+          "ResponseMode": {
+            "enum": [
+              "terse",
+              "full"
+            ],
+            "type": "string"
+          }
+        },
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "additionalProperties": false,
+        "properties": {
+          "focus": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/MapFocus"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "full (the default), components or testing: the parts a sub-agent of that kind is given."
+          },
+          "include_status": {
+            "default": false,
+            "description": "Include current freshness/readiness even when unchanged on this connection.",
+            "type": "boolean"
+          },
+          "reply_detail": {
+            "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+            "enum": [
+              "lean",
+              "rich",
+              null
+            ],
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "response_mode": {
+            "anyOf": [
+              {
+                "$ref": "#/$defs/ResponseMode"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+          }
+        },
+        "type": "object"
+      },
+      "name": "airk_session_map"
+    },
+    {
+      "annotations": {
+        "destructiveHint": false,
+        "openWorldHint": false,
+        "readOnlyHint": true
+      },
       "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
       "inputSchema": {
         "$defs": {
@@ -12523,6 +12698,91 @@
           "openWorldHint": false,
           "readOnlyHint": true
         },
+        "description": "The repository map AIRK gives an agent at session start, from index structure only: what the repository is, how to test each test project, where tests live, and the main components with their entry points, sized by the map rule. focus=components or testing gives the smaller map a sub-agent of that kind receives.",
+        "inputSchema": {
+          "$defs": {
+            "MapFocus": {
+              "description": "Which parts a map carries: everything at session start; a smaller map for a sub-agent, by its kind.",
+              "oneOf": [
+                {
+                  "enum": [
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "const": "components",
+                  "description": "For a sub-agent that explores: what the repository is and its components.",
+                  "type": "string"
+                },
+                {
+                  "const": "testing",
+                  "description": "For a sub-agent that changes code: what the repository is and how to test.",
+                  "type": "string"
+                }
+              ]
+            },
+            "ResponseMode": {
+              "enum": [
+                "terse",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "focus": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MapFocus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "full (the default), components or testing: the parts a sub-agent of that kind is given."
+            },
+            "include_status": {
+              "default": false,
+              "description": "Include current freshness/readiness even when unchanged on this connection.",
+              "type": "boolean"
+            },
+            "reply_detail": {
+              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+              "enum": [
+                "lean",
+                "rich",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "response_mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResponseMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            }
+          },
+          "type": "object"
+        },
+        "name": "airk_session_map"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
         "description": "Use before broad parallel retrieval, or when you need the publication token or readiness. Returns the index publication, source-update state, semantic readiness and query_concurrency, the ceiling on parallel evidence reads; a read beyond it waits or gets a typed retry. observed_unix_ms and cache_age_ms give the observation age; an unknown result means readiness was not observed in time. Does not start indexing or repair.",
         "inputSchema": {
           "$defs": {
@@ -15817,6 +16077,96 @@
           "type": "object"
         },
         "name": "search_passages"
+      },
+      {
+        "annotations": {
+          "destructiveHint": false,
+          "openWorldHint": false,
+          "readOnlyHint": true
+        },
+        "description": "The repository map AIRK gives an agent at session start, from index structure only: what the repository is, how to test each test project, where tests live, and the main components with their entry points, sized by the map rule. focus=components or testing gives the smaller map a sub-agent of that kind receives.",
+        "inputSchema": {
+          "$defs": {
+            "MapFocus": {
+              "description": "Which parts a map carries: everything at session start; a smaller map for a sub-agent, by its kind.",
+              "oneOf": [
+                {
+                  "enum": [
+                    "full"
+                  ],
+                  "type": "string"
+                },
+                {
+                  "const": "components",
+                  "description": "For a sub-agent that explores: what the repository is and its components.",
+                  "type": "string"
+                },
+                {
+                  "const": "testing",
+                  "description": "For a sub-agent that changes code: what the repository is and how to test.",
+                  "type": "string"
+                }
+              ]
+            },
+            "ResponseMode": {
+              "enum": [
+                "terse",
+                "full"
+              ],
+              "type": "string"
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema",
+          "additionalProperties": false,
+          "properties": {
+            "focus": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/MapFocus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "full (the default), components or testing: the parts a sub-agent of that kind is given."
+            },
+            "include_status": {
+              "default": false,
+              "description": "Include current freshness/readiness even when unchanged on this connection.",
+              "type": "boolean"
+            },
+            "project": {
+              "description": "Configured project binding. Needed only when this connection has several and no default; the projects operation lists them.",
+              "pattern": "^[0-9a-f]{64}$",
+              "type": "string"
+            },
+            "reply_detail": {
+              "description": "Lean/Rich changes available fact projection, never retention. Reads without an alternate projection keep their existing payload. Omission preserves legacy defaults; conflicts with compact reject. Search full_chunks is independent.",
+              "enum": [
+                "lean",
+                "rich",
+                null
+              ],
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "response_mode": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/ResponseMode"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Terse is the default. Full adds provenance, coverage and readiness detail; for gather_context it is the complete reply, including passages the short map leaves out. It does not widen the search."
+            }
+          },
+          "type": "object"
+        },
+        "name": "session_map"
       },
       {
         "annotations": {

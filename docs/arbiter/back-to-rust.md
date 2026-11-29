@@ -1790,6 +1790,7 @@ measurement.*
 | 23 | Names and reply shapes of the two tools | Names `find_code` and `related_code`, since a bare `find` reads like the agent's own file search. Reply schemas `airk.agent.find/1` and `airk.agent.related/1`, owned in Rust and recorded in the MCP contract before code |
 | 24 | Is the code-to-test map a new index format | Two steps. First a view derived when an index is opened, with no format change, used to measure accuracy. Stored in the index only after it meets the bar of question 9, as a new format with a rebuild, by a recorded contract decision at that time |
 | 25 | Is running tests in scope | No. AIRK says which tests and how. Reconsider only if agents still run the wrong tests after being told |
+| 26 | A help tool beside the two (raised by the user, 28 November 2026) | **Decided by the user, 28 November 2026: approved for Phase 5 (step 5.3).** A third MCP tool `airk_help` taking one `question` in plain words and returning the one to three short help documents that best match it, under a byte budget. It answers how AIRK works for people asking through an agent; it does not retrieve code, so it does not compete with `find_code` and `related_code`. Its cost is one short definition in every session's cached prefix. Contract A13 and `MCP_TOOLS` are amended in 5.3, when it is built |
 
 *About proving it.*
 
@@ -2496,6 +2497,7 @@ Costs no agent credits. Its steps may start while Gecko runs.
 | --- | --- | --- |
 | 5.1 | CLI: tests for a symbol or a file, what belongs with a file, the map, sessions | `airkctl`, CLI reference regenerated |
 | 5.2 | Explorer and Workbench: the same four views, through `airkctl tools call` as every read goes today | `packages/vscode` |
+| 5.3 | Help rewritten after the changes land (asked by the user, 28 November 2026): the help topics become small documents, one question each, with a title and the words people use for it, so a help call can pick the right ones from a plain-language question; stale topics about the dropped tools are removed; `airk_help` (question 26) serves them as the third MCP tool, with its pins, schema and contract amendment | `airk-mcp/src/help`, regenerated help manifest |
 
 - **Checks:** type check, behavior tests and regenerated assets for the
   extension; parity comparisons on full results.
@@ -2716,10 +2718,18 @@ section or step named holds the detail. Update this list as work closes.
 
 ### Phase 3: the session map
 
-- [ ] 3.1 Map generator with the size rule
-- [ ] 3.2 Generation after publication, held by publication token
-- [ ] 3.3 Session start, sub-agent start and `compact` handling
-- [ ] 3.4 The map shown in the CLI and Explorer
+- [x] 3.1 Map generator with the size rule (28 November 2026; contract A8;
+  `airk-kernel/tests/session_map.rs`: planted instruction text stays out,
+  same bytes from a fresh kernel, budget held on the fixture; the size
+  rule's four classes checked as values, not on indexes of each size)
+- [x] 3.2 Held by publication token (at most 32 maps). Generated on the
+  first request for a publication rather than as the publication
+  commits, so no hook into the commit path was needed; the first hook of
+  a new publication pays the generation
+- [x] 3.3 Session start, sub-agent start by type and `compact`
+  (`airk-cli/tests/agent_hooks.rs`, 11 passed through a reviewed service)
+- [ ] 3.4 The map shown in the CLI and Explorer: CLI done through
+  `airkctl tools call airk_session_map`; Explorer moves to 5.2
 - [ ] Series Heron, part 2
 - [ ] Gate C: Heron reviewed by the user
 
@@ -2737,6 +2747,7 @@ section or step named holds the detail. Update this list as work closes.
 
 - [ ] 5.1 CLI commands and reference
 - [ ] 5.2 Explorer and Workbench views
+- [ ] 5.3 Help as small documents, served by `airk_help` (question 26, approved)
 
 ### Phase 6: Codex and Copilot
 

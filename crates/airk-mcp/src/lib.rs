@@ -446,6 +446,16 @@ pub struct PathArgs {
 
 #[derive(Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
+pub struct SessionMapArgs {
+    #[serde(flatten)]
+    pub response: ResponseArgs,
+    /// full (the default), components or testing: the parts a sub-agent of that kind is given.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub focus: Option<airk_core::agent_assist::map::MapFocus>,
+}
+
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct CoveringTestsArgs {
     #[serde(flatten)]
     pub response: ResponseArgs,
@@ -1403,6 +1413,23 @@ impl AirkServer {
                 )
             },
         )
+        .await
+    }
+
+    #[tool(
+        name = "airk_session_map",
+        description = "The repository map AIRK gives an agent at session start, from index structure only: what the repository is, how to test each test project, where tests live, and the main components with their entry points, sized by the map rule. focus=components or testing gives the smaller map a sub-agent of that kind receives.",
+        annotations(
+            read_only_hint = true,
+            destructive_hint = false,
+            open_world_hint = false
+        )
+    )]
+    async fn session_map(&self, Parameters(args): Parameters<SessionMapArgs>) -> CallToolResult {
+        let focus = args.focus.unwrap_or(airk_core::agent_assist::map::MapFocus::Full);
+        self.execute_response(UsageOperation::SessionMap, args.response, move |kernel| {
+            kernel.session_map(focus).map(|map| (*map).clone())
+        })
         .await
     }
 

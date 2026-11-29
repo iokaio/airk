@@ -170,6 +170,35 @@ stale program:
 - Not yet covered: the macOS and Linux installers (outside this campaign's
   Windows scope).
 
+## Decision A8: the session map, `airk.agent.map/1`
+
+Recorded 28 November 2026 for Phase 3 (`docs/arbiter/back-to-rust.md`
+section 6.10, "The session map" and "Map size").
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `airk.agent.map/1` |
+| `publication` | The publication token the map describes |
+| `focus` | `full` at session start; `components` for a sub-agent that explores, searches, plans or researches; `testing` for any other sub-agent |
+| `files` | Indexed files counted for the size rule |
+| `budget_tokens` | Under 500 files 1,000; under 5,000 2,500; under 50,000 4,000; otherwise 6,000 |
+| `approximate_tokens` | Bytes of `text` divided by four, rounded up; never above `budget_tokens` |
+| `cuts` | Parts left out to fit; each is also said in `text` |
+| `text` | The map: languages, test projects with catalog commands (placeholders `<Class>` and `<test>`), test folders, components and entry points |
+
+- Built from index structure only: paths, languages, roles and project
+  files classified by the test catalog (A1). No free text from a
+  repository file is copied in, so a file cannot plant instructions in
+  what the hooks inject. The hook prefixes it as facts, not instructions.
+- Deterministic: the same publication and focus give the same bytes. The
+  kernel holds at most 32 maps in memory, keyed by collection,
+  publication and focus; a new publication makes a new map.
+- Delivery: the session-start hook adds it once per session as fact
+  `map` (A5), again after a compaction, and not on resume; a sub-agent
+  start adds the focused map. The `airk_session_map` operation serves the
+  same map to the CLI (`airkctl tools call airk_session_map`); it is not
+  on MCP (A13).
+
 ## Decision A9: the `find_code` reply, `airk.agent.find/1`
 
 Recorded 28 November 2026 for Phase 4 (plan section 10.4), before code; the
