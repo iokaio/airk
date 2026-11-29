@@ -170,6 +170,88 @@ stale program:
 - Not yet covered: the macOS and Linux installers (outside this campaign's
   Windows scope).
 
+### A4 and A7 amended, 28 November 2026: Codex and GitHub Copilot (Phase 6)
+
+From the delivery probes of `docs/arbiter/back-to-rust.md` section 5.10
+(Codex 0.171.0, Copilot CLI 1.0.117):
+
+- `HookClient` gains `codex` and `copilot`; `copilot` is Copilot's CLI and its
+  VS Code agent, which share one hook runtime and one user configuration.
+  The change is additive: an `airk.agent.hook/1` event or an
+  `agent-sessions.json` key naming `claude-code` reads as before. Each
+  client's family (`claude`, `codex`, `copilot`) selects its
+  `map.clientCap.*`.
+- `airkctl hook <client> [event]`. Codex sends Claude Code's field names
+  (`session_id`, `cwd`, `hook_event_name`, `source`, `tool_name`,
+  `tool_input`, `agent_id`, `agent_type`) and takes the same
+  `hookSpecificOutput.additionalContext` output on the same five events.
+  Copilot sends camelCase fields (`sessionId`, `cwd`, `source`, `toolName`,
+  `toolArgs`, `agentId`, `agentType`) and no event name, so its command line
+  carries the event (`hook copilot postToolUse`); it takes
+  `{"additionalContext": ...}` on session start, sub-agent start, prompt and
+  after a tool. Under a Claude Code event name Copilot sends Claude Code's
+  fields, which the adapter also reads.
+- Tool kinds: Codex `apply_patch` is an edit (paths from the patch's `***
+  Add/Update/Delete File:` and `*** Move to:` lines, relative to `cwd`);
+  Codex reads and searches through its shell, which is `other`. Copilot
+  `apply_patch`, `edit`, `create`, `write`, `str_replace` and `insert` are
+  edits, `view` a read, `rg`, `grep` and `glob` searches. Copilot's source
+  `new` is a startup.
+- A7 for the two clients, user level only, nothing in a repository:
+  Codex in `CODEX_HOME/hooks.json` (else `~/.codex/hooks.json`), the same
+  group shape as Claude Code, each handler with `command` (`"<airkctl>" hook
+  codex`, forward slashes) and `commandWindows` (`& "<airkctl>" hook codex`:
+  Codex runs Windows hooks through PowerShell, where a quoted program needs
+  the call operator), `SessionEnd` at most 3 seconds (Codex's ceiling), and
+  `additionalContextLimit` on `SessionStart` and `SubagentStart` set to the
+  largest map budget plus a quarter, rounded up to a hundred (7,500 with the
+  default budgets). Copilot in the `hooks` key of `COPILOT_HOME/settings.json`
+  (else `~/.copilot/settings.json`), one entry per event with `bash`,
+  `powershell` and `timeoutSec`, for `sessionStart`, `subagentStart`,
+  `userPromptSubmitted`, `postToolUse`, `preCompact` and `sessionEnd`. No
+  `preToolUse`: Copilot denies the tool call when that hook fails, so a
+  missing `airkctl` would block every tool.
+- An entry is AIRK's when every command field in it names `airkctl` and runs
+  ` hook <adapter>` as a whole word. Codex skips a new or changed hook until
+  the user trusts it (`/hooks` in Codex), and trust is tied to the hook's
+  hash, so each command is one stable line naming the installed `airkctl` at
+  its version-free path; `install` reports this beside a changed Codex file.
+  A repair that changes a Codex limit or path needs the user's trust again.
+- `agents connect --client codex` installs Codex's entries and `--client
+  vscode` Copilot's, beside the MCP entry. `agents hooks <action> --client
+  claude|codex|copilot` acts on one client; without `--client`, `install` is
+  Claude Code's (as before) and `repair`, `remove` and `status` run for all
+  three, each result under `clients`. `airkctl service uninstall` includes
+  these results in its response. Windows setup selects each client separately
+  so it can log which client and action failed and continue with the others.
+- `map.clientCap.codex` now defaults to 0 (no cut), since the installed
+  entries raise Codex's own limit (2,500 by default) above the largest map
+  budget; set it to 2500 for entries written by hand.
+- Known limits (section 5.10): Copilot fired no tool hook inside either
+  sub-agent, so a Copilot sub-agent gets no covering tests or related
+  locations; Copilot documents that its `general-purpose` sub-agent emits no
+  start event (CLI 1.0.117 did emit one in the probe; VS Code was not
+  probed), so such a sub-agent may get no map; context added at Copilot's
+  `explore` sub-agent start did not reach that agent in the probe; whether
+  Copilot runs session start again after compaction is not documented and
+  was not probed; Codex sub-agents inherit the parent's session-start
+  context, so a Codex sub-agent may see both maps.
+
+### Manual hook setup, repair and removal
+
+The [D8 writer contract](../../../airkctl/src/agents/config/CONTRACT.md) applies to automatic hook edits. AIRK can create an absent file without replacing another file when its path passes the private-file checks. Once the file exists, automatic replacement requires the retained-publication checks, including Git and package exclusions. Ordinary home profiles require a manual edit. A successful MCP connection can report a separate hook refusal.
+
+1. Run `rk agents hooks status --client codex`, substituting `claude` or `copilot` as appropriate. The `file` field names the user-level file, `command` gives the installed executable and first event's command, and `events` reports the presence and currency of each entry. An ordinary profile can use these reads even when the writer refuses replacement, subject to its read checks.
+2. For installation, open that file and append one AIRK entry to each event's array under the top-level `hooks` key. Create the key or array if missing. Use the installed executable's absolute, version-free path. The table below shows a single entry in each client's `SessionStart` or `sessionStart` array with default limits. Replace the sample path and JSON-escape the resulting command strings. The [event lists, shell quoting and entry builder](../../../airkctl/src/agents/config/hooks.rs) define the exact names, matchers, timeouts and platform commands for every event.
+3. For repair, update the existing AIRK entries to match the current installed path and settings, filling any missing AIRK events. Preserve unrelated entries, including other handlers in an event array. For removal, delete only the AIRK entries. An event array or the `hooks` key can be removed when empty. Check the per-event results again with `agents hooks status`.
+4. In Codex, run `/hooks` to review and trust new or changed entries, including edits to the command, timeout or context limit. Codex silently skips untrusted hooks.
+
+| Client | Example entry for session start (one array element) |
+| --- | --- |
+| Claude Code | `{"hooks":[{"type":"command","command":"\"C:/AIRK/bin/airkctl.exe\" hook claude-code","timeout":5}]}` |
+| Codex | `{"hooks":[{"type":"command","command":"\"C:/AIRK/bin/airkctl.exe\" hook codex","commandWindows":"& \"C:\\AIRK\\bin\\airkctl.exe\" hook codex","timeout":5,"additionalContextLimit":7500}]}` |
+| Copilot | `{"type":"command","bash":"\"C:/AIRK/bin/airkctl.exe\" hook copilot sessionStart","powershell":"& \"C:\\AIRK\\bin\\airkctl.exe\" hook copilot sessionStart","timeoutSec":5}` |
+
 ## Decision A8: the session map, `airk.agent.map/1`
 
 Recorded 28 November 2026 for Phase 3 (`docs/arbiter/back-to-rust.md`

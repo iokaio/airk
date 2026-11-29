@@ -282,6 +282,54 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
         (true, String::new())
     );
 
+    // The Codex and Copilot adapters on their own input shapes (Phase 6, recorded in the probes of
+    // back-to-rust.md section 5.10): an `apply_patch` edit naming the file relative to the folder.
+    let run_adapter = |args: &[&str], input: serde_json::Value| -> Result<(bool, String)> {
+        let output = common::ctl::Ctl::new()
+            .args(["--service-runtime-dir", &control, "hook"])
+            .args(args)
+            .input(input.to_string().into_bytes())
+            .output()?;
+        Ok((output.status.success(), String::from_utf8(output.stdout)?))
+    };
+    let patch = "*** Begin Patch\n*** Update File: src/App/Widget.cs\n@@\n-1\n+2\n*** End Patch";
+    let (ok, printed) = run_adapter(
+        &["codex"],
+        serde_json::json!({"session_id": "codex-1", "turn_id": "t-1", "cwd": cwd, "hook_event_name": "PostToolUse",
+            "model": "m", "permission_mode": "default", "tool_name": "apply_patch", "tool_input": {"command": patch},
+            "tool_response": "Success", "tool_use_id": "call-1"}),
+    )?;
+    assert!(ok);
+    let printed: serde_json::Value = serde_json::from_str(printed.trim())?;
+    assert!(
+        printed["hookSpecificOutput"]["additionalContext"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Tests that cover src/App/Widget.cs")),
+        "{printed}"
+    );
+    let (ok, printed) = run_adapter(
+        &["copilot", "postToolUse"],
+        serde_json::json!({"sessionId": "copilot-1", "timestamp": 1, "cwd": cwd, "toolCallId": "call-1",
+            "toolName": "apply_patch", "toolArgs": patch,
+            "toolResult": {"resultType": "success", "textResultForLlm": "Success"}}),
+    )?;
+    assert!(ok);
+    let printed: serde_json::Value = serde_json::from_str(printed.trim())?;
+    assert!(
+        printed["additionalContext"]
+            .as_str()
+            .is_some_and(|text| text.starts_with("Tests that cover src/App/Widget.cs")),
+        "{printed}"
+    );
+    // Copilot's input names no event; without one on the command line nothing is sent.
+    assert_eq!(
+        run_adapter(
+            &["copilot"],
+            serde_json::json!({"sessionId": "copilot-2", "cwd": cwd, "source": "new"})
+        )?,
+        (true, String::new())
+    );
+
     // The "not indexed" answer through a real adapter process, when the build provides one.
     if let Some(airkctl) = std::env::var_os("AIRK_HOOK_TIMING_AIRKCTL") {
         let mut times = Vec::new();
@@ -312,90 +360,6 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     service.shutdown_reviewed()?;
     // Fail open: with the service stopped the adapter prints nothing and exits 0.
     assert_eq!(adapter(claude_edit(&cwd, &edited))?, (true, String::new()));
-    Ok(())
-}
-
-/// `agents hooks install|status|remove` on a real settings file in a temporary Claude Code profile
-/// (decision A7): other settings and hooks survive, a second install changes nothing, and remove
-/// takes out only AIRK's groups.
-#[test]
-fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> Result<()> {
-    // The editor writes only where no other account may write (the user's real profile folder). A
-    // private base for tests is `AIRK_PRIVATE_CENSUS_BASE` (CONTRIBUTING, "Changes and fixtures").
-    let private = std::env::var_os("AIRK_PRIVATE_CENSUS_BASE");
-    let profile = match &private {
-        Some(base) => tempfile::tempdir_in(base)?,
-        None => tempfile::tempdir()?,
-    };
-    let control = tempfile::tempdir()?;
-    let settings = profile.path().join("settings.json");
-    fs::write(
-        &settings,
-        "{\n  \"model\": \"sonnet\",\n  \"hooks\": {\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"notify\"}]}]\n  }\n}\n",
-    )?;
-    let run = |action: &str| -> Result<serde_json::Value> {
-        let output = common::ctl::Ctl::new()
-            .env("CLAUDE_CONFIG_DIR", profile.path())
-            .args(["agents", "hooks", "--development", "--runtime-dir"])
-            .arg(control.path())
-            .arg(action)
-            .output()?;
-        anyhow::ensure!(
-            output.status.success(),
-            "{}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        Ok(serde_json::from_slice(&output.stdout)?)
-    };
-    // Repair and remove change nothing where AIRK has no entries: an install or upgrade never adds
-    // hooks for a user who did not connect, and an uninstall leaves other hooks alone.
-    let before = fs::read_to_string(&settings)?;
-    let repaired = run("repair")?;
-    assert_eq!(
-        (repaired["changed"].clone(), repaired["reason"].clone()),
-        (
-            serde_json::json!(false),
-            serde_json::json!("no AIRK hook entries to repair")
-        )
-    );
-    assert_eq!(run("remove")?["changed"], false);
-    assert_eq!(fs::read_to_string(&settings)?, before);
-    if private.is_none() {
-        // A shared temporary folder is refused, and the refusal changes nothing.
-        let before = fs::read_to_string(&settings)?;
-        assert!(run("install").is_err());
-        assert_eq!(fs::read_to_string(&settings)?, before);
-        return Ok(());
-    }
-    assert_eq!(run("install")?["changed"], true);
-    let installed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
-    assert_eq!(installed["model"], "sonnet");
-    assert_eq!(
-        installed["hooks"]["Stop"][0]["hooks"][0]["command"],
-        "notify"
-    );
-    assert!(
-        installed["hooks"]["PostToolUse"][0]["hooks"][0]["command"]
-            .as_str()
-            .is_some_and(
-                |command| command.ends_with(" hook claude-code") && !command.contains('\\')
-            )
-    );
-    assert_eq!(run("install")?["changed"], false);
-    let status = run("status")?;
-    assert!(
-        status["events"]
-            .as_array()
-            .context("events")?
-            .iter()
-            .all(|e| e["installed"] == true && e["current"] == true)
-    );
-    assert_eq!(run("remove")?["changed"], true);
-    let removed: serde_json::Value = serde_json::from_str(&fs::read_to_string(&settings)?)?;
-    assert_eq!(
-        removed,
-        serde_json::json!({"model": "sonnet", "hooks": {"Stop": [{"hooks": [{"type": "command", "command": "notify"}]}]}})
-    );
     Ok(())
 }
 

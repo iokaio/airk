@@ -1,4 +1,15 @@
-# Known issues in the 1.8.201 local candidate
+# AIRK candidate known issues
+
+## Agent hooks in the 1.9 candidate
+
+The 28 November 2026 Windows probes exercised Codex 0.171.0 and GitHub Copilot CLI 1.0.117. [Probe evidence and observations](back-to-rust.md#510-phase-6-results-from-28-november-2026)
+
+- **Existing user settings.** AIRK can create a missing hook file in an eligible private directory. When an existing ordinary profile fails the retention requirements, automatic installation, repair and removal require a manual edit. Inspect the `hooks` result of `agents connect` even if MCP setup succeeded. Use `rk agents hooks status --client claude|codex|copilot` (choose one client) to locate the file, then add, update or remove only AIRK's event entries. [Manual instructions and entry shapes](../../crates/airk-core/src/agent_assist/CONTRACT.md#manual-hook-setup-repair-and-removal)
+- **Copilot sub-agents.** Neither tested sub-agent inherited the session map or fired tool hooks for its reads. Covering tests and related locations reached the main agent only. The `explore` start event fired, but its context never reached the model. Copilot documents that `general-purpose` emits no start event. The CLI probe observed one and delivered its context. A workflow that needs the map should use the main agent. VS Code shares Copilot's user settings and was outside the probe.
+- **Copilot compaction and tool calls.** Map delivery after compaction remains unverified. AIRK omits Copilot's before-tool hook because Copilot can deny a tool call when that hook fails.
+- **Codex.** Untrusted hooks were silently skipped. Review them in `/hooks` after installation and again if repair changes the path or limit. AIRK sets the per-hook context limit to 7,500 tokens with default map budgets because Codex's 2,500-token default truncated larger maps. Sub-agents can see both the parent map and their own. Codex shell reads and searches do not identify files to AIRK's read hook, so related locations may be absent.
+
+## Historical 1.8.201 local candidate
 
 Dated 15 November 2026. This is the local Windows candidate (service installer
 and VSIX) built for manual testing on `feat/advanced-split`. It is **not** a

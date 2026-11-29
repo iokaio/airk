@@ -1035,6 +1035,69 @@ failing tests (80 percent) and ten or fewer files for most changes (19 of
 22); every language family has a verification row. It reports and does not
 wait.
 
+### 5.10 Phase 6 results (from 28 November 2026)
+
+#### Step 6.1: delivery probe on Codex and GitHub Copilot
+
+`scripts/arbiter-answer-eval/client_hook_probe.py`, the counterpart of the
+Claude Code probe of step 0.1: harmless marker lines (codenames, a covering
+test) in a synthetic folder outside any repository, every hook input logged
+as received. The user's own client configuration was never written: Codex
+hooks were passed per run with `-c hooks.<Event>=[...]` (Codex lists them
+from a `<session-flags>` layer) and Copilot hooks were the temporary folder's
+own `.github/hooks/probe.json`, that folder trusted for one run with
+`COPILOT_ALLOW_ALL=true`; Copilot's persisted `trustedFolders` were checked
+unchanged after every call. Receipts (ignored): `artifacts/back-to-rust/probes/`
+`codex-hooks-r1` to `r4`, `codex-hooks-quote`, `copilot-hooks-r1` to `r4`.
+Codex 0.171.0 headless (`codex exec`, the user's default model, usage on the
+user's ChatGPT plan: 11 calls; the nine with full receipts used 469,635 input
+tokens, 401,280 of them cached, and 1,921 output tokens);
+Copilot CLI 1.0.117 (`copilot -p`, model `auto`, at most 30 AI credits a call:
+5 calls, 3 premium requests in all). The first Codex attempt (`r1`, `r2`) ran in folders
+inside the `airk` checkout, so Codex loaded the repository's `AGENTS.md` and
+the agent spent its turns on identity checks; `r3` onward ran outside any
+repository.
+
+| Question | Codex 0.171.0 | Copilot CLI 1.0.117 |
+| --- | --- | --- |
+| Do hooks run headless | Yes, every event (`r3` B) | Yes (`r3` B) |
+| Without trust | An unreviewed hook does not run, silently: none of ten configured events fired (`r3` A). `--dangerously-bypass-hook-trust` runs them for one invocation and warns | A folder's own hooks are skipped with a warning naming `trustedFolders` (`r2` A). User-level hooks need no folder trust (documented; not probed, since it needs the user's own folder) |
+| Session-start context reaches the model | Yes, as developer text (`r3` B) | Yes, reported as a user message (`r3` B) |
+| Sub-agent sees session-start context | **Yes:** the sub-agent reported the session-start codename as inherited developer text | No, neither sub-agent |
+| Sub-agent start fires, and its context arrives | Yes, `agent_type` `default`; the context reached the sub-agent | `explore`: the event fired but its context did **not** reach the agent. `general-purpose`: the event **did** fire, against the documentation, and its context reached the agent in the first user message |
+| After-tool context reaches the model | Yes, as developer text | Yes, appended to the tool result |
+| Tool hooks inside a sub-agent | Yes, with `agent_id` and `agent_type` | **No:** neither sub-agent's `view` call fired a tool hook |
+| A slow hook | An after-tool hook sleeping 20 s with `timeout: 3` was cut off at 3 s; the session went on (`r3` C) | The same with `timeoutSec: 3`: each call cut off at about 3 s, the session went on (`r3` C) |
+| Output cap | About 6,000 tokens of session-start context were cut to Codex's default 2,500 (head and tail kept, the whole saved under `%TEMP%\hook_outputs`, the model told) (`r2` D). With `additionalContextLimit: 12000` all of it arrived (`r2` E) | Not measured (documented: 10 KB on after-tool additions, none stated for session start) |
+| Edit input | `apply_patch` with the patch in `tool_input.command`, paths relative to the folder (`r4` F) | `apply_patch` with the patch text itself as `toolArgs`, absolute paths (`r4` D); `view` and `rg` with object `toolArgs` |
+| Windows command line | Run through PowerShell: a quoted program path failed silently; `commandWindows` with `& "<path>" ...` ran (`codex-hooks-quote`) | `powershell` field on Windows |
+| Other fields | `turn_id`, `model`, `permission_mode` on most events; `SessionEnd` `reason` `other`; Codex clamps a `SessionEnd` limit to 3 s | No event name in the input; `source` `new`; `parentAgentId` on sub-agent events; `sessionEnd` `reason` `complete` |
+| After compaction | Not probed (documented: session start runs again with source `compact`) | Not probed and not documented |
+
+Known limits written down from this (contract A4/A7 amended, README, known
+issues):
+
+- **User-profile installation (D8).** The config writer can create a missing hook file at an eligible private path. Existing ordinary profiles require manual installation, repair and removal because their folders do not meet D8's retained-replacement requirements. Check the hook result separately from MCP connection, inspect the file with `rk agents hooks status --client` and a client name, and merge only AIRK's event entries. Review new or changed Codex hooks in `/hooks`. [Manual procedure and exact entry shapes](../../crates/airk-core/src/agent_assist/CONTRACT.md#manual-hook-setup-repair-and-removal)
+- **Copilot sub-agents get no tool facts:** no tool hook fired inside a
+  Copilot sub-agent, so covering tests and related locations reach only the
+  main agent.
+- **Copilot's `general-purpose` sub-agent may get no map:** Copilot documents
+  that it emits no start event. The CLI 1.0.117 probe saw one; VS Code was not
+  probed, and the documented behavior is treated as the limit.
+- **Copilot's `explore` sub-agent did not see its start context** in the one
+  probe call; whether that holds for every model is not known.
+- **Copilot after compaction:** not documented whether session start runs
+  again; the before-compaction event still marks earlier facts as possibly
+  forgotten, so they can be given once more.
+- **Codex trust:** Codex runs AIRK's hooks only after the user trusts them
+  with `/hooks`; a repair that changes a limit or path needs that again.
+- **Codex sub-agents inherit the session map** and also get their own
+  sub-agent map, so one may see both.
+- **Codex reads and searches through the shell,** so there is no read event
+  for related locations; edits (`apply_patch`) are recognized.
+- Copilot's `preToolUse` fails closed when the hook errors, so AIRK does not
+  register it for Copilot.
+
 ## 6. Design review: what AIRK can do against what it should do
 
 Before any kernel change, the evidence is set against AIRK as it is. The
@@ -2645,7 +2708,7 @@ Costs no agent credits. Its steps may start while Gecko runs.
 | 6.1 | Delivery probe on each client, as in 0.1, covering the gaps listed in section 6.11 | Each answer recorded; known limits written down |
 | 6.2 | Adapter translations for Codex and for Copilot (CLI and VS Code); the installed configuration raises Codex's output cap to the largest map budget | Recorded-input tests pass |
 | 6.3 | `airkctl agents connect` writes each client's hook entries at user level; nothing in the repository | Real-file tests pass |
-| 6.4 | Copilot's general-purpose sub-agent, which emits no start event, documented as a known limit | In the README and the known-issues page |
+| 6.4 | Document Copilot sub-agent map and tool-hook limits, including the difference between documented and observed general-purpose behavior | In the README and the known-issues page |
 
 No paid series on these clients for 1.9 (question 28). The probes show
 delivery, not benefit.
@@ -2887,10 +2950,10 @@ section or step named holds the detail. Update this list as work closes.
 
 ### Phase 6: Codex and Copilot
 
-- [ ] 6.1 Delivery probe on each client
-- [ ] 6.2 Adapter translations
-- [ ] 6.3 Hook entries installed at user level
-- [ ] 6.4 Known limits documented
+- [x] 6.1 Delivery probe on each client (section 5.10)
+- [x] 6.2 Adapter translations (recorded inputs and Windows service journey passed)
+- [x] 6.3 User-level installation, repair and removal on supported paths (real CLI processes for three clients). Existing ordinary profiles that fail D8 require the manual procedure in section 5.10.
+- [x] 6.4 Known limits documented in the README and known issues (section 5.10)
 
 ### Phase 7: qualify the 1.9 candidate
 

@@ -382,7 +382,7 @@ Commands:
   list      Classify AIRK's entries in agent configuration files; read-only
   connect   Write the AIRK entry for Claude Code, Codex or VS Code: the live loopback endpoint URL, the X-AIRK-Response-Mode header and, with --scope, the X-AIRK-Scope header; no credential (U110)
   repair    Rewrite AIRK entries that name another endpoint or still carry legacy credential fields (Authorization, headersHelper, http_headers_helper, bearer_token_env_var) to the URL-only form (U110)
-  hooks     Claude Code's AIRK hooks in its user settings: install (also done by connect), repair (rewrite existing entries to the installed airkctl; the installer runs it), remove or status
+  hooks     AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airkctl and current limits; the installer runs it), remove or status. Without --client, install is Claude Code's and the others run for Claude Code, Codex and Copilot
   sessions  The client sessions AIRK is tracking and what each was given; --clear clears one or all
   silence   Folders where AIRK's hooks add nothing: list them, add one, or --remove one
   remove    Remove AIRK entries, optionally selecting exact list rows or a connection
@@ -514,7 +514,7 @@ Options:
 ## airkctl agents hooks
 
 ```text
-Claude Code's AIRK hooks in its user settings: install (also done by connect), repair (rewrite existing entries to the installed airkctl; the installer runs it), remove or status
+AIRK's hooks in a client's user-level configuration: install (also done by connect), repair (rewrite existing entries to the installed airkctl and current limits; the installer runs it), remove or status. Without --client, install is Claude Code's and the others run for Claude Code, Codex and Copilot
 
 Usage: airkctl agents hooks [OPTIONS] <ACTION>
 
@@ -532,11 +532,16 @@ Options:
       --runtime-dir <RUNTIME_DIR>
 
 
-      --development
-          Write this airkctl's own path instead of the installed airkctl's (a development build)
+      --client <CLIENT>
+          The client: claude (settings.json), codex (hooks.json) or copilot (Copilot's settings.json, read by its CLI and VS Code)
+
+          [possible values: claude, codex, copilot]
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
+
+      --development
+          Write this airkctl's own path instead of the installed airkctl's (a development build)
 
       --service-project <SERVICE_PROJECT>
           A registered project binding
@@ -2304,11 +2309,14 @@ Options:
 ```text
 The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, asks the service, prints the client's output or nothing, and always exits 0
 
-Usage: airkctl hook [OPTIONS] <CLIENT>
+Usage: airkctl hook [OPTIONS] <CLIENT> [EVENT]
 
 Arguments:
   <CLIENT>
-          The client whose event format stdin carries: claude-code
+          The client whose event format stdin carries: claude-code, codex or copilot
+
+  [EVENT]
+          The client's event name, for a client whose input names none (copilot)
 
 Options:
       --output <OUTPUT>

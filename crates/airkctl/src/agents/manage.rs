@@ -254,11 +254,11 @@ pub fn connect(
         |source| config::connect_scoped(agent, scope, source, server_key, &url, configured_scope),
     )
     .map_err(|error| edit_failed_at(error, &file, manual.as_ref()))?;
-    // Connecting Claude Code installs its hooks with the MCP entry (question 16 of section 6.10).
-    // A refused hook edit (no installation, a shared folder) does not undo the MCP entry; it is reported.
-    let hooks = (agent == Agent::Claude).then(|| {
-        hooks(inputs, "install", false).unwrap_or_else(|line| json!({"skipped": line.message}))
-    });
+    // Connecting a client installs its hooks at user level with the MCP entry (questions 16 and 17
+    // of section 6.10; Copilot's hooks serve its CLI and VS Code alike). A refused hook edit (no
+    // installation, a shared folder) does not undo the MCP entry; it is reported.
+    let hooks = hooks(inputs, "install", false, Some(hook_flavor(client)))
+        .unwrap_or_else(|line| json!({"skipped": line.message}));
     Ok(json!({
         "schema": 1,
         "client": agent.name(),
@@ -273,15 +273,54 @@ pub fn connect(
     }))
 }
 
-/// Claude Code's user settings file, where its hooks live: `CLAUDE_CONFIG_DIR`, else `~/.claude`.
-fn claude_settings_file() -> Result<PathBuf, ErrorLine> {
-    let env = user_env();
-    let folder = match (env.claude_config_dir, env.home) {
-        (Some(dir), _) => PathBuf::from(dir),
-        (None, Some(home)) => PathBuf::from(home).join(".claude"),
-        (None, None) => return Err(refused("no home folder for Claude Code's user settings")),
+/// The client `agents connect --client <client>` installs hooks for.
+pub(crate) fn hook_flavor(client: super::Client) -> config::hooks::HookFlavor {
+    match client {
+        super::Client::Claude => config::hooks::HookFlavor::Claude,
+        super::Client::Codex => config::hooks::HookFlavor::Codex,
+        // VS Code's Copilot agent and Copilot's CLI share one hook runtime and its user settings.
+        super::Client::Vscode => config::hooks::HookFlavor::Copilot,
+    }
+}
+
+fn flavor_name(flavor: config::hooks::HookFlavor) -> &'static str {
+    match flavor {
+        config::hooks::HookFlavor::Claude => "claude",
+        config::hooks::HookFlavor::Codex => "codex",
+        config::hooks::HookFlavor::Copilot => "copilot",
+    }
+}
+
+/// The user-level file holding a client's hooks: Claude Code's `settings.json`
+/// (`CLAUDE_CONFIG_DIR`, else `~/.claude`), Codex's `hooks.json` (`CODEX_HOME`, else `~/.codex`) and
+/// Copilot's `settings.json` (`COPILOT_HOME`, else `~/.copilot`), which its CLI and VS Code read.
+fn hook_file(
+    flavor: config::hooks::HookFlavor,
+    env: UserEnv,
+    copilot_home: Option<String>,
+) -> Result<PathBuf, ErrorLine> {
+    let (own, folder, file) = match flavor {
+        config::hooks::HookFlavor::Claude => (env.claude_config_dir, ".claude", "settings.json"),
+        config::hooks::HookFlavor::Codex => (env.codex_home, ".codex", "hooks.json"),
+        config::hooks::HookFlavor::Copilot => (copilot_home, ".copilot", "settings.json"),
     };
-    Ok(folder.join("settings.json"))
+    let folder = match (own, env.home) {
+        (Some(dir), _) => PathBuf::from(dir),
+        (None, Some(home)) => PathBuf::from(home).join(folder),
+        (None, None) => {
+            return Err(refused(format!(
+                "no home folder for {}'s user configuration",
+                flavor_name(flavor)
+            )));
+        }
+    };
+    if !folder.is_absolute() {
+        return Err(refused(format!(
+            "{}'s user configuration requires an absolute home folder",
+            flavor_name(flavor)
+        )));
+    }
+    Ok(folder.join(file))
 }
 
 /// The `airkctl` hook entries may name: the verified installation's own, at its stable path, so an
@@ -300,29 +339,79 @@ fn hook_airkctl(inputs: &Inputs<'_>, development: bool) -> Result<PathBuf, Error
     }
 }
 
-/// `agents hooks install|repair|remove|status` for Claude Code, at user level (decision A7).
-/// `repair` rewrites AIRK's entries to the current command only when some are present, which is
-/// what the installer runs after an install or upgrade; it never adds entries nobody connected.
+/// `agents hooks install|repair|remove|status` at user level (decision A7). With a client, that
+/// client's result; without one, `install` is Claude Code's (as before Phase 6) and the other
+/// actions run for every client, each result listed under `clients` with its own refusal.
+/// Windows setup selects each client separately so its log identifies a refused edit. `repair` rewrites
+/// AIRK's entries to the current command and limits only where some are present; it never adds
+/// entries nobody connected.
 pub(crate) fn hooks(
     inputs: &Inputs<'_>,
     action: &str,
     development: bool,
+    client: Option<config::hooks::HookFlavor>,
 ) -> Result<Value, ErrorLine> {
-    let file = claude_settings_file()?;
-    let read = || match std::fs::read_to_string(&file) {
-        Ok(text) => Ok(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-        Err(error) => Err(refused(error)),
-    };
+    if !matches!(action, "install" | "repair" | "remove" | "status") {
+        return Err(refused(
+            "hooks action must be install, repair, remove or status",
+        ));
+    }
+    match client {
+        Some(flavor) => hooks_for(inputs, action, development, flavor),
+        None if action == "install" => hooks_for(
+            inputs,
+            action,
+            development,
+            config::hooks::HookFlavor::Claude,
+        ),
+        None => {
+            let clients: Vec<Value> = config::hooks::HookFlavor::ALL
+                .into_iter()
+                .map(|flavor| {
+                    hooks_for(inputs, action, development, flavor).unwrap_or_else(|line| {
+                        json!({"schema": 1, "client": flavor_name(flavor), "action": action, "skipped": line.message})
+                    })
+                })
+                .collect();
+            Ok(json!({"schema": 1, "action": action, "clients": clients}))
+        }
+    }
+}
+
+/// Bind the ownership decision to the same bytes the atomic editor reviews.
+/// A concurrent disconnect or deletion must win over an earlier repair observation.
+fn checked_hook_source<'a>(
+    observed: Option<&str>,
+    current: Option<&'a str>,
+) -> Result<&'a str, String> {
+    if observed != current {
+        return Err("Hook configuration changed after inspection; run the command again.".into());
+    }
+    Ok(current.unwrap_or_default())
+}
+
+fn hooks_for(
+    inputs: &Inputs<'_>,
+    action: &str,
+    development: bool,
+    flavor: config::hooks::HookFlavor,
+) -> Result<Value, ErrorLine> {
+    let name = flavor_name(flavor);
+    let copilot_home = std::env::var("COPILOT_HOME")
+        .ok()
+        .filter(|value| !value.is_empty());
+    let file = hook_file(flavor, user_env(), copilot_home)?;
+    let observed = config::read_config(&file).map_err(refused)?;
+    let text = observed.as_deref().unwrap_or_default();
     if action == "remove" {
         // Removal never needs an installation: an entry may name a deleted airkctl.
-        if !config::hooks::status(&read()?, "")
+        if !config::hooks::status(flavor, text, "", &config::hooks::Wanted::compiled())
             .map_err(refused)?
             .iter()
             .any(|row| row.installed)
         {
             return Ok(
-                json!({"schema": 1, "client": "claude", "file": file, "action": action, "changed": false}),
+                json!({"schema": 1, "client": name, "file": file, "action": action, "changed": false}),
             );
         }
         let changed = config::edit_file_for(
@@ -330,56 +419,73 @@ pub(crate) fn hooks(
             &file,
             None,
             false,
-            |source| config::hooks::remove(source.unwrap_or("")),
+            |source| {
+                let source = checked_hook_source(observed.as_deref(), source)?;
+                config::hooks::remove(flavor, source)
+            },
         )
         .map_err(|error| edit_failed_at(error, &file, None))?;
         return Ok(
-            json!({"schema": 1, "client": "claude", "file": file, "action": action, "changed": changed}),
+            json!({"schema": 1, "client": name, "file": file, "action": action, "changed": changed}),
         );
     }
     let airkctl = hook_airkctl(inputs, development)?
         .to_string_lossy()
         .into_owned();
-    let command = config::hooks::command(&airkctl);
-    let events = config::hooks::status(&read()?, &airkctl).map_err(refused)?;
+    // The settings file of this installation's control root (decision A14): the time limits, and
+    // Codex's output limit raised above the largest map budget.
+    let settings = airk_core::agent_assist::settings::Store::new(
+        inputs
+            .control
+            .join(airk_core::agent_assist::settings::SETTINGS_FILE),
+    )
+    .resolve(Some(""), None)
+    .settings;
+    let timeout_of = |event: &str| settings.hook_timeout(event);
+    let wanted = config::hooks::Wanted {
+        timeout_of: &timeout_of,
+        codex_context_limit: Some(settings.codex_context_limit()),
+    };
+    let command = config::hooks::command(flavor, &airkctl, flavor.events()[0].name);
+    let events = config::hooks::status(flavor, text, &airkctl, &wanted).map_err(refused)?;
     match action {
         "status" => {
             return Ok(
-                json!({"schema": 1, "client": "claude", "file": file, "command": command, "events": events}),
+                json!({"schema": 1, "client": name, "file": file, "command": command, "events": events}),
             );
         }
         "repair" if !events.iter().any(|row| row.installed) => {
             return Ok(
-                json!({"schema": 1, "client": "claude", "file": file, "command": command, "action": action,
-                             "changed": false, "reason": "no AIRK hook entries to repair"}),
+                json!({"schema": 1, "client": name, "file": file, "command": command, "action": action,
+                       "changed": false, "reason": "no AIRK hook entries to repair"}),
             );
         }
-        "repair" | "install" => {}
-        _ => {
-            return Err(refused(
-                "hooks action must be install, repair, remove or status",
-            ));
-        }
+        _ => {}
     }
     let changed = config::edit_file_for(
-        config::EditOperation::Connect,
+        if action == "repair" {
+            config::EditOperation::Repair
+        } else {
+            config::EditOperation::Connect
+        },
         &file,
         None,
         action == "install",
         |source| {
-            // The settings file of this installation's control root (decision A14).
-            let settings = airk_core::agent_assist::settings::Store::new(
-                inputs.control.join(airk_core::agent_assist::settings::SETTINGS_FILE),
-            )
-            .resolve(Some(""), None)
-            .settings;
-            config::hooks::install_with(source.unwrap_or(""), &airkctl, &|event| settings.hook_timeout(event))
+            let source = checked_hook_source(observed.as_deref(), source)?;
+            config::hooks::install_with(flavor, source, &airkctl, &wanted)
         },
     )
     .map_err(|error| edit_failed_at(error, &file, None))?;
-    Ok(
-        json!({"schema": 1, "client": "claude", "file": file, "command": command, "action": action, "changed": changed}),
-    )
+    let mut result = json!({"schema": 1, "client": name, "file": file, "command": command,
+                            "action": action, "changed": changed});
+    if changed && flavor == config::hooks::HookFlavor::Codex {
+        // Codex trusts a hook by its hash and skips a new or changed one until the user trusts it.
+        result["trust"] = json!(
+            "Codex runs these hooks only after you review and trust them: run /hooks in Codex."
+        );
+    }
+    Ok(result)
 }
 
 fn project_root_of(entry: &config::Entry, inputs: &Inputs<'_>) -> Option<PathBuf> {
@@ -543,4 +649,39 @@ fn selected_entries<'a>(
         }
     }
     Ok(selected.iter().collect())
+}
+
+#[cfg(test)]
+mod hook_transaction_tests {
+    use super::{UserEnv, checked_hook_source, config::hooks::HookFlavor, hook_file};
+
+    #[test]
+    fn relative_client_homes_and_relative_fallback_home_are_refused() {
+        let relative = Some(".local-agent".to_owned());
+        for flavor in HookFlavor::ALL {
+            let env = UserEnv {
+                home: relative.clone(),
+                ..Default::default()
+            };
+            assert!(hook_file(flavor, env, None).is_err());
+            let env = UserEnv {
+                claude_config_dir: relative.clone(),
+                codex_home: relative.clone(),
+                home: Some(std::env::current_dir().unwrap().display().to_string()),
+                ..Default::default()
+            };
+            assert!(hook_file(flavor, env, relative.clone()).is_err());
+        }
+    }
+
+    #[test]
+    fn stale_hook_decision_refuses_a_concurrent_disconnect_or_deletion() {
+        let text = r#"{"hooks":{"SessionStart":[]}}"#;
+        let connected = Some(text);
+        assert!(checked_hook_source(connected, Some("{}")).is_err());
+        assert!(checked_hook_source(connected, None).is_err());
+        assert!(checked_hook_source(None, Some("")).is_err());
+        assert_eq!(checked_hook_source(None, None).unwrap(), "");
+        assert_eq!(checked_hook_source(connected, connected).unwrap(), text);
+    }
 }

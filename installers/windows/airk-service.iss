@@ -389,19 +389,28 @@ begin
   if Result = '' then Result := 'AIRK setup failed without a message.';
 end;
 
-{ AIRK's own Claude Code hook entries follow the installation (agent_assist CONTRACT.md decision
-  A7): after an install or upgrade they are rewritten to this installation's airkctl, only where
-  the user had connected; before an uninstall they are removed. A refusal or failure is logged and
-  never fails setup or removal. }
-procedure MaintainHookEntries(const Action: String);
+{ AIRK's own hook entries for Claude Code, Codex and Copilot follow the installation (agent_assist
+  CONTRACT.md decision A7, amended for Phase 6): after an install or upgrade they are rewritten to
+  this installation's airkctl, only where the user had connected; before an uninstall they are
+  removed. A refusal or failure is logged and never fails setup or removal. }
+procedure MaintainClientHookEntries(const Action, Client: String);
 var
+  Args: String;
   Code: Integer;
 begin
-  if not Exec(ExpandConstant('{app}\bin\airkctl.exe'), 'agents hooks ' + Action, '', SW_HIDE,
+  Args := 'agents hooks ' + Action + ' --client ' + Client;
+  if not Exec(ExpandConstant('{app}\bin\airkctl.exe'), Args, '', SW_HIDE,
     ewWaitUntilTerminated, Code) then
-    Log('airkctl agents hooks ' + Action + ' could not start')
+    Log('airkctl ' + Args + ' could not start')
   else if Code <> 0 then
-    Log('airkctl agents hooks ' + Action + ' exited with ' + IntToStr(Code));
+    Log('airkctl ' + Args + ' exited with ' + IntToStr(Code));
+end;
+
+procedure MaintainHookEntries(const Action: String);
+begin
+  MaintainClientHookEntries(Action, 'claude');
+  MaintainClientHookEntries(Action, 'codex');
+  MaintainClientHookEntries(Action, 'copilot');
 end;
 
 { Extract the setup image and its inventory for the steps that precede
