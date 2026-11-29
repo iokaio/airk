@@ -22241,7 +22241,7 @@ Under the private `answer-eval-r1/study/heron/` root the retained SHA-256 identi
 | `ranking-4b-freeze-r1/scorer/score-inputs.json` | `60c59b0fb16230fb497ad3aeab3bbeceb72225404dbeb1e90433956b531ecc86` |
 | `ranking-4b-freeze-r1/actor/prompts.json` | `d030fe9e2fb50980f162b823bfe57b647215bb70c545a398b2f7a16aedcbde6b` |
 | `ranking-4b-freeze-r1/judge/gold.json` | `a9ccbc1cf8e1c804d34b35f43fd94cfd518451ec46c4031a52ca92bf05644567` |
-| `ranking-4b-current-r2/scores.json` | `53eb73eb15efdffcc57ecc918c4bac9fe1e95d5648e39ae2839652872217c9a7` |
+| `ranking-4b-current-r2/scores.json` | `53eb73eb15efddfcc57ecc918c4bac9fe1e95d5648e39ae2839652872217c9a7` |
 | `ranking-4b-freeze-r1/judge/offline-graded.json` | `0155370a0d98522f6029d139616d99ccae8bbc4546bcfba843ce275d4ee158ab` |
 
 Authenticated local `Qwen/Qwen3-Reranker-4B`, revision
@@ -22263,3 +22263,115 @@ bounded-clue extraction, literal order, resident hook wait, injected bytes, acto
 trip count, correctness or spend. Next executable comparison is the matched
 same-publication live capture using all actual retrieved candidates and exact clue
 strings, followed by independent actor grading if the accepted matched run closes.
+
+
+Exploratory second-suggestion lookup, 29 November 2026 UTC. The same sealed scores
+and independent gold were reopened through the checked same-human shell. The raw
+score digest in the table above was corrected against the file and the authenticated
+grade. Across the four primary cases (a17, b42, c08, d63), correct method ranks were
+2, 1, 2, 1 in the full-prompt 4B ordering. Winner-to-runner-up differences were
+0.007543, 0.146696, 0.016576 and 0.605230. On a17 the exact downgrade test scored
+0.009634 behind the configuration test at 0.017177. It led the third item by 0.005302.
+Top-two method/file coverage was 4/4 and 4/4 for full prompts, 1/4 and 2/4 for frozen
+order, 1/4 and 4/4 for the neutral prompt and 0/4 and 3/4 for opposite prompts. No
+ties crossed rank two. This retrospective diagnostic added no inference or actor
+calls, supplied no new hook text and set no margin threshold. Prospective evidence
+would need a separate held-out delivery comparison.
+
+### 28 November 2026 — Original G1 first-read and edit-only replay on the sealed product fixture
+
+On Windows, `TYAI\tdotn` (SID `S-1-5-21-3678370870-3858642417-826968105-1002`)
+ran `heron_g1_preedit_replay.py` with the frozen `servicewire-G1.cover-only.r2`
+baseline and `study/gecko/snapshots/servicewire-G1`. The inputs-only check verified
+all 15 original results. The live pair used the sealed `native-gate-c-r4-product`
+fixture at `7717f06183cc37f7d3bcc7d9b49a48322741fe4b` and CLI SHA-256
+`bf42ad2c28f1ff43d42b4d438720188d91fa318cca173bbafb90c56489257a73`.
+The private tree was restored and checked between sessions on one watch-disabled
+publication. All seven checks passed in each arm. Both startup hooks were silent.
+The first-read arm returned 201 bytes at result line 18 for the source method
+at `TcpChannel.cs:56`, pointing to the direct `CreateSocket` call by
+`Issue90_TcpConnectDisposesSocketAsyncEventArgs` at `IssueRegressionTests.cs:123`.
+Edit-only returned zero. Both were silent at the targeted Grep (45) and confirming
+Read (72), supplied only the exact 232-byte Issue90 command at the first Edit
+(127), and stayed silent at the repeated Edit (138).
+
+A fresh `default-map` session on the same publication returned 1,318 UTF-8
+bytes across 22 lines. Its trace recorded 138 ms and settings digest
+`d3821628e86be5e3`. The map addition SHA-256 was
+`4b3afa72b1944d225db0594af1a4c0cdaede8701ea739714728d41f992eded69`.
+Private receipts under `answer-eval-r1/study/heron/g1-preedit-r4-product/` retain
+the exact outputs. `replay.json` SHA-256 is
+`a0a2dde1c65303d28d33841f043bee8901431fea8ec14df6f43ce44045955763` and
+`default-map-startup.json` SHA-256 is
+`88e7eddf2e577acc51ed299e169c980b2ba66f2d38bc9b9cf461b58952056c03`.
+The replay and map probe used no paid calls and measured no actor decisions or cost effect.
+
+The free Munarium T1 map-size preflight used the same sealed product image and
+one frozen tree (1,038 files) in two fresh sessions. At scale 0.5, SessionStart
+returned 4,993 UTF-8 bytes across 44 lines in 171 ms. At 1.0 it returned 5,584
+bytes across 54 lines in 172 ms. The full map showed seven additional test
+directories and five repository areas, including server and client entry points.
+The smaller map replaced those rows with two explicit omission counts.
+`answer-eval-r1/study/heron/munarium-t1-map-preflight-r4/maps.json` retains
+both exact additions and native traces. Its SHA-256 is
+`6c51f338629be9d4d95182a44b77ec360c626fa675843faa24d1fd4ac6edcf55`.
+This establishes a distinct startup treatment for a matched actor comparison.
+
+
+Prospective second-hint criterion sealed before new two-hint qualification. The
+private `study/heron/second-hint-prereg-r1/criterion.json` SHA-256 is
+`3f26f09158563bd781a756f3b3b821d734954511b75a7997242d4c589b1d4e9d`. It
+preserves the deterministic first choice, requires an exclusive authenticated
+model tie or strict literal/model preference reversal on the same exclusive pair,
+and records ten score controls plus freshness, witness, deduplication, budget and
+repeat checks. No confidence cutoff was fitted. Acceptance and actor utility await
+their respective evidence.
+
+Part 2 blind grading retains the existing frozen map-size roster
+(`matched-inputs-r1/roster.json` SHA-256
+`827ed700beee0e1c2026e64df26f105cffef33bf194a9450451d780fd2be3847`).
+The staging owner sends opaque tracing packets with the original rubric and frozen
+source root. The judge receives no arm, map, spend, session history or mapping.
+All essential facts require a correct statement and an overlapping citation under
+the per-task rubric. Supporting facts are scored separately. Lock the packet ID,
+digest and verdict before the reporting owner joins the mapping. Coding cases keep
+their existing independent verifier. This coordination follows the start of the
+first map-size pair and changes no grading or treatment rule.
+
+### 29 November 2026 UTC — Windows frontend checks before Gate C
+
+Under the verified Windows human account, the frontend check found the embedded
+Admin app still contained the earlier Help content. The Admin producer rebuilt
+the five-file asset set and its independent byte check passed. Commit
+`3fbff6e7` records the refreshed assets and the repaired shared Help test
+fixture, which now includes the native tool schema required by the producer.
+
+All three extension TypeScript configurations passed with `--noEmit`.
+`node packages/vscode/scripts/build-explorer.cjs` regenerated the Explorer
+and Workbench bundles and verified the shared Help manifest. The compiled
+Explorer Help, Explorer boundaries and extension update-loader suites passed
+46/46. The preceding Phase 5.3 full-extension run remains evidence for its
+original inputs (1,041 passed and two skipped). Shared Help passed 9/9,
+including the actual browser and editor presentation checks. Admin passed 329
+tests in Chrome. Its two native-capture cases passed separately against
+`artifacts/advanced-split/i3-scope-capture-r1/actual-r4`. These exercised
+current consumers of the retained capture; fresh native transport qualification
+remains a separate gate.
+
+The default Edge run passed the Help DOM assertions and acknowledged browser
+closure, then failed to remove a locked private profile. Eight Admin suite
+teardowns also reported Edge profile locks. Chrome completed the same DOM
+checks and teardown. Once the owned writers exited, the checked cleanup
+removed 157,030,371 bytes of disposable browser and npm data. Logs, including
+the original failures, are under
+`answer-eval-r1/study/heron/frontend-qualification-r1/logs/`.
+
+`python -B scripts/release-version.py check --expected 1.8.209` passed, as did
+`git diff --check` and the repository check (11,065 public files). The root
+README, documentation index, candidate release notes and Marketplace README
+identify the current source and candidate capabilities. These checks did not
+build an installer or exercise the corrected assets in a new native binary.
+
+#### Heron Part 2 disk stop and billing carry-forward
+
+The original product series closed after five completed actors billed $1.4746931. A sixth ServiceWire T1 default-map actor was interrupted when aggregate D-volume growth exceeded the wrapper's 2 GiB single-pair reservation during a concurrent reserved Cargo build. The original stream has 21 events, no final result and SHA-256 ceab455857d71ce4753b30fb8005d38dc131c3d46f64728446fdf1d9c7158b40. Reserve its $1 maximum separately from known spend under the shared $20 ceiling. The immutable private interrupted-billing.json marker SHA-256 is e2fca51236029080e28a7f103b8a24feb4addfe7764edb47bfe40029d161c5cd. The disk stop receipt SHA-256 is ce8523a0354bdd4fcf93d01a9eb26c2e1db05549b2aa6c4e82cb03e540103ab3. Both complete pairs retain their grades. The unmatched tracing actor stays outside paired effectiveness. The resumed roster begins with both arms of ServiceWire T1 in a fresh series. The adjusted monitor accounts for named concurrent reservations and retains the required C and D free-space floors.

@@ -1162,6 +1162,16 @@ this failed replay as evidence of both the timing and precision problems. The
 next candidate must stay silent on an unchanged truncated selection and
 distinguish a directly referenced source member from a shared identifier.
 
+#### Part 2 live map comparison
+
+The first paid ServiceWire G1 pair used product candidate `7717f061` with default and half map budgets. Both startup transcripts contained the identical 1,318-byte map (SHA-256 `4b3afa72b1944d225db0594af1a4c0cdaede8701ea739714728d41f992eded69`). Both actors passed the frozen verification. The half-budget run took five trips and cost $0.1886211. The default run took seven and cost $0.2419607. The matching map text precludes attributing that difference to map size. All additions are preserved in the private `study/heron/payload-part2-r4-servicewire-G1-r1/index.html` export.
+
+To verify that the planned budget manipulation actually changes an input before repeating it, a free Munarium T1 preflight used separate sessions on the same frozen publication. The half-budget map was 4,993 UTF-8 bytes and the default map was 5,584. The latter showed seven additional test directories and five repository areas. `study/heron/munarium-t1-map-preflight-r4/maps.json` preserves the exact text. The paid roster therefore prioritizes Munarium T1 next, keeping both existing profiles, the $20 ceiling and all safe matched tasks.
+
+On the paid Munarium T1 repeat, the observed startup text matched the preflight in both arms. The small arm covered five of seven essential tracing facts in nine trips ($0.3839552). The default arm covered six in ten trips ($0.4087194). Both missed the checkpoint digest algorithm and failed the complete rubric. Neither received later additions. The private `study/heron/payload-part2-r4-munarium-T1-r1/index.html` includes both texts and the diff.
+
+During the next ServiceWire tracing pair, the physical D-volume delta reached 2,167,382,016 bytes against a 2 GiB reservation. Its two actor directories and indexes accounted for under 17 MB. Concurrent Cargo staging had its own 32 GiB reservation on D. The wrapper stopped as configured. Five completed sessions cost $1.4746931 and the sixth ended without a billing receipt. Retain its partial stream, close the original series, reserve its full $1 limit separately from actual spend, and rerun the interrupted pair under a fresh series. The wrapper now records concurrent owners and their reservations before launch and enforces the physical floors throughout. Keep the same $20 ceiling and both map budgets.
+
 #### First-read treatment and same-binary control
 
 The ServiceWire G1 exchange establishes a concrete timing opportunity. The first
@@ -1190,6 +1200,16 @@ the observation of the two relevant test bodies, and the first and repeated edit
 results. The frozen replay demonstrates delivery. Use subsequent matched actor
 runs to measure search decisions, code correctness, trips and cost. The historical
 edit-only run and each new treatment retain their own identity and billing.
+
+On the sealed Windows product build `7717f061`, the original G1 sequence passed
+all 14 checks across the first-read and edit-only profiles. Both started silently.
+At result 18, the first-read profile supplied 201 bytes identifying the direct
+`CreateSocket` call in `IssueRegressionTests.cs:123`. The edit-only profile
+supplied zero. The targeted search at 45 and test read at 72 were silent in both.
+At the first edit (127), each supplied only the 232-byte exact Issue90 test command.
+The repeated edit (138) was silent. A separate default-map startup on the same
+publication produced 1,318 bytes across 22 lines in 138 ms. These free native
+replays measured delivery only. Paid actor choices and costs are recorded separately.
 
 #### Prompt clues and the resident Qwen comparison
 
@@ -1290,6 +1310,52 @@ retrieval order, the actual bounded clues, literal ranking, emitted bytes, wait 
 and actor choices still require their own receipts. This result establishes an offline
 change in relevance and does not establish a product default or a cost saving. The
 private receipt hashes and checkpoint revision are in the campaign ledger.
+
+#### Exploratory second suggestion
+
+On the same four ServiceWire questions, the full-prompt 4B ordering placed the correct
+method second on both first-choice misses. The pair contained a correct method and file
+on all four cases. On the compression question both suggestions were in the same file.
+
+| Case | Correct method rank of 6 | First score | Second score | Difference |
+|---|---:|---:|---:|---:|
+| a17, replacing a service at the same address | 2 | 0.017177 | 0.009634 | 0.007543 |
+| b42, a returned time interpreted as local | 1 | 0.151028 | 0.004332 | 0.146696 |
+| c08, compressed arrays across releases | 2 | 0.178956 | 0.162380 | 0.016576 |
+| d63, newer wire format switched off | 1 | 0.955651 | 0.350421 | 0.605230 |
+
+For a17, the configuration-switch test ranked first and the actual server-replacement
+regression ranked second. The third item scored 0.004332. For c08, the plain TCP test
+ranked just above the compressed TCP test. Across the comparison controls, top-two
+method/file coverage was 1/4 and 2/4 for frozen input order, 1/4 and 4/4 for the
+neutral prompt, and 0/4 and 3/4 for opposite prompts. No score ties crossed the cutoff.
+
+This retrospective lookup counts a hit anywhere in the first two. It gives no credit
+for saving the actor a decision between them. Only two distinct files appeared in this
+six-method roster, so file coverage alone overstates precision. The four score
+differences do not establish a confidence threshold. Whether showing a second location
+helps enough to justify its additional text and attention requires held-out questions
+and actual one-versus-two delivery evidence.
+
+#### Prospective ambiguity rule for two verified locations
+
+Keep the model's ordinary first location. A second may be offered when the authenticated,
+finite model scores tie for first, or when the model and literal ranker prefer opposite
+winners from exactly the same top pair. The pair must be distinct and uniquely bounded.
+A third candidate tied with the runner-up prevents the extra suggestion. For a reversal,
+the literal winner must have a strictly positive score and both rankings must strictly
+separate their winner, runner-up and any remaining candidates. With only two candidates
+a zero-score runner-up is eligible. An exclusive model tie does not require a literal
+preference.
+
+Both locations must independently pass existing scope, live witness, prior exposure,
+time and byte checks. Never substitute a third candidate for an ineligible second,
+or record a partial or suppressed fact as delivered. An absent, stale or incomplete
+model ranking cannot authorize the additional location. Qualify the decision on the
+ten frozen score examples, then exercise exact native text, retained facts, byte
+limits and repeat silence. Held-out actor evidence is needed to judge whether the
+second suggestion improves decisions. The existing Part 2 actors compare session-map
+sizes and retain their original grading protocol.
 
 #### Other duplicate-context cases found in the hook review
 
