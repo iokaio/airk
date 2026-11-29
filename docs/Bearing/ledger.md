@@ -330,3 +330,15 @@ It is compiled only under `cfg(test)` (one line in `agent_hooks.rs`) and is not 
 **INF-provision-codex-2 dispatched.** Codex, dispatch `ctx_c9779783a6e5`, task `task_a10db6cfd925`, packet SHA-256 `9970E49D…`. It verifies the archive hash, then provisions offline from the local inputs without modifying `advanced-split`, then runs the native replay and feature Clippy.
 
 **Correction pending.** The 0G-runner-codex-2 message (`msg_3ad7525b740e`) reached the Codex worker while it was finishing INF-1, and that worker then settled without acting on it. It will be re-sent as its own follow-up task after INF-2.
+
+**Dispatches:**
+
+| Packet | Seat | Dispatch | Task | Packet SHA-256 |
+| --- | --- | --- | --- | --- |
+| N22-fixture-grok-1 | Grok | `ctx_3aa1fb7dc10d` | `task_cc2c418d345b` | `594988DD…` |
+| N3-fixture-copilot-1 | Copilot | `ctx_b1e8f31192eb` | `task_fdf52d8cb3a7` | `FFBA1C25…` |
+
+- **N22-fixture-grok-1:** munarium job flow with an initiating failure, downstream cancellations, a harmless warning and an interleaved line, as a log excerpt composed from cited statements.
+- **N3-fixture-copilot-1:** a requirement and its implementing range, with unimplemented, indirect and deferred criteria.
+
+Copilot owns N3, so a non-Copilot seat seals N3's held-out controls later.
