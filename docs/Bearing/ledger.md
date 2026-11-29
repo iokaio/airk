@@ -690,7 +690,7 @@ The coordinator checked `performance.md:37` (NpConn row) and `:129` (15.86 us). 
 
 **Coordinator decision:** the user's direction is to close C2 with exceptions and move on, so there is no further full review cycle.
 
-- **Attempt 4 (dispatch `ctx_7c40b94c984a)` fixes four cheap items:**
+- **Attempt 4 (dispatch `ctx_7c40b94c984a`) fixes four cheap items:**
   - a nesting-depth cap;
   - strictly bounded reads;
   - fail-open on poisoned locks and C2 errors;
