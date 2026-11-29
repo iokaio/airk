@@ -477,3 +477,48 @@ The reviewer confirms that the munarium HTTP-path request can honestly get only 
 **Revised diagnosis (coordinator, after the second failure).** Heuristic scanning of arbitrary generator text keeps producing counterexamples. Attempt 3 switches to C3's pattern: a correct Python tokenizer and one strict recognized shape (a top-level `def` returning a dict literal whose path-string keys are direct entries). Inputs count only from recognized read calls with data extensions. Field-owner naming is dropped from this slice, so every case gets the conditional hint. The header must be inside an observed range. The concurrency and safety blockers are fixed. **C2's field-owner case stays open in the register**, and the slice can deliver the generator and inputs hint honestly.
 
 **C2-impl-claude-3 dispatched.** Dispatch `ctx_3a5d301a0efa`, task `task_a026bc016c03`, base `0d822fcf`, packet SHA-256 `A161AA79…`. `D:\code\Github\airk\target` is lent again; no compilers were running.
+
+## 29 November 2026 — C2 complete with exceptions, and recorded decisions
+
+The user wrote: "Do what you would recommend. Document the choices. Document C2's challenges mark it complete with exceptions and move on."
+
+**Contract decisions (accepted as recommended).**
+
+1. **Settings digest.** New `hooks.facts.*` keys enter `AssistSettings::digest` normally. Existing configurations get a one-time digest change at upgrade. C2's omit-at-default (`DIGEST_OMITTED_AT_DEFAULT`) is removed at integration, because it would give an ordinary build and a Bearing build the same digest while they behave differently.
+2. **Defaults.** Every new Bearing fact switch ships **off** until its row qualifies: `hooks.facts.generatedOwner` now, and the C3 switch when wired.
+3. **Prompt intent.** `change_configuration` is accepted as a new closed A14 intent value. An older service fails open with no hint and no retry path.
+4. **0R compatibility.** The additive A4 `command_result` and the isolated I1 `AgentHookCapabilities` read are approved, both with the instance fence.
+5. **0R scope.**
+   - **First live surface:** Windows Claude Code's completed shell event with `cargo test` and libtest text. Nextest comes later.
+   - **Candidate proof:** invocation-only evidence may support scoped execution facts for C1 and N2. N28's named-candidate grade waits for the witness.
+   - **Bounds and trace:** the proposed bounds and A14's opt-in trace are adopted.
+
+All five are recorded in `docs/Bearing/0R-receipt-observation-proposal.md` (decisions 4–5) and in this entry (decisions 1–3). The owning `CONTRACT.md` amendments land with the code that implements them: C2 integration for decisions 1–2, C3 wiring for decision 3, 1A for decisions 4–5.
+
+**C2: complete with exceptions.**
+
+*What was delivered or is landing.* A service-owned resolver behind `hooks.facts.generatedOwner` (default off). After a completed read whose observed lines include the generated header, it verifies that the header names a generator. It then requires the generator to have a recognized output declaration naming the file, and inputs read through recognized read calls. It adds a conditional hint naming the generator and its maintained inputs. It stays silent for handwritten, stale, unrecognized and unverifiable files. Fixtures and sealed controls: `artifacts/bearing/packets/C2-public-v1.md` and `artifacts/bearing/sealed/C2-controls-v1.json`. Replay cases are registered in `crates/airk-cli/tests/bearing/cases.toml`.
+
+*Challenges, as recorded across three attempts and two independent Codex reviews:*
+
+1. **Generic script recognition is fragile.** Lexical screening of arbitrary generator scripts kept producing false producers: comment and dead-map keys, quoted state lost across a backslash-newline, printed or assigned maps, and log labels taken for inputs. Attempt 3 replaces screening with a tokenizer and one strict recognized shape, following the pattern of C3's strict Compose reader, which passed review.
+2. **Field ownership is out of reach for this slice.** A14 prompt clues carry code identifiers only, so a request like "change the HTTP path" cannot name a non-code field. The resolver also does not trace OpenAPI route keys under `paths`. The munarium field-change request therefore gets the conditional hint, not a field owner.
+3. **Hook-path concurrency and safety took most of the effort.** The work covered:
+   - parent-junction containment;
+   - handle-checked bounded reads and blocking opens of non-regular files;
+   - deadline and cancellation;
+   - a turn ticket captured before async work, with a session generation that is never reused;
+   - worktree-qualified fact IDs and atomic admission;
+   - a cap on blocking work across sessions.
+4. **No native end-to-end proof yet.** The adapter test needs the `local-inference` build. Static ORT is now provisioned, so it can run at integration. Regeneration and generated-consumer behavior are not exercised.
+
+*Exceptions recorded in the register (C2 row):*
+
+- no field-owner hint;
+- Python generators of the recognized shape only;
+- no regeneration or consumer proof;
+- the switch ships off.
+
+*Integration rule.* Attempt 3 (dispatch `ctx_3a5d301a0efa`) is already running. It is integrated when it returns, after one review pass limited to the hook-path safety items in challenge 3, which must not ship broken even behind a default-off switch. The switch default and digest handling are applied as decisions 1–2. Nothing else waits on C2.
+
+**Moving on.** Next milestones: 0E plus the 1A pure receipt parser (Codex); C3 wiring after C2 lands (Codex2); continued fixtures and held-out controls (Copilot, Grok).

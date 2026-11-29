@@ -253,7 +253,16 @@ record rendered hook additions. A durable receipt ID, a settings catalog
 key that changes the A14 digest, or changes to saved records require a
 separate decision.
 
-## Decisions for the user
+## Decisions recorded
+
+On 29 November 2026 the user accepted all four recommendations below, saying "Do what you would recommend". 0E and 1A proceed on these terms:
+
+- **Compatibility:** the additive A4 field and the I1 capability read are approved, both with the instance fence.
+- **First live surface:** Windows Claude Code's completed shell event with direct `cargo test` and libtest text. Nextest follows as a separate qualification.
+- **Candidate proof:** invocation-only evidence may support scoped execution facts for C1 and N2. N28's named-candidate grade stays open until a completion-worktree witness or a sealed executable is demonstrated.
+- **Bounds and trace:** the proposed hard limits and A14's opt-in full trace are adopted for 0E.
+
+## Decisions for the user (as proposed)
 
 1. **Compatibility.** Approve the additive A4 field and the isolated I1
    capability read? Recommend both with the instance fence. This preserves
