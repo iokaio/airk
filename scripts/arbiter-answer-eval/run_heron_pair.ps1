@@ -8,6 +8,8 @@ param(
     [Parameter(Mandatory)][ValidateRange(1,100)][int]$Repeat,
     [Parameter(Mandatory)][string]$Series,
     [string[]]$FrozenPredecessor = @(),
+    [string]$G1TimingReplay,
+    [string]$Study4BProof,
     [Parameter(Mandatory)][string]$Fixture,
     [Parameter(Mandatory)][string]$Airkctl,
     [Parameter(Mandatory)][string]$Repositories,
@@ -64,6 +66,16 @@ $stamp = [DateTime]::UtcNow.ToString('yyyyMMddTHHmmssfffffffZ')
 $receipt = Join-Path $seriesPath "disk-$Task-r$Repeat-$stamp.json"
 $null = Assert-AirkOutputPathObservation $receipt $private $identity
 $arms = if ($Part -eq 1) { 'plain','cover-only' } else { 'small-map','default-map' }
+if ($Study4BProof) {
+    if ($Part -ne 1 -or $G1TimingReplay) { throw 'The 4B pair shares the Part 1 budget and requires its own task proof' }
+    $arms = @('study-no4b','study-4b')
+    $proofPath = Get-AirkCheckedPath (Resolve-Path -LiteralPath $Study4BProof).Path $private
+}
+if ($G1TimingReplay) {
+    if ($Part -ne 1 -or $Task -cne 'servicewire-G1') { throw 'G1 edit-only timing contrast must use Part 1 and servicewire-G1' }
+    $arms = @('edit-only')
+    $replayPath = Get-AirkCheckedPath (Resolve-Path -LiteralPath $G1TimingReplay).Path $private
+}
 $ceiling = if ($Part -eq 1) { '25' } else { '20' }
 $info = [Diagnostics.ProcessStartInfo]::new((Get-Command python -CommandType Application | Select-Object -First 1).Source)
 $info.UseShellExecute = $false
@@ -77,6 +89,14 @@ foreach ($argValue in @('-u','-B',(Join-Path $PSScriptRoot 'study_series.py'),
     '--actor-profiles',$spec.actor_profiles,'--heron-fixture',$fixturePath,'--airkctl',$runtime,
     '--heron-part',"$Part",'--ceiling',$ceiling,'--reserve-per-session','1','--arms') + $arms) {
     $info.ArgumentList.Add($argValue)
+}
+if ($Study4BProof) {
+    $info.ArgumentList.Add('--study-4b-proof')
+    $info.ArgumentList.Add($proofPath)
+}
+if ($G1TimingReplay) {
+    $info.ArgumentList.Add('--g1-timing-replay')
+    $info.ArgumentList.Add($replayPath)
 }
 foreach ($prior in $FrozenPredecessor) {
     $priorPath = Get-AirkCheckedPath (Resolve-Path -LiteralPath $prior).Path $private

@@ -1814,13 +1814,23 @@ python -B scripts/arbiter-answer-eval/study_series.py --series $part2 --snapshot
 
 On Windows, checked arms pin Git for Windows `bin/bash.exe` and request hook lifecycle events. Hook command paths use the ordinary drive form (for example, `D:/...`). The first ServiceWire pilot treatment passed a verbatim Windows path through Git Bash. Its native start timed out and produced no service trace. This billed pilot remains in the phase spending total and is excluded from cost-effectiveness comparisons; the corrected comparison uses a fresh matched pair.
 
+For the G1 timing comparison, first run the deterministic paired replay on the sealed candidate against the same registered root and revision with fresh sessions. Its `cover-only` profile enables `hooks.covering.onRead`; `edit-only` disables that setting, keeping the map and related additions off and covering facts enabled. All four fixture profiles report the effective value as `covering_on_read`. Once the renewed standard Part 1 G1 pair is graded, run `run_heron_pair.ps1` with the **same Part 1 series, task servicewire-G1, repeat, roster, fixture, runtime, reservations and frozen predecessors**, adding `-G1TimingReplay $passedPairedReplay`. This runs one additional edit-only actor under the same $25 ledger and $1 actor cap. Its receipt references the exact early receipt, grade, replay and seal. The report separates `g1_same_binary_timing` from the primary plain-versus-covering totals and includes the extra actor in spending. One independent actor per condition is descriptive evidence; the free replay holds the event sequence fixed. For exact hook text in the two timing conditions, pass `--arms cover-only edit-only --task servicewire-G1 --repeat N` to the text exporter.
+
 Export the exact text captured in the Heron client transcript after Part 2. Run from the repository root in the checked human shell with `$part2` pointing to the settled series, `$roster` to its frozen matched task roster, and `$freshPrivateReport` to a new directory under `artifacts/` with an existing parent. Repeat `--repeat` for additional paired repeats.
 
 ```powershell
 python -B scripts/arbiter-answer-eval/heron_hook_text.py --series $part2 --roster $roster --repeat 2 --out $freshPrivateReport
 ```
 
-The [ServiceWire hook replay](heron_g1_hook_replay.md) replays the frozen read, search and edit sequence without a model call.
+The [ServiceWire hook replay](heron_g1_hook_replay.md) replays the frozen read, search and edit sequence without a model call. The [hook ranking comparisons](heron_ranking.md) cover the fresh native Focus controls and the separate source-bound 4B trial.
+
+For the predeclared a17 pair, use the frozen roster from `prepare_heron_4b_actor.ps1` and the qualified study service. Both actors start with the same prompt and source. Start the pair while the study broker is serving and the private fixture is ready.
+
+~~~powershell
+./scripts/arbiter-answer-eval/run_heron_pair.ps1 -Roster $a17Roster -Task servicewire-rank-a17 -Part 1 -Repeat 1 -Series $studySeries -FrozenPredecessor $closedPart1 -Study4BProof $proof -Fixture $fixture -Airkctl $cli -Repositories D:/code/Github -SourceVolumeReservation 2GB -CacheVolumeReservation 2GB
+~~~
+
+The $25 Part 1 ceiling includes the closed predecessor and both actors. The paired report uses `--match Heron-part1-4b-r1=study-no4b,study-4b`. Keep `proof.json`, its sibling receipts and the two actor streams together when reviewing which intervention reached each actor.
 
 Open `index.html` for the small-map and default-map columns by task/repeat. Navigation links each block to its exact UTF-8 text file and client transcript line. The manifest records source hashes, native session IDs, hook IDs, byte and line counts, empty responses, incomplete/failed calls, ambiguous overlapping observers and missing arms. Text comes only from decoded `hookSpecificOutput.additionalContext` in successful client stdout. A service count alone supplies no text. No final concatenated model prompt is visible in this transcript. For a single old pilot use `--arms cover-only --task servicewire-G1 --repeat 2` with a fresh destination. The owner-audited writer creates new files and verifies their byte hashes. Model-free controls: `python -B -m unittest test_heron_hook_text` in this directory.
 

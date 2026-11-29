@@ -176,7 +176,8 @@ def hook(args, control, profile, payload):
     command = [str(args.airkctl), "--service-runtime-dir", control, "hook", "claude-code"]
     raw = encoded(payload)
     p = subprocess.run(command, input=raw, capture_output=True, timeout=60,
-                       env=dict(os.environ, AIRK_ASSIST_PROFILE=profile))
+                       env={**{k: v for k, v in os.environ.items() if not k.upper().startswith("AIRK_STUDY_4B_")},
+                            "AIRK_ASSIST_PROFILE": profile})
     require(p.returncode == 0, f"native hook exited {p.returncode}")
     output = p.stdout.decode("utf-8")
     add = json.loads(output)["hookSpecificOutput"]["additionalContext"] if output.strip() else ""
@@ -206,25 +207,60 @@ def delivery(control, session, digest, expected):
         return {"valid": False, "detail": str(error)}
 
 
+# Skip non-code before counting braces. Retain offsets and newlines for source evidence.
+CS_NONCODE = re.compile(r"""//[^\n]*|/\*.*?\*/|@"(?:""|[^"])*"|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'""", re.S)
+CS_SCOPE = re.compile(
+    r"(?P<namespace>\bnamespace\s+(?P<ns>[\w.]+))"
+    r"|(?P<class>\bclass\s+(?P<cls>\w+))"
+    r"|(?P<method>\[(?:Fact|Theory)\b[^\]]*\](?:\s*\[[^\]]+\])*\s+public\s+(?:async\s+)?[\w<>,.]+\s+(?P<name>\w+)\s*\()"
+    r"|(?P<punct>[{};])"
+)
+
+
+def xunit_definitions(source):
+    code = CS_NONCODE.sub(lambda m: re.sub(r"[^\n]", " ", m[0]), source)
+    scopes = []
+    pending = None
+    file_namespace = ""
+    for token in CS_SCOPE.finditer(code):
+        if token["ns"]:
+            pending = ("namespace", token["ns"])
+        elif token["cls"]:
+            pending = ("class", token["cls"])
+        elif token["punct"] == "{":
+            scopes.append(pending or ("block", ""))
+            pending = None
+        elif token["punct"] == "}":
+            if scopes:
+                scopes.pop()
+            pending = None
+        elif token["punct"] == ";":
+            if pending and pending[0] == "namespace":
+                file_namespace = pending[1]
+            pending = None
+        elif token["name"] and scopes and scopes[-1][0] == "class":
+            namespaces = [name for kind, name in scopes if kind == "namespace"]
+            classes = [name for kind, name in scopes if kind == "class"]
+            method = token["name"]
+            qualified = ".".join(filter(None, [file_namespace, *namespaces, "+".join(classes), method]))
+            yield qualified, code.count("\n", 0, token.start("name")) + 1
+
+
 def command_evidence(addition, root):
-    # This frozen corpus uses xUnit attributes and one top-level test class per file.
-    # Describe what the filter selects from source, distinct from target-framework discovery.
+    # Compare selectors with lexical declarations in the pinned source. Framework discovery is separate.
     inventory = []
     for path in sorted((root / "src/Tests").rglob("*.cs")):
-        source = path.read_text(encoding="utf-8-sig")
-        ns = re.search(r"^\s*namespace\s+([\w.]+)", source, re.M)
-        cls = re.search(r"^\s*(?:public|internal)\s+(?:sealed\s+|partial\s+)?class\s+(\w+)", source, re.M)
         projects = list(path.parent.glob("*.csproj"))
-        if not ns or not cls or len(projects) != 1:
+        if len(projects) != 1:
             continue
-        for method in re.finditer(r"\[(?:Fact|Theory)\b[^\]]*\](?:\s*\[[^\]]+\])*\s+public\s+(?:async\s+)?[\w<>,.]+\s+(\w+)\s*\(", source):
-            inventory.append((projects[0].relative_to(root).as_posix(),
-                              ".".join((ns[1], cls[1], method[1])), path.relative_to(root).as_posix()))
+        project = projects[0].relative_to(root).as_posix()
+        for name, line in xunit_definitions(path.read_text(encoding="utf-8-sig")):
+            inventory.append((project, name, path.relative_to(root).as_posix(), line))
     pattern = r"dotnet test ([^\s;]+) --filter [\x22']?FullyQualifiedName([~=])([\w.]+)"
     rows = []
     for m in re.finditer(pattern, addition):
         project, op, selector = m.groups()
-        matched = [(name, path) for proj, name, path in inventory if proj == project
+        matched = [(name, path, line) for proj, name, path, line in inventory if proj == project
                    and (selector.lower() in name.lower() if op == "~" else selector.lower() == name.lower())]
         prefix = addition[addition.rfind("\n", 0, m.start()) + 1:m.start()]
         label = re.fullmatch(r"Run ([\w.]+): ", prefix)
@@ -232,17 +268,31 @@ def command_evidence(addition, root):
         exact = (op == "=" and len(matched) == 1 and matched[0][0] == selector
                  and advertised == selector.rsplit(".", 1)[-1])
         rows.append({"advertised_method": advertised, "exactly_advertised": exact, "command": m[0], "project": project, "selector": selector, "operator": op,
-                     "matched_test_methods": [name for name, _ in matched],
-                     "matched_paths": sorted({path for _, path in matched})})
+                     "matched_test_methods": [name for name, _, _ in matched],
+                     "definitions": [{"path": path, "line": line} for _, path, line in matched],
+                     "matched_paths": sorted({path for _, path, _ in matched})})
     return rows
+
+
+def check_second_class(root):
+    method = "DisposeWithPendingCall_FaultsThePendingCaller"
+    prefix = f"Run {method}: dotnet test src/Tests/Unit/ServiceWireTests/ServiceWireTests.csproj --filter FullyQualifiedName="
+    actual, decoy = command_evidence("\n".join(prefix + f"ServiceWireTests.{cls}.{method}"
+                                                 for cls in ("PipeliningTests", "ConcurrencyTester")), root)
+    require(actual["exactly_advertised"] and actual["definitions"] == [{
+        "path": "src/Tests/Unit/ServiceWireTests/PipeliningTests.cs", "line": 172
+    }] and not decoy["matched_test_methods"], "frozen second-class selector control failed")
+    return {"accepted": actual, "rejected": decoy}
 
 
 def run(args):
     home, paths, raw, events, old, original = inputs(args)
     calls = completed_calls(events, raw)
     verify_returned_sources(home / "tree", old["root"], calls)
+    selector_control = check_second_class(home / "tree")
     if args.inputs_only:
         print(f"Verified frozen tree, stream, delivery and {len(calls)} completed tool calls.")
+        print("Verified second-class [Fact] at PipeliningTests.cs:172 and rejected the unrelated first-class selector.")
         return
     require(args.fixture and args.airkctl and args.output, "live replay needs --fixture, --airkctl and --output")
     args.heron_fixture = args.fixture.resolve(strict=True)
@@ -325,7 +375,7 @@ def run(args):
     receipt = {"schema": "airk.private.heron-g1-observation-replay/1", "pins": PIN,
                "inputs": {k: str(v) for k, v in paths.items()}, "ready_sha256": sha(ready_path.read_bytes()),
                "seal_sha256": sha(seal_path.read_bytes()), "new_airkctl": binary,
-               "old_publication": old, "new_publication": publication, "session": session,
+               "multi_class_selector_control": selector_control, "old_publication": old, "new_publication": publication, "session": session,
                "reconstructed_fields": {"tool_input": "assistant tool_use.input; absolute working paths rebased",
                    "tool_response": "user tool_use_result, joined by message.content.tool_use_id; absolute working paths rebased",
                    "hook_event_name": "recorded PreToolUse and PostToolUse hook_started boundaries; sibling Edit identity guard shares each boundary",

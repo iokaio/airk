@@ -178,7 +178,15 @@ def heron_delivery(events, rows, product):
         bucket["reasons"][reason] = bucket["reasons"].get(reason, 0) + 1
     if not start_seen:
         raise ValueError("no coordinator session-start record for the actor session")
-    return {"valid": True, "session_id": session_id, "profile": profile, "settings_digest": digest, "events": counts}
+    delivery = {"valid": True, "session_id": session_id, "profile": profile, "settings_digest": digest, "events": counts}
+    if profile in ("study-no4b", "study-4b"):
+        delivery["rank_decisions"] = [
+            audit for row in rows
+            if row.get("client") == "claude-code" and row.get("session") == session_id
+            and not row.get("agent") and row.get("profile") == profile and row.get("digest") == digest
+            and row.get("event") == "post_tool_use" and row.get("reason") == "added"
+            for audit in row.get("ranking", []) if audit.get("mode") == profile]
+    return delivery
 
 
 def hook_path(path):

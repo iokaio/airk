@@ -19,7 +19,7 @@ from agent_cost_run import hook_path
 
 HERE = Path(__file__).resolve().parent
 PRIVATE = HERE.parents[1] / "artifacts"
-ARMS = ("small-map", "default-map", "cover-only")
+ARMS = ("small-map", "default-map", "cover-only", "edit-only", "study-no4b", "study-4b")
 def sha(data):
     return hashlib.sha256(data).hexdigest()
 
@@ -73,12 +73,39 @@ def decode_response(row, event):
         return "unrecognized-stdout", None
 
 
+def next_decisions(assistant_rows, session, additions):
+    """Associate a hook with the next new coordinator message; batched sibling calls can arrive later."""
+    messages = {}
+    for number, row in assistant_rows:
+        if row.get("session_id") != session or row.get("parent_tool_use_id"):
+            continue
+        message = row.get("message") or {}
+        message_id = message.get("id")
+        if not isinstance(message_id, str) or not message_id:
+            messages[number] = {"status": "missing_message_id", "first_line": number}
+            continue
+        observed = messages.setdefault(message_id, {
+            "status": "observed", "id": message_id, "first_line": number, "blocks": [],
+        })
+        for block in message.get("content") or []:
+            if block.get("type") == "text":
+                observed["blocks"].append({"line": number, "type": "text", "text": block["text"]})
+            elif block.get("type") == "tool_use":
+                observed["blocks"].append({"line": number, "type": "tool_use", "tool": block["name"],
+                                           "tool_use_id": block["id"], "input": block["input"]})
+    for item in additions:
+        item["next_decision"] = next((m for m in messages.values() if m["first_line"] > item["hook_response"]),
+                                     {"status": "no_later_assistant_message"})
+
+
 def extract(raw, owners):
-    calls, sessions = {}, set()
+    calls, sessions, assistant_rows = {}, set(), []
     for number, line in enumerate(raw.splitlines(), 1):
         row = json.loads(line)
         if row.get("type") == "system" and row.get("subtype") == "init":
             sessions.add(row["session_id"])
+        if row.get("type") == "assistant":
+            assistant_rows.append((number, row))
         kind = row.get("subtype")
         if kind not in ("hook_started", "hook_response"):
             continue
@@ -129,6 +156,7 @@ def extract(raw, owners):
             # Overlapping Edit/Write hook IDs omit command identity. Do not assign empty/failing guard calls to AIRK.
             counts = {"addition": statuses["addition"], "empty": None, "overlapping_handler_outcomes": dict(statuses)}
         groups[name] = {"counts": counts, "incomplete_or_failed_lifecycle": details}
+    next_decisions(assistant_rows, session, additions)
     return session, sorted(additions, key=lambda r: r["hook_response"]), groups
 
 
@@ -154,7 +182,8 @@ def scan(folder, arm, outputs, prefix):
         outputs[file] = data
         additions.append({"file": file, "event": row["event"], "name": row["name"], "id": row["hook_id"],
                           "response_line": row["hook_response"], "start_line": row.get("hook_started"),
-                          "bytes": len(data), "lines": len(text.splitlines()), "sha256": sha(data)})
+                          "bytes": len(data), "lines": len(text.splitlines()), "sha256": sha(data),
+                          "next_decision": row["next_decision"]})
     observed = Counter(service_kind(item["event"]) for item in additions)
     native = evidence.get("events", {})
     differences = {kind: {"service_additions": native.get(kind, {}).get("additions"), "client_stdout_additions": observed[kind]}
@@ -206,6 +235,13 @@ def view(manifest, outputs, destination):
                                      f'<a href="{quote(row["file"])}">Exact text</a> · '
                                      f'<a href="{src}#L{row["response_line"]}">Transcript line {row["response_line"]}</a></p>'
                                      f'<pre><span>{esc(text)}</span></pre>')
+                    next_message = row["next_decision"]
+                    if next_message["status"] == "observed":
+                        fragments.append(f'<p>Next new assistant message · <a href="{src}#L{next_message["first_line"]}">'
+                                         f'Transcript line {next_message["first_line"]}</a></p>')
+                        fragments.append(f'<pre>{esc(json.dumps(next_message["blocks"], ensure_ascii=False, indent=2))}</pre>')
+                    else:
+                        fragments.append(f'<p>Next assistant decision: {esc(next_message["status"])}</p>')
                 if not item["additions"]:
                     fragments.append("<p>No nonempty successful AIRK hook stdout captured.</p>")
             fragments.append("</td>")

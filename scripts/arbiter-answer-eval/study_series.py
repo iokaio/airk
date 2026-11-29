@@ -38,7 +38,8 @@ HERE = pathlib.Path(__file__).resolve().parent
 REPOSITORY_FOLDER = {"servicewire": "ServiceWire"}
 
 
-HERON = {"cover-only": (False, 1.0), "small-map": (True, 0.5), "default-map": (True, 1.0)}
+STUDY_4B_ARMS = ("study-no4b", "study-4b")
+HERON = {**dict.fromkeys(STUDY_4B_ARMS, (False, 1.0)), "cover-only": (False, 1.0), "edit-only": (False, 1.0), "small-map": (True, 0.5), "default-map": (True, 1.0)}
 
 
 def guard_receipt(path: pathlib.Path, after=False):
@@ -75,7 +76,7 @@ def checked_publication(answer, root, arm):
             and answer["publication"].startswith("airk-r1:") and answer.get("revision") == answer["publication"]
             and answer.get("settings_digest") and answer.get("trace_level") == "summary" and answer.get("map_enabled") is enabled
             and answer.get("map_budget_scale") == scale and answer.get("covering_enabled") is True
-            and answer.get("related_enabled") is False):
+            and answer.get("covering_on_read") is (arm != "edit-only") and answer.get("related_enabled") is False):
         raise ValueError(f"index publication or resolved settings do not match {arm}")
 
 
@@ -276,6 +277,123 @@ def check_verification(data, arguments):
             raise ValueError("visible verification incomplete or profile changed")
 
 
+def timing_reference(args, task, repeat, journal, arguments):
+    """Admit the single delayed G1 actor only against the renewed, settled early G1 session."""
+    if task["id"] != "servicewire-G1":
+        raise ValueError("timing contrast is restricted to servicewire-G1")
+    late = f"servicewire-G1.edit-only.r{repeat}"
+    if any(path.parent.name != late for path in args.series.glob("servicewire-G1.edit-only.r*/stream.jsonl")):
+        raise ValueError("the phase already has a paid G1 timing actor")
+    early = f"servicewire-G1.cover-only.r{repeat}"
+    row = journal.get(early) or {}
+    folder = args.series / early
+    receipt = folder / "session.json"
+    grade = folder / "grade" / "grade.json"
+    actor = json.loads(receipt.read_bytes())
+    graded = json.loads(grade.read_bytes())
+    prepared = json.loads((args.snapshots / task["id"] / "prepared.json").read_bytes())
+    if (row.get("runner_exit") != 0 or row.get("completed") is not True or actor.get("exit_code") != 0
+            or actor.get("completed") is not True or actor.get("timed_out") or actor.get("model") != args.model
+            or row.get("graded") is not True or row.get("passed") != graded.get("passed")
+            or actor.get("task", {}).get("sha256") != hashlib.sha256(pathlib.Path(arguments[arguments.index("--task") + 1]).read_bytes()).hexdigest()
+            or pathlib.Path(actor["prepared_workspace"]["baseline"]).resolve() != (args.snapshots / task["id"] / "tree").resolve()):
+        raise ValueError("early G1 receipt, snapshot, model or grade is unavailable or inconsistent")
+    check_grade(graded, task, prepared["task_sha256"])
+    check_verification(actor, arguments)
+    product = actor["product_hooks"]
+    checked_publication(product["fixture_publication"], folder / "work", "cover-only")
+    if row.get("hook_events") != checked_delivery(actor, "cover-only"):
+        raise ValueError("early G1 delivery differs from the journal")
+    proof = json.loads(args.g1_timing_replay.read_bytes())
+    ready = json.loads((args.heron_fixture / "ready.json").read_bytes())
+    seal = hashlib.sha256((args.heron_fixture.parent / "native-receipt.json").read_bytes()).hexdigest()
+    if (proof.get("schema") != "airk.private.heron-g1-preedit-pair/1" or proof.get("native_seal_sha256", "").lower() != seal
+            or proof.get("binary_sha256", "").lower() != hashlib.sha256(args.airkctl.read_bytes()).hexdigest()
+            or pathlib.Path(product["control"]) != pathlib.Path(ready["control"])
+            or product["fixture_publication"]["settings_digest"] != ready["profiles"]["cover-only"]["settings_digest"]):
+        raise ValueError("timing replay and early actor must match this sealed native fixture")
+    check_timing_profiles(proof, ready)
+    return {"early_session": early, "early_receipt_sha256": hashlib.sha256(receipt.read_bytes()).hexdigest(),
+            "early_grade_sha256": hashlib.sha256(grade.read_bytes()).hexdigest(), "native_seal_sha256": seal,
+            "replay": str(args.g1_timing_replay), "replay_sha256": hashlib.sha256(args.g1_timing_replay.read_bytes()).hexdigest()}
+
+
+def check_timing_profiles(proof, ready):
+    required = {"distinct_native_profile", "silent_session_start", "early_before_targeted_grep",
+                "no_repeated_known_relationship", "no_incidental_dispose_clue", "command_scope", "repeat_silent"}
+    for profile in ("cover-only", "edit-only"):
+        frozen = proof["profiles"][profile]
+        checks = proof["assessment"][profile]["checks"]
+        if (frozen["settings_digest"] != ready["profiles"][profile]["settings_digest"]
+                or frozen["covering_on_read"] is not (profile == "cover-only") or not required.issubset(checks)
+                or any(value is not True for value in checks.values())):
+            raise ValueError("both deterministic timing replay profiles must pass on the candidate")
+
+
+def four_b_reference(args, task_file, repeat):
+    """Bind the paid pair to its sealed prompt, publication and real 4B execution."""
+    from heron_4b_broker import MODEL_SHA
+    from heron_g1_hook_replay import tree_hash
+
+    def digest(path):
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+
+    path = args.study_4b_proof
+    proof = json.loads(path.read_bytes())
+    scores_path = path.with_name("scores.json")
+    admission_hash = digest(path.with_name("admission.json"))
+    capture_path = path.with_name("capture.json")
+    scores = json.loads(scores_path.read_bytes())
+    if (proof.get("score_receipt_sha256") != digest(scores_path)
+            or proof.get("admission_sha256") != admission_hash
+            or scores.get("admission_sha256") != admission_hash
+            or scores.get("capture_sha256") != digest(capture_path)
+            or json.loads(capture_path.read_bytes()).get("admission_sha256") != admission_hash):
+        raise ValueError("4B study inference, capture or admission evidence changed")
+    task = json.loads(task_file.read_bytes())["id"]
+    home = args.snapshots / task
+    if (proof.get("schema") != "airk.private.heron-4b-proof/1" or proof.get("qualified") is not True
+            or proof.get("task_id") != task or proof.get("task_sha256") != digest(task_file)
+            or proof.get("solver_sha256") != digest(home / "solver.json")
+            or proof.get("tree_sha256") != tree_hash(home / "tree")
+            or proof.get("native_seal_sha256") != digest(args.heron_fixture.parent / "native-receipt.json")
+            or proof.get("binary_sha256") != digest(args.airkctl)
+            or pathlib.Path(proof["fixture"]).resolve() != args.heron_fixture):
+        raise ValueError("4B study task, source or service differs from its qualification")
+    ready = json.loads((args.heron_fixture / "ready.json").read_bytes())
+    for arm in STUDY_4B_ARMS:
+        root = args.series / f"{task}.{arm}.r{repeat}" / "work"
+        publication = proof["prepared"][arm]
+        checked_publication(publication, root, arm)
+        sample = proof["arms"][arm]
+        candidates, ordered = sample.get("candidates"), sample.get("ordered")
+        if (not isinstance(candidates, list) or len(candidates) < 2
+                or not all(isinstance(key, str) and key for key in candidates)
+                or len(set(candidates)) != len(candidates) or candidates != scores.get("original")
+                or not isinstance(ordered, list) or not all(isinstance(key, str) for key in ordered)
+                or sorted(ordered) != sorted(candidates) or sample.get("selected") != ordered[0]):
+            raise ValueError(f"invalid candidate selection or order for {arm}")
+        if (sample["settings_digest"] != ready["profiles"][arm]["settings_digest"]
+                or sample["settings_digest"] != publication["settings_digest"] or not sample.get("addition")
+                or not sample["clues"]
+                or hashlib.sha256(sample["addition"].encode()).hexdigest() != sample["addition_sha256"]):
+            raise ValueError(f"invalid verified hook delivery for {arm}")
+    control, modeled = (proof["arms"][arm] for arm in STUDY_4B_ARMS)
+    model = modeled.get("model") or {}
+    if (proof["model_sha256"] != MODEL_SHA or control["clues"] != modeled["clues"]
+            or modeled["ordered"] != scores.get("ordered") or not modeled.get("binding")
+            or model.get("binding") != modeled["binding"]
+            or control["source"] != "literal" or control["reason"] != "study_control" or control.get("model")
+            or modeled["source"] != "study-4b" or modeled["reason"] != "applied"
+            or model.get("model") != "Qwen3-Reranker-4B" or model.get("model_sha256") != proof["model_sha256"]
+            or model.get("receipt_sha256") != proof["score_receipt_sha256"]
+            or not all(re.fullmatch("[0-9a-f]{64}", proof[key]) for key in
+                       ("model_sha256", "score_receipt_sha256", "admission_sha256"))):
+        raise ValueError("4B study requires fresh model inference and a model-free control")
+    return {"path": str(path), "sha256": digest(path), "score_receipt_sha256": proof["score_receipt_sha256"],
+            "model_sha256": proof["model_sha256"]}
+
+
 def check_grade(result, task, task_digest):
     if (result.get("task") != task["id"] or result.get("task_sha256") != task_digest
         or ("check" in task and (result.get("graded") is not True or not isinstance(result.get("passed"), bool)))
@@ -295,6 +413,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ceiling", required=True, type=Decimal, help="USD; no session starts at or past it")
     parser.add_argument("--reserve-per-session", type=Decimal, default=Decimal("1"), help="USD assumed for the next session")
     parser.add_argument("--count-spend", nargs="*", default=[], type=pathlib.Path, help="other series folders that count")
+    parser.add_argument("--study-4b-proof", type=pathlib.Path, help="fresh paired 4B/control proof for one matched task")
+    parser.add_argument("--g1-timing-replay", type=pathlib.Path, help="successful same-binary early/late G1 replay for one additional edit-only actor")
     parser.add_argument("--heron-part", type=int, choices=(1, 2), help="pin the phase ceiling and private candidate scope")
     parser.add_argument("--frozen-predecessor", type=pathlib.Path, action="append", default=[],
                         help="closed series billed to this Heron phase; repeat for each predecessor")
@@ -325,8 +445,18 @@ def main(argv: list[str] | None = None) -> int:
         guard_receipt(args.series, after=True)
     if args.frozen_predecessor and not args.heron_part:
         parser.error("frozen predecessors require --heron-part")
+    if set(args.arms).intersection(STUDY_4B_ARMS) or args.study_4b_proof:
+        if (tuple(args.arms) != STUDY_4B_ARMS or args.heron_part != 1 or len(args.tasks) != 1
+                or args.repeats != 1 or not args.study_4b_proof or args.g1_timing_replay):
+            parser.error("4B study requires its matched pair, one task and the Part 1 budget")
+        args.study_4b_proof = args.study_4b_proof.resolve(strict=True)
+    if "edit-only" in args.arms or args.g1_timing_replay:
+        if not (args.arms == ["edit-only"] and args.heron_part == 1 and args.repeats == 1 and
+                len(args.tasks) == 1 and args.g1_timing_replay):
+            parser.error("the G1 timing contrast requires its replay, one G1 edit-only actor and the Part 1 ledger")
+        args.g1_timing_replay = args.g1_timing_replay.resolve(strict=True)
     if args.heron_part and (not checked or args.count_spend or args.ceiling != {1: 25, 2: 20}[args.heron_part]
-            or not set(args.arms).issubset({1: {"plain", "cover-only"}, 2: {"small-map", "default-map"}}[args.heron_part])):
+            or not set(args.arms).issubset({1: {"plain", "cover-only", "edit-only", *STUDY_4B_ARMS}, 2: {"small-map", "default-map"}}[args.heron_part])):
         parser.error("Heron part must match fixture, phase arms and ceiling; use frozen predecessors to carry spend")
     with budget_lock(args.series) if args.heron_part else nullcontext():
         return run_series(args, checked)
@@ -355,7 +485,10 @@ def run_series(args, checked):
             receipt = output / "session.json"
             grade = output / "grade" / "grade.json"
             task_digest = hashlib.sha256(task_file.read_bytes()).hexdigest()
+            study_proof = four_b_reference(args, task_file, repeat) if arm in STUDY_4B_ARMS else None
             if name in done:
+                if study_proof and done[name].get("study_4b_reference") != study_proof:
+                    raise ValueError("4B proof changed since the actor was admitted")
                 if not receipt.is_file() or not grade.is_file():
                     raise ValueError(f"{name}: logged session is missing its model or grading receipt")
                 previous = json.loads(receipt.read_text(encoding="utf-8"))
@@ -373,7 +506,10 @@ def run_series(args, checked):
                     original = json.loads((home / "prepared.json").read_text(encoding="utf-8"))
                     if original.get("task_sha256") != task_digest:
                         raise ValueError(f"{name}: prepared task changed")
-                    check_verification(previous, actor_arguments(original["runner_arguments"], args.actor_profiles, task))
+                    fixed = actor_arguments(original["runner_arguments"], args.actor_profiles, task)
+                    check_verification(previous, fixed)
+                    if arm == "edit-only" and row.get("g1_timing_reference") != timing_reference(args, task, repeat, done, fixed):
+                        raise ValueError("timing reference changed since the paid comparison")
                 if arm in HERON:
                     product = previous.get("product_hooks") or {}
                     if product.get("profile") != arm:
@@ -383,7 +519,9 @@ def run_series(args, checked):
                         raise ValueError(f"{name}: logged treatment differs from the actor receipt")
                 continue
             total = phase_spend(args)
-            if not receipt.exists() and (total >= args.ceiling or total + args.reserve_per_session > args.ceiling):
+            unpaid = sum(not (args.series / f"{task['id']}.{peer}.r{repeat}" / "session.json").exists()
+                         for peer in args.arms) if args.heron_part else 1
+            if not receipt.exists() and total + unpaid * args.reserve_per_session > args.ceiling:
                 print(f"STOP before {name}: spent ${total:.2f}, ceiling ${args.ceiling:.2f}")
                 return 2
             repo = args.repos / REPOSITORY_FOLDER.get(task["repository"].lower(), task["repository"])
@@ -402,6 +540,7 @@ def run_series(args, checked):
             arguments = prepared["runner_arguments"]
             if checked or args.actor_profiles:
                 arguments = actor_arguments(arguments, args.actor_profiles, task)
+            timing = timing_reference(args, task, repeat, done, arguments) if arm == "edit-only" else None
             extra = []
             if arm in HERON or arm == "airk-hooks":
                 # The session folder is prepared and indexed by the product service before the agent starts.
@@ -412,10 +551,13 @@ def run_series(args, checked):
                 if treatment in HERON and treatment not in ready.get("profiles", {}):
                     raise ValueError(f"fixture did not register profile {treatment}")
                 publication = prepare_indexed(args, home, output, name, treatment)
+                if study_proof and publication != json.loads(args.study_4b_proof.read_bytes())["prepared"][arm]:
+                    raise ValueError("actor did not reuse its qualified 4B study publication")
                 hooks_file = args.series / f"{name}.product-hooks.json"
                 hook_config = {"airkctl": str(args.airkctl), "control": ready["control"]}
                 if treatment in HERON:
-                    if publication["settings_digest"] != ready["profiles"][treatment]["settings_digest"]:
+                    if (publication["settings_digest"] != ready["profiles"][treatment]["settings_digest"]
+                            or ready["profiles"][treatment].get("covering_on_read") is not (treatment != "edit-only")):
                         raise ValueError(f"{name}: effective settings differ from the frozen fixture configuration")
                     hook_config.update(profile=treatment, fixture_publication=publication)
                 publish(hooks_file, hook_config, checked)
@@ -444,6 +586,10 @@ def run_series(args, checked):
                                "--max-budget-usd", format(cap, "f"), "--output", str(output)])
             record = {"session": name, "task": task["id"], "arm": arm, "kind": task["kind"], "width": task["width"],
                       "repository": task["repository"], "runner_exit": session.returncode}
+            if study_proof:
+                record["study_4b_reference"] = study_proof
+            if timing:
+                record["g1_timing_reference"] = timing
             if receipt.is_file():
                 data = json.loads(receipt.read_text(encoding="utf-8"))
                 if arm in HERON:

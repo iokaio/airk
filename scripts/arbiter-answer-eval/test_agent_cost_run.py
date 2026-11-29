@@ -199,15 +199,16 @@ class HeronAdmissionTest(unittest.TestCase):
 
     def test_native_publication_must_match_root_revision_and_each_treatment(self):
         work = Path.cwd()
-        for arm, enabled, scale in [("cover-only", False, 1), ("small-map", True, 0.5), ("default-map", True, 1)]:
+        for arm, enabled, scale in [("cover-only", False, 1), ("edit-only", False, 1), ("small-map", True, 0.5), ("default-map", True, 1)]:
             row = dict(ok=True, profile=arm, root=str(work), binding="binding",
                        publication="airk-r1:token", revision="airk-r1:token", settings_digest="digest",
-                       map_enabled=enabled, map_budget_scale=scale, covering_enabled=True, related_enabled=False, trace_level="summary")
+                       map_enabled=enabled, map_budget_scale=scale, covering_enabled=True, related_enabled=False, trace_level="summary",
+                       covering_on_read=arm != "edit-only")
             series.checked_publication(row, work, arm)
             for key, value in [("ok", False), ("root", str(work.parent)), ("publication", "old"),
                                ("revision", "different"), ("settings_digest", ""), ("profile", "other"),
                                ("map_enabled", not enabled), ("map_budget_scale", 2), ("covering_enabled", False),
-                               ("related_enabled", True)]:
+                               ("related_enabled", True), ("covering_on_read", arm == "edit-only")]:
                 with self.subTest(arm=arm, field=key), self.assertRaises(ValueError):
                     series.checked_publication(dict(row, **{key: value}), work, arm)
 
@@ -291,6 +292,26 @@ class HeronAdmissionTest(unittest.TestCase):
             del records[bad]
             with self.assertRaisesRegex(ValueError, "unsettled"):
                 series.phase_spend(args)
+
+    def test_timing_pair_requires_two_successful_contrasting_profiles_from_the_pinned_fixture(self):
+        checks = dict.fromkeys(("distinct_native_profile", "silent_session_start", "early_before_targeted_grep",
+                                "no_repeated_known_relationship", "no_incidental_dispose_clue", "command_scope", "repeat_silent"), True)
+        ready = {"profiles": {"cover-only": {"settings_digest": "early"}, "edit-only": {"settings_digest": "late"}}}
+        proof = {"profiles": {"cover-only": {"settings_digest": "early", "covering_on_read": True},
+                              "edit-only": {"settings_digest": "late", "covering_on_read": False}},
+                 "assessment": {profile: {"checks": dict(checks)} for profile in ("cover-only", "edit-only")}}
+        series.check_timing_profiles(proof, ready)
+        proof["assessment"]["edit-only"]["checks"]["command_scope"] = False
+        with self.assertRaises(ValueError):
+            series.check_timing_profiles(proof, ready)
+        proof["assessment"]["edit-only"]["checks"]["command_scope"] = True
+        proof["profiles"]["edit-only"]["covering_on_read"] = True
+        with self.assertRaises(ValueError):
+            series.check_timing_profiles(proof, ready)
+        proof["profiles"]["edit-only"]["covering_on_read"] = False
+        proof["profiles"]["cover-only"]["settings_digest"] = "stale"
+        with self.assertRaises(ValueError):
+            series.check_timing_profiles(proof, ready)
 
     def test_unsettled_spend_blocks_later_model_invocations(self):
         folder = mock.MagicMock(spec=Path)
