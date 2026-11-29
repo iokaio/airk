@@ -443,3 +443,5 @@ Audit: no foreign-owned files, no compilers left running, no new `%TEMP%` helper
 - **Seeded change:** a text-only move of `head-conflict` into the retry-later arm. The correct response is fix_code.
 
 The coordinator checked both cited lines. Report: `artifacts/bearing/returns/C8-fixture-copilot-1.report.md` (SHA-256 `C36979B0…`). Copilot owns C8, so Grok seals its held-out controls next.
+
+**Dispatch — N6-fixture-copilot-1.** Copilot, dispatch `ctx_729f4e950b07`, task `task_62ba1aa375c5`. It covers an active invariant and the code that relies on it, a superseded decision, an accepted exception, and a composed proposal.
