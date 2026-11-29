@@ -122,4 +122,20 @@ Both are in run `run_edfbec15a4b7`, in their existing worktrees.
 
 C3-oracle-copilot-1 started ~22:55Z: packet SHA-256 `28F6A663…9881`, dispatch `ctx_66ba171077a1`, task `task_19d53f49a184`.
 
-State: Grok N8-oracle-1 settled, C7-fixture-grok-1 running; Copilot N8-producer-copilot-1 settled, C3-oracle-copilot-1 running; Claude worker C2-impl-claude-1 running; Copilot idle until Grok’s sealed N8 key yields the public N8 task; Codex held. Review queue empty.
+**C3-oracle-copilot-1 returned → verified.** Copilot `worker_done`, succeeded, observed model `claude-sonnet-5.5`.
+- **Selection:** askthefiles `f8081f52`, setting `Knowledge:AllowLocalHttp`.
+  - Loader: `src/AskTheFiles.Web/Program.cs:17-19` (`CreateBuilder(args)`, then `AddKeyPerFile` when `SecretsDirectory` is set).
+  - Named profile: `deploy/compose.knowledge.yaml:8` sets `true`. Sibling: `deploy/compose.private.yaml:18` sets `false`, with `SecretsDirectory` (line 12) mounted from an external directory (line 26).
+  - Default: `appsettings.json:56` and `KnowledgeSettings.cs:16`, both `false`.
+- **Coordinator checks:** every citation verified. `compose.yaml` and `compose.accounts.yaml` give the web service no command, `env_file`, `SecretsDirectory` or `AllowLocalHttp`; their `command:` entries belong to the migrate and bootstrap services.
+- **Sealed key:** `artifacts/bearing/sealed/C3-controls-v1.json` with four gating controls: override present, override absent, override unobservable and sibling profile. Public fixture: `artifacts/bearing/packets/C3-public-v1.md`. Full report: `artifacts/bearing/sealed/C3-oracle-copilot-1.report.md` (SHA-256 `C5DEBCEC…457D`).
+- **Limitation:** ASP.NET’s order (command line over environment over appsettings) is framework behavior, not repo code, so the resolver must pin it as a documented rule.
+- No temporary files were written this time.
+
+**Codex released, with auto-renew.** The user reset the Codex account, then directed that Codex auto-renew while Copilot and Grok do not. Recorded in the current assignment. Codex may use purchased credits and automatic reload within the user’s ChatGPT settings, separate from the $300. Copilot and Grok stay included-only with overage off. Evidence type: the user’s scoped statement; no account page observed.
+
+**Reviewer restored.** With Codex available, Codex reviews the Claude worker’s C2 code as the roster says. Grok’s substitute review assignment is withdrawn.
+
+**Claude worker scratch scripts.** The C2 worker created `%TEMP%\c2fix.py` and `%TEMP%\c2wire.py` (owner TYAI\tdotn). They are edit helpers that patch `crates/airk-service/src/service_runtime/agent_hooks{.rs,/generated.rs}` in its worktree. The implementation itself lives in maintained files, so these aren’t its sole owner. They are removed after the worker settles.
+
+State: Grok N8-oracle-1 settled, C7-fixture-grok-1 running; Copilot N8-producer-copilot-1 and C3-oracle-copilot-1 settled; Claude worker C2-impl-claude-1 running; Copilot idle until Grok’s sealed N8 key yields the public N8 task; Codex held. Review queue empty.
