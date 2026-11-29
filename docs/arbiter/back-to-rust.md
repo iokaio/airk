@@ -2903,9 +2903,9 @@ Done, for 1.9, means all of the following, each with a receipt:
    (question 26).
 2. Runs of every test at once are at least halved and failed test runs are
    lower than the control's.
-3. The fixed charge of offering AIRK is measured and reported, cold and
-   cached: the two tool definitions (target under about 600 tokens
-   together) and each injection.
+3. Report cold and cached marginal tokens for the two read definitions
+   (target under about 600 tokens together), the additional `airk_help`
+   definition approved in decision 29, the complete catalog and each injection.
 4. Nothing that looks like a prompt or an instruction is written into an
    indexed repository, and no test is ever run by the product.
 5. A folder AIRK does not index gets an answer of "nothing" within 50
@@ -3102,7 +3102,7 @@ Costs no agent credits. Its steps may start while Gecko runs.
 | 4.3 | Optional reranking with the local model, only when it is resident and the candidate set is large enough for order to matter; ordered by rule otherwise | `agent_assist`, through `NativeController` |
 | 4.4 | After a search or a read on tracing work, the after-tool hook offers two to four related locations, sparingly | Session module |
 | 4.5 | `MCP_TOOLS` becomes the two tools; pins, fixtures, help content, schemas, TypeScript types and the Explorer catalog are regenerated; the agent manual and skill text leave the agent path | `airk-core/src/tool_names.rs` and the generated outputs of 10.2 |
-| 4.6 | The surface is measured: tokens of the two definitions and of each injection, cold and cached | Study harness |
+| 4.6 | Measure cold and cached tokens for the two read definitions, `airk_help`, the three-tool catalog and each injection under the [measurement protocol](../../scripts/arbiter-answer-eval/surface_token_measurement.md) | Study harness |
 
 - **Contract decisions first:** `airk.agent.find/1` and
   `airk.agent.related/1`, with their time limits and typed errors, in the
@@ -3420,7 +3420,7 @@ section or step named holds the detail. Update this list as work closes.
 
 - [ ] 7.1 Series Ibis
 - [ ] 7.2 Validation matrix and final workspace gate on Windows
-- [ ] 7.3 Documentation, versions and installer build
+- [ ] 7.3 Public documentation and native/extension version consistency checked at 1.8.209. The eventual qualified candidate still needs a fresh, uniquely versioned installer.
 - [ ] 7.4 Results recorded
 - [ ] Gate D: Windows results review by the user
 
