@@ -1098,6 +1098,61 @@ issues):
 - Copilot's `preToolUse` fails closed when the hook errors, so AIRK does not
   register it for Copilot.
 
+### 5.11 Heron observations during qualification
+
+In ServiceWire G1 repeat 2, Sonnet opened IssueRegressionTests.cs and received the
+definitions of both regression tests later named by the after-edit hook. Its earlier
+search also returned InteropMatrixTests.cs. The hook supplied 859 UTF-8 bytes after
+editing TcpChannel.cs. The ordinary Edit result confirmed the successful write in both
+arms. Compare lines 45, 72, 125 and 127 of the private cover-only stream with line 72
+of the plain stream under agent-cost/Heron-part1-r1.
+
+G1 and G3 repeat 2 each emitted one covering-tests addition. Of eight test-file
+entries, one had already been opened, four had appeared only as search hits, and
+three were new to the recorded exchange. Finding a path in a search establishes
+exposure to its name. It does not establish that the agent knew its relationship to
+the edited file. Both pairs had incomplete net48 discovery and are excluded from
+matched effectiveness. Their original tool exchanges still show what the hooks added.
+
+The session tracks recognized Read paths. Related-location suggestions consult them.
+Covering-test suggestions instead use one supplied-fact key per edited path. The
+renderer does not consult prior reads or track each suggested test or command. The
+Claude adapter takes paths from tool inputs, so returned search matches and the
+specific ranges read are unavailable to this filter. This falls short of section
+6.10's session-tracking requirement. Heron measures the frozen implementation.
+
+#### Approved correction and retest
+
+1. Extend the client hook event with bounded, optional evidence of what a
+   successful read or search returned. Preserve the file path and inclusive
+   line range when the response establishes it. A filename-only result
+   establishes only the path. Keep these observations in the scoped session
+   working state and discard raw tool output. Historical events without
+   observations continue to work.
+2. Decide separately for every test relationship and runnable command. A
+   demonstrated reference or a read covering the relevant definition can
+   suppress that relationship. Seeing a filename or a declaration alone
+   cannot. Return any useful command separately, describe its selection
+   accurately and return no addition when all facts have been seen. Record
+   only facts actually delivered, including after formatting and size limits.
+3. Replay the recorded ServiceWire sequence before another paid run. Verify
+   both already-read methods disappear, a new relationship survives, and
+   every suggested command selects the advertised tests. Exercise partial
+   reads, filename-only search, missing or failed results, a different
+   session and repeated edits. Preserve the prior candidate and its spend.
+   Retest the revised binary under a new identity against matching controls,
+   using the approved roster and remaining Heron budget. Report actual
+   injection text/bytes separately from correctness, trips and cost.
+
+A successful edit invalidates session observations about the edited file immediately.
+In a watched source root, the existing filesystem watcher delivers a durable change
+notice and the background service reconciles it. Hook completion does not wait for
+publication or enqueue a second job. Library setup enables watching by default.
+A linked worktree outside the watched roots can use the main index for candidate
+locations, subject to confirmation against the worktree. It does not change the
+registered source for that index. Test the real write-to-searchable-publication
+path separately from the frozen, watch-disabled Heron sessions.
+
 ## 6. Design review: what AIRK can do against what it should do
 
 Before any kernel change, the evidence is set against AIRK as it is. The

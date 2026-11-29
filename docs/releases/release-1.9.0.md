@@ -1,11 +1,16 @@
 # AIRK 1.9.0 source candidate and historical development checkpoints
 
-Current-status note (15 November 2026): this file preserves earlier development
-checkpoints and the planned 1.9.0 promotion. Current manifests are 1.8.207;
-implementation follows the [Arbiter final plan](../arbiter/final-plan.md), with
-artifact and qualification results in the [execution ledger](../simplify/one-process-ledger.md).
-Version 1.9.0 remains reserved for final delivery after its applicable gates pass.
-No failed model gate or historical artifact is relabeled by this status note.
+## Windows source candidate, 28 November 2026
+
+The service and extension source manifests and lockfiles are at 1.8.209. The Windows machine used for this review has service and extension 1.8.206 installed. Candidate installation and qualification remain open. Version 1.9.0 is reserved for final delivery. [Windows acceptance plan](../arbiter/back-to-rust.md) · [Execution ledger](../simplify/one-process-ledger.md)
+
+- **Coding agents.** `find_code` searches indexed definitions, uses and text. `related_code` returns locations relevant to a change or a trace. `airk_help` answers questions from the bundled help. These three tools form the agent-facing MCP catalog. [Native tool catalog](../../crates/airk-core/src/tool_names.rs)
+- **Session maps and hooks.** AIRK can supply an index-derived map at session start and covering tests after edits. Delivery varies by client. Codex requires trust in `/hooks`. In Copilot CLI, neither tested sub-agent received tool facts and map delivery varied by sub-agent. Existing ordinary client profiles require manual setup, repair and removal. [Known client limits](../arbiter/knownissues.md#agent-hooks-in-the-19-candidate) · [Manual hook instructions](../../crates/airk-core/src/agent_assist/CONTRACT.md#manual-hook-setup-repair-and-removal)
+- **Explorer and Workbench.** Explorer’s Code → Outline view exposes the map, covering tests and related locations. Management → Agents shows tracked sessions. Workbench exposes agent facts for inspection. [Implementation and validation checklist](../arbiter/back-to-rust.md#phase-5-the-same-facts-for-people-1)
+
+## Historical status, 15 November 2026
+
+The manifests at that checkpoint were 1.8.207. Work then followed the [Arbiter final plan](../arbiter/final-plan.md). Earlier packages and model evaluations retain their recorded identities and results.
 
 ## Historical advanced split candidate (14 November 2026)
 

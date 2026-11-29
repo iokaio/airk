@@ -5,6 +5,8 @@ Focus and Arbiter qualification work. It is not published, and installed and
 platform qualification are recorded separately in the
 [execution ledger](../simplify/one-process-ledger.md).
 
+This record describes the November 24 build. The subsequent agent work on the 1.8.209 source branch is recorded in the [1.9 candidate notes](release-1.9.0.md). The Windows service and extension inspected on November 28 were both installed at 1.8.206.
+
 1.8.209 is [1.8.208](release-1.8.208.md) plus the unified user interface:
 
 - **Explorer, Admin and Workbench on loopback HTTP.** The Explorer hosts the

@@ -40,7 +40,7 @@ through `airkctl`. When the service is missing, stopped or incompatible, AIRK
 shows that state with **Install AIRK Service**, **Start** or **Check again**;
 **AIRK Explorer** opens management and index setup inside VS Code. **Open Admin Console** in the Explorer header opens the standalone console in your default browser.
 
-**Current source version: 1.8.209 (24 November 2026).** The service and extension are separate products with synchronized source versions. The [Arbiter final implementation campaign](https://github.com/iokaio/airk/blob/main/docs/arbiter/final-plan.md) is in progress. This candidate talks to the service over plain HTTP on loopback: there is no AIRK certificate, MCP token or grant, and reads name their indexes or the workspace scope. Upgrading from an `https` installation is automatic: setup removes the old AIRK certificate authority, and **Reconnect** rewrites agent entries that still name `https://`. Answer work runs as service-owned jobs. The source navigation has a flat rail for Overview, Search, Indexes, Activity, Agents, Service, Code, Documents, Evidence, Review, Strategies and Help; Workbench remains a separate workspace. Installed checks of this candidate remain open.
+**1.8.209 source checkpoint (24 November 2026).** The service and extension are separate products with synchronized source versions. The [Arbiter final implementation campaign](https://github.com/iokaio/airk/blob/main/docs/arbiter/final-plan.md) is in progress. This candidate talks to the service over plain HTTP on loopback: there is no AIRK certificate, MCP token or grant, and reads name their indexes or the workspace scope. Upgrading from an `https` installation is automatic: setup removes the old AIRK certificate authority, and **Reconnect** rewrites agent entries that still name `https://`. Answer work runs as service-owned jobs. The source navigation has a flat rail for Overview, Search, Indexes, Activity, Agents, Service, Code, Documents, Evidence, Review, Strategies and Help; Workbench remains a separate workspace. Installed checks of this candidate remain open.
 
 Editor management reaches the native Admin owner through its verified `airkctl session`; credentials stay native-held. Browser Admin retains its single-use sign-in and anti-forgery protections over loopback HTTP. Original request/recovery identities survive uncertain results within their owning live session; a disconnect or ended session does not authorize automatic replay. Complete native results remain available alongside structured views.
 
@@ -69,7 +69,7 @@ Explorer brings search, code navigation, document facts, evidence review and ind
 1. **Install AIRK Service** on your workspace host (see *Requires AIRK Service* above), then install this extension. VS Code 1.140 or newer is required. No Docker, Rust toolchain or separate API key is needed.
 2. **Create an index.** Open **AIRK Explorer** and use the Index library to review source, storage and watching choices and create the index. Opening a folder alone does not register or index it. Explorer shows progress, readiness and skipped or failed work.
 3. **Try Workbench.** It opens once after successful setup, or run **AIRK: Open Workbench**. Start with `/files` to see indexed paths. Then try `/search retry --mode lexical`, replacing `retry` with a term in your project, and open a cited result.
-4. **Connect an agent when you want one.** Run **AIRK: Connect Coding Agent**, review its scoped configuration, and enable or approve AIRK in that client. Ask the agent to discover AIRK’s tools, check `index_status` and search the relevant scope.
+4. **Connect an agent when you want one.** Run **AIRK: Connect Coding Agent**, review its scoped configuration, and enable or approve AIRK in that client. After reconnecting, ask the agent to list the tools its installed service offers. With the 1.9 candidate, ask it to find a familiar definition using `find_code` and open the cited file to verify the result.
 
 Success means a query returns evidence for the intended project and its citations open the expected source. Indexing or connection failures remain visible; an enabled-server badge alone does not prove that your agent can retrieve evidence.
 
@@ -91,7 +91,9 @@ Results identify the indexed revision and source hash. Unsaved edits, pending in
 
 ## Use your existing coding agent
 
-One AIRK MCP endpoint gives independently configured clients access to the same project index. Your agent handles reasoning and code changes; AIRK supplies bounded evidence.
+One AIRK MCP endpoint gives independently configured clients access to the same project index. The Windows 1.9 source candidate offers `find_code` for definitions, uses and text, `related_code` for related locations, and `airk_help` for AIRK usage questions. Explorer’s **Code → Outline → What AIRK gives agents** view shows the session map, covering tests and related locations. Windows candidate installation checks remain open.
+
+Connecting also attempts to set up the client’s user-level hooks. Check the hook result separately from the MCP connection. Use `rk agents hooks status --client codex` (or `claude` or `copilot`) to inspect the file and events. Existing ordinary profiles require manual edits. In Codex, review new or changed hook entries in `/hooks`.
 
 | Client | AIRK setup route |
 |---|---|
