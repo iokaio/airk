@@ -210,3 +210,44 @@ C2 integration and C3 wiring wait on this. Independent work continues.
 **Dispatch intent — C3-impl-codex2-1 (ready → dispatched).** Second Codex worker, same worktree (`b467af90`). It implements the pure C3 resolver and synthetic tests in `agent_hooks/configuration.rs`. Its only edit to `agent_hooks.rs` is one `#[cfg(test)] mod configuration;` line; the coordinator merges it with C2. No settings, prompt or wiring changes. New target `artifacts/bearing/target-codex2` with a 150 GB reservation on D:; D: free about 1.247 TB against the 200 GiB floor, with 300 GB now reserved across the two Codex targets.
 
 C3-impl-codex2-1 started ~00:05Z 30 Nov: packet SHA-256 `75826CA5…9DEB`, dispatch `ctx_69daafa95eee`, task `task_590fc45a9a1e`. Copilot is idle; the next independent oracle work for it waits on the replay format.
+
+## 30 November 2026 — C2 and runner returns, held-out keys, native inference blocker
+
+**C2-impl-claude-1 returned (awaiting Codex review).** The Claude worker reported `worker_done`, succeeded, on base `101f67d4`.
+
+- **Changes.** A new private resolver `airk-service/.../agent_hooks/generated.rs` with synthetic tests, the `after_tool` call in `agent_hooks.rs`, setting `hooks.facts.generatedOwner` (default true) with digest omission at default, CONTRACT A14 sentence plus new Decision A16, and an end-to-end adapter test.
+- **Audit.** No foreign-owned file. No compiler left running. The native target `D:\code\Github\airk\target` returned to the coordinator. Patch exported to `artifacts/bearing/returns/C2-impl-claude-1.patch` (SHA-256 `99E0884D…`), report to `…/C2-impl-claude-1-report.md` (`4099DC22…`).
+- **Reported checks.** Nextest 48/48 selected passed. The scoped Clippy runs passed only with `-A unused-variables`, because of a base error. The end-to-end test is **not run**: the fixture needs embedded inference. Settings-key docs (help, Admin, README) are left stale.
+- **Scratch.** `%TEMP%\c2fix.py` and `%TEMP%\c2wire.py` were the worker's edit helpers. `%TEMP%\base_settings.rs` is presumably its base copy and has not been verified.
+
+**Base Clippy fix (coordinator, `3dcd1683`).** No-feature Clippy failed on `feat/bearing` at `airk-service/src/service_runtime/arbiter/focus_scoring.rs:22` (`resident_only` unused without `local-inference`). This was pre-existing, not from Bearing. One-line fix in the no-inference branch. `cargo clippy --locked --all-targets --timings -p airk-service -- -D warnings` passed: exit 0, 82 s, target `D:\code\Github\airk\target`, incremental default (Windows).
+
+**0G-runner-codex-1 returned (awaiting coordinator review).** Codex reported `worker_done`, succeeded, base `a9b48601`. Report `artifacts/bearing/returns/0G-runner-codex-1-report.md` (`D7D392CC…`).
+
+- **Files.** `crates/airk-cli/tests/bearing_replay.rs` plus `tests/bearing/{replay,format,fixture}.rs`, `cases.toml` and `README.md`. It drives `ControlMethod::AgentHook` through the reviewed fixture installation. Expectations can come from an external JSON file, which is neither printed nor persisted.
+- **Reported results.** The light run selected all 52 IDs and five scenarios: 51 open, N2 unavailable (needs the shipping runtime). Zero selected fails the run.
+- **Target.** `artifacts/bearing/target-codex` at 4.5 GiB.
+
+**Held-out and fixture keys.**
+
+- **N14-oracle-copilot-1.** Five sealed controls: `default_logger` (conditional_all), `client_debug_line_known` (one_branch_step), `plain_endpoint_step_cannot_apply` (step_withheld), `overstated_hash_documentation` (corrected_guidance), `no_repository_permission` (escalate). Saved as `artifacts/bearing/sealed/N14-oracle-copilot-1.report.md` (`3BC310EF…`). Copilot independently confirmed that `troubleshooting.md:114` and `security.md:41` overstate the effect of regenerating credentials.
+- **N14-fixture-grok-1.** Verified against `ZkProtocol.cs` 29-38, 61-64, 88-93 and 104-106 (the client recomputes the key from the salt it is sent), `Host.cs:58-61`, `TcpClient.cs:23` and `Logger.cs:27,57`. Public fixture `artifacts/bearing/packets/N14-public-v1.md`. Grok's session log is retained as `artifacts/bearing/returns/grok-chat-history-01a22942.jsonl` (`2BE1DFA9…`).
+- **N9-fixture-grok-1.** munarium isolated PDF admission. The `VecDeque` is uncapped, but `queue_wait` (120 s) defers and there are two child slots. The inline default (`config.rs:625-629`) runs in process with no deadline and ignores cancellation (`munarium-retrieval-pg/src/lib.rs:445-448`). OS limits are enforced on 64-bit Linux only. Spot-checked by the coordinator.
+
+**C3-impl-codex2-1 failed correctly; attempt 2 dispatched.** The only YAML parser is crate-private in `airk-ingest`, and adding a new edge needs review. Coordinator decision: no new dependency. A strict, bounded reader handles the Compose subset, and anything unsupported gives a conditional result with a named blocker. Attempt 2: dispatch `ctx_948b56b942c4`, task `task_84cd38ac00c6`, packet SHA-256 `BF83F108…`.
+
+**Native inference blocker.** Both C2's end-to-end test and the runner's N2 cases need `local-inference` with a verified `minilm-l6-v2-fp16-v1` profile and static ORT 1.30.0. A candidate profile exists at `artifacts/indexing-plan/minilm-fp16-build-inputs-r1/minilm-l6-v2-fp16-v1` (24 Nov). No static ORT build is left on D: (only notice folders).
+
+**Dispatches (~00:40Z).** D: free 1,240,961,724,416 bytes.
+
+| Packet | Seat | Dispatch | Task | Packet SHA-256 |
+| --- | --- | --- | --- | --- |
+| INF-provision-codex-1 | Codex | `ctx_7ab8fdebc548` | `task_896ccaabf83d` | `73FB689A…` |
+| C2-review-codex3-1 | Codex, fresh worktree `bearing-codex3` reset to `3dcd1683` | `ctx_1c84764f60c5` | `task_d569747ec8de` | `2A0CF547…` |
+| N14-oracle-copilot-1 | Copilot | `ctx_738e7163f6b9` | `task_e2601fed334d` | `829ED0D3…` (returned, above) |
+| N9-fixture-grok-1 | Grok | `ctx_e1369821f00b` | `task_022c982c85ff` | `1BC68B2B…` (returned, above) |
+
+- **INF-provision-codex-1.** Verifies that model profile without copying it, then builds static ORT under `artifacts/bearing/static-onnx-runtime/` with a 60 GB cap and a 250 GB free-space stop. It then runs the runner's `local-inference` replay in `target-codex`.
+- **C2-review-codex3-1.** Read-only, independent review of the C2 patch.
+
+**Review queue: two handoffs waiting** (C2 for Codex then the coordinator; 0G runner for the coordinator). The limit is reached, so no new implementation starts until one drains. Fixture and oracle seats continue.
