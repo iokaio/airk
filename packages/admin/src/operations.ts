@@ -240,6 +240,10 @@ export const body = {
   logsRecent: (limit: number) => ({ logs: { limit } }),
   /** M15a: the checked local HTTP endpoint (AgentEndpoint {}). */
   agentsEndpoint: () => ({ agent_endpoint: {} }),
+  /** Agent assistance settings (agent_assist/CONTRACT.md A14): the global part (`""`) or one section. */
+  agentSettings: (section: string) => ({ agent_settings: { section } }),
+  /** Natural idempotency: a stale `expected_revision` is refused with `settings_revision_changed`. */
+  agentSettingsApply: (request: import('../../contracts-gen/i3').SettingsApply) => ({ agent_settings_apply: { request } }),
   serviceStop: () => ({ lifecycle: { action: 'stop' } }),
   serviceRestart: () => ({ lifecycle: { action: 'restart' } }),
   toolsList: () => ({ tools_catalog: { detail: { list: { schemas: false } } } }),

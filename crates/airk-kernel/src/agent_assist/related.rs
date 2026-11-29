@@ -6,8 +6,8 @@
 //! scope; otherwise it is a candidate. The covering tests and their commands
 //! come from `covering_tests`, so a hook addition and a reply agree.
 use super::find::{
-    Artifacts, MAX_DEFINITION_FILES, enclosing, line_text, paths_under, range_of, reader, revision,
-    use_sites, valid_relative,
+    Artifacts, detail_bytes, enclosing, line_text, max_definition_files, paths_under, range_of,
+    reader, revision, use_sites, valid_relative,
 };
 use super::live::LiveFiles;
 use super::*;
@@ -15,9 +15,8 @@ use airk_core::{
     agent_assist::{
         FileRole, TestsTarget,
         tools::{
-            AgentToolError, DETAIL_BYTES, EdgeBasis, LimitReached, LineRange, MAX_CHANGE_BYTES,
-            Order, Outcome, Purpose, RELATED_CONCISE_BYTES, RELATED_LIMIT_MS,
-            RELATED_MAX_DEADLINE_MS, RELATED_SCHEMA, RERANK_MIN_CANDIDATES, RelatedLocation,
+            AgentToolError, EdgeBasis, LimitReached, LineRange, MAX_CHANGE_BYTES, Order, Outcome,
+            Purpose, RELATED_SCHEMA, RelatedLocation,
             RelatedReply, RelatedRequest, RelatedRole, RelatedTarget, RelatedTest, query_name,
         },
     },
@@ -31,15 +30,34 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Bounds are settings (decision A14; `airk-core/src/agent_assist/settings.rs`).
+use airk_core::agent_assist::settings::usize_of;
+
 /// Locations a reply names; the rest are counted in `more`.
-const MAX_LOCATIONS: usize = 10;
-const MAX_SEEDS: usize = 3;
-const MAX_CALLEES: usize = 12;
-const MAX_CALLERS: usize = 6;
-const MAX_CANDIDATES_PER_NAME: usize = 2;
-const MAX_TESTS: usize = 4;
-const TRACE_UP: usize = 3;
-const TRACE_DOWN: usize = 5;
+fn max_locations() -> usize {
+    usize_of(assist().related_locations)
+}
+fn max_seeds() -> usize {
+    usize_of(assist().related_seeds)
+}
+fn max_callees() -> usize {
+    usize_of(assist().related_callees)
+}
+fn max_callers() -> usize {
+    usize_of(assist().related_callers)
+}
+fn max_candidates_per_name() -> usize {
+    usize_of(assist().related_candidates_per_name)
+}
+fn max_tests() -> usize {
+    usize_of(assist().related_tests)
+}
+fn trace_up() -> usize {
+    usize_of(assist().related_trace_up)
+}
+fn trace_down() -> usize {
+    usize_of(assist().related_trace_down)
+}
 
 /// A definition the reply is about.
 #[derive(Clone)]
@@ -73,10 +91,12 @@ struct Definitions {
 impl Kernel {
     /// `related_code` within its time limit: 15 s, or the caller's deadline up to 30 s.
     pub fn related_code(&self, request: &RelatedRequest) -> Result<RelatedReply> {
-        let ms = request.deadline_ms.unwrap_or(RELATED_LIMIT_MS);
-        if !(1..=RELATED_MAX_DEADLINE_MS).contains(&ms) {
+        let settings = assist();
+        let ms = request.deadline_ms.unwrap_or(settings.related_time_limit_ms);
+        let max_deadline = settings.related_max_deadline_ms;
+        if !(1..=max_deadline).contains(&ms) {
             return Err(AgentToolError::invalid(format!(
-                "deadline_ms must be 1..{RELATED_MAX_DEADLINE_MS}"
+                "deadline_ms must be 1..{max_deadline}"
             )));
         }
         self.related_code_until(request, Instant::now() + Duration::from_millis(ms))
@@ -140,6 +160,7 @@ impl Kernel {
             dropped: 0,
             limit_reached: None,
             note: None,
+            settings: stamp(),
         };
         let mut artifacts = Artifacts::default();
         let mut definitions = Definitions::default();
@@ -183,22 +204,44 @@ impl Kernel {
         if Instant::now() >= deadline {
             reply.limit_reached = Some(LimitReached::Time);
         }
+        let settings = assist();
+        // Role weights, only when changed from the defaults: a stable reorder after the definitions.
+        if settings.weights_changed() {
+            candidates.sort_by(|a, b| {
+                (a.location.role != RelatedRole::Definition)
+                    .cmp(&(b.location.role != RelatedRole::Definition))
+                    .then(
+                        settings
+                            .role_weight(b.location.file_role)
+                            .total_cmp(&settings.role_weight(a.location.file_role)),
+                    )
+            });
+        }
         if purpose == Purpose::Change {
-            let text = change.map_or_else(|| first.name.clone(), str::to_owned);
+            let text = match settings.model_query_source.as_str() {
+                "name" => first.name.clone(),
+                "definition" => first.first_line.clone().unwrap_or_else(|| first.name.clone()),
+                _ => change.map_or_else(|| first.name.clone(), str::to_owned),
+            };
             if self.model_order(&text, &mut candidates, deadline) {
                 reply.order = Order::Model;
             }
         }
 
         let mut live = LiveFiles::new(deadline);
-        for mut candidate in candidates {
-            if reply.locations.len() == MAX_LOCATIONS {
+        for (index, mut candidate) in candidates.into_iter().enumerate() {
+            if reply.locations.len() == max_locations() {
                 reply.more += 1;
                 continue;
             }
             if Instant::now() >= deadline {
                 reply.limit_reached = Some(LimitReached::Time);
                 reply.more += 1;
+                continue;
+            }
+            if !settings.live_check_at(index) {
+                candidate.location.live = airk_core::agent_assist::tools::Live::Unchecked;
+                reply.locations.push(candidate.location);
                 continue;
             }
             let Some((range, state)) = live.confirm(
@@ -231,7 +274,7 @@ impl Kernel {
             reply.tests = covering
                 .links
                 .iter()
-                .take(MAX_TESTS)
+                .take(max_tests())
                 .map(|link| RelatedTest {
                     path: link.path.clone(),
                     evidence: link.evidence,
@@ -291,9 +334,9 @@ impl Kernel {
         reply.changed = changed.into_iter().collect();
         reply.outcome = Outcome::Found;
         let cap = if request.detail {
-            DETAIL_BYTES
+            detail_bytes()
         } else {
-            RELATED_CONCISE_BYTES
+            usize_of(settings.related_concise_bytes)
         };
         while serde_json::to_vec(&reply)?.len() > cap && !reply.locations.is_empty() {
             reply.locations.pop();
@@ -354,7 +397,7 @@ impl Kernel {
                                 != (fact.start_line, fact.end_line)
                     })
                 })
-                .take(MAX_SEEDS)
+                .take(max_seeds())
                 .map(|fact| Seed {
                     path: path.to_owned(),
                     name: fact.name.clone(),
@@ -375,7 +418,7 @@ impl Kernel {
         Ok(if found.is_empty() {
             Err(Outcome::NothingFound)
         } else {
-            Ok(found.into_iter().take(MAX_SEEDS).map(seed_of).collect())
+            Ok(found.into_iter().take(max_seeds()).map(seed_of).collect())
         })
     }
 
@@ -397,7 +440,7 @@ impl Kernel {
             .filter(|word| usable_name(word))
             .take(24)
         {
-            if seeds.len() == MAX_SEEDS || !seen.insert(word.to_owned()) {
+            if seeds.len() == max_seeds() || !seen.insert(word.to_owned()) {
                 continue;
             }
             if let Some(found) = self
@@ -448,7 +491,7 @@ impl Kernel {
         if let Some(found) = definitions.by_name.get(name) {
             return Ok(found.clone());
         }
-        let (paths, _) = paths_under(read, Lookup::FactName(name), "", MAX_DEFINITION_FILES)?;
+        let (paths, _) = paths_under(read, Lookup::FactName(name), "", max_definition_files())?;
         let mut found = Vec::new();
         for path in paths {
             let artifact = artifacts.get(self, read, &path)?;
@@ -505,7 +548,7 @@ impl Kernel {
         name: &str,
         deadline: Instant,
     ) -> Result<Vec<Definition>> {
-        let (paths, _) = paths_under(read, Lookup::FactName(name), "", MAX_DEFINITION_FILES)?;
+        let (paths, _) = paths_under(read, Lookup::FactName(name), "", max_definition_files())?;
         let mut found: Vec<Definition> = Vec::new();
         for path in paths {
             if Instant::now() >= deadline {
@@ -587,7 +630,7 @@ impl Kernel {
                 .callers(read, artifacts, &seed.name, deadline)?
                 .into_iter()
                 .filter(|caller| caller.role != FileRole::Test)
-                .take(MAX_CALLERS)
+                .take(max_callers())
             {
                 let basis = if unique {
                     EdgeBasis::Fact
@@ -613,7 +656,7 @@ impl Kernel {
             for callee in self
                 .callees(read, artifacts, seed)?
                 .into_iter()
-                .take(MAX_CALLEES)
+                .take(max_callees())
             {
                 if Instant::now() >= deadline {
                     break;
@@ -625,7 +668,7 @@ impl Kernel {
                     EdgeBasis::Candidate
                 };
                 let count = found.len();
-                for definition in found.into_iter().take(MAX_CANDIDATES_PER_NAME) {
+                for definition in found.into_iter().take(max_candidates_per_name()) {
                     let why = if count == 1 {
                         format!("{} calls {}", seed.name, callee)
                     } else {
@@ -730,7 +773,7 @@ impl Kernel {
     ) -> Result<Vec<Candidate>> {
         let mut up: Vec<Seed> = Vec::new();
         let mut current = first.clone();
-        for _ in 0..TRACE_UP {
+        for _ in 0..trace_up() {
             if Instant::now() >= deadline {
                 break;
             }
@@ -754,7 +797,7 @@ impl Kernel {
         let mut steps = up;
         steps.push(first.clone());
         let mut current = first.clone();
-        for _ in 0..TRACE_DOWN {
+        for _ in 0..trace_down() {
             if Instant::now() >= deadline {
                 break;
             }
@@ -797,50 +840,91 @@ impl Kernel {
         Ok(out)
     }
 
-    /// Reorder candidates by the resident local model through the canonical Focus path, only when
-    /// it is ready and there are enough candidates for order to matter (decision A12).
-    fn model_order(&self, text: &str, candidates: &mut [Candidate], deadline: Instant) -> bool {
-        if candidates.len() < RERANK_MIN_CANDIDATES
+    /// The local model's order of the files a query matches, through the canonical Focus path:
+    /// `None` unless the model is allowed for this caller (`model.related`, `model.hook`,
+    /// `model.find`), loaded, there are enough candidates, and enough time remains
+    /// (decision A12, settings A14).
+    pub(super) fn model_rank(
+        &self,
+        text: &str,
+        candidates: usize,
+        deadline: Instant,
+    ) -> Option<HashMap<String, usize>> {
+        let settings = assist();
+        let allowed = match caller() {
+            Caller::Hook { model } => model && settings.model_hook,
+            Caller::Tool => true,
+        };
+        let reserve = Duration::from_millis(settings.model_reserve_ms);
+        if !allowed
+            || candidates < usize_of(settings.model_min_candidates)
             || self.arbiter_context.is_none()
-            || Instant::now() >= deadline
+            || Instant::now() + reserve >= deadline
         {
-            return false;
+            return None;
         }
+        let phrased = format!("{}{text}", settings.instruction_prefix());
         let query = SearchQuery {
-            text: text.chars().take(512).collect(),
+            text: phrased.chars().take(usize_of(settings.model_query_chars)).collect(),
             path_prefix: None,
-            limit: 40,
-            max_bytes: 65_536,
+            limit: usize_of(settings.model_max_candidates),
+            max_bytes: usize_of(settings.model_total_bytes),
         };
-        let Ok(response) = self.search_response_with_filters(
-            &query,
-            crate::current::CurrentSearchMode::Default,
-            None,
-            &airk_core::SearchFilters::default(),
-        ) else {
-            return false;
-        };
+        let response = self
+            .search_response_with_filters(
+                &query,
+                crate::current::CurrentSearchMode::Default,
+                None,
+                &airk_core::SearchFilters::default(),
+            )
+            .ok()?;
         let applied = response
             .focus
             .as_ref()
             .and_then(|focus| focus.receipt())
             .is_some_and(|receipt| receipt.applied);
         if !applied || Instant::now() >= deadline {
+            return None;
+        }
+        let mut rank: HashMap<String, usize> = HashMap::new();
+        for (index, hit) in response.hits.into_iter().enumerate() {
+            rank.entry(hit.citation.path).or_insert(index);
+        }
+        Some(rank)
+    }
+
+    /// Reorder candidates by the model (`model.order`: replace, or blend with the rule's order by
+    /// `model.blendWeight`); definitions first when `model.definitionsFirst`; then `model.keep`.
+    fn model_order(&self, text: &str, candidates: &mut Vec<Candidate>, deadline: Instant) -> bool {
+        let settings = assist();
+        if !settings.model_related && caller() == Caller::Tool {
             return false;
         }
-        let mut rank: HashMap<&str, usize> = HashMap::new();
-        for (index, hit) in response.hits.iter().enumerate() {
-            rank.entry(hit.citation.path.as_str()).or_insert(index);
+        let Some(rank) = self.model_rank(text, candidates.len(), deadline) else {
+            return false;
+        };
+        let blend = settings.model_order == "blend";
+        let weight = settings.model_blend_weight;
+        let first = settings.model_definitions_first;
+        let mut keyed: Vec<(bool, f64, usize, Candidate)> = candidates
+            .drain(..)
+            .enumerate()
+            .map(|(rule, c)| {
+                let model = rank.get(c.location.path.as_str()).copied().unwrap_or(usize::MAX / 2) as f64;
+                let score = if blend {
+                    weight * model + (1.0 - weight) * rule as f64
+                } else {
+                    model
+                };
+                (first && c.location.role != RelatedRole::Definition, score, rule, c)
+            })
+            .collect();
+        keyed.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)));
+        candidates.extend(keyed.into_iter().map(|(_, _, _, c)| c));
+        let keep = usize_of(settings.model_keep);
+        if keep > 0 && candidates.len() > keep {
+            candidates.truncate(keep);
         }
-        // Definitions keep their place; the rest follow the model's order of their files.
-        candidates.sort_by_key(|c| {
-            (
-                c.location.role != RelatedRole::Definition,
-                rank.get(c.location.path.as_str())
-                    .copied()
-                    .unwrap_or(usize::MAX),
-            )
-        });
         true
     }
 }

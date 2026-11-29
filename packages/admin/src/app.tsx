@@ -7,6 +7,7 @@ import { isDigest } from './operations';
 import { IndexLibrary } from './indexLibrary';
 import { Activity, type LogTarget } from './activity';
 import { Agents } from './agents';
+import { AgentSettings } from './settings';
 import { Help } from './help';
 import { Logs, Overview, Recovery, Search, ServiceWorkspace, Storage } from './pages';
 import { Text } from './render';
@@ -24,6 +25,7 @@ const PAGES = [
   ['index-library', 'Index library'],
   ['activity', 'Activity'],
   ['agents', 'Agents'],
+  ['agent-settings', 'Agent settings'],
   ['storage', 'Storage'],
   ['recovery', 'Recovery'],
   ['service', 'Service'],
@@ -42,6 +44,8 @@ export type PageId = (typeof PAGES)[number][0];
  * a page can apply the same prefill again.
  */
 export type Route = { page: PageId; params: URLSearchParams; seq: number };
+/** Agent settings is a second view of the Agents destination, so the rail keeps its twelve entries. */
+const destinationOf = (page: string) => browserDestination(page === 'agent-settings' ? 'agents' : page);
 /** Browser hub is inert: unavailable guided editor operations stay explicitly limited. */
 export function SearchWorkspace(props:{route:Route;onView(tools:boolean,tool?:string):void}):JSX.Element {
   const tools=props.route.params.get('view')==='tools',guided=props.route.params.get('tool'),route=isBrowserEvidenceRoute(guided)?guided:undefined,queryMounted=useRef(false);const lastTool=useRef<string>();if(route)lastTool.current=route;
@@ -273,8 +277,8 @@ export function App(props: { initialGate: Gate }): JSX.Element {
             key={id}
             type="button"
             title={title} aria-label={title}
-            class={`nav${id === (page === 'search' && route.params.get('tool') ? editorDestination(route.params.get('tool')!) : browserDestination(page)) ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
-            aria-current={id === (page === 'search' && route.params.get('tool') ? editorDestination(route.params.get('tool')!) : browserDestination(page)) ? 'page' : undefined}
+            class={`nav${id === (page === 'search' && route.params.get('tool') ? editorDestination(route.params.get('tool')!) : destinationOf(page)) ? ' current' : ''}${id === 'code' ? ' nav-divider' : id === 'help' ? ' nav-help' : ''}`}
+            aria-current={id === (page === 'search' && route.params.get('tool') ? editorDestination(route.params.get('tool')!) : destinationOf(page)) ? 'page' : undefined}
             onClick={() => {
               if (['code', 'docs', 'evidence', 'review', 'strategies'].includes(id)) navigateSearch(true, MAIN_DESTINATIONS.find(entry => entry.id === id)!.editor);
               else setPage(target);
@@ -290,15 +294,18 @@ export function App(props: { initialGate: Gate }): JSX.Element {
       <main ref={content} tabIndex={-1} aria-label="Admin workspace" key={sessionOwner.current.generation}>
         {pageTitle ? <h1>{pageTitle}</h1> : null}
         <PreparedActions />
-        {browserDestination(page) === 'activity' ? <div class="actions" aria-label="Activity views">{(['activity', 'logs', 'usage'] as const).map(id =>
+        {destinationOf(page) === 'activity' ? <div class="actions" aria-label="Activity views">{(['activity', 'logs', 'usage'] as const).map(id =>
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
-        {browserDestination(page) === 'service' ? <div class="actions" aria-label="Service views">{(['service', 'storage', 'recovery'] as const).map(id =>
+        {destinationOf(page) === 'agents' ? <div class="actions" aria-label="Agents views">{(['agents', 'agent-settings'] as const).map(id =>
+          <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
+        {destinationOf(page) === 'service' ? <div class="actions" aria-label="Service views">{(['service', 'storage', 'recovery'] as const).map(id =>
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
         {view('overview', <Overview />)}
         {view('index-library', <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
           onActivity={() => setPage('activity')} onOpenItem={navigateCatalogItem} />)}
         {view('activity', <Activity onLogs={navigateLogs} />)}
         {view('agents', <Agents />)}
+        {view('agent-settings', <AgentSettings />)}
         {view('storage', <Storage />)}
         {view('recovery', <Recovery />)}
         {view('service', <ServiceWorkspace onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })} />)}

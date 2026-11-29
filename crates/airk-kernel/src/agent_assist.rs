@@ -14,6 +14,7 @@
 //! Nothing here runs a test.
 use super::*;
 use airk_core::agent_assist::{
+    settings,
     CommandTrust, Confidence, CoveringTests, FileRole, LinkEvidence, MAX_LINKS, TESTS_SCHEMA,
     TestCommand, TestLink, TestsTarget,
     test_catalog::{self, CatalogEntry},
@@ -27,25 +28,72 @@ mod live;
 mod map;
 mod related;
 
-/// Test files examined for one request; the reply says when the bound was reached.
-const MAX_EXAMINED: usize = 600;
-/// Lexical chunks asked for each target name; a full page marks the examination as cut.
-const LEXICAL_CHUNKS: usize = 100;
-/// Target names looked up in the lexical index for one request.
-const LOOKUP_NAMES: usize = 128;
-/// Test files read for one request, by the number of target names found in them; paired files come on top.
-const MAX_READ: usize = 40;
 /// Bytes of one test file's extracted text that are scanned.
 const MAX_TEST_BYTES: usize = 512 * 1024;
-/// Test definitions named for one link.
-const MAX_TESTS_PER_LINK: usize = 6;
-/// Names shorter than this, and names every language uses, are not linked on: they match too much.
-const MIN_NAME: usize = 3;
-const COMMON_NAMES: [&str; 24] = [
-    "new", "default", "from", "into", "main", "test", "tests", "run", "get", "set", "init", "Main",
-    "Program", "Options", "Settings", "Result", "Error", "Value", "Config", "Default", "Self",
-    "self", "None", "__init__",
-];
+
+// The bounds below are settings (`airk-core/src/agent_assist/settings.rs`, decision A14).
+thread_local! {
+    static ASSIST: std::cell::RefCell<Option<(settings::Resolved, Caller)>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Who asked: a tool call through MCP or the CLI, or a hook (which may not use the model).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Caller {
+    Tool,
+    Hook { model: bool },
+}
+
+/// Run `work` with `resolved` as the settings of every agent assistance read it makes.
+pub fn with_assist<T>(resolved: settings::Resolved, caller: Caller, work: impl FnOnce() -> T) -> T {
+    struct Restore(Option<(settings::Resolved, Caller)>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            let previous = self.0.take();
+            ASSIST.with(|cell| *cell.borrow_mut() = previous);
+        }
+    }
+    let previous = ASSIST.with(|cell| cell.borrow_mut().replace((resolved, caller)));
+    let _restore = Restore(previous);
+    work()
+}
+
+/// The settings in force for this read: those given to [`with_assist`], else the global ones.
+pub(crate) fn resolved() -> settings::Resolved {
+    ASSIST
+        .with(|cell| cell.borrow().as_ref().map(|(resolved, _)| resolved.clone()))
+        .unwrap_or_else(|| settings::resolve(None, None))
+}
+
+pub(crate) fn assist() -> std::sync::Arc<settings::AssistSettings> {
+    resolved().settings
+}
+
+pub(crate) fn caller() -> Caller {
+    ASSIST.with(|cell| cell.borrow().as_ref().map_or(Caller::Tool, |(_, caller)| *caller))
+}
+
+pub(crate) fn stamp() -> Option<airk_core::agent_assist::hook::SettingsStamp> {
+    Some(airk_core::agent_assist::hook::SettingsStamp::of(&resolved()))
+}
+
+fn max_examined() -> usize {
+    settings::usize_of(assist().covering_max_examined)
+}
+fn lexical_chunks() -> usize {
+    settings::usize_of(assist().covering_lexical_chunks)
+}
+fn lookup_names() -> usize {
+    settings::usize_of(assist().covering_lookup_names)
+}
+fn max_read() -> usize {
+    settings::usize_of(assist().covering_max_read)
+}
+fn max_tests_per_link() -> usize {
+    settings::usize_of(assist().covering_tests_per_link)
+}
+fn min_name() -> usize {
+    settings::usize_of(assist().covering_min_name)
+}
 
 struct Candidate {
     path: String,
@@ -81,6 +129,7 @@ impl Kernel {
             note: None,
             examined: 0,
             examination_truncated: false,
+            settings: stamp(),
         };
         let Some(entry) = catalog.entry_for(&language) else {
             reply.note = Some(format!("No test catalog entry for language {language}."));
@@ -127,12 +176,12 @@ impl Kernel {
         // find in it. The files that match the most names, and every file paired by name, are read.
         let mut matches: BTreeMap<String, BTreeSet<&String>> = BTreeMap::new();
         // The longest names are the most specific; a file with hundreds of definitions is looked up by
-        // its first LOOKUP_NAMES of them, and every name still counts when a candidate is read.
+        // its first lookup_names() of them, and every name still counts when a candidate is read.
         let mut lookup: Vec<&String> = symbols.iter().collect();
         lookup.sort_by_key(|name| (std::cmp::Reverse(name.len()), (*name).clone()));
-        if lookup.len() > LOOKUP_NAMES {
+        if lookup.len() > lookup_names() {
             reply.examination_truncated = true;
-            lookup.truncate(LOOKUP_NAMES);
+            lookup.truncate(lookup_names());
         }
         for symbol in lookup {
             for path in all_paths(&read, Lookup::FactName(symbol))? {
@@ -143,11 +192,11 @@ impl Kernel {
             let query = SearchQuery {
                 text: symbol.clone(),
                 path_prefix: None,
-                limit: LEXICAL_CHUNKS,
+                limit: lexical_chunks(),
                 max_bytes: 65_536,
             };
             let page = read.lexical_reference_page(&query, None, false, true, Some(&tests))?;
-            if page.values.len() >= LEXICAL_CHUNKS || page.incomplete {
+            if page.values.len() >= lexical_chunks() || page.incomplete {
                 reply.examination_truncated = true;
             }
             for candidate in page.values {
@@ -162,9 +211,9 @@ impl Kernel {
             .map(|(path, names)| (names.len(), path.clone()))
             .collect();
         ranked.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
-        if ranked.len() > MAX_READ {
+        if ranked.len() > max_read() {
             reply.examination_truncated = true;
-            ranked.truncate(MAX_READ);
+            ranked.truncate(max_read());
         }
         let chosen: BTreeSet<String> = ranked.into_iter().map(|(_, path)| path).collect();
         let mut candidates: Vec<Candidate> = tests
@@ -179,9 +228,9 @@ impl Kernel {
             })
             .collect();
         candidates.sort_by_key(|c| (!c.paired, c.path.clone()));
-        if candidates.len() > MAX_EXAMINED {
+        if candidates.len() > max_examined() {
             reply.examination_truncated = true;
-            candidates.truncate(MAX_EXAMINED);
+            candidates.truncate(max_examined());
         }
         reply.examined = candidates.len();
 
@@ -282,7 +331,7 @@ impl Kernel {
                 .min_by_key(|fact| fact.end_line - fact.start_line);
             if let Some(fact) = innermost {
                 inside = true;
-                if !tests.contains(&fact.name) && tests.len() < MAX_TESTS_PER_LINK {
+                if !tests.contains(&fact.name) && tests.len() < max_tests_per_link() {
                     tests.push(fact.name.clone());
                 }
             }
@@ -454,8 +503,8 @@ fn package_name(text: &str) -> Option<String> {
 }
 
 fn usable_name(name: &str) -> bool {
-    name.len() >= MIN_NAME
-        && !COMMON_NAMES.contains(&name)
+    name.len() >= min_name()
+        && !assist().covering_common_names.iter().any(|common| common == name)
         && name
             .chars()
             .next()

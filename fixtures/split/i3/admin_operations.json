@@ -989,6 +989,27 @@
    ]
   },
   {
+   "operation": "agents.settings",
+   "method": "AgentSettings",
+   "plane": "management",
+   "surfaces": [
+    "pipe",
+    "airkctl",
+    "admin"
+   ],
+   "authorization": [
+    "owner_pipe",
+    "admin_session_csrf"
+   ],
+   "effect": "read",
+   "idempotency": "read",
+   "conformance": [
+    "P3",
+    "P5",
+    "P8"
+   ]
+  },
+  {
    "operation": "models.catalog",
    "method": "ModelCatalog",
    "plane": "management",
@@ -2148,6 +2169,27 @@
     "pipe",
     "airkctl",
     "session",
+    "admin"
+   ],
+   "authorization": [
+    "owner_pipe",
+    "admin_session_csrf"
+   ],
+   "effect": "mutation",
+   "idempotency": "natural",
+   "conformance": [
+    "P2",
+    "P3",
+    "P5"
+   ]
+  },
+  {
+   "operation": "agents.settings_apply",
+   "method": "AgentSettingsApply",
+   "plane": "management",
+   "surfaces": [
+    "pipe",
+    "airkctl",
     "admin"
    ],
    "authorization": [

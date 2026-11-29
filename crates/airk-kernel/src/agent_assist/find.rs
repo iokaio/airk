@@ -11,8 +11,7 @@ use airk_core::{
     agent_assist::{
         TestsTarget,
         tools::{
-            AgentToolError, DETAIL_BYTES, FIND_CONCISE_BYTES, FIND_DEFAULT_LIMIT, FIND_LIMIT_MS,
-            FIND_MAX_LIMIT, FIND_SCHEMA, FindKind, FindReply, FindRequest, FindResult,
+            AgentToolError, FIND_SCHEMA, FindKind, FindReply, FindRequest, FindResult,
             LimitReached, LineRange, MAX_QUERY_BYTES, Outcome, query_name,
         },
     },
@@ -22,14 +21,21 @@ use std::{
     time::{Duration, Instant},
 };
 
+// Bounds are settings (decision A14; `airk-core/src/agent_assist/settings.rs`).
+use airk_core::agent_assist::settings::usize_of;
+
 /// Files read for the definitions of one name.
-pub(super) const MAX_DEFINITION_FILES: usize = 64;
+pub(super) fn max_definition_files() -> usize {
+    usize_of(assist().find_definition_files)
+}
 /// Lexical chunks examined for the uses of one name.
-const USE_CHUNKS: usize = 100;
-/// Definitions that are given their covering tests.
-const TESTED_DEFINITIONS: usize = 3;
-const FIRST_USES: usize = 3;
-const TEXT_HITS: usize = 16;
+fn use_chunks() -> usize {
+    usize_of(assist().find_use_chunks)
+}
+/// Reply size with detail, for both tools.
+pub(super) fn detail_bytes() -> usize {
+    usize_of(assist().detail_bytes)
+}
 
 /// Artifacts loaded once a request.
 #[derive(Default)]
@@ -133,11 +139,11 @@ pub(super) fn use_sites(
     let query = SearchQuery {
         text: name.to_owned(),
         path_prefix: prefix.map(str::to_owned),
-        limit: USE_CHUNKS,
+        limit: use_chunks(),
         max_bytes: 65_536,
     };
     let page = read.lexical_reference_page(&query, None, false, true, None)?;
-    let mut cut = page.values.len() >= USE_CHUNKS || page.incomplete;
+    let mut cut = page.values.len() >= use_chunks() || page.incomplete;
     let mut sites = BTreeSet::new();
     for candidate in page.values {
         if Instant::now() >= deadline {
@@ -179,7 +185,7 @@ impl Kernel {
     pub fn find_code(&self, request: &FindRequest) -> Result<FindReply> {
         self.find_code_until(
             request,
-            Instant::now() + Duration::from_millis(FIND_LIMIT_MS),
+            Instant::now() + Duration::from_millis(assist().find_time_limit_ms),
         )
     }
 
@@ -191,11 +197,11 @@ impl Kernel {
                 "query must be 1..{MAX_QUERY_BYTES} bytes without NUL"
             )));
         }
-        let limit = request.limit.unwrap_or(FIND_DEFAULT_LIMIT);
-        if !(1..=FIND_MAX_LIMIT).contains(&limit) {
-            return Err(AgentToolError::invalid(format!(
-                "limit must be 1..{FIND_MAX_LIMIT}"
-            )));
+        let settings = assist();
+        let max_limit = usize_of(settings.find_max_limit);
+        let limit = request.limit.unwrap_or(usize_of(settings.find_default_limit));
+        if !(1..=max_limit).contains(&limit) {
+            return Err(AgentToolError::invalid(format!("limit must be 1..{max_limit}")));
         }
         let prefix = request.path.as_deref().filter(|p| !p.is_empty());
         if prefix.is_some_and(|p| !valid_relative(p)) {
@@ -215,6 +221,7 @@ impl Kernel {
             dropped: 0,
             changed: Vec::new(),
             limit_reached: None,
+            settings: stamp(),
         };
         if let Some(prefix) = prefix
             && read
@@ -239,7 +246,7 @@ impl Kernel {
                     &read,
                     Lookup::FactName(name),
                     prefix.unwrap_or(""),
-                    MAX_DEFINITION_FILES,
+                    max_definition_files(),
                 )?;
                 cut |= more;
                 for path in paths {
@@ -305,10 +312,10 @@ impl Kernel {
                             .iter()
                             .filter(|(path, _)| *path == definition.result.path),
                     )
-                    .take(FIRST_USES)
+                    .take(usize_of(settings.find_first_uses))
                     .map(|(path, line)| format!("{path}:{line}"))
                     .collect();
-                if index < TESTED_DEFINITIONS
+                if index < usize_of(settings.find_tested_definitions)
                     && definition.result.role == airk_core::agent_assist::FileRole::Source
                     && Instant::now() < deadline
                     && let Ok(tests) = self.covering_tests(&TestsTarget {
@@ -354,17 +361,28 @@ impl Kernel {
         // Text: a phrase, or what a name's definitions and uses did not cover.
         if (name.is_none() && request.kind.is_none_or(|k| k == FindKind::Text))
             || request.kind == Some(FindKind::Text)
-            || (request.kind.is_none() && found.len() < limit)
+            || (request.kind.is_none() && found.len() < limit && settings.find_text_fallback)
         {
             if Instant::now() < deadline {
-                let response = self.search(&SearchQuery {
+                let text_hits = usize_of(settings.find_text_hits);
+                let query_text = SearchQuery {
                     text: query.to_owned(),
                     path_prefix: prefix.map(str::to_owned),
-                    limit: TEXT_HITS,
+                    limit: text_hits,
                     max_bytes: 65_536,
-                })?;
-                cut |= response.truncated && response.hits.len() >= TEXT_HITS;
-                for hit in response.hits {
+                };
+                let response = self.search(&query_text)?;
+                cut |= response.truncated && response.hits.len() >= text_hits;
+                let mut hits = response.hits;
+                // `find.vectorFallback`: vector matches after the lexical ones, when vectors exist.
+                if settings.find_vector_fallback
+                    && Instant::now() < deadline
+                    && let Ok(vector) = self.semantic_search(&query_text)
+                {
+                    hits.extend(vector.hits);
+                }
+                let before_text = found.len();
+                for hit in hits {
                     let path = hit.citation.path;
                     let line = hit.citation.start_line;
                     let artifact = artifacts.get(self, &read, &path)?;
@@ -397,6 +415,21 @@ impl Kernel {
                         },
                     });
                 }
+                // Role weights (only when changed from the defaults), then the local model
+                // (`model.find`), reorder the text matches; definitions and uses keep their places.
+                let text = &mut found[before_text..];
+                if settings.weights_changed() {
+                    text.sort_by(|a, b| {
+                        settings
+                            .role_weight(b.result.role)
+                            .total_cmp(&settings.role_weight(a.result.role))
+                    });
+                }
+                if settings.model_find
+                    && let Some(rank) = self.model_rank(query, text.len(), deadline)
+                {
+                    text.sort_by_key(|f| rank.get(f.result.path.as_str()).copied().unwrap_or(usize::MAX));
+                }
             } else {
                 cut = true;
             }
@@ -416,6 +449,11 @@ impl Kernel {
                 start: entry.result.line,
                 end: entry.result.line,
             });
+            if !settings.live_check_at(reply.results.len()) {
+                entry.result.live = airk_core::agent_assist::tools::Live::Unchecked;
+                reply.results.push(entry.result);
+                continue;
+            }
             let Some((moved, state)) = live.confirm(
                 &read,
                 &entry.result.path,
@@ -444,9 +482,9 @@ impl Kernel {
             Outcome::Found
         };
         let cap = if request.detail {
-            DETAIL_BYTES
+            detail_bytes()
         } else {
-            FIND_CONCISE_BYTES
+            usize_of(settings.find_concise_bytes)
         };
         while serde_json::to_vec(&reply)?.len() > cap && !reply.results.is_empty() {
             reply.results.pop();

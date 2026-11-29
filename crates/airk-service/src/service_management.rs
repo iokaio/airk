@@ -1130,6 +1130,8 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::ToolsCall { .. }
         | ControlMethod::AgentHook { .. }
         | ControlMethod::AgentSessions { .. }
+        | ControlMethod::AgentSettings { .. }
+        | ControlMethod::AgentSettingsApply { .. }
         | ControlMethod::Lifecycle { .. }
         | ControlMethod::LifecycleStatus
         | ControlMethod::RecordClientError { .. }

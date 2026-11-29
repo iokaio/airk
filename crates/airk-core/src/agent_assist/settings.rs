@@ -1,0 +1,1396 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Agent assistance settings (`airk.agent.settings/1`; `docs/arbiter/back-to-rust.md`
+//! section 6.12 and question 30; contract `CONTRACT.md` decision A14).
+//!
+//! One JSON file in AIRK's own state folder, shaped like a VS Code settings
+//! file: flat dotted keys, only values that differ from the default are
+//! stored, comments and trailing commas are accepted when read. Sections
+//! named `[profile:NAME]` and `[repository:PATH]` override the global values
+//! for one profile or one index root. Every key has a compiled default and a
+//! hard limit; a value outside its limit is reported and the default is used.
+//!
+//! The file is read again whenever its size or modification time changes, so
+//! an edit takes effect on the next call without a restart or a rebuild.
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use sha2::{Digest, Sha256};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
+use std::time::SystemTime;
+
+pub const SETTINGS_SCHEMA: &str = "airk.agent.settings/1";
+/// The file's name in AIRK's state folder.
+pub const SETTINGS_FILE: &str = "agent-settings.json";
+/// The largest settings file read or written.
+pub const MAX_FILE_BYTES: usize = 256 * 1024;
+/// The environment variable a hook command passes on as the session's profile.
+pub const PROFILE_ENV: &str = "AIRK_ASSIST_PROFILE";
+const MAX_SECTIONS: usize = 64;
+const MAX_CHANGES: usize = 512;
+
+/// The limit a value must meet.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Limit {
+    Flag,
+    Int(u64, u64),
+    Float(f64, f64),
+    OneOf(&'static [&'static str]),
+    Text(usize),
+    /// At most this many words, each at most the second figure in bytes.
+    Words(usize, usize),
+}
+
+/// One setting as the file and the Admin page see it.
+#[derive(Clone, Debug)]
+pub struct Spec {
+    pub key: &'static str,
+    pub group: &'static str,
+    pub description: &'static str,
+    pub limit: Limit,
+    pub default: Value,
+    /// Only in the global part of the file, never in a section.
+    pub global_only: bool,
+}
+
+trait SettingValue: Sized {
+    fn parse(value: &Value, limit: &Limit) -> Result<Self, String>;
+}
+
+impl SettingValue for bool {
+    fn parse(value: &Value, _: &Limit) -> Result<Self, String> {
+        value
+            .as_bool()
+            .ok_or_else(|| "expected true or false".into())
+    }
+}
+
+impl SettingValue for u64 {
+    fn parse(value: &Value, limit: &Limit) -> Result<Self, String> {
+        let Limit::Int(min, max) = *limit else {
+            return Err("internal limit".into());
+        };
+        let number = value
+            .as_u64()
+            .ok_or_else(|| "expected a whole number".to_owned())?;
+        if number < min || number > max {
+            return Err(format!("must be from {min} to {max}"));
+        }
+        Ok(number)
+    }
+}
+
+impl SettingValue for f64 {
+    fn parse(value: &Value, limit: &Limit) -> Result<Self, String> {
+        let Limit::Float(min, max) = *limit else {
+            return Err("internal limit".into());
+        };
+        let number = value
+            .as_f64()
+            .filter(|n| n.is_finite())
+            .ok_or_else(|| "expected a number".to_owned())?;
+        if number < min || number > max {
+            return Err(format!("must be from {min} to {max}"));
+        }
+        Ok(number)
+    }
+}
+
+impl SettingValue for String {
+    fn parse(value: &Value, limit: &Limit) -> Result<Self, String> {
+        let text = value.as_str().ok_or_else(|| "expected text".to_owned())?;
+        match *limit {
+            Limit::OneOf(choices) if choices.contains(&text) => Ok(text.to_owned()),
+            Limit::OneOf(choices) => Err(format!("must be one of {}", choices.join(", "))),
+            Limit::Text(max) if text.len() <= max && !text.chars().any(char::is_control) => {
+                Ok(text.to_owned())
+            }
+            Limit::Text(max) => Err(format!("at most {max} bytes, no control characters")),
+            _ => Err("internal limit".into()),
+        }
+    }
+}
+
+impl SettingValue for Vec<String> {
+    fn parse(value: &Value, limit: &Limit) -> Result<Self, String> {
+        let Limit::Words(max_items, max_len) = *limit else {
+            return Err("internal limit".into());
+        };
+        let items = value
+            .as_array()
+            .ok_or_else(|| "expected a list of words".to_owned())?;
+        if items.len() > max_items {
+            return Err(format!("at most {max_items} words"));
+        }
+        items
+            .iter()
+            .map(|item| {
+                item.as_str()
+                    .filter(|word| {
+                        !word.is_empty()
+                            && word.len() <= max_len
+                            && !word.chars().any(|c| c.is_control() || c.is_whitespace())
+                    })
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("each word 1 to {max_len} bytes, no spaces"))
+            })
+            .collect()
+    }
+}
+
+fn words(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+macro_rules! settings {
+    ($( $field:ident : $ty:ty = $default:expr, $key:literal, $group:literal, $limit:expr, $global:literal, $doc:literal; )*) => {
+        /// Every agent assistance setting, resolved for one use.
+        #[derive(Clone, Debug, PartialEq, Serialize)]
+        pub struct AssistSettings {
+            $( pub $field: $ty, )*
+        }
+
+        impl Default for AssistSettings {
+            fn default() -> Self {
+                Self { $( $field: $default, )* }
+            }
+        }
+
+        /// The catalog of settings, in display order.
+        pub fn specs() -> Vec<Spec> {
+            vec![ $( Spec {
+                key: $key,
+                group: $group,
+                description: $doc,
+                limit: $limit,
+                default: serde_json::to_value::<$ty>($default).expect("setting default"),
+                global_only: $global,
+            }, )* ]
+        }
+
+        impl AssistSettings {
+            /// Set one key; `Ok(false)` when the key is unknown.
+            fn set(&mut self, key: &str, value: &Value) -> Result<bool, String> {
+                match key {
+                    $( $key => {
+                        self.$field = <$ty as SettingValue>::parse(value, &$limit)?;
+                        Ok(true)
+                    } )*
+                    _ => Ok(false),
+                }
+            }
+
+            /// The value of one key.
+            pub fn get(&self, key: &str) -> Option<Value> {
+                match key {
+                    $( $key => serde_json::to_value(&self.$field).ok(), )*
+                    _ => None,
+                }
+            }
+        }
+    };
+}
+
+const TRACE_LEVELS: &[&str] = &["off", "summary", "full"];
+const RELATED_TOOLS: &[&str] = &["readAndSearch", "read", "search"];
+const WORDING: &[&str] = &["terse", "full"];
+const PATH_STYLES: &[&str] = &["plain", "wikiLink"];
+const QUERY_SOURCES: &[&str] = &["change", "name", "definition"];
+const INSTRUCTIONS: &[&str] = &["default", "code", "tests", "trace"];
+const ORDERS: &[&str] = &["replace", "blend"];
+const LIVE_CHECKS: &[&str] = &["on", "sampled", "off"];
+
+settings! {
+    profile_active: String = String::new(), "profile.active", "Settings", Limit::Text(64), true,
+        "The profile applied when a session names none. Empty: no profile.";
+    trace_level: String = "off".to_owned(), "trace.level", "Settings", Limit::OneOf(TRACE_LEVELS), true,
+        "Hook trace log in AIRK's state folder: off; summary (event, decision, reason, time, bytes); full (also the text added).";
+    trace_label: String = String::new(), "trace.label", "Settings", Limit::Text(128), false,
+        "A free-text label stamped on every trace record and reply receipt, such as an experiment name.";
+
+    hooks_session_start: bool = true, "hooks.events.sessionStart", "Hooks", Limit::Flag, false, "Answer the session-start event.";
+    hooks_subagent_start: bool = true, "hooks.events.subagentStart", "Hooks", Limit::Flag, false, "Answer the sub-agent start event.";
+    hooks_user_prompt: bool = true, "hooks.events.userPromptSubmit", "Hooks", Limit::Flag, false, "Answer the prompt event (records the prompt's names when hooks.prompt.useNames is on).";
+    hooks_pre_tool: bool = true, "hooks.events.preToolUse", "Hooks", Limit::Flag, false, "Answer the before-tool event (starts lookups when hooks.prefetch is on).";
+    hooks_post_tool: bool = true, "hooks.events.postToolUse", "Hooks", Limit::Flag, false, "Answer the after-tool event.";
+    hooks_pre_compact: bool = true, "hooks.events.preCompact", "Hooks", Limit::Flag, false, "Answer the before-compaction event.";
+    hooks_session_end: bool = true, "hooks.events.sessionEnd", "Hooks", Limit::Flag, false, "Answer the session-end event.";
+
+    timeout_session_start: u64 = 5, "hooks.timeoutSeconds.sessionStart", "Hook timeouts", Limit::Int(1, 600), true, "Seconds the client waits for the session-start hook; written into the client's configuration by install or repair.";
+    timeout_subagent_start: u64 = 5, "hooks.timeoutSeconds.subagentStart", "Hook timeouts", Limit::Int(1, 600), true, "Seconds for the sub-agent start hook.";
+    timeout_user_prompt: u64 = 3, "hooks.timeoutSeconds.userPromptSubmit", "Hook timeouts", Limit::Int(1, 600), true, "Seconds for the prompt hook.";
+    timeout_pre_tool: u64 = 3, "hooks.timeoutSeconds.preToolUse", "Hook timeouts", Limit::Int(1, 600), true, "Seconds for the before-tool hook.";
+    timeout_post_tool: u64 = 10, "hooks.timeoutSeconds.postToolUse", "Hook timeouts", Limit::Int(1, 600), true, "Seconds for the after-tool hook.";
+    timeout_pre_compact: u64 = 3, "hooks.timeoutSeconds.preCompact", "Hook timeouts", Limit::Int(1, 600), true, "Seconds for the before-compaction hook.";
+    timeout_session_end: u64 = 3, "hooks.timeoutSeconds.sessionEnd", "Hook timeouts", Limit::Int(1, 600), true, "Seconds for the session-end hook.";
+
+    deadline_start_ms: u64 = 5_000, "hooks.deadlineMs.start", "Hook deadlines", Limit::Int(50, 60_000), false, "Session or sub-agent start: an addition not ready by then is dropped.";
+    deadline_after_tool_ms: u64 = 3_000, "hooks.deadlineMs.afterTool", "Hook deadlines", Limit::Int(50, 60_000), false, "After a tool, without the model.";
+    deadline_after_tool_model_ms: u64 = 8_000, "hooks.deadlineMs.afterToolWithModel", "Hook deadlines", Limit::Int(50, 60_000), false, "After a tool, when the local model reranks.";
+
+    fact_map: bool = true, "hooks.facts.map", "Hook facts", Limit::Flag, false, "Add the session map at session start.";
+    fact_subagent_map: bool = true, "hooks.facts.subagentMap", "Hook facts", Limit::Flag, false, "Add the focused map at sub-agent start.";
+    fact_covering: bool = true, "hooks.facts.coveringTests", "Hook facts", Limit::Flag, false, "Add the covering tests after an edit.";
+    fact_related: bool = true, "hooks.facts.related", "Hook facts", Limit::Flag, false, "Add related locations after reads or searches on tracing work.";
+
+    budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
+    budget_per_session: u64 = 60, "hooks.budget.perSession", "Hook budgets", Limit::Int(0, 1_000), false, "Additions over one session.";
+    addition_max_bytes: u64 = 1_600, "hooks.addition.maxBytes", "Hook budgets", Limit::Int(256, 16_384), false, "Bytes in one after-tool addition.";
+    addition_max_bytes_per_prompt: u64 = 8_000, "hooks.addition.maxBytesPerPrompt", "Hook budgets", Limit::Int(256, 131_072), false, "Bytes added between two prompts, all additions together (the map excluded).";
+
+    repeat_map_after_compact: bool = true, "hooks.repeat.mapAfterCompact", "Hook repeats", Limit::Flag, false, "Add the map again after a compaction.";
+    repeat_map_on_resume: bool = false, "hooks.repeat.mapOnResume", "Hook repeats", Limit::Flag, false, "Add the map again when a session resumes.";
+    repeat_facts_after_compact: bool = true, "hooks.repeat.factsAfterCompact", "Hook repeats", Limit::Flag, false, "After a compaction, facts given before it may be given once more.";
+
+    related_tools: String = "readAndSearch".to_owned(), "hooks.related.tools", "Hook related locations", Limit::OneOf(RELATED_TOOLS), false, "Which tool uses can trigger related locations.";
+    related_tracing_reads: u64 = 3, "hooks.related.tracingReads", "Hook related locations", Limit::Int(0, 50), false, "Reads and searches in a session before it counts as tracing work.";
+    related_min: u64 = 2, "hooks.related.min", "Hook related locations", Limit::Int(1, 10), false, "Fewest related locations worth an addition.";
+    related_max: u64 = 4, "hooks.related.max", "Hook related locations", Limit::Int(1, 10), false, "Most related locations in one addition.";
+    related_skip_read: bool = true, "hooks.related.skipRead", "Hook related locations", Limit::Flag, false, "Leave out files the agent has already read.";
+
+    covering_include_command: bool = true, "hooks.covering.includeCommand", "Hook covering tests", Limit::Flag, false, "Add the command that runs only those tests.";
+    covering_max_tests: u64 = 4, "hooks.covering.maxTests", "Hook covering tests", Limit::Int(1, 20), false, "Most test files named in one addition.";
+    covering_working_folder_only: bool = true, "hooks.covering.workingFolderOnly", "Hook covering tests", Limit::Flag, false, "Name only test files present in the session's working folder.";
+
+    wording_style: String = "terse".to_owned(), "hooks.wording.style", "Hook wording", Limit::OneOf(WORDING), false, "terse: one line per fact; full: a sentence saying why each fact is offered.";
+    wording_facts_prefix: bool = true, "hooks.wording.factsPrefix", "Hook wording", Limit::Flag, false, "Begin each addition with the label that it is facts from the index, not instructions.";
+    wording_path_style: String = "plain".to_owned(), "hooks.wording.pathStyle", "Hook wording", Limit::OneOf(PATH_STYLES), false, "How paths are written in additions and the map.";
+
+    expired_stricter: bool = true, "hooks.expired.stricter", "Hook behavior", Limit::Flag, false, "When a session's working state has expired, offer no related locations (covering tests still go).";
+    prompt_use_names: bool = false, "hooks.prompt.useNames", "Hook behavior", Limit::Flag, false, "Keep names and paths from the user's prompt in the working state and rank related locations that match them first.";
+    prefetch: bool = false, "hooks.prefetch", "Hook behavior", Limit::Flag, false, "Start the lookup at the before-tool event so the after-tool event collects a ready result.";
+    shadow: bool = false, "hooks.shadow", "Hook behavior", Limit::Flag, false, "Work out every addition and record it in the trace, but add nothing to the session.";
+
+    session_working_seconds: u64 = 3_600, "sessions.workingSeconds", "Session record", Limit::Int(60, 604_800), false, "How long a session's working state is kept after its last event.";
+    session_supplied_seconds: u64 = 86_400, "sessions.suppliedSeconds", "Session record", Limit::Int(60, 2_592_000), false, "How long the list of facts already given is kept.";
+    session_max: u64 = 256, "sessions.max", "Session record", Limit::Int(1, 4_096), true, "Sessions tracked at once; the oldest go first.";
+    session_max_facts: u64 = 512, "sessions.maxFacts", "Session record", Limit::Int(8, 16_384), true, "Facts remembered for one session.";
+    session_max_paths: u64 = 2_048, "sessions.maxPaths", "Session record", Limit::Int(8, 65_536), true, "Paths remembered for one session.";
+    session_state_bytes: u64 = 4 * 1024 * 1024, "sessions.stateFileBytes", "Session record", Limit::Int(65_536, 67_108_864), true, "Largest session state file kept on disk.";
+
+    model_related: bool = true, "model.related", "Local model", Limit::Flag, false, "Let related_code rerank with the local model when it is loaded.";
+    model_hook: bool = true, "model.hook", "Local model", Limit::Flag, false, "Let the related-locations hook rerank with the local model when it is loaded.";
+    model_find: bool = false, "model.find", "Local model", Limit::Flag, false, "Let find_code rerank its text matches with the local model when it is loaded.";
+    model_min_candidates: u64 = 12, "model.minCandidates", "Local model", Limit::Int(2, 200), false, "Fewest candidates worth reranking.";
+    model_max_candidates: u64 = 40, "model.maxCandidates", "Local model", Limit::Int(2, 200), false, "Most candidates the model scores.";
+    model_query_chars: u64 = 512, "model.queryChars", "Local model", Limit::Int(32, 4_096), false, "Characters of the query the model sees.";
+    model_total_bytes: u64 = 65_536, "model.totalBytes", "Local model", Limit::Int(4_096, 1_048_576), false, "Bytes of candidate text sent for one rerank.";
+    model_query_source: String = "change".to_owned(), "model.querySource", "Local model", Limit::OneOf(QUERY_SOURCES), false, "What the query is made of: the change text, the symbol name, or the enclosing definition's first line.";
+    model_instruction: String = "default".to_owned(), "model.instruction", "Local model", Limit::OneOf(INSTRUCTIONS), false, "A task phrase put before the query text: default (none), code, tests or trace. The model's own instruction recipe is unchanged.";
+    model_order: String = "replace".to_owned(), "model.order", "Local model", Limit::OneOf(ORDERS), false, "replace: the model's order; blend: the model's rank mixed with the rule's by model.blendWeight.";
+    model_blend_weight: f64 = 0.5, "model.blendWeight", "Local model", Limit::Float(0.0, 1.0), false, "The model's share when model.order is blend.";
+    model_definitions_first: bool = true, "model.definitionsFirst", "Local model", Limit::Flag, false, "Definitions keep the first places whatever the model says.";
+    model_keep: u64 = 0, "model.keep", "Local model", Limit::Int(0, 200), false, "Candidates kept after reranking; 0 keeps all.";
+    model_reserve_ms: u64 = 1_500, "model.reserveMs", "Local model", Limit::Int(0, 30_000), false, "Skip the model when less than this remains before the deadline.";
+    model_load_when_cold: bool = true, "model.loadWhenCold", "Local model", Limit::Flag, true, "When a call finds the model cold, start loading it for next time.";
+    model_idle_unload_seconds: u64 = 1_800, "model.idleUnloadSeconds", "Local model", Limit::Int(0, 86_400), true, "Unload the model after this long unused; 0 never (the Arbiter idle rule, default 30 minutes).";
+    model_hooks_on_cpu: bool = false, "model.hooksOnCpu", "Local model", Limit::Flag, false, "Let hooks use the model when it runs on the CPU.";
+    model_hooks_yield: bool = true, "model.hooksYield", "Local model", Limit::Flag, true, "A hook skips the model while another call is using it.";
+
+    map_budget_under_500: u64 = 1_000, "map.budget.under500", "Session map", Limit::Int(100, 50_000), false, "Token budget for an index of fewer than 500 files.";
+    map_budget_under_5000: u64 = 2_500, "map.budget.under5000", "Session map", Limit::Int(100, 50_000), false, "Token budget for 500 to 4,999 files.";
+    map_budget_under_50000: u64 = 4_000, "map.budget.under50000", "Session map", Limit::Int(100, 50_000), false, "Token budget for 5,000 to 49,999 files.";
+    map_budget_over: u64 = 6_000, "map.budget.over", "Session map", Limit::Int(100, 50_000), false, "Token budget for 50,000 files and more.";
+    map_budget_scale: f64 = 1.0, "map.budget.scale", "Session map", Limit::Float(0.1, 4.0), false, "Multiplies every budget above, for size comparisons.";
+    map_part_repository: bool = true, "map.parts.repository", "Session map", Limit::Flag, false, "Include what the repository is (languages and file counts).";
+    map_part_test_commands: bool = true, "map.parts.testCommands", "Session map", Limit::Flag, false, "Include how to test, for each test project.";
+    map_part_test_folders: bool = true, "map.parts.testFolders", "Session map", Limit::Flag, false, "Include where tests live.";
+    map_part_components: bool = true, "map.parts.components", "Session map", Limit::Flag, false, "Include the components.";
+    map_part_entry_points: bool = true, "map.parts.entryPoints", "Session map", Limit::Flag, false, "Include entry points.";
+    map_components: u64 = 24, "map.components", "Session map", Limit::Int(1, 200), false, "Most components listed.";
+    map_project_reads: u64 = 200, "map.projectReads", "Session map", Limit::Int(1, 2_000), false, "Most project files read to classify test projects.";
+    map_entry_names: Vec<String> = words(&["main", "Program", "lib", "index", "app", "__main__", "server", "cli", "mod", "Startup"]), "map.entryNames", "Session map", Limit::Words(64, 64), false, "File stems that mark an entry point.";
+    map_center: bool = false, "map.center.enabled", "Session map", Limit::Flag, false, "In a large index, list the working folder's own part in full and the rest at the top level only.";
+    map_center_min_files: u64 = 5_000, "map.center.minFiles", "Session map", Limit::Int(1, 10_000_000), false, "Index size from which the map is centered.";
+    map_explore_words: Vec<String> = words(&["explor", "search", "plan", "research"]), "map.subagent.exploreWords", "Session map", Limit::Words(32, 32), false, "Parts of a sub-agent type that get the components map; any other type gets the testing map.";
+    map_cap_claude: u64 = 0, "map.clientCap.claude", "Session map", Limit::Int(0, 50_000), false, "Most tokens Claude Code accepts from one hook; 0 no cap.";
+    map_cap_codex: u64 = 2_500, "map.clientCap.codex", "Session map", Limit::Int(0, 50_000), false, "Most tokens Codex shows from one hook; the map is cut to fit.";
+    map_cap_copilot: u64 = 0, "map.clientCap.copilot", "Session map", Limit::Int(0, 50_000), false, "Most tokens Copilot accepts from one hook; 0 no cap.";
+    map_cache: u64 = 32, "map.cache", "Session map", Limit::Int(1, 1_024), true, "Maps kept in memory.";
+
+    covering_max_examined: u64 = 600, "covering.maxExamined", "Covering tests", Limit::Int(10, 20_000), false, "Test files examined for one lookup.";
+    covering_lookup_names: u64 = 128, "covering.lookupNames", "Covering tests", Limit::Int(1, 2_048), false, "Names of the target looked up.";
+    covering_lexical_chunks: u64 = 100, "covering.lexicalChunks", "Covering tests", Limit::Int(1, 2_000), false, "Lexical index chunks used to rank candidates.";
+    covering_max_read: u64 = 40, "covering.maxRead", "Covering tests", Limit::Int(1, 1_000), false, "Candidate test files read.";
+    covering_tests_per_link: u64 = 6, "covering.testsPerLink", "Covering tests", Limit::Int(1, 100), false, "Test names given for one test file.";
+    covering_min_name: u64 = 3, "covering.minName", "Covering tests", Limit::Int(1, 32), false, "Shortest name looked up.";
+    covering_common_names: Vec<String> = words(&["new", "default", "from", "into", "main", "test", "tests", "run", "get", "set", "init", "Main", "Program", "Options", "Settings", "Result", "Error", "Value", "Config", "Default", "Self", "self", "None", "__init__"]), "covering.commonNames", "Covering tests", Limit::Words(512, 64), false, "Names too common to link a test.";
+
+    find_default_limit: u64 = 8, "find.defaultLimit", "find_code", Limit::Int(1, 64), false, "Results when the call gives no limit.";
+    find_max_limit: u64 = 32, "find.maxLimit", "find_code", Limit::Int(1, 64), false, "The largest limit a call may ask for.";
+    find_definition_files: u64 = 64, "find.definitionFiles", "find_code", Limit::Int(1, 1_024), false, "Files searched for definitions.";
+    find_use_chunks: u64 = 100, "find.useChunks", "find_code", Limit::Int(1, 2_000), false, "Lexical chunks searched for uses.";
+    find_tested_definitions: u64 = 3, "find.testedDefinitions", "find_code", Limit::Int(0, 64), false, "Definitions whose tests are looked up.";
+    find_first_uses: u64 = 3, "find.firstUses", "find_code", Limit::Int(0, 32), false, "Uses shown for a definition.";
+    find_text_hits: u64 = 16, "find.textHits", "find_code", Limit::Int(0, 256), false, "Text matches considered.";
+    find_text_fallback: bool = true, "find.textFallback", "find_code", Limit::Flag, false, "Fall back to text matches when no definition or use is found.";
+    find_vector_fallback: bool = false, "find.vectorFallback", "find_code", Limit::Flag, false, "Add vector-search matches to the text fallback.";
+    find_concise_bytes: u64 = 8 * 1024, "find.conciseBytes", "find_code", Limit::Int(1_024, 65_536), false, "Reply size without detail.";
+    detail_bytes: u64 = 32 * 1024, "tools.detailBytes", "Tools", Limit::Int(1_024, 262_144), false, "Reply size of find_code and related_code with detail.";
+    find_time_limit_ms: u64 = 5_000, "find.timeLimitMs", "find_code", Limit::Int(100, 60_000), false, "Time limit for one call.";
+
+    related_locations: u64 = 10, "related.locations", "related_code", Limit::Int(1, 64), false, "Most locations returned.";
+    related_seeds: u64 = 3, "related.seeds", "related_code", Limit::Int(1, 16), false, "Definitions a change or trace starts from.";
+    related_callees: u64 = 12, "related.callees", "related_code", Limit::Int(0, 128), false, "Called names followed from a start.";
+    related_callers: u64 = 6, "related.callers", "related_code", Limit::Int(0, 128), false, "Callers followed to a start.";
+    related_candidates_per_name: u64 = 2, "related.candidatesPerName", "related_code", Limit::Int(1, 16), false, "Definitions considered for one called name.";
+    related_tests: u64 = 4, "related.tests", "related_code", Limit::Int(0, 32), false, "Tests returned.";
+    related_trace_up: u64 = 3, "related.traceUp", "related_code", Limit::Int(0, 32), false, "Caller steps in a trace.";
+    related_trace_down: u64 = 5, "related.traceDown", "related_code", Limit::Int(0, 32), false, "Callee steps in a trace.";
+    related_concise_bytes: u64 = 12 * 1024, "related.conciseBytes", "related_code", Limit::Int(1_024, 65_536), false, "Reply size without detail.";
+    related_time_limit_ms: u64 = 15_000, "related.timeLimitMs", "related_code", Limit::Int(100, 120_000), false, "Time limit when the caller gives no deadline.";
+    related_max_deadline_ms: u64 = 30_000, "related.maxDeadlineMs", "related_code", Limit::Int(100, 120_000), false, "The longest deadline a caller may ask for.";
+
+    live_check: String = "on".to_owned(), "tools.liveCheck", "Tools", Limit::OneOf(LIVE_CHECKS), false, "Confirm results against current file bytes: on; sampled (every tools.liveSampleEvery-th result); off (experiments only).";
+    live_sample_every: u64 = 4, "tools.liveSampleEvery", "Tools", Limit::Int(1, 100), false, "When tools.liveCheck is sampled, confirm one result in this many.";
+    weight_source: f64 = 1.0, "tools.roleWeights.source", "Tools", Limit::Float(0.0, 4.0), false, "Ranking weight of source files among text matches and related locations.";
+    weight_test: f64 = 0.8, "tools.roleWeights.test", "Tools", Limit::Float(0.0, 4.0), false, "Ranking weight of test files.";
+    weight_configuration: f64 = 0.7, "tools.roleWeights.configuration", "Tools", Limit::Float(0.0, 4.0), false, "Ranking weight of configuration and build files.";
+    weight_document: f64 = 0.35, "tools.roleWeights.document", "Tools", Limit::Float(0.0, 4.0), false, "Ranking weight of documents.";
+
+    help_documents: u64 = 3, "help.documents", "Help", Limit::Int(1, 10), true, "Help documents returned for one question (airk_help, Phase 5 step 5.3).";
+    help_max_bytes: u64 = 8_192, "help.maxBytes", "Help", Limit::Int(4_096, 32_768), true, "Reply size of one airk_help call (Phase 5 step 5.3).";
+}
+
+/// Pairs that must hold together; a broken pair falls back to both defaults.
+const PAIRS: &[(&str, &str)] = &[
+    ("hooks.related.min", "hooks.related.max"),
+    ("model.minCandidates", "model.maxCandidates"),
+    ("find.defaultLimit", "find.maxLimit"),
+    ("related.timeLimitMs", "related.maxDeadlineMs"),
+];
+
+impl AssistSettings {
+    /// Sixteen hex digits naming these exact values, for receipts.
+    pub fn digest(&self) -> String {
+        let text = serde_json::to_string(self).unwrap_or_default();
+        hex(&Sha256::digest(text.as_bytes()))[..16].to_owned()
+    }
+
+    fn check_pairs(&mut self, section: &str, problems: &mut Vec<SettingsProblem>) {
+        let defaults = Self::default();
+        for (low, high) in PAIRS {
+            let (Some(a), Some(b)) = (self.get(low), self.get(high)) else {
+                continue;
+            };
+            if a.as_f64() > b.as_f64() {
+                problems.push(SettingsProblem {
+                    section: section.to_owned(),
+                    key: format!("{low}, {high}"),
+                    code: "pair_out_of_order".into(),
+                    detail: format!("{low} must not exceed {high}; both defaults used"),
+                });
+                let _ = self.set(low, &defaults.get(low).unwrap_or(Value::Null));
+                let _ = self.set(high, &defaults.get(high).unwrap_or(Value::Null));
+            }
+        }
+    }
+
+    /// The map budget for an index of `files` files, scaled.
+    pub fn map_budget(&self, files: usize) -> usize {
+        let base = match files {
+            0..500 => self.map_budget_under_500,
+            500..5_000 => self.map_budget_under_5000,
+            5_000..50_000 => self.map_budget_under_50000,
+            _ => self.map_budget_over,
+        };
+        ((base as f64) * self.map_budget_scale).round().max(100.0) as usize
+    }
+
+    /// The hook timeout for a client event name, in seconds.
+    pub fn hook_timeout(&self, event: &str) -> Option<u64> {
+        Some(match event {
+            "SessionStart" => self.timeout_session_start,
+            "SubagentStart" => self.timeout_subagent_start,
+            "UserPromptSubmit" => self.timeout_user_prompt,
+            "PreToolUse" => self.timeout_pre_tool,
+            "PostToolUse" => self.timeout_post_tool,
+            "PreCompact" => self.timeout_pre_compact,
+            "SessionEnd" => self.timeout_session_end,
+            _ => return None,
+        })
+    }
+
+    /// The token cap a client puts on one hook's output, when it has one.
+    pub fn client_cap(&self, client: &str) -> Option<usize> {
+        let cap = match client {
+            "claude" => self.map_cap_claude,
+            "codex" => self.map_cap_codex,
+            "copilot" => self.map_cap_copilot,
+            _ => 0,
+        };
+        (cap > 0).then_some(cap as usize)
+    }
+
+    /// Whether any role weight differs from its default (defaults keep the rule order).
+    pub fn weights_changed(&self) -> bool {
+        let d = Self::default();
+        (
+            self.weight_source,
+            self.weight_test,
+            self.weight_configuration,
+            self.weight_document,
+        ) != (
+            d.weight_source,
+            d.weight_test,
+            d.weight_configuration,
+            d.weight_document,
+        )
+    }
+
+    /// The phrase `model.instruction` puts before a query, if any.
+    pub fn instruction_prefix(&self) -> &'static str {
+        match self.model_instruction.as_str() {
+            "code" => "Code that implements or is changed by: ",
+            "tests" => "Tests and test helpers for: ",
+            "trace" => "Steps of the call path for: ",
+            _ => "",
+        }
+    }
+
+    /// The ranking weight of a file role.
+    pub fn role_weight(&self, role: super::FileRole) -> f64 {
+        use super::FileRole::*;
+        match role {
+            Source => self.weight_source,
+            Test => self.weight_test,
+            Document => self.weight_document,
+            _ => self.weight_configuration,
+        }
+    }
+
+    /// Whether the `index`-th result (0-based) is confirmed against live bytes.
+    pub fn live_check_at(&self, index: usize) -> bool {
+        match self.live_check.as_str() {
+            "off" => false,
+            "sampled" => index.is_multiple_of(self.live_sample_every.max(1) as usize),
+            _ => true,
+        }
+    }
+}
+
+pub fn usize_of(value: u64) -> usize {
+    usize::try_from(value).unwrap_or(usize::MAX)
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// A value the file holds that could not be used.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsProblem {
+    /// `""` for the global part, else the section name, such as `[profile:fast]`.
+    pub section: String,
+    pub key: String,
+    pub code: String,
+    pub detail: String,
+}
+
+/// One setting as the Admin page shows it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingEntry {
+    pub key: String,
+    pub group: String,
+    pub description: String,
+    /// `boolean`, `integer`, `number`, `choice`, `text` or `words`.
+    pub kind: String,
+    pub default: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub minimum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub maximum: Option<f64>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_length: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_items: Option<u64>,
+    pub global_only: bool,
+    /// The value in force in the selected part of the file.
+    pub value: Value,
+    /// Whether the selected part of the file stores a value for this key.
+    pub stored: bool,
+}
+
+/// A profile or repository section.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsSection {
+    /// As written in the file: `[profile:NAME]` or `[repository:PATH]`.
+    pub name: String,
+    /// `profile` or `repository`.
+    pub kind: String,
+    pub values: BTreeMap<String, Value>,
+}
+
+/// The `AgentSettings` read and the `AgentSettingsApply` answer.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsDocument {
+    pub schema: String,
+    /// Where the file is, for people who edit it by hand.
+    pub path: String,
+    pub exists: bool,
+    /// Sixteen hex digits of the file's bytes (`absent` without a file); an apply names it.
+    pub revision: String,
+    /// `""` for the global part, else the section the entries describe.
+    pub section: String,
+    /// The digest of the values in force for the selected part.
+    pub digest: String,
+    pub entries: Vec<SettingEntry>,
+    pub sections: Vec<SettingsSection>,
+    pub problems: Vec<SettingsProblem>,
+}
+
+/// One change: a key with its new value, or with none to restore its default.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingChange {
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<Value>,
+}
+
+/// The `AgentSettingsApply` request.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsApply {
+    /// The revision the changes were made against; a different file is refused.
+    pub expected_revision: String,
+    /// `""` for the global part, else a section name; a new section is created.
+    #[serde(default)]
+    pub section: String,
+    #[serde(default)]
+    pub changes: Vec<SettingChange>,
+    /// Restore every value of the section to its default before the changes.
+    #[serde(default)]
+    pub restore_all: bool,
+    /// Remove the section itself (not allowed for the global part).
+    #[serde(default)]
+    pub remove_section: bool,
+}
+
+/// The file, parsed.
+#[derive(Clone, Debug, Default)]
+struct Parsed {
+    exists: bool,
+    revision: String,
+    global: Map<String, Value>,
+    sections: BTreeMap<String, Map<String, Value>>,
+    problems: Vec<SettingsProblem>,
+}
+
+fn section_kind(name: &str) -> Option<(&'static str, &str)> {
+    let inner = name.strip_prefix('[')?.strip_suffix(']')?;
+    if let Some(profile) = inner.strip_prefix("profile:") {
+        let valid = !profile.is_empty()
+            && profile.len() <= 64
+            && profile
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        return valid.then_some(("profile", profile));
+    }
+    let path = inner.strip_prefix("repository:")?;
+    (!path.is_empty() && path.len() <= 1_024).then_some(("repository", path))
+}
+
+/// Forward slashes, no trailing slash; compared without case on Windows.
+pub fn normalize_root(path: &str) -> String {
+    let path = path.trim_start_matches(r"\\?\").replace('\\', "/");
+    let path = path.trim_end_matches('/').to_owned();
+    if cfg!(windows) {
+        path.to_lowercase()
+    } else {
+        path
+    }
+}
+
+/// Remove `//` and `/* */` comments and trailing commas outside strings.
+fn strip_jsonc(text: &str) -> String {
+    strip_jsonc_chars(text)
+}
+
+fn strip_jsonc_chars(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0;
+    let mut in_string = false;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_string {
+            out.push(c);
+            if c == '\\' && i + 1 < chars.len() {
+                out.push(chars[i + 1]);
+                i += 2;
+                continue;
+            }
+            if c == '"' {
+                in_string = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+                i += 1;
+            }
+            '/' if chars.get(i + 1) == Some(&'/') => {
+                while i < chars.len() && chars[i] != '\n' {
+                    i += 1;
+                }
+            }
+            '/' if chars.get(i + 1) == Some(&'*') => {
+                i += 2;
+                while i + 1 < chars.len() && !(chars[i] == '*' && chars[i + 1] == '/') {
+                    i += 1;
+                }
+                i += 2;
+            }
+            ',' => {
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                if !matches!(chars.get(j), Some('}') | Some(']')) {
+                    out.push(',');
+                }
+                i += 1;
+            }
+            _ => {
+                out.push(c);
+                i += 1;
+            }
+        }
+    }
+    out
+}
+
+fn parse_bytes(bytes: Option<&[u8]>) -> Parsed {
+    let Some(bytes) = bytes else {
+        return Parsed {
+            revision: "absent".into(),
+            ..Parsed::default()
+        };
+    };
+    let mut parsed = Parsed {
+        exists: true,
+        revision: hex(&Sha256::digest(bytes))[..16].to_owned(),
+        ..Parsed::default()
+    };
+    let problem = |code: &str, detail: String| SettingsProblem {
+        section: String::new(),
+        key: String::new(),
+        code: code.into(),
+        detail,
+    };
+    if bytes.len() > MAX_FILE_BYTES {
+        parsed.problems.push(problem(
+            "file_too_large",
+            format!("over {MAX_FILE_BYTES} bytes; defaults used"),
+        ));
+        return parsed;
+    }
+    let Ok(text) = std::str::from_utf8(bytes) else {
+        parsed
+            .problems
+            .push(problem("file_not_utf8", "defaults used".into()));
+        return parsed;
+    };
+    let value: Value = match serde_json::from_str(&strip_jsonc(text.trim_start_matches('\u{feff}')))
+    {
+        Ok(value) => value,
+        Err(error) => {
+            parsed
+                .problems
+                .push(problem("file_not_json", format!("{error}; defaults used")));
+            return parsed;
+        }
+    };
+    let Value::Object(object) = value else {
+        parsed
+            .problems
+            .push(problem("file_not_object", "defaults used".into()));
+        return parsed;
+    };
+    for (key, value) in object {
+        if key.starts_with('[') {
+            match (section_kind(&key), value) {
+                (Some(_), Value::Object(values)) if parsed.sections.len() < MAX_SECTIONS => {
+                    parsed.sections.insert(key, values);
+                }
+                _ => parsed.problems.push(SettingsProblem {
+                    section: key,
+                    key: String::new(),
+                    code: "section_invalid".into(),
+                    detail: format!(
+                        "a section is [profile:NAME] or [repository:PATH] holding an object; at most {MAX_SECTIONS}"
+                    ),
+                }),
+            }
+        } else {
+            parsed.global.insert(key, value);
+        }
+    }
+    parsed
+}
+
+fn spec_of(key: &str) -> Option<Spec> {
+    specs().into_iter().find(|spec| spec.key == key)
+}
+
+fn overlay(
+    settings: &mut AssistSettings,
+    section: &str,
+    values: &Map<String, Value>,
+    problems: &mut Vec<SettingsProblem>,
+) {
+    for (key, value) in values {
+        let refuse = |code: &str, detail: String| SettingsProblem {
+            section: section.to_owned(),
+            key: key.clone(),
+            code: code.into(),
+            detail,
+        };
+        if !section.is_empty() && spec_of(key).is_some_and(|spec| spec.global_only) {
+            problems.push(refuse("global_only", "set it in the global part".into()));
+            continue;
+        }
+        match settings.set(key, value) {
+            Ok(true) => {}
+            Ok(false) => problems.push(refuse("unknown_key", "not a setting; ignored".into())),
+            Err(detail) => {
+                problems.push(refuse("invalid_value", format!("{detail}; default used")))
+            }
+        }
+    }
+}
+
+impl Parsed {
+    /// Defaults, then the global part, then the repository section whose root
+    /// contains `repository`, then the profile (the given one, else `profile.active`).
+    fn resolve(
+        &self,
+        profile: Option<&str>,
+        repository: Option<&str>,
+    ) -> (AssistSettings, Vec<SettingsProblem>) {
+        let mut settings = AssistSettings::default();
+        let mut problems = Vec::new();
+        overlay(&mut settings, "", &self.global, &mut problems);
+        if let Some(root) = repository.map(normalize_root) {
+            let best = self
+                .sections
+                .iter()
+                .filter_map(|(name, values)| match section_kind(name) {
+                    Some(("repository", path)) => {
+                        let path = normalize_root(path);
+                        (root == path || root.starts_with(&format!("{path}/"))).then_some((
+                            path.len(),
+                            name,
+                            values,
+                        ))
+                    }
+                    _ => None,
+                })
+                .max_by_key(|(len, _, _)| *len);
+            if let Some((_, name, values)) = best {
+                overlay(&mut settings, name, values, &mut problems);
+            }
+        }
+        // `Some("")` names no profile; `None` means the global `profile.active`.
+        let wanted = match profile {
+            Some(name) => name.to_owned(),
+            None => settings.profile_active.clone(),
+        };
+        let wanted = (!wanted.is_empty()).then_some(wanted);
+        if let Some(name) = wanted {
+            let section = format!("[profile:{name}]");
+            match self.sections.get(&section) {
+                Some(values) => overlay(&mut settings, &section, values, &mut problems),
+                None => problems.push(SettingsProblem {
+                    section,
+                    key: String::new(),
+                    code: "profile_unknown".into(),
+                    detail: "no such profile; global values used".into(),
+                }),
+            }
+        }
+        settings.check_pairs("", &mut problems);
+        (settings, problems)
+    }
+
+    fn document(&self, path: &Path, section: &str) -> SettingsDocument {
+        let mut problems = self.problems.clone();
+        let (resolved, more) = match section_kind(section) {
+            Some(("profile", name)) => self.resolve(Some(name), None),
+            Some(("repository", root)) => self.resolve(Some(""), Some(root)),
+            _ => self.resolve(Some(""), None),
+        };
+        for problem in more {
+            if !problems.contains(&problem) {
+                problems.push(problem);
+            }
+        }
+        let stored = if section.is_empty() {
+            Some(&self.global)
+        } else {
+            self.sections.get(section)
+        };
+        let entries = specs()
+            .into_iter()
+            .map(|spec| {
+                let (kind, minimum, maximum, choices, max_length, max_items) = match spec.limit {
+                    Limit::Flag => ("boolean", None, None, Vec::new(), None, None),
+                    Limit::Int(min, max) => (
+                        "integer",
+                        Some(min as f64),
+                        Some(max as f64),
+                        Vec::new(),
+                        None,
+                        None,
+                    ),
+                    Limit::Float(min, max) => {
+                        ("number", Some(min), Some(max), Vec::new(), None, None)
+                    }
+                    Limit::OneOf(choices) => (
+                        "choice",
+                        None,
+                        None,
+                        choices.iter().map(|c| (*c).to_owned()).collect(),
+                        None,
+                        None,
+                    ),
+                    Limit::Text(max) => ("text", None, None, Vec::new(), Some(max as u64), None),
+                    Limit::Words(items, len) => (
+                        "words",
+                        None,
+                        None,
+                        Vec::new(),
+                        Some(len as u64),
+                        Some(items as u64),
+                    ),
+                };
+                SettingEntry {
+                    key: spec.key.to_owned(),
+                    group: spec.group.to_owned(),
+                    description: spec.description.to_owned(),
+                    kind: kind.to_owned(),
+                    default: spec.default.clone(),
+                    minimum,
+                    maximum,
+                    choices,
+                    max_length,
+                    max_items,
+                    global_only: spec.global_only,
+                    value: resolved.get(spec.key).unwrap_or(Value::Null),
+                    stored: stored.is_some_and(|values| values.contains_key(spec.key)),
+                }
+            })
+            .collect();
+        SettingsDocument {
+            schema: SETTINGS_SCHEMA.into(),
+            path: path.display().to_string(),
+            exists: self.exists,
+            revision: self.revision.clone(),
+            section: section.to_owned(),
+            digest: resolved.digest(),
+            entries,
+            sections: self
+                .sections
+                .iter()
+                .map(|(name, values)| SettingsSection {
+                    name: name.clone(),
+                    kind: section_kind(name)
+                        .map_or("profile", |(kind, _)| kind)
+                        .to_owned(),
+                    values: values.iter().map(|(k, v)| (k.clone(), v.clone())).collect(),
+                })
+                .collect(),
+            problems,
+        }
+    }
+}
+
+/// Settings resolved for one use, with what named them.
+#[derive(Clone, Debug)]
+pub struct Resolved {
+    pub settings: Arc<AssistSettings>,
+    /// The profile in force; empty for none.
+    pub profile: String,
+    pub digest: String,
+}
+
+pub type Stamp = Option<(SystemTime, u64)>;
+
+/// How the store reaches its file. The service supplies owner-private reads
+/// and atomic writes; [`FsIo`] is plain file access for tests and tools.
+pub trait SettingsIo: Send + Sync {
+    /// Size and modification time, `None` when absent.
+    fn stamp(&self, path: &Path) -> Stamp;
+    /// The bytes, `Ok(None)` when absent.
+    fn read(&self, path: &Path) -> std::io::Result<Option<Vec<u8>>>;
+    /// Replace the file whole.
+    fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()>;
+}
+
+/// Plain file access.
+pub struct FsIo;
+
+impl SettingsIo for FsIo {
+    fn stamp(&self, path: &Path) -> Stamp {
+        let meta = std::fs::metadata(path).ok()?;
+        Some((meta.modified().ok()?, meta.len()))
+    }
+    fn read(&self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
+        match std::fs::read(path) {
+            Ok(bytes) => Ok(Some(bytes)),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(error),
+        }
+    }
+    fn write(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+        let parent = path
+            .parent()
+            .ok_or_else(|| std::io::Error::other("no parent folder"))?;
+        let temp = parent.join(format!(".{SETTINGS_FILE}.{}.tmp", std::process::id()));
+        std::fs::write(&temp, bytes)
+            .and_then(|()| std::fs::rename(&temp, path))
+            .inspect_err(|_| {
+                let _ = std::fs::remove_file(&temp);
+            })
+    }
+}
+
+#[derive(Default)]
+struct Cached {
+    stamp: Stamp,
+    parsed: Arc<Parsed>,
+    resolved: BTreeMap<(String, String), Resolved>,
+}
+
+/// The settings file of one AIRK state folder.
+pub struct Store {
+    path: PathBuf,
+    io: Box<dyn SettingsIo>,
+    cache: Mutex<Option<Cached>>,
+    write: Mutex<()>,
+}
+
+impl Store {
+    pub fn new(path: PathBuf) -> Self {
+        Self::with_io(path, Box::new(FsIo))
+    }
+
+    pub fn with_io(path: PathBuf, io: Box<dyn SettingsIo>) -> Self {
+        Self {
+            path,
+            io,
+            cache: Mutex::new(None),
+            write: Mutex::new(()),
+        }
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn read_parsed(&self) -> Parsed {
+        match self.io.read(&self.path) {
+            Ok(bytes) => parse_bytes(bytes.as_deref()),
+            Err(error) => {
+                let mut parsed = parse_bytes(Some(b"{}"));
+                parsed.revision = "unreadable".into();
+                parsed.problems.push(SettingsProblem {
+                    section: String::new(),
+                    key: String::new(),
+                    code: "file_unreadable".into(),
+                    detail: format!("{error}; defaults used"),
+                });
+                parsed
+            }
+        }
+    }
+
+    fn parsed(&self) -> Arc<Parsed> {
+        let now = self.io.stamp(&self.path);
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cached) = cache.as_ref()
+            && cached.stamp == now
+        {
+            return cached.parsed.clone();
+        }
+        let parsed = Arc::new(self.read_parsed());
+        *cache = Some(Cached {
+            stamp: now,
+            parsed: parsed.clone(),
+            resolved: BTreeMap::new(),
+        });
+        parsed
+    }
+
+    /// The settings for a session's profile (`None`: `profile.active`) and an index root.
+    pub fn resolve(&self, profile: Option<&str>, repository: Option<&str>) -> Resolved {
+        let parsed = self.parsed();
+        let key = (
+            profile.unwrap_or("\u{0}").to_owned(),
+            repository.map(normalize_root).unwrap_or_default(),
+        );
+        {
+            let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(found) = cache.as_ref().and_then(|c| c.resolved.get(&key)) {
+                return found.clone();
+            }
+        }
+        let (settings, _) = parsed.resolve(profile, repository);
+        let profile = match profile {
+            Some(name) => name.to_owned(),
+            None => settings.profile_active.clone(),
+        };
+        let profile = if parsed
+            .sections
+            .contains_key(&format!("[profile:{profile}]"))
+        {
+            profile
+        } else {
+            String::new()
+        };
+        let resolved = Resolved {
+            digest: settings.digest(),
+            settings: Arc::new(settings),
+            profile,
+        };
+        let mut cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(cached) = cache.as_mut()
+            && Arc::ptr_eq(&cached.parsed, &parsed)
+            && cached.resolved.len() < 256
+        {
+            cached.resolved.insert(key, resolved.clone());
+        }
+        resolved
+    }
+
+    /// The document for the global part (`""`) or one section.
+    pub fn document(&self, section: &str) -> SettingsDocument {
+        self.parsed().document(&self.path, section)
+    }
+
+    /// Apply changes to one part of the file and write it whole.
+    pub fn apply(&self, request: &SettingsApply) -> Result<SettingsDocument, (String, String)> {
+        let refuse = |code: &str, detail: String| Err((code.to_owned(), detail));
+        let _guard = self.write.lock().unwrap_or_else(|e| e.into_inner());
+        // Read fresh, not from the cache, so the revision check sees the file as it is.
+        let parsed = self.read_parsed();
+        if request.expected_revision != parsed.revision {
+            return refuse(
+                "settings_revision_changed",
+                format!("the file changed (now {}); read it again", parsed.revision),
+            );
+        }
+        if parsed.exists && parsed.problems.iter().any(|p| p.code.starts_with("file_")) {
+            return refuse(
+                "settings_file_unreadable",
+                "the file cannot be read as settings; fix or remove it by hand first".into(),
+            );
+        }
+        if request.changes.len() > MAX_CHANGES {
+            return refuse(
+                "settings_too_many_changes",
+                format!("at most {MAX_CHANGES}"),
+            );
+        }
+        let section = request.section.as_str();
+        if !section.is_empty() && section_kind(section).is_none() {
+            return refuse(
+                "settings_section_invalid",
+                "a section is [profile:NAME] (letters, digits, . _ -) or [repository:PATH]".into(),
+            );
+        }
+        let mut global = parsed.global.clone();
+        let mut sections = parsed.sections.clone();
+        if request.remove_section {
+            if section.is_empty() {
+                return refuse(
+                    "settings_section_invalid",
+                    "the global part cannot be removed".into(),
+                );
+            }
+            sections.remove(section);
+        } else {
+            if !section.is_empty()
+                && !sections.contains_key(section)
+                && sections.len() >= MAX_SECTIONS
+            {
+                return refuse(
+                    "settings_too_many_sections",
+                    format!("at most {MAX_SECTIONS}"),
+                );
+            }
+            let values = if section.is_empty() {
+                &mut global
+            } else {
+                sections.entry(section.to_owned()).or_default()
+            };
+            if request.restore_all {
+                values.clear();
+            }
+            for change in &request.changes {
+                let Some(spec) = spec_of(&change.key) else {
+                    return refuse("settings_unknown_key", change.key.clone());
+                };
+                if !section.is_empty() && spec.global_only {
+                    return refuse("settings_global_only", change.key.clone());
+                }
+                match &change.value {
+                    None => {
+                        values.remove(&change.key);
+                    }
+                    Some(value) => {
+                        let mut probe = AssistSettings::default();
+                        if let Err(detail) = probe.set(&change.key, value) {
+                            return refuse(
+                                "settings_invalid_value",
+                                format!("{}: {detail}", change.key),
+                            );
+                        }
+                        if *value == spec.default {
+                            values.remove(&change.key);
+                        } else {
+                            values.insert(change.key.clone(), value.clone());
+                        }
+                    }
+                }
+            }
+        }
+        let text = render(&global, &sections);
+        if text.len() > MAX_FILE_BYTES {
+            return refuse("settings_too_large", format!("over {MAX_FILE_BYTES} bytes"));
+        }
+        self.io
+            .write(&self.path, text.as_bytes())
+            .map_err(|error| ("settings_write_failed".to_owned(), error.to_string()))?;
+        *self.cache.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        Ok(self.document(section))
+    }
+}
+
+/// Global keys in catalog order, then sections by name; two-space indent.
+fn render(global: &Map<String, Value>, sections: &BTreeMap<String, Map<String, Value>>) -> String {
+    let order: Vec<&'static str> = specs().iter().map(|spec| spec.key).collect();
+    let sorted = |values: &Map<String, Value>| {
+        let mut out = Map::new();
+        for key in &order {
+            if let Some(value) = values.get(*key) {
+                out.insert((*key).to_owned(), value.clone());
+            }
+        }
+        for (key, value) in values {
+            if !out.contains_key(key) {
+                out.insert(key.clone(), value.clone());
+            }
+        }
+        out
+    };
+    let mut top = sorted(global);
+    for (name, values) in sections {
+        if !values.is_empty() {
+            top.insert(name.clone(), Value::Object(sorted(values)));
+        }
+    }
+    serde_json::to_string_pretty(&Value::Object(top)).unwrap_or_else(|_| "{}".into()) + "\n"
+}
+
+fn installed() -> &'static RwLock<Option<Arc<Store>>> {
+    static STORE: OnceLock<RwLock<Option<Arc<Store>>>> = OnceLock::new();
+    STORE.get_or_init(|| RwLock::new(None))
+}
+
+/// Make `store` the process's settings (the service, at start).
+pub fn install(store: Arc<Store>) {
+    *installed().write().unwrap_or_else(|e| e.into_inner()) = Some(store);
+}
+
+/// The process's settings store, when one is installed.
+pub fn store() -> Option<Arc<Store>> {
+    installed()
+        .read()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
+/// The settings in force for a profile and an index root; compiled defaults
+/// when no store is installed (tests, offline tools).
+pub fn resolve(profile: Option<&str>, repository: Option<&str>) -> Resolved {
+    match store() {
+        Some(store) => store.resolve(profile, repository),
+        None => {
+            let settings = AssistSettings::default();
+            Resolved {
+                digest: settings.digest(),
+                settings: Arc::new(settings),
+                profile: String::new(),
+            }
+        }
+    }
+}
+
+/// The global settings in force.
+pub fn current() -> Arc<AssistSettings> {
+    resolve(None, None).settings
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_store(name: &str, text: Option<&str>) -> (Store, PathBuf) {
+        let dir = std::env::temp_dir().join(format!("airk-settings-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join(SETTINGS_FILE);
+        if let Some(text) = text {
+            std::fs::write(&path, text).unwrap();
+        }
+        (Store::new(path), dir)
+    }
+
+    #[test]
+    fn defaults_are_the_built_values_and_every_default_meets_its_limit() {
+        let settings = AssistSettings::default();
+        assert_eq!(settings.find_default_limit, 8);
+        assert_eq!(settings.related_time_limit_ms, 15_000);
+        assert_eq!(settings.session_supplied_seconds, 86_400);
+        assert_eq!(settings.map_budget(10), 1_000);
+        assert_eq!(settings.map_budget(8_250), 4_000);
+        for spec in specs() {
+            let mut probe = AssistSettings::default();
+            assert_eq!(probe.set(spec.key, &spec.default), Ok(true), "{}", spec.key);
+        }
+        let keys: Vec<_> = specs().iter().map(|s| s.key).collect();
+        let mut unique = keys.clone();
+        unique.sort();
+        unique.dedup();
+        assert_eq!(unique.len(), keys.len());
+    }
+
+    #[test]
+    fn comments_trailing_commas_sections_and_bad_values() {
+        let (store, dir) = temp_store(
+            "parse",
+            Some(
+                r#"{
+  // VS Code style
+  "find.defaultLimit": 4, /* inline */
+  "map.budget.scale": 9.0,
+  "no.such": 1,
+  "profile.active": "small",
+  "[profile:small]": { "map.budget.scale": 0.5, "sessions.max": 3, },
+  "[repository:D:\\Work\\Repo]": { "find.defaultLimit": 6 },
+}"#,
+            ),
+        );
+        let global = store.resolve(Some(""), None).settings;
+        assert_eq!(global.find_default_limit, 4);
+        assert_eq!(global.map_budget_scale, 1.0, "out of range falls back");
+        let active = store.resolve(None, None);
+        assert_eq!(active.profile, "small");
+        assert_eq!(active.settings.map_budget_scale, 0.5);
+        assert_eq!(
+            active.settings.session_max, 256,
+            "global only in a section is ignored"
+        );
+        let repo = store.resolve(Some(""), Some("D:/Work/Repo/sub")).settings;
+        assert_eq!(repo.find_default_limit, if cfg!(windows) { 6 } else { 4 });
+        let codes: Vec<_> = store
+            .document("")
+            .problems
+            .into_iter()
+            .map(|p| p.code)
+            .collect();
+        assert!(codes.contains(&"invalid_value".to_owned()), "{codes:?}");
+        assert!(codes.contains(&"unknown_key".to_owned()), "{codes:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn apply_restores_one_value_or_all_and_checks_the_revision() {
+        let (store, dir) = temp_store("apply", None);
+        let first = store.document("");
+        assert_eq!(first.revision, "absent");
+        let set = SettingsApply {
+            expected_revision: first.revision.clone(),
+            section: String::new(),
+            changes: vec![
+                SettingChange {
+                    key: "find.defaultLimit".into(),
+                    value: Some(Value::from(5)),
+                },
+                SettingChange {
+                    key: "hooks.shadow".into(),
+                    value: Some(Value::from(true)),
+                },
+            ],
+            restore_all: false,
+            remove_section: false,
+        };
+        let after = store.apply(&set).unwrap();
+        assert!(after.exists);
+        assert_eq!(store.resolve(Some(""), None).settings.find_default_limit, 5);
+        assert_eq!(
+            store.apply(&set).unwrap_err().0,
+            "settings_revision_changed"
+        );
+        let one = store
+            .apply(&SettingsApply {
+                expected_revision: after.revision.clone(),
+                changes: vec![SettingChange {
+                    key: "find.defaultLimit".into(),
+                    value: None,
+                }],
+                ..set.clone()
+            })
+            .unwrap();
+        let entry = |doc: &SettingsDocument, key: &str| {
+            doc.entries.iter().find(|e| e.key == key).unwrap().clone()
+        };
+        assert!(!entry(&one, "find.defaultLimit").stored);
+        assert!(entry(&one, "hooks.shadow").stored);
+        let all = store
+            .apply(&SettingsApply {
+                expected_revision: one.revision.clone(),
+                changes: Vec::new(),
+                restore_all: true,
+                ..set.clone()
+            })
+            .unwrap();
+        assert!(
+            all.entries
+                .iter()
+                .all(|e| !e.stored && e.value == e.default)
+        );
+        let bad = store.apply(&SettingsApply {
+            expected_revision: all.revision.clone(),
+            changes: vec![SettingChange {
+                key: "find.defaultLimit".into(),
+                value: Some(Value::from(500)),
+            }],
+            ..set
+        });
+        assert_eq!(bad.unwrap_err().0, "settings_invalid_value");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_broken_pair_falls_back_to_both_defaults() {
+        let (store, dir) = temp_store(
+            "pair",
+            Some(r#"{"hooks.related.min": 8, "hooks.related.max": 3}"#),
+        );
+        let settings = store.resolve(Some(""), None).settings;
+        assert_eq!((settings.related_min, settings.related_max), (2, 4));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}

@@ -1,0 +1,305 @@
+// SPDX-License-Identifier: Apache-2.0
+// Agent settings: the agent assistance settings file (agent_assist/CONTRACT.md A14). The service
+// sends every key with its limits, default and value in force; this page edits them locally and
+// sends one apply against the revision it read. Every untrusted string is rendered as text.
+import type { JSX } from 'preact';
+import { useEffect, useRef, useState } from 'preact/hooks';
+import type { SettingEntry } from '../../contracts-gen/i3';
+import { call } from './api';
+import { Outcome, Panel, Text, type CallState } from './render';
+import {
+  checkDraft,
+  createSettingsWorkspace,
+  defaultText,
+  draftOf,
+  lockedIn,
+  type Draft,
+  type SettingsView,
+  type SettingsWorkspace,
+} from './settingsWorkspace';
+
+/** The entries in document order, grouped by their first appearance. */
+export function groupsOf(entries: readonly SettingEntry[]): { group: string; entries: SettingEntry[] }[] {
+  const groups: { group: string; entries: SettingEntry[] }[] = [];
+  for (const entry of entries) {
+    const found = groups.find(candidate => candidate.group === entry.group);
+    if (found) found.entries.push(entry);
+    else groups.push({ group: entry.group, entries: [entry] });
+  }
+  return groups;
+}
+
+const inputId = (key: string): string => `au-setting-${key}`;
+
+function Complete(props: { state: CallState; label: string }): JSX.Element | null {
+  if (props.state.phase === 'idle') return null;
+  if (props.state.phase === 'pending') return <p class="muted">Loading…</p>;
+  return (
+    <details class="au-complete">
+      <summary>{props.label}</summary>
+      <Outcome state={props.state} />
+    </details>
+  );
+}
+
+function SettingInput(props: {
+  entry: SettingEntry;
+  draft: Draft;
+  disabled: boolean;
+  invalid: boolean;
+  onEdit: (draft: Draft) => void;
+}): JSX.Element {
+  const { entry, draft, disabled, invalid } = props;
+  const id = inputId(entry.key);
+  const common = { id, disabled, 'aria-invalid': invalid ? true : undefined, class: invalid ? 'invalid' : '' };
+  switch (entry.kind) {
+    case 'boolean':
+      return <input {...common} type="checkbox" checked={draft === true} onChange={event => props.onEdit(event.currentTarget.checked)} />;
+    case 'integer':
+    case 'number':
+      return (
+        <input
+          {...common}
+          type="number"
+          min={entry.minimum ?? undefined}
+          max={entry.maximum ?? undefined}
+          step={entry.kind === 'integer' ? 1 : 'any'}
+          value={String(draft)}
+          onInput={event => props.onEdit(event.currentTarget.value)}
+        />
+      );
+    case 'choice':
+      return (
+        <select {...common} value={String(draft)} onChange={event => props.onEdit(event.currentTarget.value)}>
+          {(entry.choices ?? []).map(choice => <option key={choice} value={choice}>{choice}</option>)}
+        </select>
+      );
+    case 'words':
+      return (
+        <input
+          {...common}
+          type="text"
+          autocomplete="off"
+          spellcheck={false}
+          aria-describedby={`${id}-help`}
+          value={String(draft)}
+          onInput={event => props.onEdit(event.currentTarget.value)}
+        />
+      );
+    default:
+      return (
+        <input
+          {...common}
+          type="text"
+          autocomplete="off"
+          spellcheck={false}
+          maxLength={entry.max_length ?? undefined}
+          value={String(draft)}
+          onInput={event => props.onEdit(event.currentTarget.value)}
+        />
+      );
+  }
+}
+
+function limitsText(entry: SettingEntry): string | null {
+  switch (entry.kind) {
+    case 'integer':
+    case 'number': return `From ${entry.minimum ?? 'any'} to ${entry.maximum ?? 'any'}.`;
+    case 'words': return `Comma-separated; at most ${entry.max_items ?? 'a limited number of'} words of at most ${entry.max_length ?? 'a limited number of'} bytes, no spaces.`;
+    case 'text': return `At most ${entry.max_length ?? 'a limited number of'} bytes.`;
+    default: return null;
+  }
+}
+
+function Row(props: { entry: SettingEntry; view: SettingsView; owner: SettingsWorkspace }): JSX.Element {
+  const { entry, view, owner } = props;
+  const section = view.document?.section ?? '';
+  const locked = lockedIn(entry, section);
+  const busy = view.reading || view.applying;
+  const edited = view.drafts[entry.key];
+  const draft = edited ?? draftOf(entry);
+  const problem = edited === undefined || locked ? null : checkDraft(entry, edited);
+  const error = problem !== null && !problem.ok ? problem.error : null;
+  const limits = limitsText(entry);
+  return (
+    <div class="au-setting" data-key={entry.key}>
+      <p class="au-setting-head">
+        <label for={inputId(entry.key)}><code><Text value={entry.key} /></code></label>{' '}
+        {entry.stored ? <span class="au-badge au-warn" title="The file holds a value for this key">{section === '' ? 'Changed' : 'Set in this section'}</span> : null}{' '}
+        {entry.global_only ? <span class="au-badge au-neutral">Global only</span> : null}
+      </p>
+      <p class="muted"><Text value={entry.description} /></p>
+      <div class="row">
+        <SettingInput entry={entry} draft={draft} disabled={locked || busy} invalid={error !== null} onEdit={next => owner.edit(entry.key, next)} />
+        <span class="muted">Default: <code><Text value={defaultText(entry)} /></code></span>
+        <button type="button" class="small secondary" disabled={!entry.stored || locked || busy} onClick={() => void owner.restoreDefault(entry.key)}>
+          Restore Default
+        </button>
+      </div>
+      {limits !== null ? <p class="muted" id={`${inputId(entry.key)}-help`}>{limits}</p> : null}
+      {locked ? <p class="muted">This setting applies to the whole service. Select Global to change it.</p> : null}
+      {error !== null ? <p class="error" role="alert">Invalid: <Text value={error} /></p> : null}
+    </div>
+  );
+}
+
+/** The page over one state snapshot; the workspace owns every action. */
+export function SettingsPage(props: { view: SettingsView; owner: SettingsWorkspace }): JSX.Element {
+  const { view, owner } = props;
+  const document = view.document;
+  const busy = view.reading || view.applying;
+  const section = document?.section ?? '';
+  const listed = document?.sections.some(candidate => candidate.name === section) ?? false;
+  const unsaved = view.plan.changes.length;
+  return (
+    <>
+      <Panel title="Settings file">
+        <p>
+          How agent assistance behaves: the hooks, the session map, the local model and the find and related tools.
+          Each value shows its default, and a marker when the file holds a different one. Edits are sent together with
+          Apply changes, against the revision read here.
+        </p>
+        <div class="row">
+          <button type="button" disabled={busy} onClick={() => void owner.read()}>
+            {view.reading ? 'Reading settings…' : 'Refresh'}
+          </button>
+        </div>
+        {document !== null ? (
+          <dl class="summary">
+            <dt>File</dt><dd><code><Text value={document.path} /></code></dd>
+            <dt>File exists</dt><dd>{document.exists ? 'Yes' : 'No: every value is its default until the first change is applied'}</dd>
+            <dt>Digest of the values in force</dt><dd><code><Text value={document.digest} /></code></dd>
+            <dt>Revision read</dt><dd><code><Text value={document.revision} /></code></dd>
+          </dl>
+        ) : null}
+        {view.readProblem !== null ? <div class="au-problem" role="alert"><p><Text value={view.readProblem} /></p></div> : null}
+        {document !== null && document.problems.length > 0 ? (
+          <div class="au-problems" role="alert">
+            <p>The file holds {document.problems.length} value{document.problems.length === 1 ? '' : 's'} that could not be used:</p>
+            <ul>
+              {document.problems.map((problem, index) => (
+                <li key={index} class="au-problem">
+                  <code><Text value={problem.section === '' ? 'global' : problem.section} /></code>{' '}
+                  <code><Text value={problem.key === '' ? '(file)' : problem.key} /></code>{' '}
+                  <code><Text value={problem.code} /></code>: <Text value={problem.detail} />
+                </li>
+              ))}
+            </ul>
+          </div>
+        ) : null}
+        <Complete state={view.readState} label="Complete read result (JSON)" />
+      </Panel>
+      {document !== null ? (
+        <>
+          <Panel title="Section">
+            <p>
+              The global part applies everywhere. A profile ({'[profile:NAME]'}) is chosen by a session; a repository
+              section ({'[repository:PATH]'}) applies to indexes under that folder. A section holds only the values it
+              changes.
+            </p>
+            <div class="row">
+              <label class="field">
+                Section
+                <select
+                  value={section}
+                  disabled={busy}
+                  onChange={event => void owner.select(event.currentTarget.value)}
+                >
+                  <option value="">Global</option>
+                  {document.sections.map(entry => <option key={entry.name} value={entry.name}>{entry.name}</option>)}
+                  {section !== '' && !listed ? <option value={section}>{section} (new: created by the first change)</option> : null}
+                </select>
+              </label>
+            </div>
+            <div class="row">
+              <label class={view.profileInvalid ? 'field invalid' : 'field'}>
+                New profile name
+                <input
+                  type="text"
+                  autocomplete="off"
+                  spellcheck={false}
+                  placeholder="letters, digits, . _ -"
+                  class={view.profileInvalid ? 'invalid' : ''}
+                  value={view.profileName}
+                  onInput={event => owner.profileInput(event.currentTarget.value)}
+                />
+              </label>
+              <button type="button" class="secondary" disabled={busy || view.profileName === '' || view.profileInvalid} onClick={() => void owner.useProfile()}>
+                Use profile
+              </button>
+            </div>
+            {view.profileInvalid ? <p class="error" role="alert">A profile name is 1 to 64 letters, digits, dots, underscores or hyphens.</p> : null}
+            {section !== '' && !listed ? <p class="muted">This section is not in the file yet. The first change applied to it creates it.</p> : null}
+            <div class="row">
+              <button type="button" class="secondary" disabled={busy || view.review !== null || (section !== '' && !listed)} onClick={() => owner.askRestoreAll()}>
+                Restore All Defaults
+              </button>
+              {section !== '' ? (
+                <button type="button" class="danger" disabled={busy || view.review !== null || !listed} onClick={() => owner.askRemoveSection()}>
+                  Remove section
+                </button>
+              ) : null}
+            </div>
+            {view.review === 'restore_all' ? (
+              <div class="au-notice" role="group" aria-label="Confirm restore all defaults">
+                <p>Restore every value of {section === '' ? 'the global part' : <code><Text value={section} /></code>} to its default? Unsaved edits are discarded.</p>
+                <button type="button" class="danger" disabled={busy} onClick={() => void owner.confirmReview()}>Confirm restore all</button>{' '}
+                <button type="button" class="secondary" onClick={() => owner.cancelReview()}>Cancel</button>
+              </div>
+            ) : null}
+            {view.review === 'remove_section' ? (
+              <div class="au-notice" role="group" aria-label="Confirm remove section">
+                <p>Remove the section <code><Text value={section} /></code> and every value it holds? Unsaved edits are discarded.</p>
+                <button type="button" class="danger" disabled={busy} onClick={() => void owner.confirmReview()}>Confirm remove section</button>{' '}
+                <button type="button" class="secondary" onClick={() => owner.cancelReview()}>Cancel</button>
+              </div>
+            ) : null}
+          </Panel>
+          <Panel title="Changes">
+            <p role="status">
+              {view.applying ? 'Applying…' : unsaved === 0 && view.plan.invalid.length === 0
+                ? 'No unsaved changes.'
+                : `${unsaved} unsaved change${unsaved === 1 ? '' : 's'}${view.plan.invalid.length > 0 ? `; ${view.plan.invalid.length} invalid` : ''}.`}
+            </p>
+            {view.plan.invalid.length > 0 ? (
+              <ul class="au-invalid" role="alert">
+                {view.plan.invalid.map(entry => <li key={entry.key}><code><Text value={entry.key} /></code>: <Text value={entry.error} /></li>)}
+              </ul>
+            ) : null}
+            <div class="row">
+              <button type="button" disabled={busy || unsaved === 0 || view.plan.invalid.length > 0} onClick={() => void owner.apply()}>
+                Apply changes
+              </button>
+              <button type="button" class="secondary" disabled={busy || Object.keys(view.drafts).length === 0} onClick={() => owner.discard()}>
+                Discard edits
+              </button>
+            </div>
+            {view.notice !== null ? (
+              <p class={view.notice.tone === 'error' ? 'error' : undefined} role={view.notice.tone === 'ok' ? 'status' : 'alert'}>
+                <Text value={view.notice.text} />
+              </p>
+            ) : null}
+            <Complete state={view.applyState} label="Complete apply result (JSON)" />
+          </Panel>
+          {groupsOf(document.entries).map(group => (
+            <Panel key={group.group} title={group.group}>
+              {group.entries.map(entry => <Row key={entry.key} entry={entry} view={view} owner={owner} />)}
+            </Panel>
+          ))}
+        </>
+      ) : null}
+    </>
+  );
+}
+
+export function AgentSettings(): JSX.Element {
+  const [, changed] = useState(0);
+  const owner = useRef<SettingsWorkspace | null>(null);
+  if (!owner.current) owner.current = createSettingsWorkspace({ run: call, changed: () => changed(value => value + 1) });
+  const workspace = owner.current;
+  useEffect(() => {
+    void workspace.read('');
+    return () => workspace.dispose();
+  }, [workspace]);
+  return <SettingsPage view={workspace.view()} owner={workspace} />;
+}

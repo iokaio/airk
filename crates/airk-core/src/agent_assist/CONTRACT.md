@@ -319,3 +319,105 @@ After a search or a read on tracing work, the after-tool hook offers two to
 four `related_code` locations with `basis: fact` (decision A10), confirmed in
 the working folder, once each a session and never a file the agent has
 already read; nothing when the search or read named no indexed definition.
+
+## Decision A14: agent assistance settings, `airk.agent.settings/1`
+
+Decided by the user on 28 November 2026 (`docs/arbiter/back-to-rust.md`
+question 30): the tuning levers become settings, kept in one JSON file and
+edited on an Admin page, so experiments change behavior without a rebuild.
+Owner: `airk-core/src/agent_assist/settings.rs`.
+
+**The file.** `agent-settings.json` in the service's control root, read and
+written owner-private (`airk-ipc` private records). It is shaped like a VS Code
+settings file: flat dotted keys, only values that differ from the default are
+stored, and `//` and `/* */` comments and trailing commas are accepted when
+read. Sections `[profile:NAME]` (letters, digits, `.`, `_`, `-`) and
+`[repository:PATH]` override the global part. A write from Admin or
+`AgentSettingsApply` rewrites the file whole, in catalog order, without
+comments. At most 256 KiB and 64 sections.
+
+**Resolution.** Compiled defaults, then the global part, then the repository
+section whose path is the longest prefix of the index root, then the profile:
+the one a hook event names (`AIRK_ASSIST_PROFILE` in the hook command's
+environment, carried as `HookEvent.profile`), else `profile.active`. Keys
+marked global-only are refused in sections. A value outside its limit, an
+unknown key, a broken pair (`hooks.related.min` ≤ `hooks.related.max`,
+`model.minCandidates` ≤ `model.maxCandidates`, `find.defaultLimit` ≤
+`find.maxLimit`, `related.timeLimitMs` ≤ `related.maxDeadlineMs`) or an
+unknown profile is reported in `problems` and the default is used. The file
+is read again when its size or modification time changes, so a hand edit
+takes effect on the next call.
+
+**The catalog.** 128 keys in 19 groups, each with a description, kind
+(`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
+limit; every default is the value built before this decision, so an absent
+file changes nothing (checked by the existing kernel and end-to-end tests).
+The defaults are pinned in `settings.rs` tests. Values that stay compiled:
+reply schemas, the security rules (maps from structure only, root isolation,
+read-only sources) and the hard limits themselves.
+
+**Methods.** `ControlMethod::AgentSettings { section }` answers
+`ControlResponse::AgentSettings { document }` (`SettingsDocument`: path,
+existence, revision, digest, every entry with its value in force and whether
+the file stores it, the sections, the problems).
+`ControlMethod::AgentSettingsApply { request }` (`SettingsApply`:
+`expected_revision`, `section`, `changes` of key and optional value,
+`restore_all`, `remove_section`) applies against the revision read; a change
+without a value restores that key's default, `restore_all` restores every
+value of the section. Refusals: `settings_revision_changed`,
+`settings_unknown_key`, `settings_invalid_value`, `settings_global_only`,
+`settings_section_invalid`, `settings_too_many_changes`,
+`settings_too_many_sections`, `settings_too_large`, `settings_file_unreadable`,
+`settings_write_failed`, `agent_settings_unavailable`. Both are Admin rows
+(`agents.settings`, read; `agents.settings_apply`, natural mutation) in
+`fixtures/split/i3/admin_operations.json`; the I3 schema carries both shapes.
+The Admin page is the "Agent settings" view of the Agents destination, with
+Restore Default on each row and Restore All Defaults for a section. Explorer
+has no settings editor.
+
+**Receipts.** Every hook reply, `find_code`, `related_code`,
+`covering_tests` and session map reply carries `settings`
+(`SettingsStamp`: profile, 16-hex digest of the values in force, trace label).
+With `trace.level` on, each hook event appends one JSON line to
+`agent-trace.jsonl` in the control root (event, reason, bytes, time, shadow,
+profile, digest, label; `full` adds the text), renamed to
+`agent-trace.1.jsonl` past 16 MiB.
+
+**Amendments to earlier decisions.**
+- A4: `HookEvent.profile` (optional); `UserPromptSubmit { names }`, the
+  identifiers and paths the adapter finds in a prompt (at most 32, 128 bytes
+  each; never the prompt text), used only with `hooks.prompt.useNames`; new
+  reasons `disabled`, `late` (an addition not ready by its
+  `hooks.deadlineMs.*` deadline is dropped) and `shadow`; `HookReply.settings`.
+- A5: the record keeps prompt names in working state, bytes added since the
+  last prompt (`hooks.addition.maxBytesPerPrompt`) and whether its working
+  state expired (`hooks.expired.stricter`). Neither is persisted.
+- A7: install and repair write `hooks.timeoutSeconds.*` from the settings file
+  of the installation's control root; a changed timeout is a repair.
+- A8: the map budget, its parts, components, project reads, entry names, a
+  client's cap, the sub-agent focus words, the facts prefix and path style
+  are settings; the map is cached by settings digest, cap and working folder
+  too; `map.center.*` centers a large index's components on the working folder.
+- A9, A10: `Live::Unchecked` when `tools.liveCheck` samples or is off; role
+  weights reorder text matches and related locations only when changed from
+  their defaults; `find.vectorFallback` adds vector matches; `model.find`
+  reranks text matches.
+- A12: reranking follows `model.*`. `model.instruction` is a phrase put before
+  the query text; the Focus model's own instruction recipe is unchanged.
+  `model.order` blend mixes model and rule ranks (hits carry no scores, so no
+  score floor exists). A hook may rerank only with `model.hook`, and not while
+  the Focus stage has queued or running calls (`model.hooksYield`), nor on a
+  stage whose device policy is CPU unless `model.hooksOnCpu` (a CPU-only host
+  under the `auto` policy is not detected). `model.idleUnloadSeconds` sets
+  the Arbiter idle rule (default 30 minutes, as before) at each model use,
+  except under the private evaluation; `model.loadWhenCold` off leaves an
+  unloaded stage unloaded.
+- The four MCP handlers accept `assist_profile` and `assist_hook` (and for the
+  map `max_tokens` and `folder`) from the hook path; they are not in the
+  advertised schemas. MCP calls from an agent carry no session profile: they
+  use `profile.active` and the repository section.
+
+**Not built.** A setting to defer the model's load at service start (the
+start warm is a lifecycle route of its own), and test catalog overrides from
+a file (the catalog is a compiled value that indexing also reads). Neither
+key exists, so nothing claims an effect it lacks.

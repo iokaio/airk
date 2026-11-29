@@ -106,6 +106,8 @@ pub enum Live {
     Current,
     /// The working file changed; the location was found again and its range shifted.
     Moved,
+    /// Not confirmed against the working file (`tools.liveCheck` sampled or off; decision A14).
+    Unchecked,
 }
 
 /// Which bound stopped the work.
@@ -180,6 +182,9 @@ pub struct FindReply {
     pub changed: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_reached: Option<LimitReached>,
+    /// The settings that produced the reply (decision A14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<super::hook::SettingsStamp>,
 }
 
 #[derive(
@@ -290,7 +295,9 @@ pub struct RelatedReply {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub limit_reached: Option<LimitReached>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub note: Option<String>,
+    pub note: Option<String>,    /// The settings that produced the reply (decision A14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<super::hook::SettingsStamp>,
 }
 
 /// A query that is one name (`Widget`, `app.Widget`, `crate::Widget`): its last segment.
@@ -345,6 +352,7 @@ mod tests {
             dropped: 0,
             changed: Vec::new(),
             limit_reached: Some(LimitReached::Time),
+            settings: None,
         };
         let value = serde_json::to_value(&reply).unwrap();
         assert_eq!(

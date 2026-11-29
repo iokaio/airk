@@ -10,6 +10,8 @@ pub use airk_ingest::pdf_worker::dispatch as dispatch_pdf_worker;
 pub use airk_store::current::CurrentGateContention;
 
 mod agent_assist;
+/// Agent assistance settings for one read (decision A14): `with_assist(resolved, caller, || ...)`.
+pub use agent_assist::{Caller as AssistCaller, with_assist};
 pub mod analysis;
 pub mod changes;
 pub mod combined_reads;

@@ -598,6 +598,16 @@ pub enum ControlMethod {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         session: Option<String>,
     },
+    /// `airk.agent.settings/1` (`agent_assist/CONTRACT.md` decision A14): the agent
+    /// assistance settings of the global part (`section` empty) or one section.
+    AgentSettings {
+        #[serde(default)]
+        section: String,
+    },
+    /// Change, restore or remove agent assistance settings, against the revision read.
+    AgentSettingsApply {
+        request: crate::agent_assist::settings::SettingsApply,
+    },
     /// M11 (split step 3d): one offline Explorer operation, as the CLI ran
     /// it (drafts, validation, templates, proposal status). `document` is the
     /// draft file `proposal-status` read (≤ 1 MiB); `project` the binding a
@@ -747,7 +757,9 @@ impl ControlMethod {
             | Self::WorkspaceScopeDefaults {}
             | Self::AdminScopeGrant { .. }
             | Self::AgentHook { .. }
-            | Self::AgentSessions { .. } => {
+            | Self::AgentSessions { .. }
+            | Self::AgentSettings { .. }
+            | Self::AgentSettingsApply { .. } => {
                 return Some("console_method_not_reviewed");
             }
             // Exhaustive review: a new service method must be considered here before
@@ -1714,6 +1726,10 @@ pub enum ControlResponse {
     AgentSessions {
         sessions: Vec<crate::agent_assist::session::SessionSummary>,
         cleared: usize,
+    },
+    /// The answer to [`ControlMethod::AgentSettings`] and [`ControlMethod::AgentSettingsApply`].
+    AgentSettings {
+        document: crate::agent_assist::settings::SettingsDocument,
     },
     /// N1: the complete document `airk` printed (a report in CSV or Markdown
     /// is a string).

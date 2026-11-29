@@ -66,7 +66,12 @@ pub enum ToolKind {
 pub enum HookEventKind {
     SessionStart { source: StartSource },
     SubagentStart { agent_type: Option<String> },
-    UserPromptSubmit,
+    UserPromptSubmit {
+        /// Identifiers and paths the adapter found in the prompt (never the prompt text); used only
+        /// when `hooks.prompt.useNames` is on (decision A14).
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        names: Vec<String>,
+    },
     PreToolUse { tool: ToolKind, paths: Vec<String> },
     PostToolUse { tool: ToolKind, paths: Vec<String> },
     PreCompact,
@@ -87,6 +92,9 @@ pub struct HookEvent {
     /// The client's working folder, absolute.
     pub cwd: String,
     pub event: HookEventKind,
+    /// The settings profile the session runs under (`AIRK_ASSIST_PROFILE`; decision A14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub profile: Option<String>,
 }
 
 /// The service's answer: text to add to the agent's context, or nothing.
@@ -98,7 +106,34 @@ pub struct HookReply {
     pub add: Option<String>,
     /// Why nothing was added, or what was: a short code for logs and `airkctl agents sessions`.
     pub reason: HookReason,
+    /// The settings that produced the reply (decision A14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<SettingsStamp>,
 }
+
+/// Which settings were in force: the profile (empty for none), their digest and the trace label.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SettingsStamp {
+    pub profile: String,
+    pub digest: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+}
+
+impl SettingsStamp {
+    pub fn of(resolved: &super::settings::Resolved) -> Self {
+        Self {
+            profile: resolved.profile.clone(),
+            digest: resolved.digest.clone(),
+            label: resolved.settings.trace_label.clone(),
+        }
+    }
+}
+
+/// Most prompt names one event carries, and the longest.
+pub const MAX_PROMPT_NAMES: usize = 32;
+pub const MAX_PROMPT_NAME_BYTES: usize = 128;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -112,6 +147,12 @@ pub enum HookReason {
     Observed,
     Ended,
     Failed,
+    /// The event or the fact is switched off in the settings.
+    Disabled,
+    /// The addition was not ready by its deadline and was dropped.
+    Late,
+    /// Shadow mode: the addition was worked out and traced, not added.
+    Shadow,
 }
 
 impl HookReply {
@@ -120,6 +161,7 @@ impl HookReply {
             schema: HOOK_SCHEMA.into(),
             add: None,
             reason,
+            settings: None,
         }
     }
     pub fn added(text: String) -> Self {
@@ -127,6 +169,7 @@ impl HookReply {
             schema: HOOK_SCHEMA.into(),
             add: Some(text),
             reason: HookReason::Added,
+            settings: None,
         }
     }
 }
@@ -147,6 +190,23 @@ impl HookEvent {
                 "hook event field out of bounds"
             );
             anyhow::ensure!(!field.contains('\0'), "hook event field contains NUL");
+        }
+        if let Some(profile) = &self.profile {
+            anyhow::ensure!(
+                !profile.is_empty()
+                    && profile.len() <= 64
+                    && profile.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)),
+                "hook event profile must be 1 to 64 letters, digits, '.', '_' or '-'"
+            );
+        }
+        if let HookEventKind::UserPromptSubmit { names } = &self.event {
+            anyhow::ensure!(names.len() <= MAX_PROMPT_NAMES, "hook event names too many prompt names");
+            for name in names {
+                anyhow::ensure!(
+                    !name.is_empty() && name.len() <= MAX_PROMPT_NAME_BYTES && !name.chars().any(char::is_control),
+                    "hook event prompt name out of bounds"
+                );
+            }
         }
         if let HookEventKind::PreToolUse { paths, .. } | HookEventKind::PostToolUse { paths, .. } =
             &self.event

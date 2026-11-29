@@ -11,12 +11,16 @@ observations and carries out the admitted route.
 
 ## Interface
 
-Applicability review (§5.1): the reviewed table has 85 rows, of which 79 admit
-Admin (49 reads, 26 mutations, 4 destructive calls). Every admitted method
+Applicability review (§5.1): the reviewed table has 95 rows, of which 90 admit
+Admin (46 reads, 40 mutations, 4 destructive calls); counted from
+`fixtures/split/i3/admin_operations.json` on 28 November 2026, after
+`agents.settings` and `agents.settings_apply` were added for the agent
+assistance settings (`airk-core/src/agent_assist/CONTRACT.md` A14). The
+earlier figures (85, 79, 49, 26) had not followed later rows. Every admitted method
 names a native ControlMethod or one of the two approved mappings below.
 Destructive rows remain catalog.apply, catalog.split_apply,
 recovery.plan_execute and storage.purge with their owning confirmation rules.
-The six deliberately non-Admin rows remain indexes.watch_state,
+The five deliberately non-Admin rows remain indexes.watch_state,
 indexes.resolve, explorer.handoff, evidence.native_read_scoped and
 requests.prepare (local trust plan B removed agents.connection_defaults). Search/trust capability hooks
 retain honest unavailable behavior when their native owner is absent; the

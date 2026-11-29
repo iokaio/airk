@@ -253,6 +253,120 @@ export type SetGpuAllowed = {
 };
 
 /**
+ * One change: a key with its new value, or with none to restore its default.
+ */
+export type SettingChange = {
+    key: string;
+    value?: unknown;
+};
+
+/**
+ * One setting as the Admin page shows it.
+ */
+export type SettingEntry = {
+    choices?: Array<string>;
+    default: unknown;
+    description: string;
+    global_only: boolean;
+    group: string;
+    key: string;
+    /**
+     * `boolean`, `integer`, `number`, `choice`, `text` or `words`.
+     */
+    kind: string;
+    max_items?: number | null;
+    max_length?: number | null;
+    maximum?: number | null;
+    minimum?: number | null;
+    /**
+     * Whether the selected part of the file stores a value for this key.
+     */
+    stored: boolean;
+    /**
+     * The value in force in the selected part of the file.
+     */
+    value: unknown;
+};
+
+/**
+ * The `AgentSettingsApply` request.
+ */
+export type SettingsApply = {
+    changes?: Array<SettingChange>;
+    /**
+     * The revision the changes were made against; a different file is refused.
+     */
+    expected_revision: string;
+    /**
+     * Remove the section itself (not allowed for the global part).
+     */
+    remove_section?: boolean;
+    /**
+     * Restore every value of the section to its default before the changes.
+     */
+    restore_all?: boolean;
+    /**
+     * `""` for the global part, else a section name; a new section is created.
+     */
+    section?: string;
+};
+
+/**
+ * The `AgentSettings` read and the `AgentSettingsApply` answer.
+ */
+export type SettingsDocument = {
+    /**
+     * The digest of the values in force for the selected part.
+     */
+    digest: string;
+    entries: Array<SettingEntry>;
+    exists: boolean;
+    /**
+     * Where the file is, for people who edit it by hand.
+     */
+    path: string;
+    problems: Array<SettingsProblem>;
+    /**
+     * Sixteen hex digits of the file's bytes (`absent` without a file); an apply names it.
+     */
+    revision: string;
+    schema: string;
+    /**
+     * `""` for the global part, else the section the entries describe.
+     */
+    section: string;
+    sections: Array<SettingsSection>;
+};
+
+/**
+ * A value the file holds that could not be used.
+ */
+export type SettingsProblem = {
+    code: string;
+    detail: string;
+    key: string;
+    /**
+     * `""` for the global part, else the section name, such as `[profile:fast]`.
+     */
+    section: string;
+};
+
+/**
+ * A profile or repository section.
+ */
+export type SettingsSection = {
+    /**
+     * `profile` or `repository`.
+     */
+    kind: string;
+    /**
+     * As written in the file: `[profile:NAME]` or `[repository:PATH]`.
+     */
+    name: string;
+    values: Record<string, unknown>;
+};
+
+/**
  * One NDJSON line of `/admin/api/v1/events`. Cursors are opaque and scoped
  * to the service instance and the session.
  */

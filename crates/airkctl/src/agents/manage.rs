@@ -366,7 +366,15 @@ pub(crate) fn hooks(
         &file,
         None,
         action == "install",
-        |source| config::hooks::install(source.unwrap_or(""), &airkctl),
+        |source| {
+            // The settings file of this installation's control root (decision A14).
+            let settings = airk_core::agent_assist::settings::Store::new(
+                inputs.control.join(airk_core::agent_assist::settings::SETTINGS_FILE),
+            )
+            .resolve(Some(""), None)
+            .settings;
+            config::hooks::install_with(source.unwrap_or(""), &airkctl, &|event| settings.hook_timeout(event))
+        },
     )
     .map_err(|error| edit_failed_at(error, &file, None))?;
     Ok(

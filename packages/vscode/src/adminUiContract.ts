@@ -51,6 +51,8 @@ export const OPS = {
   loginUninstall: 'service.login_startup_uninstall',
   logsRecent: 'logs.recent',
   agentsEndpoint: 'agents.endpoint',
+  agentsSettings: 'agents.settings',
+  agentsSettingsApply: 'agents.settings_apply',
   serviceStop: 'service.stop',
   serviceRestart: 'service.restart',
   arbiterStatus: 'arbiter.status',

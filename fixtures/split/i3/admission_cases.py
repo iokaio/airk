@@ -659,6 +659,8 @@ def operations():
         ("logs.recent", "Logs", ALL4), ("logs.export", "LogsExport", MGMT),
         # The local HTTPS MCP endpoint an agent is pointed at (no credential).
         ("agents.endpoint", "AgentEndpoint", MGMT),
+        # Back to Rust question 30 (A14): the agent assistance settings, read by the Admin Settings page.
+        ("agents.settings", "AgentSettings", MGMT),
         # Local trust plan B: the connection reads (agents.connection, .ownership,
         # .verify) were removed with the credential.
         # Local trust plan C: https.trust_status and https.rotation_status were
@@ -714,6 +716,8 @@ def operations():
         ("service.login_startup_install", "LoginStartup.Install", MGMT, "mutation", "natural", natural),
         ("service.login_startup_uninstall", "LoginStartup.Uninstall", MGMT, "mutation", "natural", natural),
         ("service.record_client_error", "RecordClientError", ALL4, "mutation", "natural", natural),
+        # Question 30 (A14): change or restore agent assistance settings against the revision read.
+        ("agents.settings_apply", "AgentSettingsApply", MGMT, "mutation", "natural", natural),
         # Local trust plan B: agents.revoke and agents.connection_defaults were
         # removed with the credential and the open connection's stored defaults.
     ]

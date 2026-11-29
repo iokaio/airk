@@ -449,9 +449,40 @@ pub struct PathArgs {
 pub struct SessionMapArgs {
     #[serde(flatten)]
     pub response: ResponseArgs,
+    /// The hook path's settings profile (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_profile: Option<String>,
+    /// Set by the hook path: whether the hook may use the local model (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_hook: Option<bool>,
+    /// The client's cap on one hook's output, in tokens (`map.clientCap.*`); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub max_tokens: Option<usize>,
+    /// The working folder inside the index, for a centered map (`map.center.*`); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub folder: Option<String>,
     /// full (the default), components or testing: the parts a sub-agent of that kind is given.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub focus: Option<airk_core::agent_assist::map::MapFocus>,
+}
+
+/// The agent assistance settings of one call (decision A14): the hook's profile, else
+/// `profile.active`, with the repository section of the kernel's root.
+fn assist_scope(
+    kernel: &airk_kernel::Kernel,
+    profile: Option<&str>,
+    hook: Option<bool>,
+) -> (airk_core::agent_assist::settings::Resolved, airk_kernel::AssistCaller) {
+    let root = kernel.root().to_string_lossy().into_owned();
+    let resolved = airk_core::agent_assist::settings::resolve(profile, Some(&root));
+    let caller = hook.map_or(airk_kernel::AssistCaller::Tool, |model| {
+        airk_kernel::AssistCaller::Hook { model }
+    });
+    (resolved, caller)
 }
 
 #[derive(Deserialize, schemars::JsonSchema)]
@@ -459,6 +490,14 @@ pub struct SessionMapArgs {
 pub struct CoveringTestsArgs {
     #[serde(flatten)]
     pub response: ResponseArgs,
+    /// The hook path's settings profile (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_profile: Option<String>,
+    /// Set by the hook path: whether the hook may use the local model (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_hook: Option<bool>,
     /// Collection-relative indexed path of the code under test, never an absolute path.
     pub path: String,
     /// One name the file defines, to narrow the links to that symbol.
@@ -471,6 +510,14 @@ pub struct CoveringTestsArgs {
 pub struct FindCodeArgs {
     #[serde(flatten)]
     pub response: ResponseArgs,
+    /// The hook path's settings profile (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_profile: Option<String>,
+    /// Set by the hook path: whether the hook may use the local model (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_hook: Option<bool>,
     /// A name, a dotted name, or a phrase.
     pub query: String,
     /// Only `definition`, `uses` or `text`; default: definitions, then uses, then text.
@@ -492,6 +539,14 @@ pub struct FindCodeArgs {
 pub struct RelatedCodeArgs {
     #[serde(flatten)]
     pub response: ResponseArgs,
+    /// The hook path's settings profile (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_profile: Option<String>,
+    /// Set by the hook path: whether the hook may use the local model (decision A14); not advertised.
+    #[serde(default)]
+    #[schemars(skip)]
+    pub assist_hook: Option<bool>,
     /// A path, a path:line, or a symbol. Give this or change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target: Option<String>,
@@ -1427,8 +1482,13 @@ impl AirkServer {
     )]
     async fn session_map(&self, Parameters(args): Parameters<SessionMapArgs>) -> CallToolResult {
         let focus = args.focus.unwrap_or(airk_core::agent_assist::map::MapFocus::Full);
+        let (profile, hook) = (args.assist_profile, args.assist_hook);
+        let (cap, folder) = (args.max_tokens, args.folder.unwrap_or_default());
         self.execute_response(UsageOperation::SessionMap, args.response, move |kernel| {
-            kernel.session_map(focus).map(|map| (*map).clone())
+            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+            airk_kernel::with_assist(resolved, caller, || {
+                kernel.session_map_for(focus, cap, &folder).map(|map| (*map).clone())
+            })
         })
         .await
     }
@@ -1447,8 +1507,10 @@ impl AirkServer {
             path: args.path,
             symbol: args.symbol,
         };
+        let (profile, hook) = (args.assist_profile, args.assist_hook);
         self.execute_response(UsageOperation::CoveringTests, args.response, move |kernel| {
-            kernel.covering_tests(&target)
+            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+            airk_kernel::with_assist(resolved, caller, || kernel.covering_tests(&target))
         })
         .await
     }
@@ -1470,8 +1532,10 @@ impl AirkServer {
             limit: args.limit,
             detail: args.detail,
         };
+        let (profile, hook) = (args.assist_profile, args.assist_hook);
         self.execute_response(UsageOperation::FindCode, args.response, move |kernel| {
-            kernel.find_code(&request)
+            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+            airk_kernel::with_assist(resolved, caller, || kernel.find_code(&request))
         })
         .await
     }
@@ -1494,8 +1558,10 @@ impl AirkServer {
             deadline_ms: args.deadline_ms,
             detail: args.detail,
         };
+        let (profile, hook) = (args.assist_profile, args.assist_hook);
         self.execute_response(UsageOperation::RelatedCode, args.response, move |kernel| {
-            kernel.related_code(&request)
+            let (resolved, caller) = assist_scope(&kernel, profile.as_deref(), hook);
+            airk_kernel::with_assist(resolved, caller, || kernel.related_code(&request))
         })
         .await
     }

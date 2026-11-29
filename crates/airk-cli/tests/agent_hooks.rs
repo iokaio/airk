@@ -34,6 +34,7 @@ fn event(cwd: &str, kind: HookEventKind) -> ControlMethod {
             agent: None,
             cwd: cwd.into(),
             event: kind,
+            profile: None,
         },
     }
 }
@@ -150,6 +151,73 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
         anyhow::bail!("not a sessions reply");
     };
     assert!(sessions.iter().all(|s| s.key.session != "session-1"));
+
+    // Settings (decision A14) through the service: read, apply, their effect on hooks, restore all.
+    use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};
+    let settings = |method: ControlMethod| -> Result<SettingsDocument> {
+        match service.request(method) {
+            ControlResponse::AgentSettings { document } => Ok(document),
+            other => anyhow::bail!("not a settings reply: {}", serde_json::to_string(&other).unwrap_or_default()),
+        }
+    };
+    let apply = |revision: &str, changes: Vec<(&str, Option<serde_json::Value>)>, restore_all: bool| {
+        ControlMethod::AgentSettingsApply {
+            request: SettingsApply {
+                expected_revision: revision.into(),
+                section: String::new(),
+                changes: changes
+                    .into_iter()
+                    .map(|(key, value)| SettingChange { key: key.into(), value })
+                    .collect(),
+                restore_all,
+                remove_section: false,
+            },
+        }
+    };
+    let read = settings(ControlMethod::AgentSettings { section: String::new() })?;
+    assert_eq!(read.revision, "absent");
+    assert!(read.entries.iter().all(|entry| !entry.stored && entry.value == entry.default));
+    let default_digest = read.digest.clone();
+    let changed = settings(apply(
+        &read.revision,
+        vec![
+            ("hooks.facts.coveringTests", Some(false.into())),
+            ("hooks.wording.factsPrefix", Some(false.into())),
+        ],
+        false,
+    ))?;
+    assert!(changed.exists && changed.digest != default_digest, "{changed:?}");
+    let stale = service.request(apply(&read.revision, Vec::new(), true));
+    assert!(
+        matches!(&stale, ControlResponse::Failure { code } if code == "settings_revision_changed"),
+        "{}",
+        serde_json::to_string(&stale).unwrap_or_default()
+    );
+    let start = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Startup })))?;
+    let map = start.add.context("the session map")?;
+    assert!(map.starts_with("Repository map (AIRK index).\n"), "{map}");
+    let stamp = start.settings.context("the settings stamp")?;
+    assert_eq!(stamp.digest, changed.digest);
+    let off = reply(service.request(edit()))?;
+    assert_eq!((off.reason, off.add), (HookReason::Disabled, None));
+    let shadow = settings(apply(
+        &changed.revision,
+        vec![("hooks.facts.coveringTests", None), ("hooks.shadow", Some(true.into()))],
+        false,
+    ))?;
+    let entry = |document: &SettingsDocument, key: &str| {
+        document.entries.iter().find(|e| e.key == key).map(|e| e.stored)
+    };
+    assert_eq!(entry(&shadow, "hooks.facts.coveringTests"), Some(false), "Restore Default removes the key");
+    let shadowed = reply(service.request(edit()))?;
+    assert_eq!((shadowed.reason, shadowed.add), (HookReason::Shadow, None));
+    let restored = settings(apply(&shadow.revision, Vec::new(), true))?;
+    assert!(restored.entries.iter().all(|e| !e.stored), "Restore All Defaults");
+    assert_eq!(restored.digest, default_digest);
+    // The shadowed addition was recorded as supplied, so it is not added now either.
+    let after = reply(service.request(edit()))?;
+    assert_eq!((after.reason, after.add), (HookReason::AlreadySupplied, None));
+    let _ = reply(service.request(event(&cwd, HookEventKind::SessionEnd)))?;
 
     // The adapter, `airkctl hook claude-code`, on Claude Code's own input shape.
     let control = service.control.to_string_lossy().into_owned();

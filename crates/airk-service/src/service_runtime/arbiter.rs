@@ -142,6 +142,26 @@ impl Owner {
         context?;
         Ok(())
     }
+    /// Whether an agent hook may use the Focus model now (decision A14): never while another call
+    /// is queued or running when `model.hooksYield`, nor on a CPU-only stage unless
+    /// `model.hooksOnCpu`. CPU is judged by the stage's device policy.
+    #[cfg(not(feature = "local-inference"))]
+    pub(super) fn hook_model_gate(&self, _on_cpu_allowed: bool, _yield_busy: bool) -> bool {
+        false
+    }
+    #[cfg(feature = "local-inference")]
+    pub(super) fn hook_model_gate(&self, on_cpu_allowed: bool, yield_busy: bool) -> bool {
+        let Ok(status) = self.focus.status() else {
+            return false;
+        };
+        if yield_busy && (status.running > 0 || status.queued > 0) {
+            return false;
+        }
+        !(!on_cpu_allowed
+            && self.focus.current_device_configuration().is_ok_and(|document| {
+                document.focus.device_policy == airk_core::arbiter::device::DevicePolicy::Cpu
+            }))
+    }
     fn stage(&self, stage: Stage) -> &StageOwner {
         match stage {
             Stage::Focus => &self.focus,

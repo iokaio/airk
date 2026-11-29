@@ -13,10 +13,13 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl agents`](#airkctl-agents)
 - [`airkctl agents connect`](#airkctl-agents-connect)
 - [`airkctl agents endpoint`](#airkctl-agents-endpoint)
+- [`airkctl agents hooks`](#airkctl-agents-hooks)
 - [`airkctl agents list`](#airkctl-agents-list)
 - [`airkctl agents manual`](#airkctl-agents-manual)
 - [`airkctl agents remove`](#airkctl-agents-remove)
 - [`airkctl agents repair`](#airkctl-agents-repair)
+- [`airkctl agents sessions`](#airkctl-agents-sessions)
+- [`airkctl agents silence`](#airkctl-agents-silence)
 - [`airkctl arbiter`](#airkctl-arbiter)
 - [`airkctl arbiter cancel`](#airkctl-arbiter-cancel)
 - [`airkctl arbiter configure`](#airkctl-arbiter-configure)
@@ -45,6 +48,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl facts`](#airkctl-facts)
 - [`airkctl files`](#airkctl-files)
 - [`airkctl folders`](#airkctl-folders)
+- [`airkctl hook`](#airkctl-hook)
 - [`airkctl imports`](#airkctl-imports)
 - [`airkctl index`](#airkctl-index)
 - [`airkctl info`](#airkctl-info)
@@ -143,6 +147,7 @@ Commands:
   init           Acknowledge an existing reviewed index mapping and prepare its reserved storage
   model-catalog  Print the offline model catalog and the CPU choice for this host
   session        Serve one editor window's framed session (protocol 2) on stdin/stdout
+  hook           The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, asks the service, prints the client's output or nothing, and always exits 0
   agents         Agent configuration: endpoint, manual, list, connect, repair and remove; agents need no token (U110)
   scope          Workspace default scopes agents read when a call names no index or index set (U110)
   admin          AIRK Admin in the browser: open it, or print a single-use sign-in URL
@@ -369,6 +374,9 @@ Commands:
   list      Classify AIRK's entries in agent configuration files; read-only
   connect   Write the AIRK entry for Claude Code, Codex or VS Code: the live loopback endpoint URL, the X-AIRK-Response-Mode header and, with --scope, the X-AIRK-Scope header; no credential (U110)
   repair    Rewrite AIRK entries that name another endpoint or still carry legacy credential fields (Authorization, headersHelper, http_headers_helper, bearer_token_env_var) to the URL-only form (U110)
+  hooks     Claude Code's AIRK hooks in its user settings: install (also done by connect), repair (rewrite existing entries to the installed airkctl; the installer runs it), remove or status
+  sessions  The client sessions AIRK is tracking and what each was given; --clear clears one or all
+  silence   Folders where AIRK's hooks add nothing: list them, add one, or --remove one
   remove    Remove AIRK entries, optionally selecting exact list rows or a connection
 
 Options:
@@ -473,6 +481,51 @@ Options:
 
       --runtime-dir <RUNTIME_DIR>
           The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl agents hooks
+
+```text
+Claude Code's AIRK hooks in its user settings: install (also done by connect), repair (rewrite existing entries to the installed airkctl; the installer runs it), remove or status
+
+Usage: airkctl agents hooks [OPTIONS] <ACTION>
+
+Arguments:
+  <ACTION>
+          [possible values: install, repair, remove, status]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --development
+          Write this airkctl's own path instead of the installed airkctl's (a development build)
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory
@@ -678,6 +731,98 @@ Options:
 
       --airkctl <AIRKCTL>
           Unused since U110 (no credential helper is written)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl agents sessions
+
+```text
+The client sessions AIRK is tracking and what each was given; --clear clears one or all
+
+Usage: airkctl agents sessions [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --clear
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --client <CLIENT>
+          With --clear and --session: the client of the session to clear (claude-code)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --session <SESSION>
+
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl agents silence
+
+```text
+Folders where AIRK's hooks add nothing: list them, add one, or --remove one
+
+Usage: airkctl agents silence [OPTIONS] [FOLDER]
+
+Arguments:
+  [FOLDER]
+
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --remove
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
 
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
@@ -2071,6 +2216,45 @@ Options:
 
       --runtime-dir <RUNTIME_DIR>
           The service's control directory (default: --service-runtime-dir, else the installation's)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl hook
+
+```text
+The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on stdin, asks the service, prints the client's output or nothing, and always exits 0
+
+Usage: airkctl hook [OPTIONS] <CLIENT>
+
+Arguments:
+  <CLIENT>
+          The client whose event format stdin carries: claude-code
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
 
       --service-project <SERVICE_PROJECT>
           A registered project binding

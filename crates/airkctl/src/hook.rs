@@ -49,7 +49,9 @@ pub(crate) fn translate_claude(input: &Value) -> Option<HookEvent> {
         "SubagentStart" => HookEventKind::SubagentStart {
             agent_type: text("agent_type"),
         },
-        "UserPromptSubmit" => HookEventKind::UserPromptSubmit,
+        "UserPromptSubmit" => HookEventKind::UserPromptSubmit {
+            names: prompt_names(input.get("prompt").and_then(Value::as_str).unwrap_or("")),
+        },
         "PreToolUse" => HookEventKind::PreToolUse {
             tool: tool_kind(&text("tool_name")?),
             paths: paths(),
@@ -69,7 +71,38 @@ pub(crate) fn translate_claude(input: &Value) -> Option<HookEvent> {
         agent: text("agent_id"),
         cwd,
         event,
+        profile: None,
     })
+}
+
+/// Identifiers and paths in a prompt, never the prompt itself (decision A14): words with a `/`, a
+/// `.`, `_`, `::` or an inner capital, at most the event's bound. The service uses them only when
+/// `hooks.prompt.useNames` is on.
+pub(crate) fn prompt_names(prompt: &str) -> Vec<String> {
+    use airk_core::agent_assist::hook::{MAX_PROMPT_NAME_BYTES, MAX_PROMPT_NAMES};
+    let mut names: Vec<String> = Vec::new();
+    for word in prompt.split(|c: char| c.is_whitespace() || "`'\"()[]{}<>,;!?".contains(c)) {
+        let word = word.trim_matches(|c: char| c == '.' || c == ':');
+        let inner_capital = word.chars().skip(1).any(char::is_uppercase) && word.chars().any(char::is_lowercase);
+        let shaped = word.contains('/') || word.contains('_') || word.contains("::") || word.contains('.') || inner_capital;
+        if word.len() < 3 || word.len() > MAX_PROMPT_NAME_BYTES || !shaped || word.contains("://") {
+            continue;
+        }
+        if !names.iter().any(|n| n == word) {
+            names.push(word.to_owned());
+        }
+        if names.len() == MAX_PROMPT_NAMES {
+            break;
+        }
+    }
+    names
+}
+
+/// The session's settings profile from `AIRK_ASSIST_PROFILE`, when it is a valid name.
+pub(crate) fn profile_from_env() -> Option<String> {
+    std::env::var(airk_core::agent_assist::settings::PROFILE_ENV)
+        .ok()
+        .filter(|p| !p.is_empty() && p.len() <= 64 && p.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c)))
 }
 
 /// Claude Code's output for a reply: the addition as `additionalContext` for the same event, or nothing.
@@ -113,9 +146,10 @@ pub(crate) fn run(
     let Ok(input) = serde_json::from_slice::<Value>(&bytes) else {
         return 0;
     };
-    let Some(event) = translate_claude(&input) else {
+    let Some(mut event) = translate_claude(&input) else {
         return 0;
     };
+    event.profile = profile_from_env();
     let Some(control) = control else { return 0 };
     let reply = match crate::service::request(
         &control,

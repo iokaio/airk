@@ -30,6 +30,21 @@ pub struct Policy {
     pub session_budget: u32,
 }
 
+impl From<&super::settings::AssistSettings> for Policy {
+    fn from(settings: &super::settings::AssistSettings) -> Self {
+        use super::settings::usize_of;
+        Self {
+            working_seconds: settings.session_working_seconds,
+            supplied_seconds: settings.session_supplied_seconds,
+            max_sessions: usize_of(settings.session_max),
+            max_facts: usize_of(settings.session_max_facts),
+            max_paths: usize_of(settings.session_max_paths),
+            request_budget: u32::try_from(settings.budget_per_prompt).unwrap_or(u32::MAX),
+            session_budget: u32::try_from(settings.budget_per_session).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 impl Default for Policy {
     fn default() -> Self {
         Self {
@@ -58,6 +73,8 @@ pub struct SessionKey {
 pub struct Working {
     pub read: BTreeSet<String>,
     pub edited: BTreeSet<String>,
+    /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
+    pub names: BTreeSet<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -78,6 +95,10 @@ pub struct Record {
     pub supplied: Vec<Supplied>,
     pub request_additions: u32,
     pub session_additions: u32,
+    /// Bytes added since the last prompt, the map excluded.
+    pub request_bytes: usize,
+    /// The working state expired (or did not survive a restart) since the session began.
+    pub expired: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -119,6 +140,8 @@ impl Sessions {
             supplied: Vec::new(),
             request_additions: 0,
             session_additions: 0,
+            request_bytes: 0,
+            expired: false,
         });
         record.last_event = record.last_event.max(now);
         record.cwd = cwd.to_owned();
@@ -130,6 +153,7 @@ impl Sessions {
     pub fn prompt(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
             record.request_additions = 0;
+            record.request_bytes = 0;
         }
     }
 
@@ -149,6 +173,30 @@ impl Sessions {
                     set.insert(path.clone());
                 }
             }
+        }
+    }
+
+    /// Keep names from a prompt in the working state, within the path cap.
+    pub fn note_names(&mut self, policy: &Policy, key: &SessionKey, names: &[String]) {
+        let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) else {
+            return;
+        };
+        for name in names {
+            if working.names.len() < policy.max_paths {
+                working.names.insert(name.clone());
+            }
+        }
+    }
+
+    /// Whether `fact` was ever added in this session, forgotten or not.
+    pub fn was_supplied(&self, key: &SessionKey, fact: &str) -> bool {
+        self.records.get(key).is_some_and(|r| r.supplied.iter().any(|s| s.fact == fact))
+    }
+
+    /// Count bytes added since the last prompt.
+    pub fn add_bytes(&mut self, key: &SessionKey, bytes: usize) {
+        if let Some(record) = self.records.get_mut(key) {
+            record.request_bytes = record.request_bytes.saturating_add(bytes);
         }
     }
 
@@ -233,8 +281,9 @@ impl Sessions {
         self.records
             .retain(|_, record| now.saturating_sub(record.last_event) < policy.supplied_seconds);
         for record in self.records.values_mut() {
-            if now.saturating_sub(record.last_event) >= policy.working_seconds {
+            if now.saturating_sub(record.last_event) >= policy.working_seconds && record.working.is_some() {
                 record.working = None;
+                record.expired = true;
             }
         }
     }
@@ -286,6 +335,8 @@ impl Sessions {
                     supplied,
                     request_additions: 0,
                     session_additions: 0,
+                    request_bytes: 0,
+                    expired: true,
                 },
             );
         }

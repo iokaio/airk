@@ -746,6 +746,241 @@
       ],
       "type": "object"
     },
+    "SettingChange": {
+      "additionalProperties": false,
+      "description": "One change: a key with its new value, or with none to restore its default.",
+      "properties": {
+        "key": {
+          "type": "string"
+        },
+        "value": true
+      },
+      "required": [
+        "key"
+      ],
+      "type": "object"
+    },
+    "SettingEntry": {
+      "additionalProperties": false,
+      "description": "One setting as the Admin page shows it.",
+      "properties": {
+        "choices": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "default": true,
+        "description": {
+          "type": "string"
+        },
+        "global_only": {
+          "type": "boolean"
+        },
+        "group": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "kind": {
+          "description": "`boolean`, `integer`, `number`, `choice`, `text` or `words`.",
+          "type": "string"
+        },
+        "max_items": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_length": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "maximum": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "minimum": {
+          "format": "double",
+          "type": [
+            "number",
+            "null"
+          ]
+        },
+        "stored": {
+          "description": "Whether the selected part of the file stores a value for this key.",
+          "type": "boolean"
+        },
+        "value": {
+          "description": "The value in force in the selected part of the file."
+        }
+      },
+      "required": [
+        "key",
+        "group",
+        "description",
+        "kind",
+        "default",
+        "global_only",
+        "value",
+        "stored"
+      ],
+      "type": "object"
+    },
+    "SettingsApply": {
+      "additionalProperties": false,
+      "description": "The `AgentSettingsApply` request.",
+      "properties": {
+        "changes": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/SettingChange"
+          },
+          "type": "array"
+        },
+        "expected_revision": {
+          "description": "The revision the changes were made against; a different file is refused.",
+          "type": "string"
+        },
+        "remove_section": {
+          "default": false,
+          "description": "Remove the section itself (not allowed for the global part).",
+          "type": "boolean"
+        },
+        "restore_all": {
+          "default": false,
+          "description": "Restore every value of the section to its default before the changes.",
+          "type": "boolean"
+        },
+        "section": {
+          "default": "",
+          "description": "`\"\"` for the global part, else a section name; a new section is created.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "expected_revision"
+      ],
+      "type": "object"
+    },
+    "SettingsDocument": {
+      "additionalProperties": false,
+      "description": "The `AgentSettings` read and the `AgentSettingsApply` answer.",
+      "properties": {
+        "digest": {
+          "description": "The digest of the values in force for the selected part.",
+          "type": "string"
+        },
+        "entries": {
+          "items": {
+            "$ref": "#/$defs/SettingEntry"
+          },
+          "type": "array"
+        },
+        "exists": {
+          "type": "boolean"
+        },
+        "path": {
+          "description": "Where the file is, for people who edit it by hand.",
+          "type": "string"
+        },
+        "problems": {
+          "items": {
+            "$ref": "#/$defs/SettingsProblem"
+          },
+          "type": "array"
+        },
+        "revision": {
+          "description": "Sixteen hex digits of the file's bytes (`absent` without a file); an apply names it.",
+          "type": "string"
+        },
+        "schema": {
+          "type": "string"
+        },
+        "section": {
+          "description": "`\"\"` for the global part, else the section the entries describe.",
+          "type": "string"
+        },
+        "sections": {
+          "items": {
+            "$ref": "#/$defs/SettingsSection"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "schema",
+        "path",
+        "exists",
+        "revision",
+        "section",
+        "digest",
+        "entries",
+        "sections",
+        "problems"
+      ],
+      "type": "object"
+    },
+    "SettingsProblem": {
+      "additionalProperties": false,
+      "description": "A value the file holds that could not be used.",
+      "properties": {
+        "code": {
+          "type": "string"
+        },
+        "detail": {
+          "type": "string"
+        },
+        "key": {
+          "type": "string"
+        },
+        "section": {
+          "description": "`\"\"` for the global part, else the section name, such as `[profile:fast]`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "section",
+        "key",
+        "code",
+        "detail"
+      ],
+      "type": "object"
+    },
+    "SettingsSection": {
+      "additionalProperties": false,
+      "description": "A profile or repository section.",
+      "properties": {
+        "kind": {
+          "description": "`profile` or `repository`.",
+          "type": "string"
+        },
+        "name": {
+          "description": "As written in the file: `[profile:NAME]` or `[repository:PATH]`.",
+          "type": "string"
+        },
+        "values": {
+          "additionalProperties": true,
+          "type": "object"
+        }
+      },
+      "required": [
+        "name",
+        "kind",
+        "values"
+      ],
+      "type": "object"
+    },
     "StreamLine": {
       "description": "One NDJSON line of `/admin/api/v1/events`. Cursors are opaque and scoped\nto the service instance and the session.",
       "oneOf": [
@@ -884,7 +1119,9 @@
     "RecoverMutationCall",
     "AcknowledgedMutationCall",
     "AgentManualEntry",
-    "AgentConfigRefusal"
+    "AgentConfigRefusal",
+    "SettingsDocument",
+    "SettingsApply"
   ],
   "title": "airk admin I3 contract"
 }

@@ -511,6 +511,8 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::Logs { .. }
         | ControlResponse::Health { .. }
         | ControlResponse::Resources { .. }
+        // Agent assistance settings: the Admin Settings page reads and applies them (A14).
+        | ControlResponse::AgentSettings { .. }
         | ControlResponse::Maintenance { .. }
         | ControlResponse::Watch { .. }
         | ControlResponse::Progress { .. }

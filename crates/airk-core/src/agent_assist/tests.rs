@@ -322,6 +322,7 @@ mod hook_session_locate {
             event: HookEventKind::SessionStart {
                 source: StartSource::Startup,
             },
+            profile: None,
         };
         assert!(event.validate().is_ok());
         event.event = HookEventKind::PostToolUse {

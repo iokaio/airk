@@ -1799,7 +1799,7 @@ measurement.*
 | 27 | Where harder tasks come from | Twelve larger tasks from the three repositories whose tests run cleanly, each a change of several files, stated as a user would state it: the symptom or the wish, with no file or symbol named. Proven with hidden checks as before. Plus four tracing questions |
 | 28 | Is one acting model enough | **Decided by the user, 28 November 2026:** Sonnet is enough for this implementation and for a 1.9 release. A later 2.0 release will require more testing and refinement, which is where other models and clients are measured. Delivery probes on Codex and Copilot are still needed before their adapters are relied on, since those are about the client, not the model |
 | 29 | A help tool beside the two (raised by the user, 28 November 2026) | **Decided by the user, 28 November 2026: approved for Phase 5 (step 5.3).** A third MCP tool `airk_help` taking one `question` in plain words and returning the one to three short help documents that best match it, under a byte budget. It answers how AIRK works for people asking through an agent; it does not retrieve code, so it does not compete with `find_code` and `related_code`. Its cost is one short definition in every session's cached prefix. Contract A13 and `MCP_TOOLS` are amended in 5.3, when it is built |
-| 30 | Should the levers of section 6.12 become settings | **Open.** Proposed: one typed policy in `airk-core` holding the time limits, map table, session retention and budgets, and the tool and hook caps, each with its compiled default and a hard limit; read from the service's own settings at start; the values in force reported in `airkctl agents sessions` and in study receipts. Needs a contract decision for the settings shape |
+| 30 | Should the levers of section 6.12 become settings | **Decided by the user, 28 November 2026: yes, with more levers for hooks, the model and the tools, in one JSON file like VS Code's, edited on an Admin page with Restore Default per value and Restore All Defaults; no Explorer editor.** Built as contract A14 (`airk-core/src/agent_assist/CONTRACT.md`). First proposed: one typed policy in `airk-core` holding the time limits, map table, session retention and budgets, and the tool and hook caps, each with its compiled default and a hard limit; read from the service's own settings at start; the values in force reported in `airkctl agents sessions` and in study receipts. Needs a contract decision for the settings shape |
 
 #### Time limits
 
@@ -2013,6 +2013,16 @@ to the values that produced it except by the commit. The superseded
 with one typed value: a compiled default and hard limit for each lever,
 and the values reported with each result. Whether to build the same for
 these levers is open: question 30.
+
+**Built, 28 November 2026 (question 30 decided).** All of the levers above,
+and the further ones the user reviewed, are settings: 128 keys in 19 groups
+in `agent-settings.json` in the service's control root, defaults equal to
+the values built before, with profiles (`[profile:NAME]`, chosen per session
+by `AIRK_ASSIST_PROFILE`) and repository sections, read again on change, and
+every reply stamped with the digest of the values in force. The Admin page
+"Agent settings" edits them. Contract A14 lists the keys' rules, the
+amendments to A4 to A12 and two levers not built (deferring the model's load
+at start, and test catalog overrides).
 
 ## 7. Porting the best of the prototype, with levers
 

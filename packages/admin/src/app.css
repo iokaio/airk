@@ -1015,3 +1015,35 @@ button.nav { display: flex; align-items: center; gap: .65rem; }
   .admin-console .console-nav-group { display: flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
   .admin-console .nav { width: auto; }
 }
+
+/* Agent settings (agents.settings): one row per setting, grouped by the service's groups. */
+.au-setting {
+  padding: 0.5rem 0;
+  border-top: 1px solid var(--airk-border);
+}
+.au-setting:first-of-type {
+  border-top: 0;
+}
+.au-setting p {
+  margin: 0.2rem 0;
+}
+.au-setting-head {
+  font-weight: 600;
+}
+.au-problems,
+.au-invalid {
+  margin: 0.5rem 0;
+  padding: 0.4rem 0.6rem;
+  border-left: 3px solid var(--airk-danger);
+  background: var(--airk-bg);
+  border-radius: 0 4px 4px 0;
+}
+.au-problems ul,
+.au-invalid {
+  padding-left: 1.4rem;
+}
+.au-problems li.au-problem {
+  margin: 0.15rem 0;
+  padding: 0;
+  border-left: 0;
+}

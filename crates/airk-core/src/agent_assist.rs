@@ -12,6 +12,7 @@ pub mod hook;
 pub mod locate;
 pub mod map;
 pub mod session;
+pub mod settings;
 pub mod test_catalog;
 pub mod tools;
 
@@ -131,4 +132,7 @@ pub struct CoveringTests {
     /// Test files examined, and whether the examination stopped at its bound.
     pub examined: usize,
     pub examination_truncated: bool,
+    /// The settings that produced the reply (decision A14).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<hook::SettingsStamp>,
 }

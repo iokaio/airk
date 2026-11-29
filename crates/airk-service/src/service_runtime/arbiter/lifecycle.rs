@@ -1961,7 +1961,23 @@ impl StageOwner {
         &self,
         supervisor: &Supervisor,
     ) -> Result<super::idle::UseGuard> {
+        let settings = airk_core::agent_assist::settings::current();
+        let wanted = Some(Duration::from_secs(settings.model_idle_unload_seconds));
+        let current = self.lifecycle.lock().ok().map(|life| life.idle.timeout);
+        // The private evaluation sets its own idle time; the setting does not override it.
+        #[cfg(feature = "test-support")]
+        let current = current.filter(|_| self.evaluation.is_none());
+        if current.is_some_and(|timeout| timeout != wanted) {
+            let _ = self.set_idle_unload(wanted);
+        }
         let start = super::idle::begin_use(&self.lifecycle)?;
+        // `model.loadWhenCold` off: an unloaded stage stays unloaded until a later call allows it.
+        if let Some(manifest) = start.reload
+            && !settings.model_load_when_cold
+        {
+            super::idle::restore_marker(&self.lifecycle, manifest);
+            return Ok(start.guard);
+        }
         if let Some(manifest) = start.reload {
             let serial = self
                 .lifecycle
@@ -1977,10 +1993,8 @@ impl StageOwner {
         }
         Ok(start.guard)
     }
-    /// Sets this stage's idle unload time; `None` or zero never unloads.
-    /// Only the private evaluation sets it today; the product setting is a
-    /// persisted-configuration change recorded as a follow-up.
-    #[cfg(feature = "test-support")]
+    /// Sets this stage's idle unload time; `None` or zero never unloads. The private evaluation
+    /// sets it, and every model use applies `model.idleUnloadSeconds` (decision A14).
     pub(super) fn set_idle_unload(&self, timeout: Option<Duration>) -> Result<()> {
         self.lifecycle
             .lock()

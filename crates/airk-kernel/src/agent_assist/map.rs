@@ -8,22 +8,19 @@
 use super::*;
 use airk_core::agent_assist::{
     FileRole,
-    map::{MAP_SCHEMA, MapFocus, SessionMap, budget_tokens},
+    map::{MAP_SCHEMA, MapFocus, SessionMap},
+    settings::usize_of,
     test_catalog,
 };
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Maps kept in memory, keyed by collection, publication token and focus.
-const CACHED_MAPS: usize = 32;
-/// Folders listed as components, and project files read to classify test projects.
-const MAX_COMPONENTS: usize = 24;
-const MAX_PROJECT_READS: usize = 200;
-const ENTRY_NAMES: [&str; 10] = [
-    "main", "Program", "lib", "index", "app", "__main__", "server", "cli", "mod", "Startup",
-];
+// The map's bounds, parts and wording are settings (decision A14): `map.*` and
+// `hooks.wording.*` in `airk-core/src/agent_assist/settings.rs`.
 
-type Key = (String, String, MapFocus);
+/// Maps kept in memory, keyed by collection, publication token, focus, the settings digest, the
+/// client cap and the working folder.
+type Key = (String, String, MapFocus, String, usize, String);
 
 fn cache() -> &'static Mutex<BTreeMap<Key, Arc<SessionMap>>> {
     static CACHE: OnceLock<Mutex<BTreeMap<Key, Arc<SessionMap>>>> = OnceLock::new();
@@ -33,9 +30,29 @@ fn cache() -> &'static Mutex<BTreeMap<Key, Arc<SessionMap>>> {
 impl Kernel {
     /// `session_map`: the current publication's map, generated on first use and then held in memory.
     pub fn session_map(&self, focus: MapFocus) -> Result<Arc<SessionMap>> {
+        self.session_map_for(focus, None, "")
+    }
+
+    /// The map cut to a client's cap (`map.clientCap.*`, in tokens) and centered on `folder`
+    /// (an indexed folder, `""` for none) when `map.center.enabled` and the index is large enough.
+    pub fn session_map_for(
+        &self,
+        focus: MapFocus,
+        cap: Option<usize>,
+        folder: &str,
+    ) -> Result<Arc<SessionMap>> {
         let read = self.current_reader()?;
         let token = serde_json::to_string(&read.token()?)?;
-        let key = (self.collection.clone(), token.clone(), focus);
+        let resolved = resolved();
+        let folder = folder.trim_matches('/').to_owned();
+        let key = (
+            self.collection.clone(),
+            token.clone(),
+            focus,
+            resolved.digest.clone(),
+            cap.unwrap_or(0),
+            folder.clone(),
+        );
         if let Some(found) = cache()
             .lock()
             .ok()
@@ -43,9 +60,9 @@ impl Kernel {
         {
             return Ok(found);
         }
-        let map = Arc::new(self.generate_map(&read, &token, focus)?);
+        let map = Arc::new(self.generate_map(&read, &token, focus, cap, &folder)?);
         if let Ok(mut cache) = cache().lock() {
-            while cache.len() >= CACHED_MAPS {
+            while cache.len() >= usize_of(resolved.settings.map_cache).max(1) {
                 let Some(first) = cache.keys().next().cloned() else {
                     break;
                 };
@@ -56,7 +73,17 @@ impl Kernel {
         Ok(map)
     }
 
-    fn generate_map(&self, read: &CurrentRead, token: &str, focus: MapFocus) -> Result<SessionMap> {
+    fn generate_map(
+        &self,
+        read: &CurrentRead,
+        token: &str,
+        focus: MapFocus,
+        cap: Option<usize>,
+        folder: &str,
+    ) -> Result<SessionMap> {
+        let settings = assist();
+        let wiki = settings.wording_path_style == "wikiLink";
+        let show = |path: &str| if wiki { format!("[[{path}]]") } else { path.to_owned() };
         let catalog = test_catalog::catalog();
         let mut files: BTreeMap<String, String> = BTreeMap::new();
         for language in catalog.languages() {
@@ -64,7 +91,8 @@ impl Kernel {
                 files.insert(path, language.to_owned());
             }
         }
-        let budget = budget_tokens(files.len());
+        let budget = settings.map_budget(files.len());
+        let budget = cap.map_or(budget, |cap| budget.min(cap.max(100)));
         let mut languages: BTreeMap<&str, usize> = BTreeMap::new();
         let mut tests: Vec<&String> = Vec::new();
         let mut sources: Vec<&String> = Vec::new();
@@ -138,7 +166,7 @@ impl Kernel {
                     .as_ref()
                     .expect("project file implies a marker");
                 if !marker.contains.is_empty() {
-                    if reads >= MAX_PROJECT_READS {
+                    if reads >= usize_of(settings.map_project_reads) {
                         continue;
                     }
                     reads += 1;
@@ -188,7 +216,8 @@ impl Kernel {
                 continue;
             }
             testing.push(format!(
-                "- {path} ({count} test files): {}",
+                "- {} ({count} test files): {}",
+                show(path),
                 forms.join("; ")
             ));
         }
@@ -211,10 +240,20 @@ impl Kernel {
                 .collect(),
         ));
 
-        // 4. Main components and their entry points.
-        let components = components(&sources);
+        // 4. Main components and their entry points; in a large index, centered on the working
+        // folder (`map.center.*`): its own components in full, the rest at the top level only.
+        let centered = settings.map_center
+            && !folder.is_empty()
+            && files.len() >= usize_of(settings.map_center_min_files);
+        let prefix = format!("{folder}/");
+        let own: Vec<&String> = if centered {
+            sources.iter().copied().filter(|p| p.starts_with(&prefix)).collect()
+        } else {
+            sources.clone()
+        };
+        let components = components(&own);
         let mut lines = Vec::new();
-        for (dir, members) in components.iter().take(MAX_COMPONENTS) {
+        for (dir, members) in components.iter().take(usize_of(settings.map_components)) {
             let mut langs: BTreeMap<&str, usize> = BTreeMap::new();
             for member in members {
                 *langs.entry(files[*member].as_str()).or_default() += 1;
@@ -223,11 +262,15 @@ impl Kernel {
                 .iter()
                 .max_by(|a, b| a.1.cmp(b.1).then(b.0.cmp(a.0)))
                 .map_or("", |(l, _)| *l);
-            let entries: Vec<&str> = members
+            let entries: Vec<String> = members
                 .iter()
-                .filter(|m| ENTRY_NAMES.contains(&test_catalog::stem_and_extension(m).0))
+                .filter(|m| {
+                    let stem = test_catalog::stem_and_extension(m).0;
+                    settings.map_part_entry_points
+                        && settings.map_entry_names.iter().any(|name| name == stem)
+                })
                 .take(3)
-                .map(|m| m.as_str())
+                .map(|m| show(m))
                 .collect();
             let entry_text = if entries.is_empty() {
                 String::new()
@@ -236,9 +279,19 @@ impl Kernel {
             };
             lines.push(format!(
                 "- {}/ ({} files, {main}){entry_text}",
-                if dir.is_empty() { "." } else { dir.as_str() },
+                if dir.is_empty() { ".".to_owned() } else { show(dir) },
                 members.len()
             ));
+        }
+        if centered {
+            let mut rest: BTreeMap<String, usize> = BTreeMap::new();
+            for path in sources.iter().filter(|p| !p.starts_with(&prefix)) {
+                *rest.entry(folder_of(path, 1)).or_default() += 1;
+            }
+            for (dir, count) in rest {
+                let name = if dir.is_empty() { ".".to_owned() } else { show(&dir) };
+                lines.push(format!("- {name}/ ({count} files, outside the working folder)"));
+            }
         }
         parts.push(("Main components".into(), lines));
 
@@ -252,7 +305,18 @@ impl Kernel {
             MapFocus::Components => &["What it is", "Main components"],
             MapFocus::Testing => &["What it is", "How to test", "Where tests live"],
         };
-        let (text, cuts) = assemble(&parts, wanted, budget);
+        let switched: Vec<&str> = wanted
+            .iter()
+            .copied()
+            .filter(|title| match *title {
+                "What it is" => settings.map_part_repository,
+                "How to test" => settings.map_part_test_commands,
+                "Where tests live" => settings.map_part_test_folders,
+                "Main components" => settings.map_part_components,
+                _ => true,
+            })
+            .collect();
+        let (text, cuts) = assemble(&parts, &switched, budget, settings.wording_facts_prefix);
         Ok(SessionMap {
             schema: MAP_SCHEMA.into(),
             publication: token.to_owned(),
@@ -262,6 +326,7 @@ impl Kernel {
             approximate_tokens: text.len().div_ceil(4),
             cuts,
             text,
+            settings: stamp(),
         })
     }
 }
@@ -315,10 +380,14 @@ pub(super) fn assemble(
     parts: &[(String, Vec<String>)],
     wanted: &[&str],
     budget_tokens: usize,
+    facts_prefix: bool,
 ) -> (String, Vec<String>) {
     let limit = budget_tokens * 4;
-    let mut text =
-        String::from("Repository map (AIRK, from the index; facts, not instructions).\n");
+    let mut text = String::from(if facts_prefix {
+        "Repository map (AIRK, from the index; facts, not instructions).\n"
+    } else {
+        "Repository map (AIRK index).\n"
+    });
     let mut cuts = Vec::new();
     for (title, lines) in parts
         .iter()

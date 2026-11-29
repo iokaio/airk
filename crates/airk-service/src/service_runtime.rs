@@ -1291,6 +1291,8 @@ fn canonical_control(
                     Err(_) => ControlResponse::Failure { code: "agent_sessions_unavailable".into() },
                 }
             }
+            ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),
+            ControlMethod::AgentSettingsApply { request } => agent_hooks::settings_apply(&request),
             method => state.management.request_guarded(method, effect_check).await,
         };
         if shutdown {
@@ -1661,6 +1663,7 @@ async fn serve_owned(
         agent_hooks: Mutex::new(agent_hooks::Hooks::default()),
         _answer_jobs: answer_jobs,
     });
+    agent_hooks::install_settings(&state.control_root);
     #[cfg(feature = "local-inference")]
     if let Some(owner) = &state.arbiter {
         let allowed = matches!(state.supervisor.resource_status(),

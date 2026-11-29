@@ -66,8 +66,20 @@ fn hooks_value(source: &str) -> Result<Value, String> {
     Ok(jsonc::parse(source)?.value().get("hooks").cloned().unwrap_or(Value::Null))
 }
 
-/// Install or repair AIRK's groups. Unchanged text when everything is already current.
+/// Install or repair AIRK's groups with the compiled timeouts.
+#[cfg(test)]
 pub(crate) fn install(source: &str, airkctl: &str) -> Result<String, String> {
+    install_with(source, airkctl, &|_| None)
+}
+
+/// Install or repair AIRK's groups, each with `timeout(event)` seconds when given (the settings'
+/// `hooks.timeoutSeconds.*`, decision A14), else the compiled one. Unchanged text when everything
+/// is already current; a changed timeout is a repair.
+pub(crate) fn install_with(
+    source: &str,
+    airkctl: &str,
+    timeout_of: &dyn Fn(&str) -> Option<u64>,
+) -> Result<String, String> {
     let command = command(airkctl);
     let mut text = if source.trim().is_empty() { "{}\n".to_owned() } else { source.to_owned() };
     if !matches!(hooks_value(&text)?, Value::Object(_)) {
@@ -77,6 +89,7 @@ pub(crate) fn install(source: &str, airkctl: &str) -> Result<String, String> {
         text = jsonc::insert_member(&text, &[], "hooks", &Out::Raw(json!({})))?;
     }
     for (event, matcher, timeout) in EVENTS {
+        let timeout = timeout_of(event).unwrap_or(timeout);
         let wanted = group(matcher, &command, timeout);
         let hooks = hooks_value(&text)?;
         match hooks.get(event) {
