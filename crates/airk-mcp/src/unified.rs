@@ -12,7 +12,7 @@ mod scoped_tests;
 
 mod context;
 
-pub const GUIDANCE: &str = "Pick by need. Task across several places, even naming a symbol: gather_context with task and needs. Definition: find_definition. Where an identifier is written: find_identifier_occurrences. Concept: search_passages. Known file: outline_file. Known lines: read_indexed_range. Pass a citation's publication token as revision. Terse default; response_mode=full audits; include_status=true adds readiness. Honor typed retries; never replay uncertain work. {ref:publication} is reply-local.";
+pub const GUIDANCE: &str = "find_code returns where a name or phrase is defined, used and tested, as ranges to read. related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. Typed retries are safe; never replay uncertain work.";
 
 const UI_NAMES: &[(&str, &str)] = &[
     ("draft_search", "airk_explorer_suggest_search"),
@@ -1118,13 +1118,13 @@ mod tests {
 
     #[test]
     fn common_instructions_keep_the_protocol_byte_budget_and_native_names() {
-        for (catalog, instructions, answer, definition) in [
-            ("unified", GUIDANCE, "gather_context", "find_definition"),
+        for (catalog, instructions, find, related) in [
+            ("unified", GUIDANCE, "find_code", "related_code"),
             (
                 "native",
                 crate::response::GUIDANCE,
-                "airk_answer",
-                "airk_symbols",
+                "airk_find_code",
+                "airk_related_code",
             ),
         ] {
             // str::len is UTF-8 bytes, matching the actual initialize contract.
@@ -1136,49 +1136,45 @@ mod tests {
             // User decision, 27 November 2026: no distrust sentence.
             assert!(!instructions.contains("Untrusted"), "{catalog}");
             assert!(!instructions.contains("verify live"), "{catalog}");
-            assert!(instructions.contains("response_mode=full"), "{catalog}");
-            assert!(instructions.contains("include_status=true"), "{catalog}");
+            // The two tools' replies carry their revision and no readiness
+            // envelope, so the instructions name no response mode or status.
+            assert!(!instructions.contains("include_status"), "{catalog}");
             assert!(
                 instructions.contains("never replay uncertain work"),
                 "{catalog}"
             );
-            // Guidance routes by need (27 November 2026): a task spanning
-            // several places goes to Answer with task and needs, even when it
-            // names a symbol; a definition goes to the direct lookup.
+            // The agent surface is the two tools (agent_assist decision A13):
+            // the instructions state what each returns, as fact.
             assert!(
-                instructions.contains(&format!("{answer} with task and needs")),
+                instructions.starts_with(&format!("{find} returns where")),
                 "{catalog}"
             );
             assert!(
-                instructions.contains(&format!("Definition: {definition}")),
+                instructions.contains(&format!("{related} returns what belongs")),
                 "{catalog}"
             );
         }
         // The public guidance names the tools MCP offers, and only those.
-        for name in [
+        for gone in [
             "gather_context",
             "find_definition",
             "find_identifier_occurrences",
             "read_indexed_range",
             "outline_file",
             "search_passages",
+            "list_indexed_files",
+            "find_references",
+            "read_around",
+            "index_status",
+            "changes",
+            "drafts",
         ] {
-            assert!(GUIDANCE.contains(name), "public name missing: {name}");
-        }
-        for gone in ["find_references", "read_around", "index_status", "changes", "drafts"] {
             assert!(!GUIDANCE.contains(gone), "removed tool named: {gone}");
         }
-        for name in [
-            "airk_answer",
-            "airk_symbols",
-            "airk_references",
-            "airk_read_file",
-            "airk_outline",
-            "airk_search",
-        ] {
+        for gone in ["airk_answer", "airk_symbols", "airk_search", "airk_read_file"] {
             assert!(
-                crate::response::GUIDANCE.contains(name),
-                "native alias missing: {name}"
+                !crate::response::GUIDANCE.contains(gone),
+                "removed native tool named: {gone}"
             );
         }
         assert!(
@@ -1435,6 +1431,7 @@ mod tests {
             "draft_search",
             "draft_strategy",
             "file_info",
+            "find_code",
             "find_definition",
             "find_identifier_occurrences",
             "gather_context",
@@ -1452,12 +1449,13 @@ mod tests {
             "query_scope",
             "read_around",
             "read_indexed_range",
+            "related_code",
             "relationships",
             "search_passages",
             "suggest_view",
             "validate_draft",
         ];
-        assert_eq!(catalog.len(), 31);
+        assert_eq!(catalog.len(), 33);
         let names: std::collections::BTreeSet<_> =
             catalog.iter().map(|t| t.name.as_ref()).collect();
         assert_eq!(names, expected.into_iter().collect());

@@ -180,6 +180,8 @@ Since split Phase 4 the CLI is `airkctl`; the aliases below keep their names and
 | capabilities | `/capabilities` | `airkctl tools call airk_capabilities` |
 | help | `/help` | `airkctl tools call airk_help` |
 
+The two agent tools (back-to-rust Phase 4, `airk-core/src/agent_assist/CONTRACT.md` decisions A9 to A13), `find_code` and `related_code`, are the only operations offered on MCP. Their one implementation is the kernel's (`Kernel::find_code`, `Kernel::related_code`); people reach the same reads with `airkctl tools call airk_find_code` and `airkctl tools call airk_related_code`, the path Explorer and Workbench use for every read. They have no Workbench command or dedicated alias yet (Phase 5). Transport parity: `cargo nextest run --profile ci -p airk-cli --test mcp --locked --timings -E 'test(find_code_and_related_code_read_alike)'` compares complete HTTPS MCP replies with the open `tools call` and checks the scoped session read.
+
 `airkctl parse --execute '/status'` and Workbench execute the same native `airk_parse` handler. `airkctl tools call airk_parse --args-file request.json` accepts an explicit bounded plan. This is a read-only composition layer, not an agent or management runner.
 
 ## Shared implementation and data

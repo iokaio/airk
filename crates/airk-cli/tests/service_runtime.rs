@@ -1986,43 +1986,11 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
     Ok(())
 }
 
-/// U110: the literal roster of the local agent session's `tools/list` (the
-/// unified catalog without `projects`, plus `list_scopes`), kept separate
-/// from producer definitions.
+/// The literal roster of the local agent session's `tools/list`: the two agent
+/// tools (decision A13, user decision of 28 November 2026 on question 22), kept
+/// separate from producer definitions.
 fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
-    let expected = [
-        "capabilities",
-        "changes",
-        "code_facts",
-        "covering_tests",
-        "diagnostics",
-        "document_facts",
-        "draft_plan",
-        "draft_search",
-        "draft_strategy",
-        "file_info",
-        "find_definition",
-        "find_references",
-        "gather_context",
-        "get_handoff",
-        "get_template",
-        "help",
-        "imports",
-        "index_status",
-        "list_indexed_files",
-        "list_scopes",
-        "list_templates",
-        "outline_file",
-        "parse",
-        "proposal_status",
-        "query_scope",
-        "read_around",
-        "read_indexed_range",
-        "relationships",
-        "search_passages",
-        "suggest_view",
-        "validate_draft",
-    ];
+    let expected = ["find_code", "related_code"];
     let mut actual = tools
         .iter()
         .map(|tool| tool["name"].as_str().context("public tool name"))
@@ -2034,7 +2002,6 @@ fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
     );
     Ok(())
 }
-
 fn probe_https_mcp(service: &common::Service) -> Result<()> {
     // U110: no credential; the session names the fixture's index per read.
     let mut session = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
@@ -2055,43 +2022,17 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
             .all(|tool| !tool["name"].as_str().unwrap_or("").starts_with("airk_")),
         "public MCP catalog is not unified"
     );
-    let canonical = serde_json::to_value(airk_mcp::open::local_catalog())?;
+    // What the bridge lists: the offered tools in their agent view (decision A13).
+    let canonical = serde_json::to_value(airk_mcp::open::agent_catalog())?;
     ensure!(
         listed["result"]["tools"] == canonical,
         "HTTPS public catalog lost canonical schemas or annotations"
     );
-    let scope = tools
-        .iter()
-        .find(|tool| tool["name"] == "query_scope")
-        .context("query scope missing")?;
-    let mut expected_schema = airk_core::combined_reads::query_scope::schema();
-    expected_schema["$schema"] = serde_json::json!("https://json-schema.org/draft/2020-12/schema");
-    let properties = &scope["inputSchema"]["properties"];
+    // An agent never chooses scope: MCP offers no query_scope (27 November 2026).
     ensure!(
-        properties.get("project").is_none(),
-        "local agent session advertised a project binding"
+        !tools.iter().any(|tool| tool["name"] == "query_scope"),
+        "MCP advertised query_scope"
     );
-    // U110: the read names its scope; these selectors are the public delta.
-    for selector in ["index_ids", "index_set_ids", "workspace"] {
-        ensure!(
-            properties[selector].is_object(),
-            "query scope lacks the {selector} selector"
-        );
-        expected_schema["properties"][selector] = properties[selector].clone();
-    }
-    if let Some(limit) = properties.get("limit_per_index") {
-        expected_schema["properties"]["limit_per_index"] = limit.clone();
-    }
-    ensure!(
-        scope["annotations"]["readOnlyHint"] == true && scope["inputSchema"] == expected_schema,
-        "query scope metadata diverged"
-    );
-    for field in ["project_ids", "verification", "response_mode"] {
-        ensure!(
-            scope["inputSchema"]["properties"].get(field).is_none(),
-            "query scope advertised unsupported {field}"
-        );
-    }
     // The native read catalog remains complete, independent of its retired
     // public stdin role. Exercise metadata directly rather than relaunching it.
     let native = airk_mcp::local::tools();
@@ -2106,7 +2047,7 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
             .is_ok_and(|tool| tool["annotations"]["readOnlyHint"] == true)),
         "native catalog exposed management"
     );
-    let query = serde_json::json!({"query":"cobalt harbor","mode":"lexical","max_bytes":4096});
+    let query = serde_json::json!({"query":"cobalt harbor"});
     let deadline = Instant::now() + Duration::from_secs(10);
     let evidence = loop {
         ensure!(
@@ -2116,7 +2057,7 @@ fn probe_https_mcp(service: &common::Service) -> Result<()> {
         let reply = session.request(
             3,
             "tools/call",
-            serde_json::json!({"name":"search_passages","arguments":query}),
+            serde_json::json!({"name":"find_code","arguments":query}),
         )?;
         let Some(retry) = read_retry::within(&reply["result"], deadline) else {
             break reply;

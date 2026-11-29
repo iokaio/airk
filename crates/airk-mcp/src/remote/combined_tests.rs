@@ -322,38 +322,41 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
         async { Ok::<_, anyhow::Error>(bridge.serve(server_transport).await?) }
     )?;
     let catalog = client.list_all_tools().await?;
-    let search = catalog
+    let find = catalog
         .iter()
-        .find(|tool| tool.name == "airk_search")
+        .find(|tool| tool.name == "airk_find_code")
         .unwrap();
     // An agent never chooses scope (27 November 2026): MCP advertises no
     // selector and no query_scope; the connection's selection applies.
     assert!(
-        search.input_schema["properties"]
+        find.input_schema["properties"]
             .get("project_ids")
             .is_none()
     );
     assert!(!catalog.iter().any(|tool| tool.name == "airk_query_scope"));
     let args = json!({"query":"Marker","project_ids":backend.selection.project_ids,"response_mode":"full"});
-    let wire = client
+    // MCP offers only the two agent tools (decision A13, 28 November 2026): a
+    // search is refused before the owner runs, and the CLI side keeps it.
+    let refused = client
         .call_tool(
             CallToolRequestParams::new("airk_search")
                 .with_arguments(args.as_object().unwrap().clone()),
         )
         .await?;
     assert_eq!(
-        wire.structured_content,
-        Some(backend.result["structuredContent"].clone())
+        refused.structured_content.as_ref().unwrap()["error"]["code"],
+        "UNKNOWN_TOOL"
     );
+    assert!(backend.arguments.lock().unwrap().is_empty());
     let drafts = Arc::new(Drafts::default());
     let unified = crate::unified::Unified::combined(backend.clone(), Some(drafts.clone()))?;
     let public = unified
         .call("search_passages".into(), args.as_object().unwrap().clone())
         .await?;
     assert_eq!(public, backend.result);
-    assert_eq!(backend.arguments.lock().unwrap()[1].0, "airk_search");
+    assert_eq!(backend.arguments.lock().unwrap()[0].0, "airk_search");
     assert_eq!(
-        backend.arguments.lock().unwrap()[1].1,
+        backend.arguments.lock().unwrap()[0].1,
         args.as_object().unwrap().clone()
     );
     // The CLI-side catalog keeps the selector the MCP schema leaves out.
@@ -366,7 +369,7 @@ async fn actual_combined_mcp_and_public_routes_preserve_complete_native_results(
             .input_schema["properties"]["project_ids"]
             .is_object()
     );
-    assert!(search.input_schema["properties"]["project_ids"].is_null());
+    assert!(find.input_schema["properties"]["project_ids"].is_null());
     let discovery = unified.call("projects".into(), Map::new()).await?;
     assert_eq!(discovery["structuredContent"]["projects"], json!([]));
     assert_eq!(

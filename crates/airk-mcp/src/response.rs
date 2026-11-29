@@ -74,7 +74,7 @@ pub(crate) fn focus_reply_headroom(
         .saturating_sub(16))
 }
 
-pub(crate) const GUIDANCE: &str = "Pick by need. Task across several places, even naming a symbol: airk_answer with task and needs. Definition: airk_symbols. Where an identifier is written: airk_references. Concept: airk_search. Known file: airk_outline. Known lines: airk_read_file. Pass a citation's publication token as revision. Terse default; response_mode=full audits; include_status=true adds readiness. Honor typed retries; never replay uncertain work. {ref:publication} is reply-local. Manage via CLI.";
+pub(crate) const GUIDANCE: &str = "airk_find_code returns where a name or phrase is defined, used and tested, as ranges to read. airk_related_code returns what belongs with a target or a described change: callers, callees, configuration, covering tests and the command that runs only those; purpose=trace gives the call path. Both are checked against the working files. Typed retries are safe; never replay uncertain work.";
 
 pub fn error_result(error: &anyhow::Error) -> rmcp::model::CallToolResult {
     typed_error_result(error).unwrap_or_else(|| {
@@ -238,6 +238,12 @@ fn with_scope_observation(
     serde_json::from_value(wire).unwrap_or_else(|_| failure(required_bytes))
 }
 fn typed_bare_error_result(error: &anyhow::Error) -> Option<rmcp::model::CallToolResult> {
+    // `find_code` and `related_code` (agent_assist decision A11).
+    if let Some(typed) = error.downcast_ref::<airk_core::agent_assist::tools::AgentToolError>() {
+        return Some(rmcp::model::CallToolResult::error(vec![
+            rmcp::model::ContentBlock::text(typed.body().to_string()),
+        ]));
+    }
     if let Some(stale) = error.downcast_ref::<airk_kernel::arbiter::JointPostExecutionStale>() {
         return Some(rmcp::model::CallToolResult::error(vec![
             rmcp::model::ContentBlock::text(stale.receipt().to_string()),

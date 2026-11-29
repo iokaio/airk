@@ -21,6 +21,11 @@ use airk_core::agent_assist::{
 use airk_store::current::{CurrentRead, postings::Lookup};
 use std::collections::{BTreeMap, BTreeSet};
 
+// The two agent tools (Phase 4, decisions A9 to A12).
+mod find;
+mod live;
+mod related;
+
 /// Test files examined for one request; the reply says when the bound was reached.
 const MAX_EXAMINED: usize = 600;
 /// Lexical chunks asked for each target name; a full page marks the examination as cut.

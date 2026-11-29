@@ -13,7 +13,7 @@ struct Echo {
 }
 impl RemoteTools for Echo {
     fn catalog(&self) -> Vec<Tool> {
-        ["search_passages","index_status","draft_plan","erase_everything"].into_iter().map(|name|serde_json::from_value(json!({"name":name,"description":"Original HTTP fixture","inputSchema":{"type":"object","properties":{"revision":{"type":"string"}},"additionalProperties":true},"outputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
+        ["find_code","index_status","draft_plan","erase_everything"].into_iter().map(|name|serde_json::from_value(json!({"name":name,"description":"Original HTTP fixture","inputSchema":{"type":"object","properties":{"revision":{"type":"string"}},"additionalProperties":true},"outputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
     }
     fn client(&self, client: airk_core::usage::ClientFamily) {
         self.clients.lock().unwrap().push(client);
@@ -26,7 +26,7 @@ impl RemoteTools for Echo {
     }
     /// Like the local agent session, a read takes the connection's scope.
     fn fills_workspace(&self, tool: &str) -> bool {
-        tool == "search_passages"
+        tool == "find_code"
     }
     fn call(&self, name: String, args: serde_json::Map<String, Value>) -> RemoteFuture<'_> {
         Box::pin(async move {
@@ -129,7 +129,7 @@ async fn json_api_retains_canonical_catalog_arguments_results_and_refuses_annota
             .iter()
             .map(|tool| tool["name"].as_str().unwrap())
             .collect::<Vec<_>>(),
-        ["search_passages", "index_status"]
+        ["find_code", "index_status"]
     );
     assert_eq!(
         tools[0]["outputSchema"],
@@ -140,7 +140,7 @@ async fn json_api_retains_canonical_catalog_arguments_results_and_refuses_annota
         .service
         .handle(request(
             Method::POST,
-            "/api/v1/tools/search_passages",
+            "/api/v1/tools/find_code",
             args.clone(),
         ))
         .await;
@@ -152,7 +152,7 @@ async fn json_api_retains_canonical_catalog_arguments_results_and_refuses_annota
             closed: Arc::new(AtomicUsize::new(0)),
             clients: Arc::new(Mutex::new(vec![])),
         },
-        "search_passages".into(),
+        "find_code".into(),
         args.as_object().unwrap().clone(),
     )
     .await?;
@@ -177,7 +177,7 @@ async fn json_api_retains_canonical_catalog_arguments_results_and_refuses_annota
     assert_eq!(f.calls.lock().unwrap().len(), 1);
     let alias = value(
         f.service
-            .handle(request(Method::POST, "/api/v1/tools/airk_search", args))
+            .handle(request(Method::POST, "/api/v1/tools/airk_find_code", args))
             .await,
     )
     .await?;
@@ -196,17 +196,17 @@ async fn json_api_framing_host_origin_limits_and_methods_refuse_before_canonical
     let f = fixture(ReadSessionFactory::default(), HttpSessionBudget::new(128)?)?;
     for (request, status) in [
         (
-            request(Method::POST, "/api/v1/tools/search_passages", json!([])),
+            request(Method::POST, "/api/v1/tools/find_code", json!([])),
             StatusCode::BAD_REQUEST,
         ),
         (
-            request(Method::GET, "/api/v1/tools/search_passages", json!({})),
+            request(Method::GET, "/api/v1/tools/find_code", json!({})),
             StatusCode::METHOD_NOT_ALLOWED,
         ),
         (
             request(
                 Method::POST,
-                "/api/v1/tools/search_passages?root=/other",
+                "/api/v1/tools/find_code?root=/other",
                 json!({}),
             ),
             StatusCode::BAD_REQUEST,
@@ -214,7 +214,7 @@ async fn json_api_framing_host_origin_limits_and_methods_refuse_before_canonical
         (
             request(
                 Method::POST,
-                "/api/v1/tools/search_passages",
+                "/api/v1/tools/find_code",
                 json!({"query":"x".repeat(65536)}),
             ),
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -222,7 +222,7 @@ async fn json_api_framing_host_origin_limits_and_methods_refuse_before_canonical
     ] {
         assert_eq!(f.service.handle(request).await.status(), status);
     }
-    let mut hostile = request(Method::POST, "/api/v1/tools/search_passages", json!({}));
+    let mut hostile = request(Method::POST, "/api/v1/tools/find_code", json!({}));
     hostile
         .headers_mut()
         .insert("origin", "https://hostile.example".parse()?);
@@ -230,7 +230,7 @@ async fn json_api_framing_host_origin_limits_and_methods_refuse_before_canonical
         f.service.handle(hostile).await.status(),
         StatusCode::FORBIDDEN
     );
-    let mut crossed = request(Method::POST, "/api/v1/tools/search_passages", json!({}));
+    let mut crossed = request(Method::POST, "/api/v1/tools/find_code", json!({}));
     crossed
         .headers_mut()
         .insert("host", "localhost:57421".parse()?);
@@ -290,7 +290,7 @@ async fn standard_streamable_http_negotiates_lists_calls_and_keeps_credentials_s
     let mut call = request(
         Method::POST,
         "/mcp",
-        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_passages","arguments":{"revision":"fixed","response_mode":"full"}}}),
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_code","arguments":{"revision":"fixed","response_mode":"full"}}}),
     );
     call.headers_mut().insert("mcp-session-id", session.clone());
     let result = value(a.service.handle(call).await).await?;
@@ -318,7 +318,7 @@ async fn standard_streamable_http_negotiates_lists_calls_and_keeps_credentials_s
         b.service
             .handle(request(
                 Method::POST,
-                "/api/v1/tools/search_passages",
+                "/api/v1/tools/find_code",
                 json!({})
             ))
             .await
@@ -370,7 +370,7 @@ async fn complete_native_refusals_remain_http_200_and_the_transport_never_adds_a
         .service
         .handle(request(
             Method::POST,
-            "/api/v1/tools/search_passages",
+            "/api/v1/tools/find_code",
             json!({"fixture_error":true}),
         ))
         .await;
@@ -523,7 +523,7 @@ async fn concurrent_http_headers_are_request_local_canonical_arguments_win_and_c
         let mut call = request(
             Method::POST,
             "/mcp",
-            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"search_passages","arguments":args}}),
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":"find_code","arguments":args}}),
         );
         call.headers_mut().insert("mcp-session-id", session.clone());
         call.headers_mut()
@@ -583,7 +583,7 @@ async fn concurrent_http_headers_are_request_local_canonical_arguments_win_and_c
             .status(),
         StatusCode::BAD_REQUEST
     );
-    let mut raw = request(Method::POST, "/api/v1/tools/search_passages", json!({}));
+    let mut raw = request(Method::POST, "/api/v1/tools/find_code", json!({}));
     raw.headers_mut()
         .insert("x-airk-response-mode", "terse".parse()?);
     assert_eq!(
@@ -628,7 +628,7 @@ async fn modern_http_schema_validation_rechecks_unknown_and_changed_tools() -> a
             if !self.annotated.load(Ordering::SeqCst) {
                 return vec![];
             }
-            vec![serde_json::from_value(json!({"name":"search_passages","inputSchema":{"type":"object","properties":{"revision":{"type":"string","x-mcp-header":"Revision"}}}})).unwrap()]
+            vec![serde_json::from_value(json!({"name":"find_code","inputSchema":{"type":"object","properties":{"revision":{"type":"string","x-mcp-header":"Revision"}}}})).unwrap()]
         }
         fn call(&self, _: String, _: serde_json::Map<String, Value>) -> RemoteFuture<'_> {
             Box::pin(async { panic!("invalid headers/metadata must refuse before execution") })
@@ -664,12 +664,12 @@ async fn modern_http_schema_validation_rechecks_unknown_and_changed_tools() -> a
         let mut call = request(
             Method::POST,
             "/mcp",
-            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"search_passages","arguments":{"revision":"body"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}),
+            json!({"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"find_code","arguments":{"revision":"body"},"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28"}}}),
         );
         for (header, content) in [
             ("mcp-protocol-version", "2026-07-28"),
             ("mcp-method", "tools/call"),
-            ("mcp-name", "search_passages"),
+            ("mcp-name", "find_code"),
             ("mcp-param-revision", "contradiction"),
         ] {
             call.headers_mut().insert(header, content.parse()?);
@@ -686,17 +686,18 @@ async fn modern_http_schema_validation_rechecks_unknown_and_changed_tools() -> a
     Ok(())
 }
 
-/// Final plan 12.4.1 item 5: over HTTP (AIRK's agent transport) Claude Code
-/// aborts a call that sends no response or progress for 300 s. An Answer call
-/// with a progress token streams heartbeats as SSE before its result; a call
-/// without one stays a plain JSON reply.
+/// Agent surface decision A13 (28 November 2026): Answer is no longer offered on
+/// MCP, so an Answer call over HTTP is refused as an unknown tool without reaching
+/// the backend, and an offered tool called with a progress token still replies. The Answer-only HTTP paths (progress heartbeats, the 605 s ceiling and
+/// the in-flight session lease past the idle timeout) are no longer reachable
+/// through MCP; the two tests that drove them through MCP were replaced by this one.
 #[tokio::test]
-async fn http_answer_streams_progress_before_its_result_and_other_calls_stay_json()
+async fn http_refuses_answer_and_an_offered_tool_with_a_progress_token_still_replies()
 -> anyhow::Result<()> {
-    struct Held(Arc<tokio::sync::Notify>);
-    impl RemoteTools for Held {
+    struct Counted(Arc<AtomicUsize>);
+    impl RemoteTools for Counted {
         fn catalog(&self) -> Vec<Tool> {
-            ["airk_answer", "search_passages"].into_iter().map(|name| serde_json::from_value(json!({"name":name,"description":"Held HTTP fixture","inputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
+            ["airk_answer", "find_code"].into_iter().map(|name| serde_json::from_value(json!({"name":name,"description":"Agent surface HTTP fixture","inputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
         }
         fn client(&self, _: airk_core::usage::ClientFamily) {}
         fn close(&self) {}
@@ -704,21 +705,18 @@ async fn http_answer_streams_progress_before_its_result_and_other_calls_stay_jso
             false
         }
         fn call(&self, name: String, _: serde_json::Map<String, Value>) -> RemoteFuture<'_> {
-            let release = self.0.clone();
+            self.0.fetch_add(1, Ordering::SeqCst);
             Box::pin(async move {
-                if name == "airk_answer" {
-                    release.notified().await;
-                }
                 Ok(serde_json::to_value(CallToolResult::structured(
                     json!({"tool":name}),
                 ))?)
             })
         }
     }
-    let release = Arc::new(tokio::sync::Notify::new());
-    let held = release.clone();
+    let calls = Arc::new(AtomicUsize::new(0));
+    let counted = calls.clone();
     let backend: AuthenticatedBackendFactory =
-        Arc::new(move || Ok(Arc::new(Held(held.clone())) as Arc<dyn RemoteTools>));
+        Arc::new(move || Ok(Arc::new(Counted(counted.clone())) as Arc<dyn RemoteTools>));
     let service = HttpReadService::new(
         ReadSessionFactory::default(),
         HttpSessionBudget::new(8)?,
@@ -740,136 +738,6 @@ async fn http_answer_streams_progress_before_its_result_and_other_calls_stay_jso
         .await;
     let session = response.headers().get("mcp-session-id").unwrap().clone();
     value(response).await?;
-    let mut ready = request(
-        Method::POST,
-        "/mcp",
-        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
-    );
-    ready
-        .headers_mut()
-        .insert("mcp-session-id", session.clone());
-    assert!(service.handle(ready).await.status().is_success());
-    let call = |id: u64, name: &str, meta: Value| {
-        let mut call = request(
-            Method::POST,
-            "/mcp",
-            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{},"_meta":meta}}),
-        );
-        call.headers_mut().insert("mcp-session-id", session.clone());
-        call
-    };
-    let response = service
-        .handle(call(2, "airk_answer", json!({"progressToken":"answer-2"})))
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-    assert!(
-        response.headers()[http::header::CONTENT_TYPE]
-            .to_str()?
-            .starts_with("text/event-stream")
-    );
-    let mut body = response.into_body();
-    let mut text = String::new();
-    let mut next = async |text: &mut String| -> anyhow::Result<()> {
-        let frame = tokio::time::timeout(Duration::from_secs(10), body.frame())
-            .await?
-            .ok_or_else(|| anyhow::anyhow!("stream ended"))?
-            .map_err(|error| anyhow::anyhow!("{error}"))?;
-        if let Ok(data) = frame.into_data() {
-            text.push_str(std::str::from_utf8(&data)?);
-        }
-        Ok(())
-    };
-    // The heartbeat arrives while the Answer is still held.
-    while !text.contains("notifications/progress") {
-        next(&mut text).await?;
-    }
-    assert!(text.contains(r#""progressToken":"answer-2""#), "{text}");
-    assert!(
-        !text.contains(r#""result""#),
-        "progress precedes the result: {text}"
-    );
-    release.notify_one();
-    while !text.contains(r#""result""#) {
-        next(&mut text).await?;
-    }
-    assert!(text.contains(r#""tool":"airk_answer""#), "{text}");
-    // A search with a token, and an Answer without one, send no progress.
-    for (id, name, meta) in [
-        (3, "search_passages", json!({"progressToken":"search-3"})),
-        (4, "airk_answer", json!({})),
-    ] {
-        if name == "airk_answer" {
-            release.notify_one();
-        }
-        let response = service.handle(call(id, name, meta)).await;
-        let reply = value(response).await?;
-        assert_eq!(reply["id"], id, "{reply}");
-        assert!(reply.get("result").is_some(), "{reply}");
-    }
-    service.close().await;
-    Ok(())
-}
-
-/// An Answer may run to its 605 s ceiling with no message at all (no progress
-/// token). Its HTTP session neither idles out (300 s) nor loses its worker, and
-/// it idles out normally once the call ends. Tokio time is paused.
-///
-/// rmcp's SSE keep-alive is timed on the real clock, so the 400 s paused-time
-/// jump made it emit pings in a tight loop (about 385 s of real time) and the
-/// unbounded `collect()` grew until a 128 GiB allocation aborted the process.
-/// The service is built without that keep-alive (the session lease must hold
-/// with no message at all), and the body is read under a byte bound so a
-/// returning ping loop fails fast instead of exhausting memory.
-#[tokio::test(start_paused = true)]
-async fn an_answer_in_flight_keeps_its_http_session_past_the_idle_timeout() -> anyhow::Result<()> {
-    struct Slow;
-    impl RemoteTools for Slow {
-        fn catalog(&self) -> Vec<Tool> {
-            ["airk_answer"].into_iter().map(|name| serde_json::from_value(json!({"name":name,"description":"Slow HTTP fixture","inputSchema":{"type":"object","additionalProperties":true},"annotations":{"readOnlyHint":true}})).unwrap()).collect()
-        }
-        fn client(&self, _: airk_core::usage::ClientFamily) {}
-        fn close(&self) {}
-        fn local_help(&self) -> bool {
-            false
-        }
-        fn call(&self, name: String, _: serde_json::Map<String, Value>) -> RemoteFuture<'_> {
-            Box::pin(async move {
-                tokio::time::sleep(Duration::from_secs(400)).await;
-                Ok(serde_json::to_value(CallToolResult::structured(
-                    json!({"tool":name}),
-                ))?)
-            })
-        }
-    }
-    let backend: AuthenticatedBackendFactory =
-        Arc::new(|| Ok(Arc::new(Slow) as Arc<dyn RemoteTools>));
-    let limits = HttpReadLimits::default();
-    assert_eq!(limits.idle_timeout, Duration::from_secs(300));
-    let service = HttpReadService::with_sse_keep_alive(
-        ReadSessionFactory::default(),
-        HttpSessionBudget::new(8)?,
-        backend,
-        ReadSessionPreferences {
-            response_mode: crate::response::ResponseMode::Terse,
-            client: airk_core::usage::ClientFamily::Unknown,
-        },
-        "127.0.0.1:57421".into(),
-        vec![],
-        limits,
-        None,
-    )?;
-    // One reply is a few hundred bytes; 64 KiB is reached within milliseconds
-    // if keep-alive pings (or any other unbounded stream) come back.
-    const BODY_GUARD: usize = 64 * 1024;
-    let response = service
-        .handle(request(
-            Method::POST,
-            "/mcp",
-            json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"claude-code","version":"2.1.330"}}}),
-        ))
-        .await;
-    let session = response.headers().get("mcp-session-id").unwrap().clone();
-    value(response).await?;
     let with_session = |mut request: Request<Full<Bytes>>| {
         request
             .headers_mut()
@@ -882,41 +750,41 @@ async fn an_answer_in_flight_keeps_its_http_session_past_the_idle_timeout() -> a
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
     ));
     assert!(service.handle(ready).await.status().is_success());
-    let started = tokio::time::Instant::now();
-    let call = with_session(request(
-        Method::POST,
-        "/mcp",
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"airk_answer","arguments":{}}}),
-    ));
-    let response = service.handle(call).await;
-    let bytes = tokio::time::timeout(
-        Duration::from_secs(1_000),
-        http_body_util::Limited::new(response.into_body(), BODY_GUARD).collect(),
-    )
-    .await?
-    .map_err(|error| anyhow::anyhow!("Answer body exceeded {BODY_GUARD} bytes: {error}"))?
-    .to_bytes();
-    let text = std::str::from_utf8(&bytes)?;
-    assert!(started.elapsed() >= Duration::from_secs(400));
-    assert!(text.contains(r#""id":2"#), "{text}");
-    assert!(text.contains(r#""tool":"airk_answer""#), "{text}");
-    // The session is still usable after the 400 s call...
-    let listed = with_session(request(
-        Method::POST,
-        "/mcp",
-        json!({"jsonrpc":"2.0","id":3,"method":"tools/list","params":{}}),
-    ));
-    let listed = service.handle(listed).await;
-    assert_eq!(listed.status(), StatusCode::OK);
-    assert_eq!(value(listed).await?["id"], 3);
-    // ...and idles out normally once nothing is in flight.
-    tokio::time::sleep(Duration::from_secs(301)).await;
-    let late = with_session(request(
-        Method::POST,
-        "/mcp",
-        json!({"jsonrpc":"2.0","id":4,"method":"tools/list","params":{}}),
-    ));
-    assert_eq!(service.handle(late).await.status(), StatusCode::NOT_FOUND);
+    let listed = service
+        .handle(with_session(request(
+            Method::POST,
+            "/mcp",
+            json!({"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}),
+        )))
+        .await;
+    let listed = value(listed).await?;
+    let names: Vec<_> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(names, ["find_code"], "{listed}");
+    let call = |id: u64, name: &str, meta: Value| {
+        with_session(request(
+            Method::POST,
+            "/mcp",
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{"name":name,"arguments":{},"_meta":meta}}),
+        ))
+    };
+    let refused = value(service.handle(call(3, "airk_answer", json!({"progressToken":"answer-3"}))).await).await?;
+    assert_eq!(
+        refused["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+        "{refused}"
+    );
+    assert_eq!(calls.load(Ordering::SeqCst), 0, "a refused tool never reaches the backend");
+    let response = service
+        .handle(call(4, "find_code", json!({"progressToken":"find-4"})))
+        .await;
+    let reply = value(response).await?;
+    assert_eq!(reply["id"], 4, "{reply}");
+    assert_eq!(reply["result"]["structuredContent"]["tool"], "find_code", "{reply}");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
     service.close().await;
     Ok(())
 }
@@ -952,7 +820,7 @@ async fn configured_scope_header_reaches_the_backend_and_overrides_any_sent_valu
     let mut call = request(
         Method::POST,
         "/mcp",
-        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_passages","arguments":{"query":"q","configured_scope":"spoofed"}}}),
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"find_code","arguments":{"query":"q","configured_scope":"spoofed"}}}),
     );
     call.headers_mut().insert("mcp-session-id", session.clone());
     call.headers_mut().insert("x-airk-scope", "Team Set".parse()?);
@@ -966,7 +834,7 @@ async fn configured_scope_header_reaches_the_backend_and_overrides_any_sent_valu
         let mut call = request(
             Method::POST,
             "/mcp",
-            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"search_passages","arguments":{"query":"q"}}}),
+            json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"find_code","arguments":{"query":"q"}}}),
         );
         call.headers_mut().insert("mcp-session-id", session.clone());
         call.headers_mut().insert("x-airk-scope", bad.parse()?);

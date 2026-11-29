@@ -169,3 +169,124 @@ stale program:
   reported and never fails an install, upgrade or uninstall.
 - Not yet covered: the macOS and Linux installers (outside this campaign's
   Windows scope).
+
+## Decision A9: the `find_code` reply, `airk.agent.find/1`
+
+Recorded 28 November 2026 for Phase 4 (plan section 10.4), before code; the
+names and schemas are the accepted answer to question 23 of section 6.10.
+Shapes: `airk-core/src/agent_assist/tools.rs`; lookup:
+`airk-kernel/src/agent_assist/find.rs`.
+
+Input, `FindRequest`: `query` (a name, a dotted or `::` name, or a phrase; 1 to
+512 bytes, no NUL), optional `kind` (`definition`, `uses`, `text`), optional
+`path` (an indexed path prefix, never absolute), optional `limit` (1 to 32,
+default 8) and `detail` (default false). Without `kind` the order is
+definitions first, then uses, then text. A phrase (anything that is not one
+name) is searched as text only.
+
+Output, `FindReply`:
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `airk.agent.find/1` |
+| `query`, `kind` | The input, echoed (`kind` absent when the default order was used) |
+| `revision` | The index revision the reply describes (`airk-r1:...`) |
+| `outcome` | `found`, `nothing_found` or `not_indexed` (the `path` filter names nothing indexed); all three are answers, not failures |
+| `results` | At most `limit` locations, each with `path`, `line`, `kind` (what matched), `role` (the file's role, decision A2), `name` and `range` of the enclosing definition when one is indexed, and `live` (`current` or `moved`). A definition also carries `uses` (how many places the lexical index finds the name, other than its own definitions), up to 3 `first_uses` (`path:line`) and up to 3 covering test files (`tests`, from `covering_tests`) |
+| `total` | Every location found before the cut; `total > results.len()` is a visible cut |
+| `dropped` | Locations left out because live confirmation could not confirm them |
+| `changed` | Cited files whose live bytes differ from the indexed ones |
+| `limit_reached` | `time` or `size` when a bound stopped the work; absent otherwise |
+
+`detail` adds each definition's `syntax_kind` and `signature` when indexed.
+
+## Decision A10: the `related_code` reply, `airk.agent.related/1`
+
+Input, `RelatedRequest`: exactly one of `target` (a path, a `path:line`, or a
+symbol name) or `change` (1 to 1,024 bytes saying what is to be changed);
+optional `purpose` (`change` or `trace`, default `change`); optional `since`
+(a revision from an earlier reply, to report what changed after it); optional
+`deadline_ms` (1 to 30,000) and `detail`.
+
+Output, `RelatedReply`:
+
+| Field | Meaning |
+| --- | --- |
+| `schema`, `purpose`, `revision` | `airk.agent.related/1`, the purpose served, the index revision |
+| `target` | What the input resolved to (`path:start-end` and name), or absent with `outcome` `nothing_found` / `not_indexed` |
+| `locations` | For `change`: 5 to 10 locations, each with `path`, `range`, `name`, `role` (`definition`, `caller`, `callee`, `configuration`, `document`), the file's role, `why` (one line built from index structure, never copied prose), `basis` (`fact` or `candidate`) and `live`. For `trace`: the path in order, entry point to outcome, with role `step` |
+| `more` | Further locations found beyond the cut |
+| `tests`, `commands` | The covering test files (path, tests inside, evidence) and the commands that run only those, from `covering_tests` of the target |
+| `changed` | Cited files changed since `since` (republished in the index) or edited in the working folder and not yet indexed |
+| `order` | `rule`, or `model` when the local model reranked (decision A12) |
+| `dropped`, `limit_reached`, `note` | As in A9; `note` says why nothing was found |
+
+Rules for both tools:
+
+- **A candidate edge is a fact only when the called name has exactly one
+  definition in scope.** Otherwise it is sent with `basis: candidate`, at most
+  two per name, and never in hook additions (question 13).
+- **Live confirmation (capability 7).** Before a location is sent, its file is
+  compared with the indexed bytes in the registered source root, read-only. An
+  unchanged file is `current`. A changed file is read (at most 4 MiB) and the
+  location is re-located by its first indexed line, else by its name, nearest
+  the indexed line: found is `moved` with the shifted range; not found, a
+  missing file, or a file that cannot be read is dropped and counted.
+- **Short by default.** A concise reply is at most 8 KiB of JSON for
+  `find_code` and 12 KiB for `related_code`; `detail` raises both to 32 KiB.
+  Entries are cut from the end and the cut is stated.
+- Scope is the connection's; a path outside it is refused as for every read.
+  Built from index structure only: no passage text is returned.
+- Nothing runs a test, writes into a repository or reads outside registered
+  roots.
+
+## Decision A11: time limits and typed errors
+
+- `find_code` works for at most 5 s; `related_code` for 15 s, or the caller's
+  `deadline_ms` up to 30 s (section 6.10, "Time limits"). At the limit the
+  reply holds what was found, with `limit_reached: time`. A late reply is
+  never padded with unconfirmed locations.
+- Errors are typed, as `{"error": {"code", "message"}}` in an error tool
+  result: `invalid_input` (a field out of bounds, both or neither of `target`
+  and `change`, an unknown `since`), `scope_refused` (the existing scope
+  refusal) and `index_unavailable` (no current publication). "Not indexed" and
+  "nothing found" are outcomes of a successful reply, not errors.
+
+## Decision A12: optional reranking with the local model
+
+`related_code` for `change` reorders its candidates with the resident local
+model only when the native owner reports the model ready (no load is waited
+for) and there are at least 12 candidates; the model sees the change text (or
+the target name) and the indexed text of each candidate's file through the
+canonical Focus path (`Kernel::focus_search`). Otherwise the order is by rule:
+definition, then callers and callees with facts before candidates, then
+configuration, then documents, each by path and line. The reply's `order`
+says which applied.
+
+## Decision A13: the agent surface becomes the two tools
+
+The user's decision on question 22 (28 November 2026): the seven tools
+`gather_context`, `search_passages`, `find_definition`,
+`find_identifier_occurrences`, `read_indexed_range`, `outline_file` and
+`list_indexed_files` are dropped from MCP outright, with no period of overlap
+and no replacement notice. `MCP_TOOLS` (`airk-core/src/tool_names.rs`) is
+exactly `find_code` and `related_code`, native `airk_find_code` and
+`airk_related_code`; their public and operation names are the same, so they
+need no rename row. Every other operation, the seven included, stays in the
+native catalog for the CLI (`airkctl tools call`), Explorer and Workbench,
+and an MCP call to any of them is refused as an unknown tool.
+
+The MCP server instructions, the only AIRK text an MCP client places in an
+agent's context, become one short statement of what the two tools return.
+`airkctl agents connect` writes only MCP and hook configuration; no product
+code installs a skill (checked 28 November 2026). The one skill file in the
+tree, `crates/airkctl/skills/airk-tools/SKILL.md`, still describes the seven
+dropped tools; only the study harness (`scripts/arbiter-answer-eval/`) reads
+it, and the running Gecko series checks its digest, so it is left in place
+and its removal is a follow-up for the harness owner. Help for people
+(`airk_help`, CLI help, Explorer help) keeps every operation.
+
+After a search or a read on tracing work, the after-tool hook offers two to
+four `related_code` locations with `basis: fact` (decision A10), confirmed in
+the working folder, once each a session and never a file the agent has
+already read; nothing when the search or read named no indexed definition.

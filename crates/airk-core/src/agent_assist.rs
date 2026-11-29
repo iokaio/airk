@@ -12,6 +12,7 @@ pub mod hook;
 pub mod locate;
 pub mod session;
 pub mod test_catalog;
+pub mod tools;
 
 #[cfg(test)]
 mod tests;

@@ -1857,7 +1857,7 @@ mod tests {
         output.write_all(b"{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{},\"clientInfo\":{\"name\":\"fixture\",\"version\":\"1\"}}}\n").await?;
         let initialized = lines.next_line().await?.expect("initialize response");
         assert!(serde_json::from_str::<serde_json::Value>(&initialized)?["result"].is_object());
-        output.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"airk_search\",\"arguments\":{}}}\n").await?;
+        output.write_all(b"{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{\"name\":\"airk_find_code\",\"arguments\":{}}}\n").await?;
         began.notified().await;
         if overflow {
             output
@@ -2156,7 +2156,7 @@ mod tests {
                     args.insert("response_mode".into(), mode.into());
                 }
                 let result = client
-                    .call_tool(CallToolRequestParams::new("airk_search").with_arguments(args))
+                    .call_tool(CallToolRequestParams::new("airk_find_code").with_arguments(args))
                     .await?;
                 let value: serde_json::Value =
                     serde_json::from_str(&result.content[0].as_text().unwrap().text)?;
