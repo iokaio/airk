@@ -58,6 +58,22 @@ Answer's ceiling).
 - **Evidence:** private receipts under `answer-loop\mcp-idle` (logs listed in
   `docs/arbiter/answer-loop-changes.md` entry 18).
 
+## Answer and progress after the agent catalog change (29 November 2026)
+
+The agent MCP endpoint lists `find_code`, `related_code` and `airk_help`.
+An Answer call on `/mcp` returns `UNKNOWN_TOOL` before backend dispatch.
+The gateway checks that a supported read carrying a progress token completes
+with its own result and does not emit an Answer heartbeat.
+
+The operator JSON read at `POST /api/v1/tools/gather_context` returns its
+completed canonical packet. The real HTTP/1.1 connection test holds that
+read for 130 seconds. A separate delayed-stream check applies the 120-second
+ordinary bound and the widened Answer bound at both the stream and socket
+write. Native request cancellation continues to fence delivery at the socket.
+The progress reporter's token and notification ordering are checked in
+`progress::tests`. The streaming MCP behavior described below was exercised
+against the catalog in use on 22 November.
+
 ## Closed gap: a live HTTPS Answer past 120 s (L2 deviation 10, 22 November 2026)
 
 - **Fault:** nothing showed that a live TLS connection keeps an Answer open
