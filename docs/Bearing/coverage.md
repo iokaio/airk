@@ -21,7 +21,7 @@ The decision window identifies the last useful point for delivery. An unobserved
 
 | ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| C2 | Change generated behavior | Generated-file read, before first edit | Trace the output to its rule and the maintained owner of the requested field or formatting. Verify behavior after regeneration. | A handwritten neighbor or ambiguous composite receives no owner hint. | **Complete with exceptions** (user decision, 29 Nov 2026). The delivered slice verifies the generator through a strict recognizer: a Python top-level function returning a path-keyed dict literal, plus inputs from recognized read calls. It gives a conditional hint naming the generator and its inputs, and stays silent for handwritten, stale, unrecognized or unverifiable files. Exceptions: (1) no field-owner hint; munarium's HTTP-path request gets the conditional hint, because A14 clues cannot name a non-code field and the resolver does not trace OpenAPI route keys; (2) Python generators of the recognized shape only; (3) no regeneration or consumer-behavior proof; (4) the switch ships off. [Challenges](ledger.md#29-november-2026--c2-complete-with-exceptions-and-recorded-decisions) | Open: no installed delivery proof | Unsampled |
+| C2 | Change generated behavior | Generated-file read, before first edit | Trace the output to its rule and the maintained owner of the requested field or formatting. Verify behavior after regeneration. | A handwritten neighbor or ambiguous composite receives no owner hint. | **Complete with exceptions** (user decision, 29 Nov 2026). The delivered slice verifies the generator through a strict recognizer: a Python top-level function returning a path-keyed dict literal, plus inputs from recognized read calls. It gives a conditional hint naming the generator and its inputs, and stays silent for handwritten, stale, unrecognized or unverifiable files. Exceptions: (0) residual hook-path risks accepted under the user's close-with-exceptions direction: a parent component or link replaced mid-read (TOCTOU), uninterruptible blocking disk calls, and synchronous persistence under the lock, all with the switch off by default; (1) no field-owner hint; munarium's HTTP-path request gets the conditional hint, because A14 clues cannot name a non-code field and the resolver does not trace OpenAPI route keys; (2) Python generators of the recognized shape only; (3) no regeneration or consumer-behavior proof; (4) the switch ships off. [Challenges](ledger.md#29-november-2026--c2-complete-with-exceptions-and-recorded-decisions) | Open: no installed delivery proof | Unsampled |
 | C9 | Fix a contended write | Writer read, before the patch | Match the storage key and transaction owner to a proven sibling. Check persistent results under contention and retry. | A similar writer for another key supplies no locking advice. | Open | Open | Open |
 | N1 | Find a regression outside the diff | Changed-branch read, before the finding | An unchanged reachable caller observes a specific base/head behavior difference. | A dead branch or behavior-preserving refactor produces no finding. | Open | Open | Open |
 | N15 | Explain an architecture path | Entry-point read, before drawing an edge | Follow registered, directed handoffs for the active profile and preserve process boundaries. | A retired backend with the same name stays out of the active flow. | Open | Open | Open |
@@ -122,6 +122,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | C8 | `C8-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N3 | `N3-fixture-copilot-1` (Copilot) | `N3-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
+| N10 | `N10-fixture-codex-1` (Codex) | In progress (Copilot) | munarium | Key pending |
 | N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Ready for implementation |
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
@@ -130,11 +131,13 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N21 | `N21-fixture-grok-1` (Grok) | `N21-oracle-copilot-1` (Copilot) | munarium | Ready. The two-owner control is seeded only, because munarium's CODEOWNERS has a single owner |
 | N22 | `N22-fixture-grok-1` (Grok) | `N22-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N24 | `N24-fixture-grok-1` (Grok) | `N24-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
-| N25 | `N25-fixture-claude-1` (Claude worker) | Not started (Grok) | ServiceWire | Key pending |
-| N30 | `N30-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
-| N34 | `N34-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
+| N25 | `N25-fixture-claude-1` (Claude worker) | In progress (Grok) | ServiceWire | Key pending |
+| N30 | `N30-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
+| N31 | `N31-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
+| N34 | `N34-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
+| N36 | `N36-fixture-grok-1` (Grok) | In progress (Copilot) | ServiceWire | Key pending |
 
-The 35 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
+The 32 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
 
 ## Study tracking
 

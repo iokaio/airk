@@ -672,3 +672,41 @@ The coordinator checked the exception lines. Report: `artifacts/bearing/returns/
 - **Other repositories:** munarium and askthefiles have no committed paired results.
 
 The coordinator checked `performance.md:37` (NpConn row) and `:129` (15.86 us). Report: `artifacts/bearing/returns/N25-fixture-claude-1.report.md` (`E3B0C442…`). Grok seals the key; the Claude seats cannot.
+
+**Returns verified:**
+
+- **N10-fixture-codex-1.** munarium v1.2.1 tutorial. `-ReceiptPath` first appears in `v1.3.0` (`matrix/test.ps1:7`, `server/gates.ps1:5`) and is absent from `v1.2.1`, which the coordinator confirmed. The offline `git archive` preflight exposed a hidden cold-cache prerequisite (Cargo exit 101 on a missing prost). Report: `artifacts/bearing/returns/N10-fixture-codex-1.report.md` (`DF671CFE…`). Codex's scratch under its worktree `target/` is 0.02 GB.
+- **N31-fixture-copilot-1.** munarium isolated PDF decision (`pdf-isolation-measurements.md:131-144`). Inline and isolated are comparable. The Windows Job Object was measured differently. Native engines, Kubernetes cgroups, REST latency and OCR were never measured. The recorded CPU margin and core-dump finding are counterevidence. Report (`225AE8CE…`).
+- **N36-fixture-grok-1.** ServiceWire. #80 and #81 come from the same release but have different causes. The thread-pool TCP timeout is one defect recorded three times, and the `TestPorts.cs` comment describing it is stale. Coordinator check: `README.md:144-145`. The full fixture is in the sealed Grok history. **Every case in Grok's group now has a fixture.**
+
+**C2 attempt 3 safety review: rejected.**
+
+- **Blockers:**
+  - a parent component swapped mid-read (TOCTOU) and FIFO opens;
+  - unbounded recursion on deep nesting, which can abort the process;
+  - an allocation sized after a stat change;
+  - a new prompt's lookup that delays invalidation of the old ticket.
+- **Should-fix:** blocking disk calls holding slots; `sync_all` under the lock; a poisoned mutex or C2 `Err` producing a hook failure; missing tests.
+
+**Coordinator decision:** the user's direction is to close C2 with exceptions and move on, so there is no further full review cycle.
+
+- **Attempt 4 (dispatch `ctx_7c40b94c984a)` fixes four cheap items:**
+  - a nesting-depth cap;
+  - strictly bounded reads;
+  - fail-open on poisoned locks and C2 errors;
+  - prompt invalidation before lookup, if it can be done without restructuring.
+- **Contract decisions applied in the same attempt:** the key now enters the digest normally, and the switch defaults to **off**.
+- **New C2 exceptions:**
+  - TOCTOU parent or link replacement during a read;
+  - uninterruptible blocking disk calls;
+  - synchronous persistence under the lock.
+
+  These are justified because the threat requires local modification of the user's own worktree and the switch ships off.
+- **Review:** the coordinator reviews only these changes, then integrates. `D:\code\Github\airk\target` is lent to the worker again.
+
+**Key batches dispatched:**
+
+- **keys-grok-2:** Grok seals N25, N30, N31 and N34 (dispatch `ctx_219676691c5c`).
+- **keys-copilot-2:** Copilot seals N10 and N36 (dispatch `ctx_0fc464ee1ffa`).
+
+No seat seals a case it built.
