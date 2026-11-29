@@ -7,7 +7,7 @@ import type { NavigationFilters } from '../explorerDrafts';
 import { parseRoute, Route, routeKey, WORKSPACES } from '../explorerRoutes';
 import { OutlineScreen, ReferencesScreen, SymbolsScreen } from './code';
 import { DocumentFactsScreen } from './docs';
-import { ChangesScreen, CheckerScreen, InspectorScreen } from './evidence';
+import { CheckerScreen, InspectorScreen } from './evidence';
 import { HelpScreen } from './help';
 import { ManagementUnavailable, MANAGEMENT_ROUTES, type AdminLink } from './adminLinks';
 import { RecipesScreen, SearchScreen } from './search';
@@ -36,7 +36,7 @@ export interface ScreenProps {
     /** Open Evidence › Inspector for a host-issued citation handle. */
     inspect(ref: string): void;
     inspectRef?: string;
-    /** Publication tokens observed in this session, newest first (Changes baselines). */
+    /** Publication tokens observed in this session, newest first. */
     publications: readonly { token: string; observedAt: number }[];
 }
 
@@ -63,7 +63,6 @@ export const SCREENS: Record<string, (props: ScreenProps) => JSX.Element> = {
     'docs/facts': DocumentFactsScreen,
     'evidence/inspector': InspectorScreen,
     'evidence/checker': CheckerScreen,
-    'evidence/changes': ChangesScreen,
     'review/changes': ReviewChangesScreen,
     'review/impact': ReviewImpactScreen,
     'review/tests': ReviewTestsScreen,

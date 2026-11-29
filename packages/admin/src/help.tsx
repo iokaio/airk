@@ -170,7 +170,7 @@ type ToolEntry = { name: string; description: string };
 const bare = (name: string): string => (name.startsWith('airk_') ? name.slice(5) : name);
 
 const GROUPS: [string, (name: string) => boolean][] = [
-  ['Search and read', (n) => ['search', 'read_file', 'context', 'file_info', 'changes', 'query_scope', 'parse'].includes(n)],
+  ['Search and read', (n) => ['search', 'read_file', 'context', 'file_info', 'query_scope', 'parse'].includes(n)],
   [
     'Code navigation',
     (n) => ['symbols', 'references', 'code_facts', 'outline', 'imports', 'relationships'].includes(n) || n.startsWith('code'),

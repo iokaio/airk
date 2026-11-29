@@ -36,7 +36,7 @@ test('all eleven browser deep links survive grouping and Help navigation remains
 });
 
 test('retained editor evidence workflows and management links still parse without authority changes', () => {
-  for (const route of ['code/symbols', 'code/references', 'code/outline', 'docs/facts', 'evidence/inspector', 'evidence/checker', 'evidence/changes',
+  for (const route of ['code/symbols', 'code/references', 'code/outline', 'docs/facts', 'evidence/inspector', 'evidence/checker',
     'review/changes', 'review/impact', 'review/tests', 'strategies/library', 'strategies/studio', 'strategies/planner',
     'indexing/window', 'indexing/projects', 'manage/overview', 'manage/storage', 'manage/repair', 'manage/usage', 'manage/logs']) assert.ok(actual.editorRoute(route), route);
   assert.equal(actual.editorDestination('manage/logs'), 'activity'); assert.equal(actual.editorDestination('manage/repair'), 'service');
@@ -47,7 +47,7 @@ test('retained editor evidence workflows and management links still parse withou
 
 test('Evidence tools retains every guided route and browser limitations without inventing a generic runner',()=>{
   assert.deepEqual(actual.EVIDENCE_TOOLS.flatMap(group=>group.entries.map(([route])=>route)),[
-    'code/symbols','code/references','code/outline','docs/facts','evidence/inspector','evidence/checker','evidence/changes',
+    'code/symbols','code/references','code/outline','docs/facts','evidence/inspector','evidence/checker',
     'review/changes','review/impact','review/tests','strategies/library','strategies/studio','strategies/planner']);
   for(const [route,destination] of [['code/symbols','code'],['docs/facts','docs'],['evidence/checker','evidence'],['review/tests','review'],['strategies/planner','strategies']]){
     assert.ok(actual.editorRoute(route));assert.equal(actual.editorDestination(route),destination);assert.equal(actual.isEvidenceToolRoute(route),true);
@@ -72,7 +72,7 @@ test('owning native Explorer catalog includes the inert hub while retaining ever
   const tool=catalog.find(tool=>tool.name==='airk_explorer_suggest_navigation');assert.ok(tool);
   assert.deepEqual(tool.inputSchema.properties.route.enum,[
     'overview','search/query','search/recipes','search/tools','code/symbols','code/references','code/outline','docs/facts',
-    'evidence/inspector','evidence/checker','evidence/changes','review/changes','review/impact','review/tests',
+    'evidence/inspector','evidence/checker','review/changes','review/impact','review/tests',
     'strategies/library','strategies/studio','strategies/planner','indexing/window','indexing/library','indexing/projects',
     'manage/overview','manage/activity','manage/storage','manage/repair','manage/service','manage/agents','manage/usage','manage/logs','help']);
 });

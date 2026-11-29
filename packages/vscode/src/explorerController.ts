@@ -13,7 +13,7 @@ import { formatRoute, parseRoute, WORKSPACES } from './explorerRoutes';
 import { continueFacts, FactHandles, runFacts, scoped } from './explorerFacts';
 import { agentFactRequest, sessionsView, type AgentFactInput, type AgentFactView } from './agentFacts';
 import { invalidAgentFactInput, runAgentFact } from './explorerAgentFacts';
-import { changesSince, checkCitations, inspect } from './explorerInspect';
+import { checkCitations, inspect } from './explorerInspect';
 import { managementView, panelDetails } from './explorerManagement';
 import { originArgs, originatingResult, passageView, RefRegistry, searchArgs, searchView } from './explorerSearch';
 import { headline, headlineWork, statusSummary, scalarWithRetainedDetails } from './explorerStatus';
@@ -1099,12 +1099,6 @@ export class ExplorerController implements vscode.Disposable {
                 const typed = message as WebviewMessageOf<'evidence.check'>, project = this.requireProject();
                 return checkCitations(this.session(), this.refs, project, typed.text, dirtyFile);
             }
-            case 'evidence.changes': {
-                const typed = message as WebviewMessageOf<'evidence.changes'>;
-                this.requireProject();
-                return changesSince(this.session(), typed.since, typed.limit, this.facts, this.requireProject());
-            }
-            case 'evidence.changesMore': return changesSince(this.session(), '', 50, this.facts, this.requireProject(), message.more);
             case 'help.engine': {
                 const typed = message as WebviewMessageOf<'help.engine'>;
                 this.requireProject();

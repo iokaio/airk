@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 import { Notice, noticeKey } from './notices';
 import { useEffect, useState } from 'preact/hooks';
-import { ChangesView, CitationCheckView, InspectView } from '../explorerContracts';
+import { CitationCheckView, InspectView } from '../explorerContracts';
 import { request } from './api';
 import { CompleteNativeResponse, Facts } from './components';
 import { OpenButton, useAsync } from './facts';
@@ -114,46 +114,6 @@ export function CheckerScreen(props: ScreenProps) {
                     </table>
                     {!!view.value.sourceVerifications?.length && <details><summary>Dated native source checks</summary><pre>{JSON.stringify(view.value.sourceVerifications, null, 2)}</pre></details>}
                 </div>
-            )}
-        </div>
-    );
-}
-
-export function ChangesScreen(props: ScreenProps) {
-    const [since, setSince] = useState(navigationFilters(props, 'evidence/changes').since ?? props.publications[1]?.token ?? '');
-    const view = useAsync<ChangesView>();
-    const valid = /^airk-r1:[0-9A-Za-z:_-]+$/.test(since) && since.length <= 256;
-    return (
-        <div>
-            <form class="search-form" onSubmit={event => { event.preventDefault(); if (valid) { void view.run(() => request<ChangesView>('evidence.changes', { since, limit: 50 })); } }}>
-                <label class="grow">Since publication
-                    <input value={since} maxLength={256} placeholder="airk-r1:… (from a plan, a report or this session)" onInput={event => setSince((event.target as HTMLInputElement).value.trim())} />
-                </label>
-                <button type="submit" disabled={view.busy || !valid}>{view.busy ? 'Comparing…' : 'Show changes'}</button>
-            </form>
-            {props.publications.length > 0 && (
-                <p class="muted">Seen in this session: {props.publications.map(entry => (
-                    <button type="button" class="chip" key={entry.token} title={entry.token} onClick={() => setSince(entry.token)}>{shortToken(entry.token)} · {ago(entry.observedAt)}</button>
-                ))}</p>
-            )}
-            <p class="muted">Changes are bounded observations between two publications; they do not prove filesystem intent, and unavailable baselines are reported as such.</p>
-            {view.error && <Notice noticeKey={noticeKey("evidence-error", view.error)} role="alert"><p>{view.error}</p></Notice>}
-            {view.value && (
-                <section>
-                    <p class="result-meta"><strong>{view.value.items.length} changes{view.value.truncated ? ' · more may exist' : ''}</strong> · baseline {view.value.baseline.replaceAll('_', ' ')}
-                        {' · '}now <span title={view.value.publication}>{shortToken(view.value.publication)}</span></p>
-                    {!view.value.items.length && <p class="callout">{view.value.baseline === 'verified' ? 'No indexed change was observed in this bounded comparison; inspect coverage before relying on it.' : 'The baseline is unavailable or unverified. An empty response does not establish that nothing changed.'}</p>}
-                    <ul class="hits">{view.value.items.map((item, index) => (
-                        <li key={index} class="hit card"><code class="path">{item.path ?? `(${item.subject})`}</code> <span class="tag">{item.subject}</span>
-                            {item.causes.map(cause => <span class="tag" key={cause}>{cause.replaceAll('_', ' ')}</span>)}
-                            {item.dimensions.length > 0 && <p class="muted">changed: {item.dimensions.join(', ')}</p>}</li>
-                    ))}</ul>
-                    {view.value.more && <button disabled={view.busy} onClick={() => {
-                        const prior = view.value!;
-                        void view.run(async () => { const next = await request<ChangesView>('evidence.changesMore', { more: prior.more! }); return { ...next, items: [...prior.items, ...next.items] }; });
-                    }}>Load more changes</button>}
-                    {view.value.coverage.length > 0 && <details><summary>Coverage</summary><ul>{view.value.coverage.map(line => <li key={line}>{line}</li>)}</ul></details>}
-                </section>
             )}
         </div>
     );

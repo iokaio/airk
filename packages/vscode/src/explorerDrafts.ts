@@ -41,7 +41,7 @@ export type ManagementIntent = keyof typeof MANAGEMENT_INTENTS;
 export function destinationOf(body: DraftBody): string {
     return body.kind === 'search' && body.search.project_ids ? 'workbench/search' : body.kind === 'navigation' ? ROUTE_ALIASES[body.route] ?? body.route : body.kind === 'review' ? `review/${body.scope}` : body.kind === 'management' ? MANAGEMENT_INTENTS[body.intent].route : DESTINATIONS[body.kind];
 }
-export interface NavigationFilters { readonly name?: string; readonly path_prefix?: string; readonly kind?: string; readonly text?: string; readonly since?: string }
+export interface NavigationFilters { readonly name?: string; readonly path_prefix?: string; readonly kind?: string; readonly text?: string }
 export const navigationFilters = (props: { navigation?: { route: string; filters: NavigationFilters } }, route: string): NavigationFilters => props.navigation?.route === route ? props.navigation.filters : {};
 export type ProposalStatus = 'pending_review' | 'applied' | 'rejected' | 'deferred' | 'expired' | 'conflicted';
 
@@ -251,7 +251,7 @@ function navigationBody(value: Record<string, unknown>, errors: string[]): Draft
         errors.push('route must name an implemented Explorer route'); return undefined;
     }
     const allowed: Record<string, readonly string[]> = { 'code/symbols': ['name', 'path_prefix'], 'code/references': ['name', 'path_prefix'],
-        'docs/facts': ['name', 'path_prefix', 'kind'], 'evidence/checker': ['text'], 'evidence/changes': ['since'] };
+        'docs/facts': ['name', 'path_prefix', 'kind'], 'evidence/checker': ['text'] };
     const filters = value.filters ?? {};
     if (!record(filters)) { errors.push('filters must be an object'); return undefined; }
     keys(filters, allowed[value.route] ?? [], [], 'filters', errors);
@@ -259,7 +259,6 @@ function navigationBody(value: Record<string, unknown>, errors: string[]): Draft
         const max = key === 'text' ? 8000 : key === 'path_prefix' ? 1024 : 256;
         if (!text(entry, max)) { errors.push(`filters.${key}: invalid text`); }
         if (key === 'path_prefix' && (typeof entry !== 'string' || !safePrefix(entry))) { errors.push('filters.path_prefix: relative literal prefix required'); }
-        if (key === 'since' && (typeof entry !== 'string' || !/^airk-r1:[0-9A-Za-z:_-]+$/.test(entry))) { errors.push('filters.since: publication token required'); }
         if (key === 'kind' && !['any', 'requirement', 'decision', 'design', 'architecture', 'feature', 'acceptance', 'date', 'section', 'table_row', 'table_cell'].includes(String(entry))) { errors.push('filters.kind: unsupported document kind'); }
     }
     if (value.note !== undefined && !text(value.note, 1000)) { errors.push('note must be 1–1000 characters'); }

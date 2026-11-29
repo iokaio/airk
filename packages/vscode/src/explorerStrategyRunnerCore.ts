@@ -188,13 +188,6 @@ export async function runStrategy(request: RunRequest, deps: RunDependencies): P
                     factsFor(step, spec.tool as NativeTool, bound, result.payload, result.publication, output);
                     break;
                 }
-                case 'airk.changes': {
-                    const result = await call('airk_changes', { ...args(step), max_bytes: 16384 });
-                    const items = Array.isArray(result.payload.changes) ? result.payload.changes.length : Array.isArray(result.payload.items) ? result.payload.items.length : 0;
-                    reports.push({ id: step.id, op: step.op, calls: calls - before, records: 0, outcome: 'ok', message: `${items} change record(s)` });
-                    outputs.set(step.id, output);
-                    continue;
-                }
                 case 'airk.fileInfo': {
                     await pool(fanout(step, [...new Set(input!.locations.map(location => location.path))]), async path => {
                         const located = await source(path);

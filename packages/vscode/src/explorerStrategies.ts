@@ -47,7 +47,6 @@ export const OPERATORS = {
         args: { kind: { kind: 'enum', values: ['requirement', 'decision', 'design', 'architecture', 'feature', 'acceptance'] }, name: TEXT, path_prefix: PATH, limit: LIMIT } },
     'airk.outline': { title: 'Read the structural outline of each input path', stage: 'retrieval', tool: 'airk_outline', args: { limit: LIMIT }, input: 'locations' },
     'airk.readFile': { title: 'Capture indexed source lines and citations', stage: 'retrieval', tool: 'airk_read_file', args: { context: { kind: 'int', min: 0, max: 40 } }, input: 'locations' },
-    'airk.changes': { title: 'Validate remembered evidence on the current publication', stage: 'retrieval', tool: 'airk_changes', args: { since: { kind: 'text', max: 256 }, limit: LIMIT }, required: ['since'] },
     'host.hashSavedFiles': { title: 'Verify saved sources through the native owner', stage: 'host', args: {}, input: 'locations' },
     'host.gitDiff': { title: 'Read the selected Git diff and changed paths', stage: 'host', args: {}, unavailable: 'Git changes arrive with the Review workspace.' },
     'host.readSavedText': { title: 'Read saved text outside the index', stage: 'host', args: {}, unavailable: 'Reading saved text outside the index is not offered in this version.' },
@@ -60,7 +59,7 @@ export const OPERATORS = {
 export type OperatorId = keyof typeof OPERATORS;
 /** Steps whose results are cited locations or native symbol ids, usable as fan-out input. */
 const LOCATION_SOURCES: readonly string[] = ['airk.search', 'airk.listFiles', 'airk.fileInfo', 'airk.symbols', 'airk.imports', 'airk.codeFacts', 'airk.relationships',
-    'airk.references', 'airk.documentFacts', 'airk.outline', 'airk.readFile', 'airk.changes', 'host.gitDiff'];
+    'airk.references', 'airk.documentFacts', 'airk.outline', 'airk.readFile', 'host.gitDiff'];
 const SYMBOL_SOURCES: readonly string[] = ['airk.symbols', 'airk.codeFacts', 'airk.relationships'];
 export const operator = (id: string): OperatorSpec | undefined => Object.hasOwn(OPERATORS, id) ? (OPERATORS as Record<string, OperatorSpec>)[id] : undefined;
 
@@ -200,7 +199,7 @@ export function bind(text: string, params: Readonly<Record<string, string>>, sco
 }
 
 // ---- Core template pack (25 templates, 6 categories). Three are runnable; the rest are labeled Preview.
-type Shorthand = 'status' | 'search' | 'files' | 'fileInfo' | 'symbols' | 'imports' | 'codeFacts' | 'relations' | 'refs' | 'docs' | 'outline' | 'read' | 'changes' | 'git' | 'live';
+type Shorthand = 'status' | 'search' | 'files' | 'fileInfo' | 'symbols' | 'imports' | 'codeFacts' | 'relations' | 'refs' | 'docs' | 'outline' | 'read' | 'git' | 'live';
 const SHORTHAND: Record<Shorthand, (steps: StrategyStep[]) => StrategyStep> = {
     status: () => ({ id: 'status', op: 'airk.status', args: {} }),
     search: () => ({ id: 'search', op: 'airk.search', args: { query: '${params.query}', path_prefix: '${scope.pathPrefix}', limit: 20 } }),
@@ -215,13 +214,12 @@ const SHORTHAND: Record<Shorthand, (steps: StrategyStep[]) => StrategyStep> = {
     docs: () => ({ id: 'documents', op: 'airk.documentFacts', args: { name: '${params.query}', path_prefix: '${scope.pathPrefix}', limit: 20 } }),
     outline: steps => ({ id: 'outline', op: 'airk.outline', args: { limit: 40 }, input: lastLocations(steps) }),
     read: steps => ({ id: 'read', op: 'airk.readFile', args: { context: 6 }, input: lastLocations(steps) }),
-    changes: () => ({ id: 'changes', op: 'airk.changes', args: { since: '${params.since}', limit: 50 } }),
     git: () => ({ id: 'git-diff', op: 'host.gitDiff', args: {} }),
     live: steps => ({ id: 'live', op: 'host.hashSavedFiles', args: {}, input: lastLocations(steps) }),
 };
 function lastLocations(steps: readonly StrategyStep[]): string {
     for (let index = steps.length - 1; index >= 0; index--) {
-        if (LOCATION_SOURCES.includes(steps[index].op) && steps[index].op !== 'airk.changes') { return steps[index].id; }
+        if (LOCATION_SOURCES.includes(steps[index].op)) { return steps[index].id; }
     }
     return steps[0]?.id ?? 'status';
 }
@@ -229,7 +227,6 @@ function lastLocations(steps: readonly StrategyStep[]): string {
 const PARAMS: Record<string, StrategyParam> = {
     query: { name: 'query', label: 'Search words', kind: 'text', required: true },
     symbol: { name: 'symbol', label: 'Symbol or identifier', kind: 'text', required: true },
-    since: { name: 'since', label: 'Remembered publication token (airk-r1:…)', kind: 'text', required: true },
 };
 const GATES = ['Do not claim success without running the relevant tests or checks.', 'Report files changed, commands run and their results.', 'Cite every claim with path:line.'];
 
@@ -255,7 +252,7 @@ const TEMPLATES: readonly Template[] = [
     { id: 'doc-update', title: 'Update technical documentation', category: 'Documentation', summary: 'Gather changed APIs, evidence and adjacent documentation.', steps: ['status', 'git', 'docs', 'symbols', 'read'] },
     { id: 'doc-trace', title: 'Trace a requirement', category: 'Documentation', summary: 'Link cited requirement statements to candidate source and tests.', steps: ['status', 'docs', 'search', 'refs'], preview: 'Shown for reference; not yet qualified to run.' },
     { id: 'doc-onboard', title: 'Write onboarding material', category: 'Documentation', summary: 'Collect entry points, structure and runnable conventions.', steps: ['status', 'files', 'outline', 'search', 'read'], preview: 'Shown for reference; not yet qualified to run.' },
-    { id: 'doc-release', title: 'Draft release notes', category: 'Documentation', summary: 'Collect Git changes, documented features and verified files.', steps: ['status', 'git', 'docs', 'changes'] },
+    { id: 'doc-release', title: 'Draft release notes', category: 'Documentation', summary: 'Collect Git changes, documented features and verified files.', steps: ['status', 'git', 'docs'] },
     { id: 'sec-review', title: 'Review input validation', category: 'Quality', summary: 'Identify candidate parsing and validation paths for human security review.', steps: ['status', 'search', 'codeFacts', 'read'], preview: 'Quality rule findings are planned; this template is shown for reference.' },
     { id: 'quality-clean', title: 'Address code quality findings', category: 'Quality', summary: 'Turn deterministic findings into a prioritized repair prompt.', steps: ['status', 'codeFacts', 'read'], preview: 'Quality rule findings are planned; this template is shown for reference.' },
     { id: 'config', title: 'Audit configuration changes', category: 'Quality', summary: 'Gather config keys, references and affected modules.', steps: ['status', 'files', 'search', 'refs', 'read'], preview: 'Shown for reference; not yet qualified to run.' },

@@ -450,18 +450,6 @@ export interface CitationCheckView {
     readonly publication?: string;
 }
 
-export interface ChangeItemView { readonly path?: string; readonly subject: string; readonly causes: readonly string[]; readonly dimensions: readonly string[]; readonly observations?: number }
-export interface ChangesView {
-    readonly more?: string;
-    readonly since: string;
-    readonly baseline: string;
-    readonly status: string;
-    readonly items: readonly ChangeItemView[];
-    readonly truncated: boolean;
-    readonly publication?: string;
-    readonly coverage: readonly string[];
-}
-
 export type WorkspaceFileKind = 'plans' | 'strategies' | 'recipes';
 export interface WorkspaceFilesView {
     readonly kind: WorkspaceFileKind;
@@ -811,8 +799,6 @@ export const WEBVIEW_MESSAGES = {
         tool: { kind: 'string', min: 1, max: 128, pattern: /^airk_[a-z_]+$/, optional: true }, startLine: { kind: 'int', min: 1, max: 100000, optional: true } },
     'evidence.inspect': { ref: { ...REF, optional: true } },
     'evidence.check': { text: { kind: 'string', min: 1, max: 65536 } },
-    'evidence.changes': { since: { kind: 'string', min: 9, max: 256, pattern: /^airk-r1:[0-9A-Za-z:_-]+$/ }, limit: { kind: 'int', min: 1, max: 100 } },
-    'evidence.changesMore': { more: REF },
     'docs.facts': {
         kind: { kind: 'enum', values: ['any', 'requirement', 'decision', 'design', 'architecture', 'feature', 'acceptance', 'date', 'section', 'table_row', 'table_cell'] },
         name: { kind: 'string', max: 256, optional: true }, pathPrefix: { kind: 'string', max: 1024, optional: true }, limit: { kind: 'int', min: 1, max: 100 },

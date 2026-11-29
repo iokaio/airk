@@ -9,7 +9,7 @@ import { test } from 'node:test';
 import { parseCitations, parseWebviewMessage } from '../explorerContracts';
 import { explorerError } from '../explorerErrors';
 import { EvidenceFailure } from '../explorerEvidence';
-import { changesSince, checkCitations, inspect } from '../explorerInspect';
+import { checkCitations, inspect } from '../explorerInspect';
 import { RefRegistry } from '../explorerSearch';
 import { FactHandles } from '../explorerFacts';
 
@@ -145,22 +145,9 @@ test('checking citations reports real statuses from the index and the saved file
     } finally { await fs.rm(root, { recursive: true, force: true }); }
 });
 
-test('changes map subjects, causes and coverage, and report expired cursors explicitly', async () => {
-    const payload = { status: 'ready', baseline_status: 'verified', truncated: false, cursor: null,
-        changes: [{ subject: { Artifact: { artifact_id: 'x' } }, causes: ['modified'], dimensions: ['content', 'code_body'], observations: 2,
-            after: { citation_path: 'src/a.ts', path: 'src/a.ts' } }],
-        coverage: { code: { complete_after: 3, reason: 'unsupported' } } };
-    const view = await changesSince({ call: async (tool: string, args: any) => {
-        assert.equal(tool, 'airk_changes'); assert.equal(args.since, 'airk-r1:old');
-        return { payload, publication: 'airk-r1:new' };
-    } } as any, 'airk-r1:old', 20);
-    assert.deepEqual(view.items, [{ path: 'src/a.ts', subject: 'Artifact', causes: ['modified'], dimensions: ['content', 'code_body'], observations: 2 }]);
-    assert.equal(view.baseline, 'verified');
-    assert.match(view.coverage[0], /code: complete after generation 3 \(unsupported\)/);
-    await assert.rejects(changesSince({ call: async () => ({ payload: { ...payload, status: 'cursor_expired' } }) } as any, 'airk-r1:old', 20),
-        (error: unknown) => error instanceof EvidenceFailure && error.error.code === 'EVIDENCE_MISMATCH');
-    assert.equal(parseWebviewMessage({ v: 1, type: 'evidence.changes', requestId: 'c', since: 'not-a-token', limit: 5 }), undefined);
-    assert.ok(parseWebviewMessage({ v: 1, type: 'evidence.changes', requestId: 'c', since: 'airk-r1:abc:3:def', limit: 5 }));
+test('the retired changes messages are refused at the webview boundary', () => {
+    assert.equal(parseWebviewMessage({ v: 1, type: 'evidence.changes', requestId: 'c', since: 'airk-r1:abc:3:def', limit: 5 }), undefined);
+    assert.equal(parseWebviewMessage({ v: 1, type: 'evidence.changesMore', requestId: 'c', more: 'r1' }), undefined);
 });
 
 test('Checker never converts tool failures to absence and rejects mixed publications', async () => {
@@ -169,21 +156,4 @@ test('Checker never converts tool failures to absence and rejects mixed publicat
     let count = 0;
     const mixed = { call: async () => ({ publication: `p${++count}`, payload: { content_hash: sha('a'), indexed_lines: 1 } }) } as any;
     await assert.rejects(checkCitations(mixed, new RefRegistry(), project, 'a.ts:1 b.ts:1', () => false), /index changed/);
-});
-
-test('Changes pages retain their exact baseline and reject a republished continuation', async () => {
-    const handles = new FactHandles(new RefRegistry());
-    const calls: any[] = [];
-    let publication = 'p';
-    const session = { call: async (_tool: string, args: any) => {
-        calls.push(args);
-        return { publication, payload: { status: 'ready', changes: [], cursor: args.cursor ? null : 'native-cursor' } };
-    } } as any;
-    const first = await changesSince(session, 'old', 10, handles, project);
-    assert.ok(first.more);
-    const next = await changesSince(session, '', 1, handles, project, first.more);
-    assert.equal(next.more, undefined); assert.equal(next.since, 'old');
-    assert.deepEqual(calls[1], { since: 'old', limit: 10, max_bytes: 32768, cursor: 'native-cursor' });
-    publication = 'new';
-    await assert.rejects(changesSince(session, '', 1, handles, project, first.more), /index changed/);
 });

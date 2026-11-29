@@ -5,7 +5,7 @@ import {explorerError, type ExplorerError} from './explorerErrors';
 /** Read-only native tool catalog. The Explorer calls nothing else on AIRK Retrieval. */
 export const NATIVE_TOOLS = ['airk_search', 'airk_read_file', 'airk_list_files', 'airk_status', 'airk_diagnostics', 'airk_help', 'airk_file_info', 'airk_outline',
     'airk_symbols', 'airk_imports', 'airk_document_facts', 'airk_references', 'airk_context', 'airk_capabilities', 'airk_code_facts',
-    'airk_relationships', 'airk_changes', 'airk_query_scope',
+    'airk_relationships', 'airk_query_scope',
     // Step 5.2: the agent facts shown to people (agentFacts.ts); the same reads agents and hooks make.
     'airk_covering_tests', 'airk_related_code', 'airk_session_map'] as const;
 export type NativeTool = typeof NATIVE_TOOLS[number];
