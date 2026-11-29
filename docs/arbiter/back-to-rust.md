@@ -3158,11 +3158,21 @@ delivery, not benefit.
 
 #### Phase 7: qualify the 1.9 candidate
 
+**Rescoped by the user on 29 November 2026, to about four hours of work.**
+No installer is built: Bearing will change too much. Bookbuilder leaves the
+test lineup from now on, including Bearing; its recorded sessions stay as
+history. 7.5 is done the simple way: the history code is deleted, indexes are
+built fresh (no migration), and freshness is a SHA-256 check of the live file
+against the indexed hash, the existing capability 7 check; the stat fast path
+is not built. Ibis runs on the Gecko tasks without bookbuilder, one repeat.
+7.2 passes under the user's local-candidate rule (more than 90 percent of the
+workspace tests pass), with every remaining failure listed by cause in the
+known issues.
 | Step | Work |
 | --- | --- |
 | 7.1 | Series **Ibis**: the whole product (hooks, map, two tools) against the same-time control on the Gecko tasks and on the Egret tasks that have tests. Ceiling $45 |
 | 7.2 | The validation matrix rows for every changed surface; final workspace gate on Windows |
-| 7.3 | README, documentation index, release notes and Marketplace text checked against the changes; native and extension versions synchronized; a new patch number for each installer built |
+| 7.3 | Withdrawn 29 November 2026 by the user: no installer for this candidate. The documentation and version checks at 1.8.209 stand as recorded |
 | 7.4 | Results written into this document and the ledger |
 | 7.5 | Retire retained change history completely; answer with authority only after a per-file freshness check, reading the live file when it fails (proposed 29 November 2026; [plan](#retiring-retained-change-history-75)) |
 
@@ -3522,7 +3532,7 @@ section or step named holds the detail. Update this list as work closes.
 
 - [ ] 7.1 Series Ibis
 - [ ] 7.2 Validation matrix and final workspace gate on Windows
-- [ ] 7.3 Public documentation and native/extension version consistency checked at 1.8.209. The eventual qualified candidate still needs a fresh, uniquely versioned installer.
+- [x] 7.3 Withdrawn by the user, 29 November 2026: no installer. Documentation and version consistency checked at 1.8.209
 - [ ] 7.4 Results recorded
 - [ ] 7.5 Retained change history retired; per-file freshness check before an authoritative answer ([plan](#retiring-retained-change-history-75); approved by the user 29 November 2026, to start after Heron Part 1)
 - [ ] Gate D: Windows results review by the user
