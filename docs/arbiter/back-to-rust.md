@@ -3164,6 +3164,7 @@ delivery, not benefit.
 | 7.2 | The validation matrix rows for every changed surface; final workspace gate on Windows |
 | 7.3 | README, documentation index, release notes and Marketplace text checked against the changes; native and extension versions synchronized; a new patch number for each installer built |
 | 7.4 | Results written into this document and the ledger |
+| 7.5 | Retire retained change history completely; answer with authority only after a per-file freshness check, reading the live file when it fails (proposed 29 November 2026; [plan](#retiring-retained-change-history-75)) |
 
 - **Exit, gate D (stops for the user):** the Windows results review, with
   the acceptance list of 10.1 marked item by item. Push, PR, merge and
@@ -3211,6 +3212,83 @@ first newly recorded parent. Older or discontinuous history remains explicitly
 unavailable. Review the on-disk mapping and reopening behavior before writing
 it. Qualify the existing kernel, CLI and MCP positive controls alongside
 expiry, gaps, corruption and foreign/forked baseline refusals.
+
+#### Retiring retained change history (7.5)
+
+Proposed 29 November 2026 at the user's direction: retire the history feature
+completely, and let AIRK answer with authority only when a check of the file
+itself shows the index is current. This replaces the storage decision above;
+gate 7.2 no longer owes a positive retained-window result.
+
+**Why.** Nothing in the Bearing direction (`docs/Bearing/`) reads index
+history. Bearing resolves facts against the current revision, Git, run
+receipts and the live worktree. The 64-publication, 24-hour window duplicates
+`git diff` weakly and carries a persisted format, coverage floors and tests.
+What agents and people actually need is "is this answer still true now", which
+a check of the file answers directly.
+
+**What exists today.** The plain store's `files` table already holds
+`source_hash` (SHA-256 of the indexed bytes), `stat_size`, `stat_modified_ns`
+and `stat_file_id`; a stat refresh does not publish. Its `changes` table
+exists but the writer never fills it, so the saving in SQLite size is the
+empty table and its code, plus the old store's `RecentChanges` map in indexes
+not yet rebuilt. `related_code` already confirms each cited file live (the
+capability 7 rule) and reports `changed` from live edits; its `since` input
+alone uses history, and degrades with a note today. `airk_changes` is no
+longer an MCP tool but is still compiled, and the CLI change command and
+Explorer's Inspect view still call it.
+
+**The freshness rule.** One owner function in the kernel's read path, used by
+every read that answers with authority:
+
+1. *Fast path:* the live file's size, modification time (nanoseconds) and
+   file identity equal the stored values, and the stored modification time is
+   older than the moment of indexing by more than a racy-time margin (2
+   seconds, after Git's "racily clean" rule). The index is current.
+2. *Otherwise* hash the live bytes (bounded, as capability 7 bounds them) and
+   compare with `source_hash`. Equal: the index is current, and the stat is
+   refreshed without a publication, as today.
+3. *Different:* the answer is served from the live file. Text reads return
+   live bytes. Derived facts (symbols, edges, covering tests, map entries)
+   for that file are re-located as capability 7 does today, or marked
+   `live_changed` and given `basis: candidate`, never stated as fact from the
+   stale rows. The watcher's reindex is not awaited.
+4. *Missing, unreadable or over the bound:* dropped and counted, as today.
+
+Every reply says which happened (`current`, `live`, `moved`, `dropped`).
+Index readiness alone never establishes freshness, as the public contract
+already says.
+
+**Steps.**
+
+| Step | Work | Owner |
+| --- | --- | --- |
+| 7.5.1 | Contract decisions first: history removed; `changes` table dropped and the plain store's `user_version` raised from 1 to 2, so earlier databases report "rebuild" through the existing D6 path (installs through 1.9.0 start empty anyway); the freshness rule above; `related_code` loses `since` (A10 amended) and keeps `changed` from the freshness check; the decision on remembered-evidence validation (below); whether `files.changed_sequence` serves anything but history | `airk-store/src/index/CONTRACT.md`, kernel current and `agent_assist` contracts, MCP and CLI contracts |
+| 7.5.2 | The freshness function, with an injected clock and file observer, replacing `agent_assist/live.rs`'s private copy | Kernel read path |
+| 7.5.3 | Apply it to every authoritative read: `find_code`, `related_code`, the hook additions, and the CLI, Explorer and Workbench reads (file, outline, context, search citations) through one canonical implementation | Kernel, `airkctl`, `packages/vscode` |
+| 7.5.4 | Remove history: the kernel `changes` operation and `current/changes.rs`; the store's `recent` and `recent_events` modules and the journal's recent observation where reachable; `IndexReader::changes_since` and the writer's change log; the compiled `airk_changes` handler and its capabilities block; the CLI change command; Explorer and Workbench change views; help documents; generated schemas and TypeScript types. Deletion on evidence: a clean compile and Clippy after each removal | Owning crates |
+| 7.5.5 | Tests: remove only tests of the removed behavior (parts of `changes_v2`, `continuity_v2`, `file_moves_v2`, `suggestions_v2`, CLI and MCP change tests) and keep move and continuity checks of current behavior. Add decision tests for the freshness rule: stat match; a same-size edit inside the racy margin; a file replaced with the same time and a new identity; hash-equal stat refresh; missing, unreadable and over-bound files. Add read parity across CLI, Explorer and MCP through real transports | Owning crates |
+| 7.5.6 | Documents: `service-change-retention.md` and `changes.md` marked retired with the date; README, CLI reference, help, release notes and known issues corrected; the ledger records the decision and the measured index size before and after on one study fixture | `docs/` |
+
+**Remembered-evidence validation.** `airk_changes` also validates evidence an
+agent saved earlier (`not_modified` for an identical citation). That is a
+freshness question, not history. Proposal: fold it into the freshness function,
+validating a saved path, range and hash against the live file, and drop the
+separate operation. The alternative is to keep a small validation-only
+operation. This is one of the 7.5.1 decisions.
+
+**Order.** After Heron Part 1, which runs on the frozen 7717f061 build and is
+unaffected. Before the 7.2 workspace gate and the 7.3 installer, so the
+qualified candidate is the one without history. Ibis measures the whole
+product, so it should run on this build too; if Ibis is wanted sooner, it runs
+before 7.5 and the difference is recorded.
+
+**Risks.** A modification time preserved by a copy or extraction tool, with
+the same size, passes the fast path wrongly; the file identity and the racy
+margin narrow this, and a hash check on every read is the fallback if a
+fixture shows it matters. Hashing large files on every read costs time; the
+existing bound applies, and a file over it is answered live or dropped, never
+as fact from stale rows.
 
 ### 10.5 Order, and where the work stops
 
@@ -3446,6 +3524,7 @@ section or step named holds the detail. Update this list as work closes.
 - [ ] 7.2 Validation matrix and final workspace gate on Windows
 - [ ] 7.3 Public documentation and native/extension version consistency checked at 1.8.209. The eventual qualified candidate still needs a fresh, uniquely versioned installer.
 - [ ] 7.4 Results recorded
+- [ ] 7.5 Retained change history retired; per-file freshness check before an authoritative answer ([plan](#retiring-retained-change-history-75); proposed 29 November 2026, awaiting the user's review)
 - [ ] Gate D: Windows results review by the user
 
 ### After 1.9 (section 10.7)
