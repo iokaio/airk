@@ -352,3 +352,9 @@ Copilot owns N3, so a non-Copilot seat seals N3's held-out controls later.
 - **Checks:** the coordinator verified the requirement text, ancestry and the `preflight` lines. No files were written.
 
 Copilot owns N3, so its held-out controls go to Grok after N22. Copilot is idle.
+
+**INF-provision-codex-2 returned: static ORT is verified.** The archive at `artifacts/advanced-split/ort130-x64-owned-r7/downloads/source.tar.gz` matches the lock (SHA-256 `1b4ec55f…6c48`, 278,646,793 bytes). `provision-static-onnx-runtime.py --target x86_64-pc-windows-msvc --destination …\ort130-x64-owned-r7 --verify --environment-file …\artifacts\bearing\static-onnx-runtime\ort.env` exited 0 in 18.6 s. It verified that existing build in place, read-only, with no download or build. The five ORT values are in `artifacts/bearing/static-onnx-runtime/ort.env`, owned by TYAI\tdotn. D: free 1,237,301,678,080 bytes. The report is `inf-provision-codex-2-report.md` beside the file.
+
+The feature-enabled build completed, but the native replay selected nothing: the worker set `AIRK_BEARING_SELECT` to an empty string instead of removing it. This is a harness mistake, not a product result.
+
+**0G-runner-codex-2 re-sent as a follow-up task.** Dispatch `ctx_68774b883633`, task `task_b2c6e4f71ebb`, packet SHA-256 `6F2C84A4…`. It covers the two review corrections, the lightweight checks, then one native replay plus feature-enabled Clippy, with variables removed properly.
