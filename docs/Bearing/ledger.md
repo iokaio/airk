@@ -753,3 +753,13 @@ The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N35-
 The coordinator checked the `platform_api.rs` default. Report: `artifacts/bearing/returns/N12-fixture-copilot-1.report.md` (`6754A62F…`).
 
 **Dispatch — N13-fixture-copilot-1.** Copilot, dispatch `ctx_13c521b48992`. Upgrade-guide fixture for a Codex-owned case. Required parts: upgrade path, recovery point, retained state, steps a fresh install skips, and a forbidden shortcut.
+
+**N13-fixture-copilot-1 returned → verified.** Source: munarium `server/docs/guides/server-1.5.md`.
+
+- **Path:** 1.4.0 to the unreleased 1.5.0 candidate (migrations 0043–0088), with no intermediate version.
+- **Recovery point:** a backup taken before the upgrade, and nothing else.
+- **Retained-state check:** the seven COMPAT-T3 saved reads.
+- **Forbidden shortcuts:** an image-only downgrade, and hand-editing `_sqlx_migrations`.
+- **Fresh-install skips:** backup, rehearsal, builder drain and rollback. This part is partly Copilot's inference.
+
+The coordinator found the `_sqlx_migrations` warning in the guide. Report: `artifacts/bearing/returns/N13-fixture-copilot-1.report.md` (`ED762696…`).
