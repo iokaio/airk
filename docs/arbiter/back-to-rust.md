@@ -1790,7 +1790,6 @@ measurement.*
 | 23 | Names and reply shapes of the two tools | Names `find_code` and `related_code`, since a bare `find` reads like the agent's own file search. Reply schemas `airk.agent.find/1` and `airk.agent.related/1`, owned in Rust and recorded in the MCP contract before code |
 | 24 | Is the code-to-test map a new index format | Two steps. First a view derived when an index is opened, with no format change, used to measure accuracy. Stored in the index only after it meets the bar of question 9, as a new format with a rebuild, by a recorded contract decision at that time |
 | 25 | Is running tests in scope | No. AIRK says which tests and how. Reconsider only if agents still run the wrong tests after being told |
-| 26 | A help tool beside the two (raised by the user, 28 November 2026) | **Decided by the user, 28 November 2026: approved for Phase 5 (step 5.3).** A third MCP tool `airk_help` taking one `question` in plain words and returning the one to three short help documents that best match it, under a byte budget. It answers how AIRK works for people asking through an agent; it does not retrieve code, so it does not compete with `find_code` and `related_code`. Its cost is one short definition in every session's cached prefix. Contract A13 and `MCP_TOOLS` are amended in 5.3, when it is built |
 
 *About proving it.*
 
@@ -1799,6 +1798,8 @@ measurement.*
 | 26 | What counts as success for the hand-supplied series | **Decided by the user, 28 November 2026.** The goal is cost at one price at least 15 percent lower than the same-time control on tasks with tests, no more failed checks than the control, and the predicted behavior seen (runs of everything at least halved, failed runs lower). It is a goal, not a pass mark: a moderate improvement on some tasks and a large one on others counts as a win. Results are reported task by task so that an uneven gain is visible. Three sessions for each task in each arm. Injected tokens reported |
 | 27 | Where harder tasks come from | Twelve larger tasks from the three repositories whose tests run cleanly, each a change of several files, stated as a user would state it: the symptom or the wish, with no file or symbol named. Proven with hidden checks as before. Plus four tracing questions |
 | 28 | Is one acting model enough | **Decided by the user, 28 November 2026:** Sonnet is enough for this implementation and for a 1.9 release. A later 2.0 release will require more testing and refinement, which is where other models and clients are measured. Delivery probes on Codex and Copilot are still needed before their adapters are relied on, since those are about the client, not the model |
+| 29 | A help tool beside the two (raised by the user, 28 November 2026) | **Decided by the user, 28 November 2026: approved for Phase 5 (step 5.3).** A third MCP tool `airk_help` taking one `question` in plain words and returning the one to three short help documents that best match it, under a byte budget. It answers how AIRK works for people asking through an agent; it does not retrieve code, so it does not compete with `find_code` and `related_code`. Its cost is one short definition in every session's cached prefix. Contract A13 and `MCP_TOOLS` are amended in 5.3, when it is built |
+| 30 | Should the levers of section 6.12 become settings | **Open.** Proposed: one typed policy in `airk-core` holding the time limits, map table, session retention and budgets, and the tool and hook caps, each with its compiled default and a hard limit; read from the service's own settings at start; the values in force reported in `airkctl agents sessions` and in study receipts. Needs a contract decision for the settings shape |
 
 #### Time limits
 
@@ -1948,6 +1949,70 @@ Both decisions this raised are settled (section 6.10, questions 16 and
 17): hook configuration is written at user level only, with no repository
 file for Copilot's cloud agent, and `airkctl agents connect` must install
 it together with the MCP entry.
+
+### 6.12 Levers left for testing and fine tuning
+
+Recorded 28 November 2026 from the plan and the code as built through
+Phase 4. The plan calls several of these "settings". As built, almost
+all of them are compiled constants: changing one needs a rebuild, and no
+reply records which values produced it. The last column says which.
+
+#### What a person or caller can change today, without a rebuild
+
+| Lever | How | Default |
+| --- | --- | --- |
+| Hooks installed or not, per client | `airkctl agents hooks install`, `remove`, `status`; repaired by the installer | Installed by `airkctl agents connect` |
+| Folders where AIRK stays silent | `airkctl agents silence` | None |
+| Sessions tracked | `airkctl agents sessions` lists, clears one or all | — |
+| `find_code` per call | `kind` (definition, uses, text), `path`, `limit` up to 32, `detail` | Definition first, then uses, then text; 8 |
+| `related_code` per call | `purpose` (change, trace), `detail`, caller deadline up to 30 s | change; 15 s |
+| Local reranking | Used only when the Arbiter model is installed and already loaded | Off when cold |
+
+#### Compiled constants
+
+| Area | Lever | Value | Where |
+| --- | --- | --- | --- |
+| Time limits | Hook timeouts written into the client's configuration | Session start 5 s, sub-agent start 5 s, prompt 3 s, before tool 3 s, after tool 10 s, before compaction 3 s, session end 3 s | `airkctl/src/agents/config/hooks.rs` `EVENTS` |
+| | Tool limits | `find_code` 5 s; `related_code` 15 s, deadline cap 30 s | `airk-core/src/agent_assist/tools.rs` |
+| | Targets the plan sets, not enforced as values | "Not indexed" 50 ms; after tool 3 s without the model, 8 s with it | Section 6.10, "Time limits" |
+| Map | Token budget by indexed files | Under 500: 1,000; under 5,000: 2,500; under 50,000: 4,000; otherwise 6,000 | `airk-core/src/agent_assist/map.rs` `budget_tokens` |
+| | Components listed; project files read; maps cached | 24; 200; 32 | `airk-kernel/src/agent_assist/map.rs` |
+| | Entry-point names; sub-agent focus by type words (explore, search, plan, research → components; else testing) | 10 names | The same, and `MapFocus::for_agent_type` |
+| Session record | Working state; supplied-facts list | 1 hour; 24 hours (the plan: "it is a setting") | `airk-core/src/agent_assist/session.rs` `Policy` |
+| | Sessions; facts; paths | 256; 512; 2,048 | The same |
+| | Additions per request; per session | 6; 60 | The same |
+| | State file; silent-folder file | 4 MiB; 256 KiB | `airk-service/src/service_runtime/agent_hooks.rs` |
+| After-tool additions | Bytes per addition | 1,600 | `airk-core/src/agent_assist/hook.rs` |
+| | Reads before a session counts as tracing; related locations offered | 3; 2 to 4 | `agent_hooks.rs` |
+| Reranking | Smallest candidate set worth reranking | 12 | `tools.rs` `RERANK_MIN_CANDIDATES` |
+| `covering_tests` | Files examined; names looked up; lexical chunks; candidates read | 600; 128; 100; 40 | `airk-kernel/src/agent_assist.rs` |
+| | Tests per link; shortest name; common names skipped | 6; 3 characters; 24 names | The same |
+| `find_code` | Definition files; use chunks; definitions with tests; first uses; text hits | 64; 100; 3; 3; 16 | `airk-kernel/src/agent_assist/find.rs` |
+| | Reply size, concise and detail | 8 KiB; 32 KiB | `tools.rs` |
+| `related_code` | Locations; seeds; callees; callers; candidates per name; tests | 10; 3; 12; 6; 2; 4 | `airk-kernel/src/agent_assist/related.rs` |
+| | Trace up; trace down | 3; 5 | The same |
+| | Reply size, concise | 12 KiB | `tools.rs` |
+| Test catalog | Commands, patterns and verification level for 102 languages | Data, compiled in | `airk-core/src/agent_assist/test_catalog.json` |
+
+#### Levers in the study, not the product
+
+| Lever | Values | Where |
+| --- | --- | --- |
+| Arms | plain, map, map-tests (Gecko); airk-hooks (Heron) | `study_series.py --arms` |
+| Map size | Two sizes on the same tasks | Heron part 2 (Phase 3) |
+| Acting model | Sonnet (question 28) | Harness defaults |
+| Spending | $200 study ceiling; per-series ceilings | Section 5 |
+
+#### The gap
+
+Section 6.10 says the time limits, the map table and the 24-hour
+retention are settings, to be measured and tightened. As built, a
+change to any of them means a rebuild, and a study result cannot be tied
+to the values that produced it except by the commit. The superseded
+`GatherPolicy` (section 7) solved the same problem for Gather Context
+with one typed value: a compiled default and hard limit for each lever,
+and the values reported with each result. Whether to build the same for
+these levers is open: question 30.
 
 ## 7. Porting the best of the prototype, with levers
 
@@ -2497,7 +2562,7 @@ Costs no agent credits. Its steps may start while Gecko runs.
 | --- | --- | --- |
 | 5.1 | CLI: tests for a symbol or a file, what belongs with a file, the map, sessions | `airkctl`, CLI reference regenerated |
 | 5.2 | Explorer and Workbench: the same four views, through `airkctl tools call` as every read goes today | `packages/vscode` |
-| 5.3 | Help rewritten after the changes land (asked by the user, 28 November 2026): the help topics become small documents, one question each, with a title and the words people use for it, so a help call can pick the right ones from a plain-language question; stale topics about the dropped tools are removed; `airk_help` (question 26) serves them as the third MCP tool, with its pins, schema and contract amendment | `airk-mcp/src/help`, regenerated help manifest |
+| 5.3 | Help rewritten after the changes land (asked by the user, 28 November 2026): the help topics become small documents, one question each, with a title and the words people use for it, so a help call can pick the right ones from a plain-language question; stale topics about the dropped tools are removed; `airk_help` (question 29) serves them as the third MCP tool, with its pins, schema and contract amendment | `airk-mcp/src/help`, regenerated help manifest |
 
 - **Checks:** type check, behavior tests and regenerated assets for the
   extension; parity comparisons on full results.
@@ -2747,7 +2812,7 @@ section or step named holds the detail. Update this list as work closes.
 
 - [ ] 5.1 CLI commands and reference
 - [ ] 5.2 Explorer and Workbench views
-- [ ] 5.3 Help as small documents, served by `airk_help` (question 26, approved)
+- [ ] 5.3 Help as small documents, served by `airk_help` (question 29, approved)
 
 ### Phase 6: Codex and Copilot
 
