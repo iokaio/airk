@@ -4,7 +4,7 @@ use anyhow::{Context, Result, ensure};
 use rusqlite::{Connection, OpenFlags};
 use std::path::Path;
 
-pub(super) const USER_VERSION: i64 = 1;
+pub(super) const USER_VERSION: i64 = 2;
 /// "AIRX" as a big-endian integer. The old store never sets an application id.
 pub(super) const APPLICATION_ID: i64 = 0x4149_5258;
 
@@ -74,11 +74,6 @@ CREATE TABLE vector_rows(
   embedding_key BLOB PRIMARY KEY CHECK(length(embedding_key)=32),
   row INTEGER NOT NULL UNIQUE) WITHOUT ROWID;
 CREATE TABLE resources(key TEXT PRIMARY KEY, body BLOB NOT NULL) WITHOUT ROWID;
-CREATE TABLE changes(
-  sequence INTEGER NOT NULL,
-  ordinal INTEGER NOT NULL,
-  body BLOB NOT NULL,
-  PRIMARY KEY(sequence, ordinal)) WITHOUT ROWID;
 ";
 
 const BUSY_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(5);

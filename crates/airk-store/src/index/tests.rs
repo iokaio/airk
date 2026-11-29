@@ -76,7 +76,6 @@ fn two_files(directory: &std::path::Path) -> Result<IndexWriter> {
                 &["xgamma xshared xshared"],
             )?),
         ],
-        change: Some(b"first".to_vec()),
         ..Default::default()
     })?;
     Ok(writer)
@@ -108,7 +107,6 @@ fn published_files_are_read_back_exactly() -> Result<()> {
         reader.chunk("src/a.rs", 1)?.map(|(_, citation)| citation),
         Some(b"src/a.rs:1".to_vec())
     );
-    assert_eq!(reader.changes_since(0, 10)?, vec![(1, b"first".to_vec())]);
     Ok(())
 }
 
@@ -330,7 +328,6 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
                 &["xgamma"],
             )?),
         ],
-        change: Some(b"first".to_vec()),
         ..Default::default()
     })?;
     writer.configure_vectors(Some(&setup()))?;
@@ -482,10 +479,6 @@ fn detached_missing_fts_row_repair_is_atomic_and_preserves_snapshots() -> Result
     );
     assert_eq!(repaired.file(PATH)?, damaged.file(PATH)?);
     assert_eq!(repaired.file("src/b.py")?, damaged.file("src/b.py")?);
-    assert_eq!(
-        repaired.changes_since(0, 10)?,
-        damaged.changes_since(0, 10)?
-    );
     assert_eq!(repaired.vector_setup()?, damaged.vector_setup()?);
     assert_eq!(repaired.units(PATH)?, damaged.units(PATH)?);
     let matrix = repaired.load_vectors()?.expect("vector generation");
@@ -803,6 +796,35 @@ fn a_database_of_another_format_is_refused() -> Result<()> {
     assert!(
         IndexWriter::create(directory.path()).is_err(),
         "never overwrites"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_format_one_database_with_change_history_is_refused_for_rebuild() -> Result<()> {
+    let directory = tempfile::tempdir()?;
+    drop(two_files(directory.path())?);
+    {
+        let connection = rusqlite::Connection::open(directory.path().join(DATABASE_FILE))?;
+        let tables: i64 = connection.query_row(
+            "SELECT count(*) FROM sqlite_master WHERE name='changes'",
+            [],
+            |row| row.get(0),
+        )?;
+        assert_eq!(tables, 0, "format 2 keeps no change history table");
+        connection.pragma_update(None, "user_version", 1)?;
+    }
+    assert!(
+        IndexReader::open(directory.path())
+            .err()
+            .expect("refused")
+            .is::<IncompatibleIndex>()
+    );
+    assert!(
+        IndexWriter::open(directory.path())
+            .err()
+            .expect("refused")
+            .is::<IncompatibleIndex>()
     );
     Ok(())
 }

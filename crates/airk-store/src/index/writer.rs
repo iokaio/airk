@@ -14,24 +14,20 @@ use std::path::{Path, PathBuf};
 pub const MAX_CHUNKS_PER_FILE: usize = 8192;
 pub const MAX_SELECTORS_PER_FILE: usize = 65_536;
 pub const MAX_UNITS_PER_FILE: usize = airk_core::extraction::MAX_EXTRACTION_CHUNKS;
-/// The changes log keeps this many publications.
-pub const RETAINED_CHANGE_SEQUENCES: i64 = 4096;
 
 const STATE_NOT_SELECTED: i64 = 0;
 const STATE_PENDING: i64 = 1;
 const STATE_DONE: i64 = 2;
 const STATE_FAILED: i64 = 3;
 
-/// One base publication: changed files, stat refreshes, resources and an
-/// optional change record, in one transaction.
+/// One base publication: changed files, stat refreshes and resources, in one
+/// transaction.
 #[derive(Clone, Debug, Default)]
 pub struct Batch {
     pub files: Vec<FileChange>,
     /// Unchanged files whose observed stat moved; no new sequence on their own.
     pub stats: Vec<(String, FileStat)>,
     pub resources: Vec<ResourceChange>,
-    /// The caller's change record for this publication, kept in the bounded log.
-    pub change: Option<Vec<u8>>,
     /// Caller meta values (for example `scope` or `collection_state`), written
     /// in the same transaction. The engine's own keys are refused.
     pub meta: Vec<(String, Vec<u8>)>,
@@ -478,13 +474,6 @@ impl IndexWriter {
                 "invalid index resource"
             );
         }
-        ensure!(
-            batch
-                .change
-                .as_ref()
-                .is_none_or(|body| body.len() <= MAX_METADATA_BYTES),
-            "index change record exceeds byte limit"
-        );
         for (key, value) in &batch.meta {
             ensure!(
                 !key.is_empty()
@@ -496,7 +485,6 @@ impl IndexWriter {
         }
         let publishes = !batch.files.is_empty()
             || !batch.resources.is_empty()
-            || batch.change.is_some()
             || !batch.meta.is_empty();
         let transaction = self.connection.transaction()?;
         let next = sequence(&transaction)?
@@ -541,16 +529,6 @@ impl IndexWriter {
         }
         for resource in &batch.resources {
             apply_resource(&transaction, resource)?;
-        }
-        if let Some(body) = &batch.change {
-            transaction.execute(
-                "INSERT INTO changes(sequence,ordinal,body) VALUES(?1,0,?2)",
-                params![i64::try_from(next)?, body],
-            )?;
-            transaction.execute(
-                "DELETE FROM changes WHERE sequence<=?1",
-                [i64::try_from(next)? - RETAINED_CHANGE_SEQUENCES],
-            )?;
         }
         for (key, value) in &batch.meta {
             schema::set_meta(&transaction, key, value.as_slice())?;
