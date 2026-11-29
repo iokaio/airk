@@ -1913,3 +1913,5 @@ CamelCase, credential, quotation, session-isolation and input-bound controls.
 Neither the ordinary hook nor the paid actor fixture uses this study.
 
 Run `heron_pause_settled.py --fixture FIXTURE --series SERIES [SERIES ...]` from the verified human shell to list completed Heron scopes with dispensable vector work. Add `--apply` to pause each eligible private project and request native cancellation for vectors already running. Capture its JSON lines in the private campaign receipt. Eligibility requires a terminal successful actor stream, matching journal and grade, an authenticated private service binding and vector-only outstanding work. Native project resume remains available for later maintenance.
+
+[Surface token measurement protocol](surface_token_measurement.md) covers the three advertised tool definitions and each hook addition under cold and cached provider requests.
