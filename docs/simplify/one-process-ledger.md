@@ -22560,6 +22560,10 @@ behavior, correctness and cost remain missing.
 
 All rows had zero delivered extra bytes. The calculation uses one LF and a complete second bullet from the frozen witness. Natural exact-method coverage would rise from 0/4 to 1/4, with file coverage unchanged at 2/4. Private receipts and the named tests are linked in the [plan's retrospective table](../arbiter/back-to-rust.md#retrospective-second-location-under-bounded-clues). The calculation made no model calls or changes to the eligibility rule.
 
+#### Heron Part 2 completed
+
+The genuine post-reset retry and remaining actors completed all 22 matched pairs in the approved 11-task subset. Small passed 19/22 and default 18/22, with 210/202 trips and 30/22 observed test runs. Twelve pairs actually differed by 591 startup bytes; the single discordant outcome was Munarium T1 repeat two. The [plan](../arbiter/back-to-rust.md#completed-part-2-results) records exposure strata, blinded outcomes, evidence and exclusions. The final dashboard hash is `84975d4caec2c5b303621859f4f6707e4f8db89530377e85c05a14ab91e3ef6d`. Paired charges were $15.3748850. Including earlier unmatched/refused actors, settled spend was $15.8380717 plus $1 reserved for the interrupted actor. The $20 ceiling and original actor identities were preserved. Gate C still requires user review before Ibis.
+
 #### Corrected split transport and map parity
 
 Signed ordinary product `e23b63f9` reproduced all four original paid startup additions on frozen ServiceWire G1 and Munarium T1, comparing actual UTF-8 hook results and original actor traces. Sizes were 1,318/1,318 and 4,993/5,584 bytes respectively. Verified temporary fixture cleanup reclaimed 162,082,816 physical bytes on D. The private parity receipt at `study/heron/map-parity-e23b63f9-r1/parity.json` has SHA-256 `f4774d95d87b8ef3cd95d30210be6250b9df535e6b8d1abbec7ac9633aeb3971`. This replay issued no actor requests.

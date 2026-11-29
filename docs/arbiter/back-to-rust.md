@@ -1178,6 +1178,20 @@ Across the first 18 fully graded pairs each map arm passed 15. The small arm use
 
 A free native smoke on the newer regular product at `3fbff6e7` reproduced all four startup additions for ServiceWire G1 and Munarium T1 exactly from the older paid runs. The private `study/heron/map-parity-3fbff6e7-r1/parity.json` contains the payloads and SHA-256s. It establishes parity of startup delivery for these fixtures; the recorded decisions, costs and grades belong to the paid actors.
 
+#### Completed Part 2 results
+
+Both arms used the same Sonnet release and the frozen, approved 11-task subset, with two repeats. The provider accepted a fresh pair after the weekly reset. All 22 pairs delivered a recorded startup map and produced matched grades. The five excluded tasks were `askthefiles-G1/G2/G3/G4` and `servicewire-G2`. They are outside the denominator.
+
+| Observed startup exposure | Small map passed | Default map passed | Trips, small / default | Observed test runs, small / default | Billed USD, small / default |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Identical, 10 pairs | 8/10 | 8/10 | 88 / 82 | 8 / 4 | 3.4311172 / 3.3189649 |
+| Default added 591 UTF-8 bytes, 12 Munarium pairs | 11/12 | 10/12 | 122 / 120 | 22 / 18 | 4.3133627 / 4.3114402 |
+| All 22 pairs | 19/22 | 18/22 | 210 / 202 | 30 / 22 | 7.7444799 / 7.6304051 |
+
+Both arms passed all 14 coding cases. Small passed 5/8 tracing cases and default 4/8. The single discordant pair was Munarium T1 repeat two. Small covered all seven essential facts and the supporting fact. Default omitted how the handler builds `ActionAdmission` from the verified identity and peer service, and how each exported artifact carries its original `received_at`. Both used nine trips. Their first reads were `platform_records.rs` and `checkpoint.rs` respectively. With two repeats on this subset the data do not establish a general advantage for either budget.
+
+Matched common-price estimates were $6.8385124 / $6.7823291. Actual paired charges totaled $15.3748850. One unmatched session cost $0.2514367 and the refused partial cost $0.2117500. Receipted charges total $15.8380717; the separate $1 allowance for an interrupted session brings total commitment to $16.8380717 of the original $20 ceiling. The [private task-by-task dashboard](../../artifacts/v190/final-plan/exec-20261116T052942Z/answer-eval-r1/study/heron/part2-map-review/index.html) preserves the literal additions, their hashes, the next new assistant action, the grades and failed attempts. The completed Part 2 report SHA-256 is `84975d4caec2c5b303621859f4f6707e4f8db89530377e85c05a14ab91e3ef6d`.
+
 #### First-read treatment and same-binary control
 
 The ServiceWire G1 exchange establishes a concrete timing opportunity. The first
@@ -3394,7 +3408,7 @@ section or step named holds the detail. Update this list as work closes.
 - [x] 3.3 Session start, sub-agent start by type and `compact`
   (`airk-cli/tests/agent_hooks.rs`, 11 passed through a reviewed service)
 - [x] 3.4 The map shown in the CLI and Explorer (`airkctl map`; Explorer in 5.2)
-- [ ] Series Heron, part 2
+- [x] Series Heron, part 2 (all 22 matched pairs graded; see [completed results](#completed-part-2-results))
 - [ ] Gate C: Heron reviewed by the user
 
 ### Phase 4: the two tools
