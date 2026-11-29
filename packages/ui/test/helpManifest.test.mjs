@@ -23,6 +23,7 @@ test('shared Help manifest keeps whole Rust-emitted content and complete schemas
       cliCommands: { future: { command: 'full help', description: 'Schemas may describe caller/request_key fields.' } },
       helpRequestSchema: { type: 'object', futureSchema: [1, true, null] },
       tools: [{ name: 'example', inputSchema: { type: 'object', futureInput: { kept: true } }, annotations: { future: true } }],
+      nativeTools: [{ name: 'local-example', inputSchema: { type: 'object', additionalProperties: false } }],
       futureNative: { all: ['unknown', true, null] } };
     const file = join(directory, 'native.json');
     await writeFile(file, JSON.stringify(native));
