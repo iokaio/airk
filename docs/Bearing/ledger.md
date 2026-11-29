@@ -618,3 +618,8 @@ The register and roadmap 0E/1A status are updated.
 **Dispatch — N10-fixture-codex-1.** Codex, dispatch `ctx_9e00f7d113e0`, task `task_1dc40416c6df`. Version-specific tutorial fixture: behavior compared across tags, the documented help, a runnable example (run only offline in a `git archive` copy), a control flag from another release and a hidden prerequisite.
 
 **N17-oracle-grok-1 returned → sealed.** Four controls on a different passage, munarium `server/docs/guides/collection-vocabularies.md`: external_processing_unless (hint, 230-231), max_context_characters_synonym (hint; defined at 235-237), source_identity_placeholders (hint, 308-309) and select_choose_style (silence, 272). The coordinator checked lines 230-231 and 308-309. The key is in the sealed Grok history. Every case with a fixture now also has a sealed held-out key.
+
+**Dispatches:**
+
+- **N36-fixture-grok-1:** Grok, dispatch `ctx_2873a1075e91`. Duplicate issue reports, built from committed records only. If none exist, Grok reports a coverage gap and seeds the reports.
+- **N30-fixture-copilot-1:** Copilot, dispatch `ctx_b63bbcb37efd`. A QA matrix covering a requirement, its test inventory, an uncovered combination and an already-covered row.
