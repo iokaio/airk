@@ -82,7 +82,7 @@ class ServiceClientTests(unittest.TestCase):
                   "arch": "x86_64", "airk_sha256": "a" * 64}
         versions = (None, True, 10816, "", "1.8.13", "1.7.99", "0.9.99", "1.8", "1.8.16.1",
                     "1.8.16-rc.1", "1.8.16+build", "01.8.16", "1.08.16", "1.8.016",
-                    " 1.8.16", "1.8.16\n", "１.８.１６", "-1.8.16")
+                    " 1.8.16", "1.8.16\n", "ÃƒÂ¯Ã‚Â¼Ã¢â‚¬Ëœ.ÃƒÂ¯Ã‚Â¼Ã‹Å“.ÃƒÂ¯Ã‚Â¼Ã¢â‚¬ËœÃƒÂ¯Ã‚Â¼Ã¢â‚¬â€œ", "-1.8.16")
         cases = [None, [], "metadata", 2]
         cases += [{**modern, "version": version} for version in versions]
         cases += [{**modern, "schema": schema} for schema in (None, True, False, "2", 2.0, 0, 3)]
@@ -1568,6 +1568,50 @@ class TokenlessHttpsTests(unittest.TestCase):
         fixture.scopes = {"fixture": {"index_id": "idx_fixture", "grant_id": "grant"}}
         return fixture
 
+    def test_agent_parity_preserves_substantive_differences_and_refuses_scope_or_revision_drift(self):
+        def result(body):
+            return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body}
+        original = {"read_scope": {"source": "named", "index_ids": ["idx_fixture"]}, "revision": "airk-r1:a",
+                    "settings": {"digest": "a"}, "locations": ["fixture_0.py"], "request_id": "a"}
+        with tempfile.TemporaryDirectory() as folder:
+            owner = Path(folder)
+            def check(left, right):
+                CLIENTS.assert_agent_pair(owner, "related_code", {"target":"f"}, "idx_fixture", result(left), result(right))
+            check(original, {**original, "request_id": "b"})
+            for left, right in ((original, {**original, "revision": "airk-r1:b"}),
+                                (original, {**original, "settings": {"digest": "b"}}),
+                                (original, {**original, "locations": []}),
+                                ({**original, "read_scope": {}}, {**original, "read_scope": {}})):
+                with self.assertRaises(AssertionError):
+                    check(left, right)
+            self.assertEqual(len(list(owner.glob("agent-parity-*.json"))), 4)
+
+    def test_split_mcp_schema_projection_preserves_tool_details(self):
+        self.assertEqual(CLIENTS.AGENT_TOOLS, {"find_code", "related_code", "airk_help"})
+        for name in ("index_status", "parse", "gather_context", "list_scopes", "session_map"):
+            self.assertIn(name, CLIENTS.SPLIT_API_READ_NAMES)
+            self.assertNotIn(name, CLIENTS.AGENT_TOOLS)
+        operator, agent = [], []
+        for name in ("find_code", "related_code", "help"):
+            base = {"name": name, "inputSchema": {"type": "object", "properties": {"needle": {"type": "string"}}},
+                    "annotations": {"readOnlyHint": True}, "outputSchema": {"type": "object"}}
+            view = copy.deepcopy(base)
+            view["name"] = "airk_help" if name == "help" else name
+            agent.append(view)
+            base["inputSchema"]["properties"]["workspace"] = {"type": "string"}
+            operator.append(base)
+        CLIENTS.assert_agent_projection(operator, agent)
+        for mutate in ("schema", "extra", "lost"):
+            bad = copy.deepcopy(agent)
+            if mutate == "schema":
+                bad[0]["inputSchema"]["properties"]["needle"]["type"] = "integer"
+            elif mutate == "extra":
+                bad[0]["inputSchema"]["properties"]["workspace"] = {"type": "string"}
+            else:
+                bad.pop()
+            with self.assertRaises(AssertionError):
+                CLIENTS.assert_agent_projection(operator, bad)
+
     def test_https_catalogs_list_scopes_instead_of_a_bound_project(self):
         self.assertIn("list_scopes", CLIENTS.HTTPS_MCP_TOOLS)
         self.assertNotIn("projects", CLIENTS.HTTPS_MCP_TOOLS)
@@ -1701,11 +1745,19 @@ class TokenlessHttpsTests(unittest.TestCase):
         envelope = {"content": [{"type": "text", "text": json.dumps(structured)}], "structuredContent": structured}
         self.assertEqual(CLIENTS.result_scope(envelope), named)
         self.assertEqual(CLIENTS.result_scope({"content": envelope["content"]}), named)
-        error = {"error": {"code": "scope_required", "message": "Name the indexes ... Call list_scopes to see indexes."}}
-        refused = {"content": [{"type": "text", "text": json.dumps(error)}], "structuredContent": error, "isError": True}
+        def refusal(message, *, code="scope_required", **fields):
+            body = {"error": {"code": code, "message": message}, **fields}
+            return {"content": [{"type": "text", "text": json.dumps(body)}], "structuredContent": body, "isError": True}
+
+        guidance = "Use airkctl agents connect --scope for the connection. The CLI accepts --index or --set."
+        refused = refusal(guidance)
         self.assertEqual(CLIENTS.scope_refusal(refused)["code"], "scope_required")
-        for wrong in ({**refused, "isError": False},
-                      {"content": [{"type": "text", "text": json.dumps({"error": {"code": "other", "message": "list_scopes"}})}], "isError": True}):
+        legacy = refusal("Call list_scopes to see the available indexes.")
+        self.assertEqual(CLIENTS.scope_refusal(legacy, configured=False)["code"], "scope_required")
+        for wrong in (legacy, {**refused, "isError": False}, refusal(guidance, code="other"),
+                      refusal(guidance, read_scope=named), refusal(guidance, hits=[]),
+                      refusal("Run airkctl agents connect --scope."),
+                      {**refused, "structuredContent": {"error": {"code": "scope_required"}}}):
             with self.subTest(wrong=wrong), self.assertRaises(AssertionError):
                 CLIENTS.scope_refusal(wrong)
 

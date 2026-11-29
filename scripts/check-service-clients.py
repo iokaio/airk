@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: Apache-2.0
 """Exercise an approved native runtime in private, disposable project scopes.
 
-U110 (split-plan §2.1, contracts §2.11): HTTPS MCP and the JSON API take no
+U110 (split-plan ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§2.1, contracts ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§2.11): HTTPS MCP and the JSON API take no
 credential. HTTPS clients discover the endpoint record (`airkctl agents
 endpoint`, cross-checked with the owner-private `<control>/http-1/endpoint.json`)
 and the AIRK CA, and every read names the fixture index (`index_ids`). CLI
@@ -14,7 +14,7 @@ The directory must already be private and pass the checked execution guard.
 """
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import closing, contextmanager
+from contextlib import closing, contextmanager, nullcontext
 import errno
 import hashlib
 import importlib.util
@@ -33,8 +33,8 @@ import time
 import uuid
 import sys
 
-# U93 (split plan §5.1): a split `airk` is service-only. The pre-split operations it
-# still serves (runtime …, the private workers) sit behind this private-role selector;
+# U93 (split plan ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§5.1): a split `airk` is service-only. The pre-split operations it
+# still serves (runtime ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â¦, the private workers) sit behind this private-role selector;
 # every user command belongs to `airkctl`.
 INTERIM_SELECTOR = ("__airk_role", "setup-interim")
 
@@ -88,38 +88,55 @@ if ($request.prepare_git) {
     }
 }
 
-function Assert-FixtureOutputBatch($entries) {
-    if ($entries.Count -eq 0) { return }
-    $audit = Assert-AirkOutputBatch -Entries $entries.ToArray() -ExpectedSid $request.sid -BudgetSeconds 10
-    if ($audit.schema -ne 'airk.human-output-audit/1' -or $audit.expired -or $audit.results.Count -ne $entries.Count) {
-        throw 'Incomplete or expired Windows client fixture output audit'
-    }
-    foreach ($result in $audit.results) {
-        if (-not $result.passed) {
-            throw "Windows client fixture output refused: $($entries[$result.index].path): $($result.error)"
-        }
-    }
-    $entries.Clear()
-}
-
 if ($request.audit_tree) {
+    # Writers have exited. Enumerate without following links, then audit every
+    # enumerated object with fresh identity, ancestor and ACL observations.
     $pending = [Collections.Generic.Stack[string]]::new()
-    $batch = [Collections.Generic.List[object]]::new(35)
+    $entries = [Collections.Generic.List[object]]::new()
     $pending.Push($check.Path)
     while ($pending.Count -gt 0) {
         $directory = $pending.Pop()
         $null = Get-AirkCheckedPath -Path $directory -Root $check.Path
-        Get-ChildItem -LiteralPath $directory -Force | ForEach-Object {
-            $item = $_
+        foreach ($item in (Get-ChildItem -LiteralPath $directory -Force -ErrorAction Stop)) {
             if (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
                 throw "Windows client fixture output contains a reparse point: $($item.FullName)"
             }
-            $batch.Add([pscustomobject]@{ path=$item.FullName; root=$check.Path; created=$true })
-            if ($batch.Count -eq 35) { Assert-FixtureOutputBatch $batch }
+            $entries.Add([pscustomobject]@{ path=$item.FullName; root=$check.Path; created=$true })
             if ($item.PSIsContainer) { $pending.Push($item.FullName) }
         }
     }
-    Assert-FixtureOutputBatch $batch
+    $batches = [Collections.Generic.List[object]]::new()
+    for ($start = 0; $start -lt $entries.Count; $start += 20) {
+        $count = [Math]::Min(20, $entries.Count - $start)
+        $batches.Add([pscustomobject]@{start=$start; entries=$entries.GetRange($start, $count).ToArray()})
+    }
+    $guard = $request.guard
+    $sid = $request.sid
+    $observations = @($batches | ForEach-Object -ThrottleLimit 6 -Parallel {
+        $ErrorActionPreference = 'Stop'
+        . $using:guard
+        $batch = $_
+        $audit = Assert-AirkOutputBatch -Entries $batch.entries -ExpectedSid $using:sid -BudgetSeconds 10
+        if ($audit.schema -ne 'airk.human-output-audit/1' -or $audit.expired -or $audit.results.Count -ne $batch.entries.Count) {
+            throw 'Incomplete or expired Windows client fixture output audit'
+        }
+        for ($i = 0; $i -lt $batch.entries.Count; $i++) {
+            $result = $audit.results[$i]
+            if ($result.index -ne $i -or -not $result.passed) {
+                throw "Windows client fixture output refused: $($batch.entries[$i].path): $($result.error)"
+            }
+            $batch.start + $i
+        }
+    })
+    # A worker error, dropped result or duplicate ordinal prevents cleanup.
+    $seen = [Collections.Generic.HashSet[int]]::new()
+    foreach ($ordinal in $observations) {
+        if ($ordinal -lt 0 -or $ordinal -ge $entries.Count -or -not $seen.Add($ordinal)) {
+            throw 'Unexpected Windows client fixture output audit ordinal'
+        }
+    }
+    if ($seen.Count -ne $entries.Count) { throw 'Windows client fixture output audit omitted entries' }
+    [pscustomobject]@{objects=$seen.Count; directories=@($entries | Where-Object { [IO.Directory]::Exists($_.path) }).Count} | ConvertTo-Json -Compress
 }
 """
 
@@ -209,6 +226,11 @@ HTTPS_MCP_TOOLS = (MCP_TOOLS - {"projects"}) | {"list_scopes"}
 # The JSON API's read catalog on that session (assistance mutations are absent).
 HTTPS_API_READ_NAMES = {tool_names.public(name) for name in TOOLS} | {
     "list_scopes", "list_templates", "get_template", "validate_draft", "proposal_status", "get_handoff"}
+AGENT_TOOLS = {"find_code", "related_code", "airk_help"}
+SPLIT_API_READ_NAMES = HTTPS_API_READ_NAMES | {"covering_tests", "find_code", "related_code", "session_map"}
+RETIRED_AGENT_TOOLS = ("search_passages", "find_definition", "find_identifier_occurrences",
+                       "read_indexed_range", "read_around", "outline_file", "list_indexed_files",
+                       "gather_context", "index_status", "parse", "list_scopes")
 SCOPE_REQUIRED = "scope_required"
 
 
@@ -219,20 +241,71 @@ def http_transport():
     return transport
 
 
+def assert_agent_projection(api_tools, agent_tools):
+    """Compare full definitions after the documented connection-scope projection."""
+    operator = {row["name"]: row for row in api_tools}
+    hidden = {"project", "project_ids", "index_ids", "index_set_ids", "workspace",
+              "member_availability", "origin_publication", "configured_scope"}
+    assert sorted(row["name"] for row in agent_tools) == sorted(AGENT_TOOLS)
+    for agent in agent_tools:
+        name = agent["name"]
+        projected = json.loads(json.dumps(operator["help" if name == "airk_help" else name]))
+        projected["name"] = name
+        schema = projected["inputSchema"]
+        for field in hidden:
+            schema["properties"].pop(field, None)
+        if "required" in schema:
+            schema["required"] = [field for field in schema["required"] if field not in hidden]
+        if "dependentRequired" in schema:
+            schema["dependentRequired"] = {k: v for k, v in schema["dependentRequired"].items() if k not in hidden}
+            if not schema["dependentRequired"]:
+                del schema["dependentRequired"]
+        assert projected == agent, f"Complete MCP/API tool definition differs for {name}"
+
+
+def read_agent_pair(mcp_read, api_read, tool, arguments):
+    """Return both original wire results from a single scoped agent/operator comparison."""
+    mcp, _ = read_envelope(mcp_read, time.monotonic() + 60)
+    api_name = "help" if tool == "airk_help" else tool
+    api, _ = read_envelope(lambda until: api_read(api_name, arguments), time.monotonic() + 60)
+    return mcp, api
+
+
+def assert_agent_pair(owner, tool, arguments, index_id, mcp, api):
+    transport = http_transport()
+    left, right = (transport.parity_value(tool_value(reply)) for reply in (mcp, api))
+    expected_scope = {"source": "named", "index_ids": [index_id]}
+    same_inputs = (tool == "airk_help" or (all(body.get("read_scope") == expected_scope for body in (left, right))
+                   and isinstance(left.get("revision"), str) and left["revision"].startswith("airk-r1:")
+                   and left["revision"] == right.get("revision") and left.get("settings") == right.get("settings")))
+    if not same_inputs or left != right:
+        capture = owner / ("agent-parity-" + uuid.uuid4().hex + ".json")
+        with capture.open("x", encoding="utf-8") as stream:
+            json.dump({"tool": tool, "arguments": arguments, "expected_scope":expected_scope, "mcp": mcp, "json_api": api}, stream)
+        fields = sorted(key for key in left.keys() | right.keys() if key not in left or key not in right or left[key] != right[key])
+        raise AssertionError(f"{tool} MCP/JSON API differences in {fields}; matching inputs={same_inputs}; originals at {capture}")
+
+
 def result_scope(envelope):
     """U110: an open read reports its scope in structuredContent (and its JSON text copy)."""
     structured = envelope.get("structuredContent") if isinstance(envelope, dict) else None
     return (structured if isinstance(structured, dict) else tool_value(envelope)).get("read_scope")
 
 
-def scope_refusal(envelope):
-    """The complete scope_required tool error, or an assertion."""
+def scope_refusal(envelope, *, configured=True):
+    """Require an unauthorised-scope error and actionable, surface-appropriate recovery."""
     assert isinstance(envelope, dict) and envelope.get("isError") is True, envelope
-    error = tool_value(envelope).get("error")
+    body = tool_value(envelope)
+    if "structuredContent" in envelope:
+        assert envelope["structuredContent"] == body, "Scope refusal text and structured result differ"
+    error = body.get("error")
     assert isinstance(error, dict) and error.get("code") == SCOPE_REQUIRED, envelope
-    assert "list_scopes" in error.get("message", ""), envelope
+    assert "read_scope" not in body and "hits" not in body, envelope
+    message = error.get("message")
+    assert isinstance(message, str), envelope
+    recovery = ("airkctl agents connect --scope", "--index", "--set") if configured else ("list_scopes",)
+    assert all(action in message for action in recovery), envelope
     return error
-
 
 def assert_legacy_query_scope(value):
     """The public discovery addition must never broaden a legacy connection."""
@@ -372,13 +445,13 @@ def validate_answer_continuation_refusal(arguments, cli, mcp, protocol):
         assert "read_scope" not in body, "A pre-submission refusal must not claim a confirmed read scope"
     transport = http_transport()
     left, right = transport.parity_envelope(cli), transport.parity_envelope(mcp)
-    assert protocol in ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"), protocol
-    if protocol != "2026-07-28":
+    assert protocol in (None, "2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25", "2026-07-28"), protocol
+    if protocol not in (None, "2026-07-28"):
         # The negotiated legacy SDK wire omits only this fixed discriminator.
         assert "resultType" not in right
         assert left.pop("resultType", "complete") == "complete"
     assert left == right, "Complete CLI/MCP Answer continuation refusal differs"
-    return {"arguments": arguments, "protocol": protocol, "cli": cli, "mcp": mcp}
+    return {"arguments": arguments, "protocol": protocol, "cli": cli, "json_api" if protocol is None else "mcp": mcp}
 
 
 def tool_value(envelope):
@@ -781,7 +854,7 @@ def split_fixture_payload(pair, destination):
     single-image receipt that names the same `airk` digest, with a fixture
     provenance notice. Every copied file is verified against the pair's sealed
     inventory. Installing the real pair belongs to the setup role and the split
-    installers (§9.5), not to this fixture.
+    installers (ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§9.5), not to this fixture.
     """
     pair = runtime_root(pair)
     if classify_runtime(pair)["topology"] != "split_pair":
@@ -1480,17 +1553,22 @@ class Fixture:
         try:
             # Network clients negotiate their real HTTP protocol. Historical
             # stdio discovery/fallback/inline cases remain in the schema-1 path.
-            count = self.exercise_mcp(name, network.send, network.receive, "initialize", client, workbench)
+            count = self.exercise_mcp(name, network.send, network.receive, "initialize", client, workbench,
+                                      api_read=network.api_read if self.cli is not None else None)
             network.send({"jsonrpc": "2.0", "id": 100, "method": "tools/list", "params": {}})
             mcp_catalog = network.receive(100)["result"]["tools"]
             api_catalog = network.api_catalog()
             assert api_catalog["schema"] == "airk.local-api/1" and api_catalog["contract_version"] == 1
-            read_names = HTTPS_API_READ_NAMES
+            read_names = SPLIT_API_READ_NAMES if self.cli is not None else HTTPS_API_READ_NAMES
             def catalog_value(rows):
                 return {row["name"].removeprefix("airk_"): {key: value for key, value in row.items() if key != "name"}
                         for row in rows if row["name"].removeprefix("airk_") in read_names}
             assert len(api_catalog["tools"]) == len(read_names), "JSON API read catalog is incomplete or duplicated"
-            assert catalog_value(api_catalog["tools"]) == catalog_value(mcp_catalog), "Complete MCP/API input/output schemas or annotations differ"
+            assert {row["name"] for row in api_catalog["tools"]} == read_names, "Unexpected JSON API catalog"
+            if self.cli is not None:
+                assert_agent_projection(api_catalog["tools"], mcp_catalog)
+            else:
+                assert catalog_value(api_catalog["tools"]) == catalog_value(mcp_catalog), "Complete MCP/API schemas differ"
             transport = http_transport()
             arguments = {"view": "projects"}
             scope = network.api_read("query_scope", arguments)
@@ -1498,14 +1576,27 @@ class Fixture:
             assert transport.parity_envelope(scope) == transport.parity_envelope(cli), "Complete open-path CLI/API query scope differs"
             # U110: a read that names no scope is refused identically on both surfaces.
             search = {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"}
-            scope_refusal(network.api_read("search_passages", search, scoped=False))
+            configured = self.cli is not None
+            scope_refusal(network.api_read("search_passages", search, scoped=False), configured=configured)
             workspace = str(self.owner)  # absolute, and no workspace default is stored
             api_refused = network.api_read("search_passages", {**search, "workspace": workspace})
             code, cli_refused = self.open_call(name, "airk_search", search, workspace=workspace)
             assert code == 1, "CLI open read without a stored workspace default was not refused"
-            scope_refusal(api_refused); scope_refusal(cli_refused)
+            scope_refusal(api_refused, configured=configured)
+            scope_refusal(cli_refused, configured=configured)
             assert transport.parity_envelope(api_refused) == transport.parity_envelope(cli_refused), "Complete scope_required refusal differs"
-            if workbench and self.answer_validator is not None:
+            if configured and workbench:
+                # Exercise the operator recovery with the exact refused search on both
+                # transports. The fixture's own index was selected during native setup.
+                index_id = self.scopes[name]["index_id"]
+                recovered, _ = read_envelope(
+                    lambda until: network.api_read("search_passages", {**search, "index_ids": [index_id]}, scoped=False),
+                    time.monotonic() + 60)
+                cli_recovered = self.open_tool(name, "airk_search", search)
+                for envelope in (recovered, cli_recovered):
+                    assert result_scope(envelope) == {"source": "named", "index_ids": [index_id]}, envelope
+                    assert tool_value(envelope)["hits"], envelope
+            if self.cli is None and workbench and self.answer_validator is not None:
                 arguments, reference = self.answer_references[name]
                 result = network.api_read("gather_context", arguments)
                 validate_answer_pair(self, "CLI/HTTPS API", arguments, reference, result)
@@ -1513,7 +1604,7 @@ class Fixture:
         finally:
             network.close(delete=lifecycle != "disconnect")
 
-    def exercise_mcp(self, name, send, receive, lifecycle, client, workbench):
+    def exercise_mcp(self, name, send, receive, lifecycle, client, workbench, *, api_read=None):
         assert lifecycle in ("initialize", "fallback", "inline")
         meta = {"io.modelcontextprotocol/protocolVersion": "2026-07-28",
                 "io.modelcontextprotocol/clientCapabilities": {},
@@ -1528,7 +1619,11 @@ class Fixture:
             initialized = receive(1)["result"]
             # Guidance documents the explicit audit override for every transport;
             # the per-connection display preference does not rewrite guidance.
-            assert initialized["serverInfo"]["name"] == "airk" and "response_mode=full" in initialized["instructions"]
+            assert initialized["serverInfo"]["name"] == "airk"
+            if api_read is not None:
+                assert all(tool in initialized["instructions"] for tool in ("find_code", "related_code"))
+            else:
+                assert "response_mode=full" in initialized["instructions"]
             send({"jsonrpc": "2.0", "method": "notifications/initialized"})
         if lifecycle != "initialize":
             discovered = receive(0)["result"]
@@ -1536,18 +1631,52 @@ class Fixture:
         params = {"_meta": meta} if lifecycle == "inline" else {}
         send({"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": params})
         catalog = receive(2)["result"]["tools"]
-        expected = HTTPS_MCP_TOOLS if self.single_image else MCP_TOOLS
+        expected = AGENT_TOOLS if api_read is not None else HTTPS_MCP_TOOLS if self.single_image else MCP_TOOLS
         assert len(catalog) == len(expected) and {item["name"] for item in catalog} == expected, [item["name"] for item in catalog]
         assert all(not any(key in item["inputSchema"] for key in
                            ("oneOf", "anyOf", "allOf", "not", "if", "then", "else"))
                    for item in catalog), "Assistant-facing tool schemas must use plain object roots"
         drafts = {"draft_search", "draft_strategy", "draft_plan", "suggest_view"}
         assert all(item["annotations"]["readOnlyHint"] == (item["name"] not in drafts) for item in catalog)
-        request = {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {
-            **params, "name": "search_passages", "arguments": {"query": "polaronlymarker", "mode": "lexical", "response_mode": "full"}}}
+        def mcp_call(tool, arguments, identifier, until=None):
+            send({"jsonrpc": "2.0", "id": identifier, "method": "tools/call",
+                  "params": {**params, "name": tool, "arguments": arguments}})
+            return receive(identifier, until)["result"]
+
+        if api_read is not None:
+            # Mixed clients share one surrounding publication lock. The initial
+            # individual Workbench comparison owns it only for the paired reads.
+            with self.hold_publication(name) if workbench else nullcontext():
+                for identifier, (tool, arguments) in enumerate((
+                        ("find_code", {"query": "polar_fixture_0"}),
+                        ("related_code", {"target": "polar_fixture_0"}),
+                        ("airk_help", {"question": "How do I install the hooks for Claude Code?"})), 20):
+                    def read_agent(until):
+                        return mcp_call(tool, arguments, identifier, until)
+                    envelope, api_reply = read_agent_pair(read_agent, api_read, tool, arguments)
+                    assert envelope.get("isError") is not True, envelope
+                    body = tool_value(envelope)
+                    if tool == "find_code":
+                        assert body["schema"] == "airk.agent.find/1" and any(
+                            row["path"] == "fixture_0.py" and row["line"] == 1 for row in body["results"]), body
+                    elif tool == "related_code":
+                        assert body["schema"] == "airk.agent.related/1" and body["target"]["path"] == "fixture_0.py", body
+                    else:
+                        assert body["question"] == arguments["question"] and any(
+                            doc["id"] == "hooks-install" for doc in body["documents"]), body
+                    assert_agent_pair(self.owner, tool, arguments, self.scopes[name]["index_id"], envelope, api_reply)
+            for identifier, retired in enumerate(RETIRED_AGENT_TOOLS, 30):
+                denied = mcp_call(retired, {}, identifier)
+                assert denied["structuredContent"]["error"]["code"] == "UNKNOWN_TOOL", (retired, denied)
+
+        def operator_read(tool, arguments, identifier, until=None):
+            if api_read is not None:
+                return api_read(tool, arguments)
+            return mcp_call(tool, arguments, identifier, until)
+
         def read(until):
-            send(request)
-            return receive(3, until)["result"]
+            return operator_read("search_passages", {"query": "polaronlymarker", "mode": "lexical",
+                                                     "response_mode": "full"}, 3, until)
         result, _ = read_envelope(read, time.monotonic() + 60)
         search_body = tool_value(result)
         assert search_body["hits"]
@@ -1555,24 +1684,18 @@ class Fixture:
             # U110: the HTTPS client named the fixture index; the result says so.
             index_id = self.scopes[name]["index_id"]
             assert result_scope(result) == {"source": "named", "index_ids": [index_id]}, result_scope(result)
-            send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
-                **params, "name": "list_scopes", "arguments": {}}})
-            listing = receive(4)["result"]
+            listing = operator_read("list_scopes", {}, 4)
             assert listing.get("isError") is not True, listing
             listed = tool_value(listing)
             assert index_id in [index["id"] for index in listed["indexes"]], listed
             assert isinstance(listed.get("workspace_defaults"), list), listed
         else:
-            send({"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {
-                **params, "name": "projects", "arguments": {}}})
-            scopes = tool_value(receive(4)["result"])
+            scopes = tool_value(operator_read("projects", {}, 4))
             assert scopes["default_project"] == self.projects[name]["binding"]
             assert len(scopes["projects"]) == 1
         # This metadata-only call must preserve the exact native CLI body,
         # while granting no new Project or machine-library discovery.
-        send({"jsonrpc": "2.0", "id": 8, "method": "tools/call", "params": {
-            **params, "name": "query_scope", "arguments": {"view": "projects"}}})
-        scope_reply = receive(8)["result"]
+        scope_reply = operator_read("query_scope", {"view": "projects"}, 8)
         assert scope_reply.get("isError") is not True, scope_reply
         query_scope = tool_value(scope_reply)
         if self.single_image:
@@ -1590,23 +1713,19 @@ class Fixture:
             arguments = current_answer_arguments("polaronlymarker")
             with self.hold_publication(name):
                 reference = self.answer_once(name, arguments)
-                send({"jsonrpc":"2.0", "id":9, "method":"tools/call", "params":{
-                    **params, "name":"gather_context", "arguments":arguments}})
-                reply = receive(9)
-                assert "error" not in reply, "Finite MCP Answer failed without retry"
-                protocol = "2026-07-28" if lifecycle == "inline" else initialized["protocolVersion"]
-                validate_answer_pair(self, "CLI/" + ("HTTPS MCP" if self.single_image else "stdio MCP"), arguments, reference, reply["result"], protocol)
+                reply = operator_read("gather_context", arguments, 9)
+                protocol = None if api_read is not None else "2026-07-28" if lifecycle == "inline" else initialized["protocolVersion"]
+                channel = "HTTPS JSON API" if api_read is not None else "HTTPS MCP" if self.single_image else "stdio MCP"
+                validate_answer_pair(self, "CLI/" + channel, arguments, reference, reply, protocol)
                 self.answer_references[name] = (arguments, reference)
                 if self.single_image:
                     bounded = current_answer_arguments("Where is `polar_fixture_0` defined and who calls it?")
                     bounded["budget"].update(calls=1, candidates=1, fanout=1)
                     reference_partial = self.answer_once(name, bounded)
-                    send({"jsonrpc":"2.0", "id":10, "method":"tools/call", "params":{
-                        **params, "name":"gather_context", "arguments":bounded}})
-                    mcp_partial = receive(10)["result"]
+                    mcp_partial = operator_read("gather_context", bounded, 10)
                     for envelope in (reference_partial, mcp_partial):
                         assert_answer_budget_partial(envelope, bounded["budget"]["calls"])
-                    validate_answer_pair(self, "CLI/HTTPS MCP budget partial", bounded,
+                    validate_answer_pair(self, "CLI/" + channel + " budget partial", bounded,
                                          reference_partial, mcp_partial, protocol)
 
                     # The named singleton uses the native parameter codec. Two named
@@ -1617,47 +1736,39 @@ class Fixture:
                     selector = [item for index in indexes for item in ("--index", index)]
                     cli = self.run(*self.open_service(), "tools", "call", "airk_answer", *selector,
                                    "--args", json.dumps(invalid), check=False, timeout=90)
-                    mcp_arguments = {**invalid, "index_ids":indexes}
-                    mcp = None
+                    network_arguments = {**invalid, "index_ids":indexes}
+                    network_reply = None
                     try:
-                        send({"jsonrpc":"2.0", "id":11, "method":"tools/call", "params":{
-                            **params, "name":"gather_context", "arguments":mcp_arguments}})
-                        mcp = receive(11)
+                        network_reply = operator_read("gather_context", network_arguments, 11)
                     finally:
                         # Retain the original observations even if decoding or parity
                         # fails. The owner-private fixture survives a failed run.
                         capture = self.owner / "answer-continuation-refusal.json"
                         with capture.open("x", encoding="utf-8") as output:
-                            json.dump({"arguments":mcp_arguments, "protocol":protocol,
+                            json.dump({"arguments":network_arguments, "protocol":protocol,
                                        "cli":{"exit_code":cli.returncode, "stdout":cli.stdout, "stderr":cli.stderr},
-                                       "mcp":mcp}, output, ensure_ascii=False)
+                                       "json_api" if api_read else "mcp":network_reply}, output, ensure_ascii=False)
                     assert cli.returncode == 1, "CLI did not refuse the malformed Answer continuation"
                     self.answer_continuation_refusal = validate_answer_continuation_refusal(
-                        mcp_arguments, json.loads(cli.stdout), mcp["result"], protocol)
+                        network_arguments, json.loads(cli.stdout), network_reply, protocol)
         if workbench:
             # Keep learned review and finite conversational execution distinct.
             # Each execution is sent once, never replayed after uncertainty.
             with self.hold_publication(name):
-                send({"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {
-                    **params, "name": "parse", "arguments": {"schema": "airk.parse.request/1", "mode": "execute",
-                        "text": "Please fetch the source contents of fixture_0.py", "response_mode": "full"}}})
-                proposed_reply = receive(5)["result"]
+                proposed_reply = operator_read("parse", {"schema": "airk.parse.request/1", "mode": "execute",
+                        "text": "Please fetch the source contents of fixture_0.py", "response_mode": "full"}, 5)
                 assert proposed_reply.get("isError") is not True, proposed_reply
                 proposed = tool_value(proposed_reply)
                 assert proposed["status"] == "needs_input" and proposed["executed"] is False, proposed
                 assert proposed["plan"]["steps"][0]["args"]["path"] == "fixture_0.py", proposed
-                send({"jsonrpc": "2.0", "id": 6, "method": "tools/call", "params": {
-                    **params, "name": "parse", "arguments": {"schema": "airk.parse.request/1", "mode": "execute",
-                        "plan": proposed["plan"], "response_mode": "full"}}})
-                confirmed_reply = receive(6)["result"]
+                confirmed_reply = operator_read("parse", {"schema": "airk.parse.request/1", "mode": "execute",
+                        "plan": proposed["plan"], "response_mode": "full"}, 6)
                 assert confirmed_reply.get("isError") is not True, confirmed_reply
                 confirmed = tool_value(confirmed_reply)
                 assert confirmed["executed"] is True and confirmed["status"] == "complete", confirmed
                 assert confirmed["evidence"][0]["citation"]["path"] == "fixture_0.py", confirmed
-                send({"jsonrpc": "2.0", "id": 7, "method": "tools/call", "params": {
-                    **params, "name": "parse", "arguments": {"schema": "airk.parse.request/1", "mode": "execute",
-                        "text": "Please retrieve the source contents of fixture_0.py", "response_mode": "full"}}})
-                parsed_reply = receive(7)["result"]
+                parsed_reply = operator_read("parse", {"schema": "airk.parse.request/1", "mode": "execute",
+                        "text": "Please retrieve the source contents of fixture_0.py", "response_mode": "full"}, 7)
                 assert parsed_reply.get("isError") is not True, parsed_reply
                 parsed = tool_value(parsed_reply)
                 assert parsed["status"] == "complete" and parsed["executed"] is True, parsed
@@ -1670,7 +1781,7 @@ def mixed_mcp_clients(fixture, project):
     """Actual native processes, not claims about proprietary assistant UI testing."""
     modes = ([("initialize", "codex"), ("disconnect", "claude-code"), ("reconnect", "github-copilot")]
              if fixture.single_image else [("initialize", "codex"), ("fallback", "claude-code"), ("inline", "github-copilot")])
-    expected = HTTPS_MCP_TOOLS if fixture.single_image else MCP_TOOLS
+    expected = AGENT_TOOLS if fixture.cli is not None else HTTPS_MCP_TOOLS if fixture.single_image else MCP_TOOLS
     # Reconnect all three with the same saved project, without setup or indexing.
     for _ in range(2):
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -1681,7 +1792,7 @@ def mixed_mcp_clients(fixture, project):
 
 
 def airkctl_session_smoke(fixture):
-    """One real `airkctl session` (session/2, contracts §3.7) against the owned service.
+    """One real `airkctl session` (session/2, contracts ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã¢â‚¬Â ÃƒÂ¢Ã¢â€šÂ¬Ã¢â€žÂ¢ÃƒÆ’Ã†â€™Ãƒâ€šÃ‚Â¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡Ãƒâ€šÃ‚Â¬ÃƒÆ’Ã¢â‚¬Â¦Ãƒâ€šÃ‚Â¡ÃƒÆ’Ã†â€™Ãƒâ€ Ã¢â‚¬â„¢ÃƒÆ’Ã‚Â¢ÃƒÂ¢Ã¢â‚¬Å¡Ã‚Â¬Ãƒâ€¦Ã‚Â¡ÃƒÆ’Ã†â€™ÃƒÂ¢Ã¢â€šÂ¬Ã…Â¡ÃƒÆ’Ã¢â‚¬Å¡Ãƒâ€šÃ‚Â§3.7) against the owned service.
 
     hello and a control health relay, then end of input. airkctl is the client
     under test; the service identity it relays must be the observed airk instance.
@@ -1953,6 +2064,8 @@ def cold_first_status(fixture, admission, *, case_deadline=None):
             network.connection.timeout = budget
             if network.connection.sock is not None:
                 network.connection.sock.settimeout(budget)
+            if fixture.cli is not None:
+                return network.api_read("index_status", {"index_ids": [selected["index_id"]]})
             network.send({"jsonrpc": "2.0", "id": 2, "method": "tools/call",
                           "params": {"name": "index_status", "arguments": {"index_ids": [selected["index_id"]]}}})
             return network.receive(2)["result"]
@@ -2070,7 +2183,8 @@ def qualify(runtime, files, model, answer_validator=None, *, preserve_pair_metad
             full = fixture.tool("project-a", "airk_outline", {"path": "fixture_0.py", "response_mode": "full", "compact": False})
             assert terse["items"][0]["name"] == full["items"][0]["name"] == "polar_fixture_0"
             mcp_tools = fixture.stdio("project-a", workbench=True)
-            mcp_lifecycles = mixed_mcp_clients(fixture, "project-a")
+            with fixture.hold_publication("project-a") if fixture.cli is not None else nullcontext():
+                mcp_lifecycles = mixed_mcp_clients(fixture, "project-a")
             session = airkctl_session_smoke(fixture) if fixture.cli is not None else None
             offline = owner / "temporarily-offline"
             roots[0].rename(offline)
@@ -2143,6 +2257,54 @@ def qualify(runtime, files, model, answer_validator=None, *, preserve_pair_metad
         return report
 
 
+def retained_agent_parity(runtime, owner):
+    """Read the two transports and CLI on an already running, retained 16-file fixture."""
+    owner = owner.resolve(strict=True)
+    assert owner.name.startswith("airk-service-clients-") and (owner / "project-a/fixture_0.py").is_file()
+    original = json.loads((owner / "managed-start.json").read_text(encoding="utf-8"))
+    control = (owner / "state/control").resolve(strict=True)
+    assert Path(original["inspect"]["control_dir"]).samefile(control)
+    service, cli = paired_images(runtime)
+    assert file_sha256(service) == original["health"]["executable_sha256"]
+    assert file_sha256(cli) == file_sha256(Path(original["inspect"]["executable"]).with_name(cli.name))
+    def run(*args, stdin=None):
+        result = subprocess.run([str(cli), *args], cwd=owner, input=stdin, capture_output=True,
+                                text=True, encoding="utf-8", timeout=90, check=True)
+        return json.loads(result.stdout)
+    health = run("service", "rpc", "--runtime-dir", str(control), "--stdin", stdin=json.dumps("health"))["observation"]
+    for field in ("runtime_sha256", "executable_sha256"):
+        assert health[field] == original["health"][field]
+    transport = http_transport()
+    endpoint = transport.read_endpoint(control)
+    transport.validate_native_identity(endpoint, health)
+    net = transport.McpClient(endpoint, control)
+    try:
+        listed = tool_value(net.api_read("list_scopes", {}))["indexes"]
+        index, = (row for row in listed if row["name"] == "project-a")
+        source_path, = index["paths"]
+        assert Path(source_path).samefile(owner / "project-a")
+        net.scope = transport.scope_value(index_ids=[index["id"]])
+        net.send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+            "protocolVersion": "2025-11-25", "capabilities": {}, "clientInfo": {"name": "airk-native-check", "version": "1"}}})
+        protocol = net.receive(1)["result"]["protocolVersion"]
+        net.send({"jsonrpc":"2.0", "method":"notifications/initialized"})
+        calls = []
+        for identifier, (tool, args) in enumerate((
+                ("find_code", {"query": "polar_fixture_0"}), ("related_code", {"target": "polar_fixture_0"})), 2):
+            def read(until):
+                net.send({"jsonrpc":"2.0","id":identifier,"method":"tools/call","params":{"name":tool,"arguments":args}})
+                return net.receive(identifier, until)["result"]
+            mcp, api = read_agent_pair(read, net.api_read, tool, args)
+            native = run("--service-runtime-dir", str(control), "tools", "call", "airk_" + tool,
+                         "--index", index["id"], "--args", json.dumps(args))
+            calls.append({"tool":tool, "arguments":args, "mcp":mcp, "json_api":api, "cli":native})
+        return {"mode":"retained_agent_parity", "instance":health["instance"], "namespace":endpoint["namespace"],
+                "runtime_sha256":health["runtime_sha256"], "executable_sha256":health["executable_sha256"],
+                "cli_sha256":file_sha256(cli), "index":index, "protocol":protocol, "calls":calls}
+    finally:
+        net.close()
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--runtime-dir", type=Path, required=True)
@@ -2152,8 +2314,18 @@ def main():
     parser.add_argument("--preserve-pair-metadata", action="store_true",
                         help="Stage the original verified split pair, including its original manifest and build receipt")
     parser.add_argument("--cold-clients-only", action="store_true", help="Fresh sequential and concurrent four-client HTTPS first-status checks")
+    parser.add_argument("--retained-agent-parity", type=Path, metavar="FIXTURE",
+                        help="Capture original MCP, JSON API and CLI reads on an already running retained split fixture")
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
+    if args.retained_agent_parity:
+        if not args.report or args.report.exists() or args.cold_clients_only or args.model or args.answer_validator:
+            parser.error("--retained-agent-parity requires a fresh private --report and no other qualification mode")
+        result = retained_agent_parity(runtime_root(args.runtime_dir), args.retained_agent_parity)
+        with args.report.open("x", encoding="utf-8") as output:
+            json.dump(result, output, indent=2)
+        print("Retained complete native agent parity inputs at", args.report)
+        return
     if args.cold_clients_only and args.answer_validator is not None:
         parser.error("--answer-validator requires the full current client preflight")
     if not 1 <= args.files <= 2048:
