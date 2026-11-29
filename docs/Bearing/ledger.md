@@ -276,3 +276,7 @@ Grading note: the runner refuses expectation files inside the build checkout. Se
 
 - **N21-fixture-grok-1:** routing an issue to its owner, using munarium `.github/CODEOWNERS`. One signature with a single emitter, one with shared wording, and an environment that separates them.
 - **N9-oracle-copilot-1:** four or five held-out review controls (protected downstream, real inline exposure, platform-scoped, configuration-scoped, code default over README), sealed.
+
+**N9-oracle-copilot-1 returned → verified.** Sealed key `artifacts/bearing/sealed/N9-oracle-copilot-1.report.md` (SHA-256 `224BE0AE…0667`) holds five controls: protected_downstream_unbounded_queue, genuinely_unbounded_inline, windows_platform_difference, config_edge_queue_secs_zero_and_concurrency and wrong_documentation_defaults. The coordinator confirmed that `IsolatedPdfLimits::validate` (munarium `isolated/mod.rs:104-121`) checks memory, CPU, wall clock, the output cap and concurrency between 1 and 64, but not `queue_wait`. Grok must not see this key.
+
+**Scratch cleanup.** The C2 worker has settled and its patch is exported. Its `%TEMP%` helpers were removed after checking each is owned by TYAI\tdotn: `c2fix.py`, `c2wire.py`, `c2contract.py`, `c2fmt.py`, `base_hooks.rs`, `base_settings.rs`, `new_hooks.rs`, `head.rs`, `tail.rs`. The retained copy of Codex’s `%TEMP%` report is gone too, and its fmt log moved to `artifacts/bearing/returns/0G-runner-codex-1-cargo-fmt.log`.
