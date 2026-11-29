@@ -157,3 +157,26 @@ C3-oracle-copilot-1 started ~22:55Z: packet SHA-256 `28F6A663…9881`, dispatch 
 **Claude spending exception.** The user directed that Claude Code may also use purchased credits and auto-reload if needed. This supersedes the earlier rule that a Claude extra-usage draw during seat work counts against the $300 and pauses the Claude worker. Claude seat work (coordinator and worker) may now continue on paid usage within the user’s account settings, and like Codex that spend is separate from the $300. The $300 still caps paid actor and judge tests, so studies must still record their own spend. Copilot and Grok remain included-only.
 
 State: Grok N8-oracle-1 settled, C7-fixture-grok-1 running; Copilot N8-producer-copilot-1 and C3-oracle-copilot-1 settled; Claude worker C2-impl-claude-1 running; Copilot idle until Grok’s sealed N8 key yields the public N8 task; Codex held. Review queue empty.
+
+**C7-fixture-grok-1 returned → verified.** Grok `worker_done`, succeeded. The fixture uses ServiceWire `c0f99923`: `InvalidCredentialException("authentication failed")` thrown from three handshake checks in `StreamingChannel.SyncInterface`. Each check has its own throw site, cause and client debug line:
+
+| Check | Throw site | Cause | Client debug line |
+| --- | --- | --- | --- |
+| User not found | lines 118-121 | `ZkSession.cs:66-70` | line 120 |
+| Proof rejected | lines 147-150 | `ZkSession.cs:44-47` | line 149 |
+| Server hash mismatch | lines 155-158 | after `ZkSession.cs:52-53` | line 157, debug-enabled only |
+
+- **Distinguishing observation:** the client debug lines, which the default `NullLogger` and an Error-level `Logger` both drop. The host log separates the first two checks only.
+- **Identical-text control:** seeded, not applied. It is a one-string edit at `src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs:41` in a named-pipe test. The `docs/troubleshooting.md:110` heading and the host log lines are related text, not unrelated.
+- **Verification:** the coordinator checked every throw site, `ZkSession` line and the control line. `git grep -i` finds the sentence only at those sites plus the docs heading.
+- **Public fixture:** `artifacts/bearing/packets/C7-public-v1.md` (SHA-256 `BB2C08A8…B44D`). Grok built this fixture, so its held-out controls are sealed by Copilot.
+
+**Dispatches (ready → dispatched, ~23:45Z), both in run `run_edfbec15a4b7`:**
+
+| Packet | Seat | Dispatch | Task | Packet SHA-256 |
+| --- | --- | --- | --- | --- |
+| C7-oracle-copilot-1 | Copilot | `ctx_967b78f2d577` | `task_278d0a1b0f55` | `AC3889CA…45E4` |
+| N14-fixture-grok-1 | Grok | `ctx_c32d1a5bdc65` | `task_8d658bf29f88` | `00C650FE…BF6B` |
+
+- **C7-oracle-copilot-1:** four to six held-out C7 controls (no log, one-branch debug line, host log only, credential-less endpoint, identical text elsewhere, optional paraphrase), sealed in the report only.
+- **N14-fixture-grok-1:** reuses the C7 observation. It maps ServiceWire’s troubleshooting section to the three throw sites, with each recovery step’s prerequisites and authority, and an environment without the observation. Report only.
