@@ -25,6 +25,7 @@ would pass it.
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, nullcontext
 import json
 import hashlib
 import re
@@ -95,18 +96,77 @@ def actor_arguments(arguments, profiles, task):
     return result
 
 
+def billing_receipts(folder):
+    for stream in folder.glob("*/stream.jsonl"):
+        if not (stream.parent / "session.json").is_file():
+            raise ValueError(f"unsettled model spend: {stream.parent}")
+    journal = folder / "series.jsonl"
+    if journal.is_file():
+        for line in journal.read_text(encoding="utf-8").splitlines():
+            name = json.loads(line)["session"]
+            if not re.fullmatch(r"[a-zA-Z0-9_.-]+", name) or not (folder / name / "session.json").is_file():
+                raise ValueError(f"logged model session missing its billing receipt: {name}")
+    for receipt in sorted(folder.glob("*/session.json")):
+        raw = receipt.read_bytes()
+        amount = json.loads(raw, parse_float=Decimal).get("cost_usd")
+        if type(amount) not in (int, Decimal) or not Decimal(amount).is_finite() or amount < 0:
+            raise ValueError(f"invalid or unsettled spend: {receipt}")
+        yield receipt.parent.name, hashlib.sha256(raw).hexdigest(), Decimal(amount)
+
+
 def spent(folders: list[pathlib.Path]) -> Decimal:
-    total = Decimal(0)
-    for folder in set(path.resolve(strict=True) for path in folders):
-        for stream in folder.glob("*/stream.jsonl"):
-            if not (stream.parent / "session.json").is_file():
-                raise ValueError(f"unsettled model spend: {stream.parent}")
-        for receipt in folder.glob("*/session.json"):
-            amount = Decimal(str(json.loads(receipt.read_text(encoding="utf-8"))["cost_usd"]))
-            if not amount.is_finite() or amount < 0:
-                raise ValueError(f"invalid spend: {receipt}")
-            total += amount
-    return total
+    roots = set(path.resolve(strict=True) for path in folders)
+    return sum((amount for folder in roots for _, _, amount in billing_receipts(folder)), Decimal(0))
+
+
+@contextmanager
+def budget_lock(series):
+    """Keep concurrent pairs from admitting against the same available balance. Windows releases the lock on exit."""
+    import msvcrt
+    path = series / "budget.lock"
+    guard_receipt(path)
+    with path.open("a+b") as handle:
+        guard_receipt(path, after=True)
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError as error:
+            raise ValueError("another pair owns this Heron series budget") from error
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def phase_spend(args):
+    """Freeze the candidate and the identity and complete billing evidence of its closed predecessors."""
+    if not args.heron_part:
+        return spent([args.series, *args.count_spend])
+    seal = args.heron_fixture.parent / "native-receipt.json"
+    scope = {"phase": args.heron_part, "ceiling_usd": str(args.ceiling), "fixture": str(args.heron_fixture),
+             "native_receipt_sha256": hashlib.sha256(seal.read_bytes()).hexdigest(), "predecessors": []}
+    prior = Decimal(0)
+    predecessors = sorted(set(path.resolve(strict=True) for path in args.frozen_predecessor))
+    for root in predecessors:
+        guard_receipt(root, after=True)
+        if root == args.series or not (root / "stop-after-pair").is_file():
+            raise ValueError(f"predecessor must be a separate frozen series: {root}")
+        prior_scope = root / "budget-scope.json"
+        if prior_scope.is_file():
+            frozen = json.loads(prior_scope.read_text(encoding="utf-8"))
+            if frozen["phase"] != args.heron_part or any(pathlib.Path(item["series"]) not in predecessors
+                                                        for item in frozen["predecessors"]):
+                raise ValueError("predecessor belongs to another phase or its earlier spend was omitted")
+        rows = list(billing_receipts(root))
+        prior += sum((amount for _, _, amount in rows), Decimal(0))
+        scope["predecessors"].append({"series": str(root), "sessions": [
+            {"session": name, "sha256": digest, "usd": str(amount)} for name, digest, amount in rows]})
+    scope_file = args.series / "budget-scope.json"
+    if not scope_file.exists() and any(args.series.glob("*/stream.jsonl")):
+        raise ValueError("use a fresh candidate series for the frozen budget scope")
+    publish(scope_file, scope, True)
+    return prior + spent([args.series])
 
 
 def run(command: list[str]) -> subprocess.CompletedProcess:
@@ -235,6 +295,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ceiling", required=True, type=Decimal, help="USD; no session starts at or past it")
     parser.add_argument("--reserve-per-session", type=Decimal, default=Decimal("1"), help="USD assumed for the next session")
     parser.add_argument("--count-spend", nargs="*", default=[], type=pathlib.Path, help="other series folders that count")
+    parser.add_argument("--heron-part", type=int, choices=(1, 2), help="pin the phase ceiling and private candidate scope")
+    parser.add_argument("--frozen-predecessor", type=pathlib.Path, action="append", default=[],
+                        help="closed series billed to this Heron phase; repeat for each predecessor")
     parser.add_argument("--actor-profiles", type=pathlib.Path, help="fixed visible verification overrides, <task-id>.json")
     parser.add_argument("--arms", nargs="+", default=["plain"], choices=["plain", "map", "map-tests", "airk-hooks", *HERON],
                         help="plain (control), map (session-start map) or map-tests (map plus covering tests after an edit); "
@@ -260,13 +323,28 @@ def main(argv: list[str] | None = None) -> int:
     args.series.mkdir(parents=not checked, exist_ok=True)
     if checked:
         guard_receipt(args.series, after=True)
+    if args.frozen_predecessor and not args.heron_part:
+        parser.error("frozen predecessors require --heron-part")
+    if args.heron_part and (not checked or args.count_spend or args.ceiling != {1: 25, 2: 20}[args.heron_part]
+            or not set(args.arms).issubset({1: {"plain", "cover-only"}, 2: {"small-map", "default-map"}}[args.heron_part])):
+        parser.error("Heron part must match fixture, phase arms and ceiling; use frozen predecessors to carry spend")
+    with budget_lock(args.series) if args.heron_part else nullcontext():
+        return run_series(args, checked)
+
+
+def run_series(args, checked):
+    if args.heron_part and (args.series / "stop-after-pair").exists():
+        raise ValueError("series closed to new pairs by the integration owner")
+    if (args.series / "budget-scope.json").exists() and not args.heron_part:
+        raise ValueError("this series requires its frozen Heron phase budget")
+    phase_spend(args)
     log = args.series / "series.jsonl"
     rows = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.is_file() else []
     done = {row["session"]: row for row in rows}
     if len(done) != len(rows):
         raise ValueError("duplicate session in series log")
     if checked and args.reserve_per_session <= 0:
-        parser.error("checked series require a positive per-session reserve and cap")
+        raise ValueError("checked series require a positive per-session reserve and cap")
     for repeat in range(args.first_repeat, args.first_repeat + args.repeats):
         for task_file, arm in [(t, a) for t in args.tasks for a in args.arms]:
             task = json.loads(task_file.read_text(encoding="utf-8"))
@@ -304,7 +382,7 @@ def main(argv: list[str] | None = None) -> int:
                     if row.get("hook_events") != checked_delivery(previous, arm):
                         raise ValueError(f"{name}: logged treatment differs from the actor receipt")
                 continue
-            total = spent([args.series, *args.count_spend])
+            total = phase_spend(args)
             if not receipt.exists() and (total >= args.ceiling or total + args.reserve_per_session > args.ceiling):
                 print(f"STOP before {name}: spent ${total:.2f}, ceiling ${args.ceiling:.2f}")
                 return 2
@@ -356,7 +434,11 @@ def main(argv: list[str] | None = None) -> int:
                 # A session that ran outside this script (the pilot) is recorded and graded, not run again.
                 session = subprocess.CompletedProcess([], 0, "", "")
             else:
-                remaining = args.ceiling - total
+                # Recheck immediately before launch, including time spent preparing the index.
+                remaining = args.ceiling - phase_spend(args)
+                if remaining <= 0 or remaining < args.reserve_per_session:
+                    print(f"STOP before {name}: remaining phase balance ${remaining}")
+                    return 2
                 cap = min(remaining, args.reserve_per_session) if checked else remaining
                 session = run(["agent_cost_run.py", *arguments, *extra, "--model", args.model, "--max-round-trips", "80",
                                "--max-budget-usd", format(cap, "f"), "--output", str(output)])
@@ -403,7 +485,7 @@ def main(argv: list[str] | None = None) -> int:
                 guard_receipt(log, after=True)
             print(f"{name}: cost {record.get('cost_usd')} trips {record.get('round_trips')} "
                   f"tests {record.get('test_runs')} passed {record.get('passed')}")
-    print(f"series complete; spent ${spent([args.series, *args.count_spend]):.2f} counted against ${args.ceiling:.2f}")
+    print(f"series complete; spent ${phase_spend(args):.2f} counted against ${args.ceiling:.2f}")
     return 0
 
 

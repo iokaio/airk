@@ -1153,6 +1153,20 @@ locations, subject to confirmation against the worktree. It does not change the
 registered source for that index. Test the real write-to-searchable-publication
 path separately from the frozen, watch-disabled Heron sessions.
 
+#### Other duplicate-context cases found in the hook review
+
+| Sequence | Evidence and follow-up |
+| --- | --- |
+| Grep displays a caller line, then the related-location hook recommends it | The renderer checks whole-file Read history only. Compare the returned relationship with the current line evidence. Conversely, a partial or unsuccessful Read should leave an unseen caller in the same file eligible. A filename-only search cannot establish a relationship. |
+| An explicit AIRK tool returns tests or related locations, then an edit or read triggers the same recommendation | The adapters classify these MCP calls as other tools. On clients exposing a successful structured result and session identity, record the delivered facts from that result. Preserve the full answer to an explicit request. A directly executed test selector is another potential source of command evidence when its exact scope is available. |
+| Two simultaneous starts or related-lookups both decide to add the same text | Eligibility is checked before asynchronous work and delivery is later recorded under a new lock. Recheck eligibility at delivery. Exercise two competing callbacks and require one addition. A second compact-start notification can likewise repeat the map after a single compaction. |
+| Codex child starts with the parent map already in context | The probes established inheritance on the tested Codex version. Compare actual parent and child rows before sending a focused map. Keep genuinely new rows. Keep other client families and sub-agents with independent contexts separate. |
+| Related results reach text or fact limits | Related rows are keyed by path/start, so distinct relationships at one location can collide. The renderer collects IDs before cutting text and charges once per ID. Keep distinct relationship identities and charge once per emitted message. Withhold new items that cannot fit into the supplied-facts record. |
+
+These are source-review findings. The two ServiceWire transcripts above demonstrate
+actual visible overlap. A retry after compaction may deliberately restore lost
+context; a new prompt alone does not establish that the agent forgot it.
+
 ## 6. Design review: what AIRK can do against what it should do
 
 Before any kernel change, the evidence is set against AIRK as it is. The
@@ -2722,6 +2736,11 @@ Costs no agent credits. Its steps may start while Gecko runs.
   instruction-like text yields a map with none of it.
 - **Paid check, series Heron, part 2:** adds the map arm, and compares two
   map sizes on the same tasks. Ceiling $20.
+  For each matched task and repeat, show the actual startup map in each arm
+  and every later addition in event order. Retain the exact decoded client
+  text, original transcript line, UTF-8 byte length and digest. Distinguish
+  empty successful responses, failed callbacks and missing observations.
+  Report client hook output separately from any inferred final model input.
 - **Exit, gate C (stops for the user):** Heron's results, task by task,
   against the goal of 10.1.
 

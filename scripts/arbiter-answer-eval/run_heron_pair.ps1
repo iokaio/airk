@@ -7,6 +7,7 @@ param(
     [Parameter(Mandatory)][ValidateSet(1,2)][int]$Part,
     [Parameter(Mandatory)][ValidateRange(1,100)][int]$Repeat,
     [Parameter(Mandatory)][string]$Series,
+    [string[]]$FrozenPredecessor = @(),
     [Parameter(Mandatory)][string]$Fixture,
     [Parameter(Mandatory)][string]$Airkctl,
     [Parameter(Mandatory)][string]$Repositories,
@@ -20,6 +21,7 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $identity = Assert-AirkHumanExecution $sid
 $private = Join-Path $repo 'artifacts'
 $seriesPath = Get-AirkCheckedPath ([IO.Path]::GetFullPath($Series)) $private
+if (Test-Path -LiteralPath (Join-Path $seriesPath 'stop-after-pair')) { throw 'Series closed to new pairs by the integration owner' }
 $rosterPath = Get-AirkCheckedPath (Resolve-Path $Roster).Path $private
 $fixturePath = Get-AirkCheckedPath (Resolve-Path $Fixture).Path $private
 $runtime = Get-AirkCheckedPath (Resolve-Path $Airkctl).Path $private
@@ -73,8 +75,13 @@ foreach ($argValue in @('-u','-B',(Join-Path $PSScriptRoot 'study_series.py'),
     '--series',$seriesPath,'--snapshots',$spec.snapshots,'--repos',(Resolve-Path $Repositories).Path,
     '--tasks',$row.task,'--repeats','1','--first-repeat',"$Repeat",'--model','claude-sonnet-5-5',
     '--actor-profiles',$spec.actor_profiles,'--heron-fixture',$fixturePath,'--airkctl',$runtime,
-    '--ceiling',$ceiling,'--reserve-per-session','1','--arms') + $arms) {
+    '--heron-part',"$Part",'--ceiling',$ceiling,'--reserve-per-session','1','--arms') + $arms) {
     $info.ArgumentList.Add($argValue)
+}
+foreach ($prior in $FrozenPredecessor) {
+    $priorPath = Get-AirkCheckedPath (Resolve-Path -LiteralPath $prior).Path $private
+    $info.ArgumentList.Add('--frozen-predecessor')
+    $info.ArgumentList.Add($priorPath)
 }
 $minD = $startD
 $minC = $startC

@@ -248,6 +248,50 @@ class HeronAdmissionTest(unittest.TestCase):
         self.assertEqual(series.actor_arguments(args, folder, task), ["--verification", expected, "--checked-windows"])
         folder.__truediv__.assert_called_once_with("behavior.json")
 
+    def test_frozen_predecessor_and_active_settled_spend_are_both_charged(self):
+        from decimal import Decimal
+
+        base = Path.cwd()
+        old, new = base / "old", base / "new"
+        seal = base / "service" / "native-receipt.json"
+        journal = old / "series.jsonl"
+        bad = old / "invalid" / "session.json"
+        good = new / "accepted" / "session.json"
+        records = {
+            old / "stop-after-pair": b"closed", seal: b"candidate",
+            journal: b'{"session":"invalid"}',
+            bad: b'{"completed":true,"hook_delivery":{"valid":false},"cost_usd":0.3004469}',
+            good: b'{"cost_usd":0.01}', old / "invalid" / "stream.jsonl": b"actor",
+        }
+        args = argparse.Namespace(heron_part=1, ceiling=Decimal(25), series=new, heron_fixture=seal.parent / "fixture",
+                                  frozen_predecessor=[old, old])
+        def glob(path, pattern):
+            return [p for p in records if p.parent.parent == path and p.match(pattern)]
+        def publish(path, doc, checked):
+            self.assertTrue(checked)
+            encoded = json.dumps(doc).encode()
+            if path in records and records[path] != encoded:
+                raise ValueError("frozen scope changed")
+            records[path] = encoded
+        with (mock.patch.object(series, "guard_receipt"), mock.patch.object(series, "publish", side_effect=publish),
+              mock.patch.object(Path, "resolve", lambda path, **_: path),
+              mock.patch.object(Path, "read_bytes", lambda path: records[path]),
+              mock.patch.object(Path, "read_text", lambda path, **_: records[path].decode()),
+              mock.patch.object(Path, "glob", glob), mock.patch.object(Path, "exists", lambda path: path in records),
+              mock.patch.object(Path, "is_file", lambda path: path in records)):
+            self.assertEqual(series.phase_spend(args), Decimal("0.3104469"))
+            self.assertEqual(series.phase_spend(args), Decimal("0.3104469"))
+            args.frozen_predecessor = []
+            with self.assertRaises(ValueError):
+                series.phase_spend(args)
+            args.frozen_predecessor = [old]
+            records[bad] = b'{"cost_usd":0.1}'
+            with self.assertRaises(ValueError):
+                series.phase_spend(args)
+            del records[bad]
+            with self.assertRaisesRegex(ValueError, "unsettled"):
+                series.phase_spend(args)
+
     def test_unsettled_spend_blocks_later_model_invocations(self):
         folder = mock.MagicMock(spec=Path)
         folder.resolve.return_value = folder

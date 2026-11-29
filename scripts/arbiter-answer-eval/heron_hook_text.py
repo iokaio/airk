@@ -1,0 +1,266 @@
+# SPDX-License-Identifier: Apache-2.0
+"""Export exact client-observed Heron hook additions to a fresh private comparison directory."""
+from __future__ import annotations
+
+import argparse
+import base64
+import hashlib
+import html
+import json
+import os
+import re
+import shlex
+import subprocess
+from collections import Counter, defaultdict
+from pathlib import Path
+from urllib.parse import quote
+
+from agent_cost_run import hook_path
+
+HERE = Path(__file__).resolve().parent
+PRIVATE = HERE.parents[1] / "artifacts"
+ARMS = ("small-map", "default-map", "cover-only")
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def service_kind(event):
+    return re.sub(r"(?<!^)(?=[A-Z])", "_", event).lower()
+
+
+def hook_owners(receipt, folder):
+    """Recognize the product command and the silent Windows Edit/Write guards from frozen settings."""
+    argv = receipt["command"]
+    settings = json.loads(argv[argv.index("--settings") + 1])
+    product = receipt["product_hooks"]
+    native = [hook_path(product["airkctl"]), "--service-runtime-dir", hook_path(product["control"]), "hook", "claude-code"]
+    owners = defaultdict(list)
+    for event, groups in settings["hooks"].items():
+        for group in groups:
+            for handler in group["hooks"]:
+                args = shlex.split(handler["command"])
+                if len(args) == 5 and args[1] == "--service-runtime-dir":
+                    args[0], args[2] = hook_path(args[0]), hook_path(args[2])
+                guard = ["pwsh", "-NoProfile", "-File", hook_path(HERE / "checked_cost_fixture.ps1"), "-Mode",
+                         "BeforeTool" if event == "PreToolUse" else "AfterTool", "-Session", hook_path(folder)]
+                if args == native:
+                    owner = "airk"
+                elif args == guard and event in {"PreToolUse", "PostToolUse"}:
+                    owner = "guard"
+                else:
+                    raise ValueError(f"unrecognized hook command in {event}; attribution would be ambiguous")
+                owners[event].append((group.get("matcher", "*"), owner))
+    return owners
+
+
+def decode_response(row, event):
+    if row is None:
+        return "missing-response", None
+    if row.get("outcome") != "success" or row.get("exit_code") != 0:
+        return "failed", None
+    stdout = row.get("stdout")
+    if stdout == "":
+        return "empty", None
+    if not isinstance(stdout, str):
+        return "missing-stdout", None
+    try:
+        data = json.loads(stdout)["hookSpecificOutput"]
+        text = data["additionalContext"]
+        if data["hookEventName"] != event or not isinstance(text, str):
+            raise ValueError()
+        return ("addition", text) if text else ("empty", None)
+    except (KeyError, ValueError, TypeError):
+        return "unrecognized-stdout", None
+
+
+def extract(raw, owners):
+    calls, sessions = {}, set()
+    for number, line in enumerate(raw.splitlines(), 1):
+        row = json.loads(line)
+        if row.get("type") == "system" and row.get("subtype") == "init":
+            sessions.add(row["session_id"])
+        kind = row.get("subtype")
+        if kind not in ("hook_started", "hook_response"):
+            continue
+        key = row["session_id"], row["hook_id"]
+        call = calls.setdefault(key, {"session_id": key[0], "hook_id": key[1], "name": row["hook_name"],
+                                      "event": row["hook_event"]})
+        if kind in call or call["event"] != row["hook_event"] or call["name"] != row["hook_name"]:
+            raise ValueError("inconsistent hook lifecycle identity")
+        call[kind] = number
+        if kind == "hook_response":
+            call["status"], call["text"] = decode_response(row, call["event"])
+    if len(sessions) != 1:
+        raise ValueError("transcript lacks a unique actor init session")
+    session = sessions.pop()
+    by_name = defaultdict(list)
+    for call in calls.values():
+        if call["session_id"] != session:
+            raise ValueError("foreign hook session in actor transcript")
+        call.setdefault("status", "missing-response")
+        call.setdefault("text", None)
+        by_name[call["name"]].append(call)
+    additions, groups = [], {}
+    for name, rows in by_name.items():
+        event = rows[0]["event"]
+        tool = name.partition(":")[2]
+        registered = [owner for matcher, owner in owners.get(event, []) if matcher == "*" or tool in matcher.split("|")]
+        if "airk" not in registered:
+            continue
+        if registered.count("airk") != 1:
+            raise ValueError(f"ambiguous AIRK configuration for {name}")
+        statuses = Counter(row["status"] for row in rows)
+        details = []
+        for row in rows:
+            if row["status"] == "addition":
+                additions.append(row)
+            elif row["status"] != "empty" or "hook_started" not in row:
+                details.append({k: v for k, v in row.items() if k != "text"})
+        if len(registered) == 1:
+            counts = dict(statuses)
+        elif (all("hook_started" in row and "hook_response" in row for row in rows)
+              and not (statuses.keys() - {"addition", "empty"}) and len(rows) % len(registered) == 0):
+            # The silent guards cannot return additionalContext. All handlers succeeded in this group.
+            empty = len(rows) // len(registered) - statuses["addition"]
+            if empty < 0:
+                raise ValueError("more additions than registered AIRK invocations")
+            counts = {"empty": empty, "addition": statuses["addition"]}
+        else:
+            # Overlapping Edit/Write hook IDs omit command identity. Do not assign empty/failing guard calls to AIRK.
+            counts = {"addition": statuses["addition"], "empty": None, "overlapping_handler_outcomes": dict(statuses)}
+        groups[name] = {"counts": counts, "incomplete_or_failed_lifecycle": details}
+    return session, sorted(additions, key=lambda r: r["hook_response"]), groups
+
+
+def scan(folder, arm, outputs, prefix):
+    stream, settled = folder / "stream.jsonl", folder / "session.json"
+    if not stream.is_file() or not settled.is_file():
+        return {"status": "missing actor receipt or transcript", "additions": []}
+    receipt = json.loads(settled.read_bytes())
+    if receipt.get("product_hooks", {}).get("profile") != arm:
+        raise ValueError(f"receipt treatment differs from directory: {folder.name}")
+    raw = stream.read_bytes()
+    session, rows, groups = extract(raw, hook_owners(receipt, folder))
+    evidence = receipt.get("hook_delivery") or {}
+    if evidence.get("session_id") and evidence["session_id"] != session:
+        raise ValueError("service and client session IDs differ")
+    additions = []
+    for ordinal, row in enumerate(rows, 1):
+        text = row["text"]
+        data = text.encode("utf-8")
+        file = f"{prefix}/{ordinal:03d}-{row['event']}.txt"
+        if not re.fullmatch(r"[A-Za-z]+", row["event"]):
+            raise ValueError("invalid hook event name")
+        outputs[file] = data
+        additions.append({"file": file, "event": row["event"], "name": row["name"], "id": row["hook_id"],
+                          "response_line": row["hook_response"], "start_line": row.get("hook_started"),
+                          "bytes": len(data), "lines": len(text.splitlines()), "sha256": sha(data)})
+    observed = Counter(service_kind(item["event"]) for item in additions)
+    native = evidence.get("events", {})
+    differences = {kind: {"service_additions": native.get(kind, {}).get("additions"), "client_stdout_additions": observed[kind]}
+                   for kind in set(observed) | set(native) if native.get(kind, {}).get("additions") != observed[kind]}
+    seen = {service_kind(name.partition(":")[0]) for name in groups}
+    missing = sorted((set(native) | {"session_start"}) - seen)
+    return {"status": "observed" if evidence.get("valid") is True else "invalid or unverified native treatment",
+            "session_id": session, "stream": str(stream), "stream_sha256": sha(raw), "receipt": str(settled),
+            "receipt_sha256": sha(settled.read_bytes()), "groups": groups, "service_count_differences": differences, "events_without_client_records": missing,
+            "additions": additions}
+
+
+def view(manifest, outputs, destination):
+    esc = html.escape
+    fragments = ['<!doctype html><meta charset="utf-8"><title>Heron hook additions</title>',
+                 '<style>body{font:16px system-ui;margin:2rem}table{table-layout:fixed;width:100%;border-collapse:collapse}'
+                 'td,th{vertical-align:top;border:1px solid #aaa;padding:1rem;text-align:left;overflow-wrap:anywhere}'
+                 'pre{white-space:pre-wrap;background:#f4f4f4;padding:.6rem;color:#161616}</style>',
+                 "<h1>Heron hook additions</h1><p>Text is the decoded additionalContext in successful native hook stdout. "
+                 "The transcript does not expose the client’s final concatenated model prompt. Empty successful Edit/Write guard responses "
+                 "are excluded from AIRK counts. Failed or incomplete overlapping handlers have unknown attribution. Raw UTF-8 files preserve "
+                 "all whitespace. Line counts use Python splitlines(). Source line numbers are one-based JSONL records.</p>",
+                 '<a href="manifest.json">Manifest and hashes</a><ul>']
+    for i, pair in enumerate(manifest["pairs"]):
+        fragments.append(f'<li><a href="#p{i}">{esc(pair["task"])} · repeat {pair["repeat"]}</a></li>')
+    fragments.append("</ul>")
+    for i, pair in enumerate(manifest["pairs"]):
+        fragments.append(f'<h2 id="p{i}">{esc(pair["task"])} · repeat {pair["repeat"]}</h2><table><tr>')
+        for arm in manifest["arms"]:
+            fragments.append(f"<th>{esc(arm)}</th>")
+        fragments.append("</tr><tr>")
+        for arm in manifest["arms"]:
+            item = pair["arms"][arm]
+            fragments.append(f'<td><p>{esc(item["status"])}</p>')
+            if "session_id" in item:
+                src = quote(os.path.relpath(item["stream"], destination).replace(os.sep, "/"), safe="/.")
+                fragments.append(f'<p>Session <code>{esc(item["session_id"])}</code> · <a href="{src}">Transcript</a></p>')
+                if item["events_without_client_records"]:
+                    fragments.append("<p>Events without client lifecycle records: " +
+                                     esc(", ".join(item["events_without_client_records"])) + ".</p>")
+                if item["service_count_differences"]:
+                    fragments.append("<p>Service counts differ from captured client additions; see manifest.</p>")
+                fragments.append("<details><summary>Zero, failed and missing responses by hook</summary><pre>")
+                fragments.append(esc(json.dumps({k: v["counts"] for k, v in item["groups"].items()}, indent=2)))
+                fragments.append("</pre></details>")
+                for row in item["additions"]:
+                    text = outputs[row["file"]].decode("utf-8")
+                    fragments.append(f'<h3>{esc(row["name"])}</h3><p>{row["bytes"]} bytes · {row["lines"]} lines · '
+                                     f'<a href="{quote(row["file"])}">Exact text</a> · '
+                                     f'<a href="{src}#L{row["response_line"]}">Transcript line {row["response_line"]}</a></p>'
+                                     f'<pre><span>{esc(text)}</span></pre>')
+                if not item["additions"]:
+                    fragments.append("<p>No nonempty successful AIRK hook stdout captured.</p>")
+            fragments.append("</td>")
+        fragments.append("</tr></table>")
+    return "\n".join(fragments).encode("utf-8")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--series", type=Path, required=True)
+    parser.add_argument("--out", type=Path, required=True, help="fresh directory under artifacts, with existing parent")
+    parser.add_argument("--arms", nargs="+", choices=ARMS, default=list(ARMS[:2]))
+    parser.add_argument("--task", action="append", help="specific task to include; repeatable")
+    parser.add_argument("--repeat", type=int, action="append")
+    parser.add_argument("--roster", type=Path, help="include expected tasks even when both arms are missing (with --repeat)")
+    args = parser.parse_args()
+    series, dest = args.series.resolve(strict=True), args.out.resolve()
+    if any(not p.is_relative_to(PRIVATE) for p in (series, dest)) or dest == series or dest.exists():
+        parser.error("select a private series and a fresh separate private destination")
+    jobs = set()
+    for folder in series.iterdir():
+        parts = folder.name.rsplit(".", 2)
+        if (folder.is_dir() and len(parts) == 3 and parts[1] in args.arms and re.fullmatch(r"r[1-9]\d*", parts[2])
+                and (not args.task or parts[0] in args.task) and (not args.repeat or int(parts[2][1:]) in args.repeat)):
+            jobs.add((parts[0], int(parts[2][1:])))
+    tasks = args.task
+    if args.roster:
+        if not args.repeat:
+            parser.error("supply --repeat with a frozen roster")
+        roster = json.loads(args.roster.read_bytes())
+        eligible = {row["id"] for row in roster["tasks"]} - set(roster.get("excluded", []))
+        if tasks and not set(tasks) <= eligible:
+            parser.error("requested task outside frozen roster")
+        tasks = tasks or eligible
+    if tasks and args.repeat:
+        jobs.update((task, repeat) for task in tasks for repeat in args.repeat)
+    if not jobs:
+        parser.error("no matching sessions; supply expected --task or --roster and --repeat to report missing arms")
+    manifest = {"schema": "airk.private.heron-hook-text/1", "series": str(series), "arms": args.arms, "pairs": []}
+    outputs = {}
+    for task, repeat in sorted(jobs):
+        if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9_.-]*", task) or repeat <= 0:
+            raise ValueError("invalid task or repeat")
+        pair = {"task": task, "repeat": repeat, "arms": {}}
+        for arm in args.arms:
+            folder = series / f"{task}.{arm}.r{repeat}"
+            pair["arms"][arm] = scan(folder, arm, outputs, f"{task}.r{repeat}/{arm}")
+        manifest["pairs"].append(pair)
+    outputs["index.html"] = view(manifest, outputs, dest)
+    outputs["manifest.json"] = json.dumps(manifest, indent=2).encode("utf-8")
+    plan = {file: base64.b64encode(data).decode("ascii") for file, data in outputs.items()}
+    subprocess.run(["pwsh", "-NoProfile", "-File", str(HERE / "write_heron_hook_text.ps1"), "-Destination", str(dest)],
+                   input=json.dumps(plan).encode("ascii"), check=True)
+    print(dest / "index.html")
+
+
+if __name__ == "__main__":
+    main()
