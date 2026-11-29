@@ -3330,7 +3330,7 @@ as fact from stale rows.
 ### 10.7 Not in 1.9, with the reason
 
 These are accepted parts of the design that this plan places after the
-1.9 candidate. Each stays tracked here. **Say so if any must be in 1.9.**
+1.9 candidate. **Withdrawn by the user on 29 November 2026:** none of them will be done in this plan. After Phase 7, `feat/bearing` is created from the completed `feat/arbiter-final` and the work continues under `docs/Bearing/`. The table is kept as the record.
 
 | Item | Reason |
 | --- | --- |
@@ -3526,11 +3526,3 @@ section or step named holds the detail. Update this list as work closes.
 - [ ] 7.4 Results recorded
 - [ ] 7.5 Retained change history retired; per-file freshness check before an authoritative answer ([plan](#retiring-retained-change-history-75); approved by the user 29 November 2026, to start after Heron Part 1)
 - [ ] Gate D: Windows results review by the user
-
-### After 1.9 (section 10.7)
-
-- [ ] The map carries what earlier sessions found late
-- [ ] Code-to-test links from observed test runs
-- [ ] The code-to-test map stored in the index, by contract decision
-- [ ] Paid measurement on Codex, Copilot and other acting models
-- [ ] Linux and macOS qualification
