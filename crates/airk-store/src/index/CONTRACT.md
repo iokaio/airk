@@ -221,3 +221,19 @@ snapshot isolation, payload reclamation, stale vector planning, leftover
 rows, format refusal and caller meta. The current types' writer is
 `current::plain_writer`; its end-to-end tests are
 `airk-kernel/tests/plain_writer.rs`.
+
+## Decision, 29 November 2026: no change history (format 2)
+
+With the user's approval of
+[back-to-rust.md step 7.5](../../../../docs/arbiter/back-to-rust.md#retiring-retained-change-history-75):
+
+- The `changes` table, `IndexReader::changes_since`, the writer's change log
+  and the 4,096-sequence change limit are removed. `USER_VERSION` becomes 2.
+  A database with `user_version` 1 is `IncompatibleIndex` and is rebuilt
+  through `rebuild_obsolete_index` (decision D6). Installations through 1.9.0
+  start with an empty catalog, so no user index carries over.
+- `files.changed_sequence` stays. It records the publication that last
+  changed a row, which is current state, not history.
+- `source_hash`, `stat_size`, `stat_modified_ns` and `stat_file_id` are the
+  inputs of the kernel's freshness check (agent decision A15). A stat refresh
+  still does not publish.

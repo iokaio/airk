@@ -621,3 +621,34 @@ profile, digest, label; `full` adds the text), renamed to
 start warm is a lifecycle route of its own), and test catalog overrides from
 a file (the catalog is a compiled value that indexing also reads). Neither
 key exists, so nothing claims an effect it lacks.
+
+## Decision A15: no change history; freshness from the file itself
+
+Recorded 29 November 2026 with the user's approval of
+[back-to-rust.md step 7.5](../../../../docs/arbiter/back-to-rust.md#retiring-retained-change-history-75).
+It amends A9 and A10.
+
+- **History is retired.** AIRK keeps no record of past publications' changes.
+  There is no `changes` operation, CLI change command or Explorer change view.
+- **`related_code` loses `since`.** A request that carries it is refused as an
+  unknown field. `changed` lists cited files whose freshness check found the
+  live file different from the index.
+- **Freshness before authority.** Every location, test and fact that
+  `find_code`, `related_code` or a hook addition states as fact passes one
+  check of its file first:
+  1. Size, modification time in nanoseconds and file identity equal the
+     stored values, and the stored modification time is more than 2 seconds
+     older than the indexing moment: current.
+  2. Otherwise the live bytes, within the capability 7 bound, are hashed with
+     SHA-256 and compared with `source_hash`. Equal: current, and the stored
+     stat is refreshed without a publication.
+  3. Different: the reply is built from the live file. A location is
+     re-located as capability 7 does (`moved`) or dropped; a derived fact for
+     that file is sent with `basis: candidate`, never as fact from the
+     stored rows. Hook additions send no candidate.
+  4. Missing, unreadable or over the bound: dropped and counted.
+- Each location reports `live` as `current`, `moved` or, for text read live,
+  `live`. The checker takes an injected clock and file observer, so its
+  decisions are tested without the filesystem's timing.
+- Saved evidence is checked the same way. Exact current conditional reads
+  (`not_modified` for an unchanged token) are kept; they are not history.

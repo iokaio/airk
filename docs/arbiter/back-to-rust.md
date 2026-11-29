@@ -3215,7 +3215,7 @@ expiry, gaps, corruption and foreign/forked baseline refusals.
 
 #### Retiring retained change history (7.5)
 
-Proposed 29 November 2026 at the user's direction: retire the history feature
+Proposed and approved 29 November 2026 at the user's direction: retire the history feature
 completely, and let AIRK answer with authority only when a check of the file
 itself shows the index is current. This replaces the storage decision above;
 gate 7.2 no longer owes a positive retained-window result.
@@ -3524,7 +3524,7 @@ section or step named holds the detail. Update this list as work closes.
 - [ ] 7.2 Validation matrix and final workspace gate on Windows
 - [ ] 7.3 Public documentation and native/extension version consistency checked at 1.8.209. The eventual qualified candidate still needs a fresh, uniquely versioned installer.
 - [ ] 7.4 Results recorded
-- [ ] 7.5 Retained change history retired; per-file freshness check before an authoritative answer ([plan](#retiring-retained-change-history-75); proposed 29 November 2026, awaiting the user's review)
+- [ ] 7.5 Retained change history retired; per-file freshness check before an authoritative answer ([plan](#retiring-retained-change-history-75); approved by the user 29 November 2026, to start after Heron Part 1)
 - [ ] Gate D: Windows results review by the user
 
 ### After 1.9 (section 10.7)
