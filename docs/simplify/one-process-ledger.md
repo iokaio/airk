@@ -22586,3 +22586,5 @@ Gate 7.2 requires review of the existing-store change-row mapping and older
 database compatibility before implementing the port. The plan records the
 transaction, coverage, scope and qualification requirements.
 [Phase 7 gate](../arbiter/back-to-rust.md#windows-gate-72--retained-indexed-changes)
+
+The complete Windows Cargo run recorded 5,553 passes, 313 failures and 234 ignored tests. One further installer EOF case hung. The 1.8.209 service-client preflight separately passed in 275.52 seconds. The [plan](../arbiter/back-to-rust.md#windows-qualification-evidence-for-the-heron-candidate) identifies the immutable receipts and coverage. A scoped rerun with inherited Git configuration removed from the child restored the previously refused D8 case on both original binaries, at both working directories. Ordinary private profile settings still require manual editing when D8 exclusion evidence is unavailable.
