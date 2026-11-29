@@ -75,6 +75,34 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     let cwd = folder(root.path())?;
     let edited = format!("{cwd}/src/App/Widget.cs");
 
+    // Phase 5.1: the same facts for people through `airkctl` (tests, find, related, map).
+    let schema_of = |value: &serde_json::Value, schema: &str| -> Result<serde_json::Value> {
+        fn walk<'a>(v: &'a serde_json::Value, schema: &str) -> Option<&'a serde_json::Value> {
+            match v {
+                serde_json::Value::Object(m) if m.get("schema").and_then(|s| s.as_str()) == Some(schema) => Some(v),
+                serde_json::Value::Object(m) => m.values().find_map(|v| walk(v, schema)),
+                serde_json::Value::Array(a) => a.iter().find_map(|v| walk(v, schema)),
+                serde_json::Value::String(text) if text.contains(schema) => None,
+                _ => None,
+            }
+        }
+        walk(value, schema).cloned().with_context(|| format!("no {schema} in {value}"))
+    };
+    let tests = common::call(root.path(), state.path(), "default", &["tests", "src/App/Widget.cs"])?;
+    let tests = schema_of(&tests, "airk.agent.tests/1")?;
+    assert_eq!(tests["links"][0]["path"], "tests/App.Tests/WidgetTests.cs", "{tests}");
+    let found = common::call(root.path(), state.path(), "default", &["find", "WidgetBuilder"])?;
+    let found = schema_of(&found, "airk.agent.find/1")?;
+    assert_eq!(found["results"][0]["path"], "src/App/Widget.cs", "{found}");
+    assert_eq!(found["results"][0]["kind"], "definition", "{found}");
+    let related = common::call(root.path(), state.path(), "default", &["related", "WidgetBuilder"])?;
+    let related = schema_of(&related, "airk.agent.related/1")?;
+    assert_eq!(related["target"]["path"], "src/App/Widget.cs", "{related}");
+    let map = common::call(root.path(), state.path(), "default", &["map", "--focus", "testing"])?;
+    let map = schema_of(&map, "airk.agent.map/1")?;
+    assert_eq!(map["focus"], "testing", "{map}");
+    assert!(map["settings"]["digest"].as_str().is_some_and(|d| d.len() == 16), "{map}");
+
     let start = reply(service.request(event(&cwd, HookEventKind::SessionStart { source: StartSource::Startup })))?;
     assert_eq!(start.reason, HookReason::Added, "{start:?}");
     let map = start.add.context("the session map")?;

@@ -47,6 +47,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl explorer validate-draft`](#airkctl-explorer-validate-draft)
 - [`airkctl facts`](#airkctl-facts)
 - [`airkctl files`](#airkctl-files)
+- [`airkctl find`](#airkctl-find)
 - [`airkctl folders`](#airkctl-folders)
 - [`airkctl hook`](#airkctl-hook)
 - [`airkctl imports`](#airkctl-imports)
@@ -70,6 +71,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl library setup`](#airkctl-library-setup)
 - [`airkctl library setup-apply`](#airkctl-library-setup-apply)
 - [`airkctl library show`](#airkctl-library-show)
+- [`airkctl map`](#airkctl-map)
 - [`airkctl model-catalog`](#airkctl-model-catalog)
 - [`airkctl outline`](#airkctl-outline)
 - [`airkctl parse`](#airkctl-parse)
@@ -78,6 +80,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl projects`](#airkctl-projects)
 - [`airkctl read`](#airkctl-read)
 - [`airkctl refs`](#airkctl-refs)
+- [`airkctl related`](#airkctl-related)
 - [`airkctl relationships`](#airkctl-relationships)
 - [`airkctl resume`](#airkctl-resume)
 - [`airkctl scope`](#airkctl-scope)
@@ -117,6 +120,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl setup-model`](#airkctl-setup-model)
 - [`airkctl status`](#airkctl-status)
 - [`airkctl symbol`](#airkctl-symbol)
+- [`airkctl tests`](#airkctl-tests)
 - [`airkctl tools`](#airkctl-tools)
 - [`airkctl tools call`](#airkctl-tools-call)
 - [`airkctl tools help`](#airkctl-tools-help)
@@ -172,6 +176,10 @@ Commands:
   code-facts     Inspect code facts and signatures with exact default name matching and bounded continuation
   relationships  Follow indexed relationships of a symbol in --direction, optionally of one --kind, up to --hops levels
   status         Print the project's publication, freshness, coverage and job status
+  tests          The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing
+  find           Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role
+  related        What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests
+  map            The repository map an agent is given at session start (`airk_session_map`): what the repository is, how to test each test project, where tests live, the main components
   search         Search indexed evidence; results carry file, line and revision citations
   files          List indexed files under an optional path prefix, with continuation cursors
   read           Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation
@@ -2187,6 +2195,62 @@ Options:
           Print help
 ```
 
+## airkctl find
+
+```text
+Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role
+
+Usage: airkctl find [OPTIONS] <QUERY>
+
+Arguments:
+  <QUERY>
+          A name, a dotted name, or a phrase
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --kind <KIND>
+          Only definition, uses or text
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --path <PATH>
+          Indexed path prefix to look under
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --limit <LIMIT>
+          Locations to return (default and maximum from the agent settings)
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --detail
+          Add each definition's syntax kind and signature
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
 ## airkctl folders
 
 ```text
@@ -3279,6 +3343,49 @@ Options:
           Print help
 ```
 
+## airkctl map
+
+```text
+The repository map an agent is given at session start (`airk_session_map`): what the repository is, how to test each test project, where tests live, the main components
+
+Usage: airkctl map [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --focus <FOCUS>
+          full (default), components or testing: the smaller map a sub-agent of that kind gets
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
 ## airkctl model-catalog
 
 ```text
@@ -3750,6 +3857,65 @@ Options:
 
       --max-bytes <MAX_BYTES>
           [default: 8192]
+
+  -h, --help
+          Print help
+```
+
+## airkctl related
+
+```text
+What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests
+
+Usage: airkctl related [OPTIONS] [TARGET]
+
+Arguments:
+  [TARGET]
+          A path, a path:line, or a symbol
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --change <CHANGE>
+          One or two sentences saying what is to be changed
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --purpose <PURPOSE>
+          change (default) or trace: the call path in order
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --since <SINCE>
+          A revision from an earlier reply; files republished after it are listed as changed
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --deadline-ms <DEADLINE_MS>
+          Milliseconds the call may take (default and maximum from the agent settings)
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --detail
+
 
   -h, --help
           Print help
@@ -5484,6 +5650,53 @@ Options:
 
       --max-bytes <MAX_BYTES>
           [default: 8192]
+
+  -h, --help
+          Print help
+```
+
+## airkctl tests
+
+```text
+The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing
+
+Usage: airkctl tests [OPTIONS] <PATH>
+
+Arguments:
+  <PATH>
+          Collection-relative indexed path of the code under test
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --reply-detail <REPLY_DETAIL>
+          Lean/Rich reply projection; independent of retained indexing detail
+
+          [possible values: lean, rich]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --symbol <SYMBOL>
+          One name the file defines, to narrow the links to that symbol
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help

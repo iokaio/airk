@@ -1434,7 +1434,11 @@ fn evidence_arguments(args: &[&str]) -> bool {
                     | "context"
                     | "changes"
                     | "code-facts"
-                    | "relationships")
+                    | "relationships"
+                    | "tests"
+                    | "find"
+                    | "related"
+                    | "map")
             )
         )
 }

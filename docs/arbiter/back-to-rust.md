@@ -2803,8 +2803,8 @@ section or step named holds the detail. Update this list as work closes.
   a new publication pays the generation
 - [x] 3.3 Session start, sub-agent start by type and `compact`
   (`airk-cli/tests/agent_hooks.rs`, 11 passed through a reviewed service)
-- [ ] 3.4 The map shown in the CLI and Explorer: CLI done through
-  `airkctl tools call airk_session_map`; Explorer moves to 5.2
+- [ ] 3.4 The map shown in the CLI and Explorer: CLI done (`airkctl map`);
+  Explorer moves to 5.2
 - [ ] Series Heron, part 2
 - [ ] Gate C: Heron reviewed by the user
 
@@ -2820,7 +2820,7 @@ section or step named holds the detail. Update this list as work closes.
 
 ### Phase 5: the same facts for people
 
-- [ ] 5.1 CLI commands and reference
+- [x] 5.1 CLI commands and reference (28 November 2026: `airkctl tests`, `find`, `related`, `map`; `agents sessions` from Phase 2; reference regenerated; checked through a reviewed service in `airk-cli/tests/agent_hooks.rs`)
 - [ ] 5.2 Explorer and Workbench views
 - [ ] 5.3 Help as small documents, served by `airk_help` (question 29, approved)
 

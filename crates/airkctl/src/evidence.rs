@@ -221,6 +221,69 @@ pub enum EvidenceCommand {
         #[command(flatten)]
         reply: ReplyOptions,
     },
+    /// The tests that cover an indexed file, or one symbol it defines, and the command that runs
+    /// only those (`airk_covering_tests`). Static reading; runs nothing.
+    Tests {
+        #[command(flatten)]
+        reply: ReplyOptions,
+        /// Collection-relative indexed path of the code under test.
+        path: String,
+        /// One name the file defines, to narrow the links to that symbol.
+        #[arg(long)]
+        symbol: Option<String>,
+    },
+    /// Where a name or phrase is in the indexed code: definitions, then uses, then text
+    /// (`find_code`), each with the range of its enclosing definition and the file's role.
+    Find {
+        #[command(flatten)]
+        reply: ReplyOptions,
+        /// A name, a dotted name, or a phrase.
+        query: String,
+        /// Only definition, uses or text.
+        #[arg(long)]
+        kind: Option<String>,
+        /// Indexed path prefix to look under.
+        #[arg(long)]
+        path: Option<String>,
+        /// Locations to return (default and maximum from the agent settings).
+        #[arg(long)]
+        limit: Option<usize>,
+        /// Add each definition's syntax kind and signature.
+        #[arg(long)]
+        detail: bool,
+    },
+    /// What belongs with a target or a described change (`related_code`): definition, callers,
+    /// callees, configuration and documents, each with a role and a reason, then covering tests.
+    Related {
+        #[command(flatten)]
+        reply: ReplyOptions,
+        /// A path, a path:line, or a symbol.
+        #[arg(required_unless_present = "change", conflicts_with = "change")]
+        target: Option<String>,
+        /// One or two sentences saying what is to be changed.
+        #[arg(long)]
+        change: Option<String>,
+        /// change (default) or trace: the call path in order.
+        #[arg(long)]
+        purpose: Option<String>,
+        /// A revision from an earlier reply; files republished after it are listed as changed.
+        #[arg(long)]
+        since: Option<String>,
+        /// Milliseconds the call may take (default and maximum from the agent settings).
+        #[arg(long)]
+        deadline_ms: Option<u64>,
+        #[arg(long)]
+        detail: bool,
+    },
+    /// The repository map an agent is given at session start (`airk_session_map`): what the
+    /// repository is, how to test each test project, where tests live, the main components.
+    Map {
+        #[command(flatten)]
+        reply: ReplyOptions,
+        /// full (default), components or testing: the smaller map a sub-agent of that kind gets.
+        #[arg(long)]
+        focus: Option<String>,
+    },
     /// Search indexed evidence; results carry file, line and revision citations.
     ///
     /// Without --mode the saved search policy applies. Eligible policies can return
@@ -443,10 +506,26 @@ fn query_options(mut value: Value, options: impl serde::Serialize) -> Result<Val
         );
     Ok(value)
 }
+/// Drop absent options and false switches, so a call sends only what was given.
+fn only_given(value: Value) -> Value {
+    match value {
+        Value::Object(map) => Value::Object(
+            map.into_iter()
+                .filter(|(_, value)| !value.is_null() && *value != Value::Bool(false))
+                .collect(),
+        ),
+        other => other,
+    }
+}
+
 /// The tool and arguments one evidence read sends.
 pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
     let reply_detail = match &command {
         EvidenceCommand::Status { reply, .. }
+        | EvidenceCommand::Tests { reply, .. }
+        | EvidenceCommand::Find { reply, .. }
+        | EvidenceCommand::Related { reply, .. }
+        | EvidenceCommand::Map { reply, .. }
         | EvidenceCommand::Parse { reply, .. }
         | EvidenceCommand::CodeFacts { reply, .. }
         | EvidenceCommand::Changes { reply, .. }
@@ -481,6 +560,21 @@ pub fn query(command: EvidenceCommand) -> Result<(&'static str, Value)> {
     };
     let (tool, mut value) = match command {
         EvidenceCommand::Status { .. } => ("airk_status", json!({})),
+        // Phase 5.1: the agent facts for people, the same reads the agent tools and hooks make.
+        EvidenceCommand::Tests { path, symbol, .. } => (
+            "airk_covering_tests",
+            only_given(json!({"path": path, "symbol": symbol})),
+        ),
+        EvidenceCommand::Find { query, kind, path, limit, detail, .. } => (
+            "airk_find_code",
+            only_given(json!({"query": query, "kind": kind, "path": path, "limit": limit, "detail": detail})),
+        ),
+        EvidenceCommand::Related { target, change, purpose, since, deadline_ms, detail, .. } => (
+            "airk_related_code",
+            only_given(json!({"target": target, "change": change, "purpose": purpose, "since": since,
+                "deadline_ms": deadline_ms, "detail": detail})),
+        ),
+        EvidenceCommand::Map { focus, .. } => ("airk_session_map", only_given(json!({"focus": focus}))),
         EvidenceCommand::Parse {
             text,
             execute,
