@@ -62,6 +62,8 @@ Bearing ships through existing hosts first. Its durable asset is the relationshi
 
 ## Working documents
 
+- [Parallel execution guide](parallel-execution.md) is the entry point for a new Sol coordinator. It assigns all 52 IDs across the two subscriptions and defines the first dispatch and handoffs.
+- [Subscription and CLI guide](subscription-dispatch.md) owns authentication, spending limits, the Claude invocation and recovery at a provider limit.
 - [Product roadmap](product-roadmap.md) owns milestone order, evaluation repositories, task selection and release checks for all 52 scenarios.
 - [Capability coverage](coverage.md) tracks each required case, its positive and misleading examples, replay, client delivery and direct actor evidence.
 - [Coding playbook](coding-playbook.md) owns the ten coding scenarios, their independent witnesses and their local-model experiments.

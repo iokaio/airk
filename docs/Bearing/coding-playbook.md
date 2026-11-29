@@ -2,6 +2,8 @@
 
 C1–C10 are AIRK’s planned coding capabilities. Keep their identifiers stable in the roadmap and study receipts. C2 generated-source ownership ships first, C3 effective configuration follows, and C1 has a later receipt milestone. A released capability reaches supported clients through ordinary AIRK setup or upgrade. [Product charter](charter.md) · [Milestones and release checks](product-roadmap.md) Track replay, real-client delivery and directly observed actor outcomes for each ID in the [capability register](coverage.md).
 
+Use the [parallel execution guide](parallel-execution.md) for the named producer and independent reviewer. Sol integrates native changes and validates both harnesses’ work.
+
 ## Assessment and priorities
 
 AIRK is most likely to help when it can supply one missing repository fact while the agent still has a decision to make. In the paid ServiceWire ranking comparison, the 4B hint pointed to the correct test file and the wrong method. Both agents searched next, spent five trips, and passed. In the completed map comparison, only 12 of 22 pairs saw different startup text. Those pairs took 122 trips with the smaller map and 120 with the default map. These observations favor testing a precise hint at a specific decision point. They do not establish an effectiveness gain for any proposal below. [Heron observations](../arbiter/back-to-rust.md#511-heron-observations-during-qualification)

@@ -2,6 +2,8 @@
 
 All 52 entries are acceptance requirements. Each row has a primary implementation group, a decision window, a fact an independent check can verify and a misleading or silent control. The [coding](coding-playbook.md) and [developer-work](developer-work-playbook.md) playbooks give the full requirements. The [roadmap](product-roadmap.md#replay-integration-and-actor-evaluation) governs sampling, integration and release.
 
+Find the Sol or Opus producer for every group and case in the [parallel ownership roster](parallel-execution.md#primary-owner-of-every-capability). Record actual packet handoffs and reassignments in the ledger. The cells below record qualification evidence.
+
 This is the starting register. **Open** means this plan cites no completed Bearing evidence for the cell. For **Replay**, record the fixture IDs, pinned revision and positive/control result. For **Client**, record the pinned client, platform, event and delivery receipt. Mark shared transport evidence as shared and identify the group and surface it covers. For **Actor**, record a directly observed task, comparison and graded outcome only when sampled. Use *unsampled* for other rows in a completed study. Preserve *failed*, *blocked* and *partial* with the reason, owner and next action. Record results by subset when they differ. N2 receipt coverage, for example, leaves assertion strength open.
 
 The decision window identifies the last useful point for delivery. An unobserved or late event is a coverage gap. Each fixture specifies the exact expected hint, conditional answer or silence. A positive case that goes silently unhandled is a miss. Keep private captures in the approved study area and cite their receipt identifiers here.

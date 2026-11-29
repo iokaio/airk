@@ -2,6 +2,8 @@
 
 This is the execution plan for the product described in the [Bearing charter](charter.md). Begin fixtures, rubric design and contract paperwork now on `feat/arbiter-final`. Start product implementation on the clean `feat/bearing` branch after the Arbiter Phase 7 handoff. C2 generated-source ownership is the first delivery through ordinary AIRK installation and upgrade.
 
+For a new GPT 6.2 Sol session, use the [parallel execution guide](parallel-execution.md) for the 52-case ownership roster, simultaneous work, queue and recovery. Use the [subscription and CLI guide](subscription-dispatch.md) for the preflight, dispatch and allowance checks. Sol directs both harnesses and owns integration.
+
 ## Decision and scope
 
 All 52 capabilities are acceptance requirements from the start. Implement them in groups that share the same source of facts, then release the integrated product through ordinary AIRK installation and upgrade. The [coverage register](coverage.md) gives each scenario its own decision, witness, control and evidence record. The first implementation slice remains C2. Its patch must change the correct maintained source and produce the requested behavior after clean regeneration.
@@ -180,7 +182,7 @@ The [coverage register](coverage.md) assigns each requirement to one primary imp
 
 ## Planning estimate after the Arbiter handoff
 
-Allow **7–18 elapsed days for the Windows scope**, with roughly two weeks as a working estimate, assuming sustained autonomous execution, ready repository inputs and host access. This covers all 52 acceptance cases on their declared Windows surfaces, eight shared implementation groups, two specialist evidence owners, the installed candidate and one funded integrated study with a bounded correction cycle. An unsupported event or missing authoritative input stays open until resolved. The estimate assumes sufficient witnesses in the three permitted repositories or their authorized task materials.
+The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready inputs, 2.5–3 effective workstreams and a funded integrated study. It is a historical capacity estimate. The active plan uses two subscription lanes with reset windows and zero incremental spend. Establish the delivery forecast from the C2/N8 calibration and actual allowance headroom. Coverage still includes all 52 acceptance cases on declared Windows surfaces, eight shared groups, two specialist owners and installed qualification.
 
 | Work | Estimated active agent-hours |
 | --- | ---: |
@@ -190,6 +192,6 @@ Allow **7–18 elapsed days for the Windows scope**, with roughly two weeks as a
 | Scenario-specific decisions, exceptions and cross-group interactions | 40–110 |
 | Native integration, installed journeys, held-out actor evaluation and corrections | 55–145 |
 
-The rounded total is **350–800 active agent-hours**. Fixture design, implementation and independent review can overlap. The model allows roughly 40–90 hours of serial work for interface freeze, the Windows integration queue, candidate sealing, the study and repairs, with the remainder spread across 2.5–3 effective concurrent workstreams. Allow handoff and scheduling slack. The first installed C2 slice is an estimated **1–3 days** inside the range. Approval waits, provider outages and time to finish Arbiter Phase 7 fall outside it.
+The effort breakdown totals approximately **350–800 active agent-hours** under the original assumptions, including an estimated 40–90 hours of serial integration and qualification. Treat those figures as planning inputs. Measure review, native target queue time, provider headroom and usable output before translating work into calendar days. The [subscription forecast](subscription-dispatch.md#budget-rebalancing-and-restart) uses the slower of the two measured lanes and carries forward the remaining serial work.
 
-For the broader roadmap, allow approximately **3–9 additional elapsed days** for the scoped C7/N3 4B comparison, additional named client surfaces and native Linux/macOS qualification, assuming ready hosts, funding and reusable implementations. That gives a conditional **10–27 days** overall. Re-estimate after C2 and a technically different group using observed fixture-authoring hours, integration queue time, correction rate and the duration of an actual matched actor pair. The historical [22-pair Heron run](../arbiter/back-to-rust.md#completed-part-2-results) demonstrates study capacity on an earlier task set. Bearing implementation velocity has yet to be measured.
+The earlier broader estimate of 3–9 additional elapsed days assumed funded model comparisons, ready Linux/macOS hosts and reusable client implementations. Those conditions require their own evidence and authority. Reforecast the Windows scope first, then price and schedule additional qualification separately. The historical [22-pair Heron run](../arbiter/back-to-rust.md#completed-part-2-results) describes an earlier study.

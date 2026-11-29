@@ -77,5 +77,6 @@ Read the [current campaign instructions](docs/agent-current-work.md) before resu
 
 Start with completion plan section 1, then index research and autonomous index repair, then Windows CUDA shakedown, L6 and Stage A. Apply the complete-evidence review trigger and stop at the Windows results review before moving to Linux, macOS or WebGPU. Existing evaluation decisions and earlier indexing results remain in the plans and ledger. Keep OpenAI Codex and OpenAI models for all model-assisted implementation, testing and judging.
 
+**Bearing-only exception.** When the user starts or resumes Bearing, Codex GPT 6.2 Sol coordinates and may delegate assigned implementation, fixture and independent review work to Claude Code Opus 5.5 through the user’s subscription CLI. Follow the [parallel execution guide](docs/Bearing/parallel-execution.md) and the [current assignment](docs/agent-current-work.md) for billing, branch, data and evaluation scope. Arbiter retains its own model rules.
 
 Definitions are in the [architecture glossary](docs/architecture/airk-architecture.md#agent-workflow-glossary). The [17 November 2026 preservation map](docs/agent-rules-migration.md) records this editorial restructuring; it is an audit record, not another source of policy.
