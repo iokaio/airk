@@ -710,3 +710,10 @@ The coordinator checked `performance.md:37` (NpConn row) and `:129` (15.86 us). 
 - **keys-copilot-2:** Copilot seals N10 and N36 (dispatch `ctx_0fc464ee1ffa`).
 
 No seat seals a case it built.
+
+**keys-copilot-2 returned → sealed.** `artifacts/bearing/sealed/keys-copilot-2.report.md` (`1CA1C9D6…`).
+
+- **N10:** v1.2.0 matrix `-MySql`; v1.2.1 CONTRIBUTING `-Enterprise` against parser `-Platform`; a hidden 1.92.0 MSRV toolchain at v1.4.0.
+- **N36:** #90 against the 7.0.0 TCP timeout as look-alikes; the `string[]` compression duplicate group with the #82 decoy; the stale `SocketAsyncEventArgs` line at `README:142`.
+
+The coordinator spot-checked the v1.2.1 CONTRIBUTING `-Enterprise` line. N10 and N36 are now ready.

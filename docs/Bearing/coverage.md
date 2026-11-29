@@ -122,7 +122,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | C8 | `C8-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N3 | `N3-fixture-copilot-1` (Copilot) | `N3-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
-| N10 | `N10-fixture-codex-1` (Codex) | In progress (Copilot) | munarium | Key pending |
+| N10 | `N10-fixture-codex-1` (Codex) | `keys-copilot-2` (Copilot) | munarium | Ready for implementation |
 | N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Ready for implementation |
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
@@ -135,7 +135,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N30 | `N30-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
 | N31 | `N31-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
 | N34 | `N34-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
-| N36 | `N36-fixture-grok-1` (Grok) | In progress (Copilot) | ServiceWire | Key pending |
+| N36 | `N36-fixture-grok-1` (Grok) | `keys-copilot-2` (Copilot) | ServiceWire | Ready for implementation |
 
 The 32 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
 
