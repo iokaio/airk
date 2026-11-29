@@ -342,3 +342,13 @@ It is compiled only under `cfg(test)` (one line in `agent_hooks.rs`) and is not 
 - **N3-fixture-copilot-1:** a requirement and its implementing range, with unimplemented, indirect and deferred criteria.
 
 Copilot owns N3, so a non-Copilot seat seals N3's held-out controls later.
+
+**N3-fixture-copilot-1 returned → verified.** Report: `artifacts/bearing/returns/N3-fixture-copilot-1.report.md` (SHA-256 `39D8FCA7…`).
+
+- **Requirement:** munarium LOGIN1 at `server/docs/design/airk-analysis.md:823`, with tests T1 and T2 at 827-831.
+- **Range:** `fc7ead8..9948345d`, scoped to the console-session and fleet-cutover files. `fc7ead8` is an ancestor.
+- **Natural unimplemented criterion:** `replica_fleet.rs:496-509` `preflight` notices a v1.4 or unknown replica only as a count shortfall. `console-sessions.md:101-105` lists the cases it cannot detect.
+- **Deferred:** the `mmctl` launch exclusion at `airk-analysis.md:831`.
+- **Checks:** the coordinator verified the requirement text, ancestry and the `preflight` lines. No files were written.
+
+Copilot owns N3, so its held-out controls go to Grok after N22. Copilot is idle.
