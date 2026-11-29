@@ -383,3 +383,16 @@ The feature-enabled build completed, but the native replay selected nothing: the
 **0G-runner-codex-3 dispatched.** Dispatch `ctx_4fb3cd8fe861`, task `task_de0577cb5413`, packet SHA-256 `F509F2EA…`. Codex resets to `55fa8717`, corrects the two N2 literals to the edit-render format (facts and forbidden list unchanged, renderer checked first), then reruns native replay, feature and no-feature Clippy, and the lightweight tests. Any scenario that still fails comes back with its rendered text, and the predicates are not loosened.
 
 **N22-oracle-copilot-1 returned → sealed.** `artifacts/bearing/sealed/N22-oracle-copilot-1.report.md` (SHA-256 `3C9FC52F…`), five controls: drain not cancellation, real store failure first, lease lost with `cancelled=false`, interleaved job only, missing middle. Copilot also noted that on the lease line `cancelled=false` means `StopReason::LeaseLost`, because `lease_watch_once` never sets Draining, so that line names no failure.
+
+**0G-runner-codex-3 returned → runner integrated (`792c4057`).** Codex corrected only the two edit-witness literals (`cases.toml:50`, `:75`, now `MarginTests.cs: FindsMargin uses AdvancePage`). It checked them against `covering.rs:429`; the facts and forbidden list are unchanged. Results on `55fa8717`, using `CARGO_TARGET_DIR=artifacts/bearing/target-codex` (8.5 GB; D: free 1,233,826,983,936 bytes):
+
+| Run | Result | Time |
+| --- | --- | --- |
+| Native replay, `local-inference` | 52 IDs and 5 scenarios selected: **N2 pass (both scenarios)**, C2 open (3), 51 IDs open | 39.8 s |
+| Feature Clippy, `-D warnings` | pass (the `55fa8717` fix holds) | 8.6 s |
+| No-feature Clippy | pass | 6.7 s |
+| Lightweight runner tests | 3/3 | — |
+
+The broader no-feature selection still fails `agent_hooks`' runtime self-test, an existing test that needs embedded inference. `check-repo.ps1` still fails on the existing Heron link in `docs/arbiter/back-to-rust.md`. Report: `artifacts/bearing/target-codex/bearing-0g-runner-codex-3-report.md`. No processes were left running.
+
+Integration: seven files, byte-identical to the reviewed worktree, no `#[path]`. The coordinator did not rebuild, because the base differs from `feat/bearing` only by the ledger. The register’s N2 Replay cell now reads **partial** (covering-test-link subset). Review queue: C2 attempt 2 is in progress; nothing is waiting.
