@@ -396,3 +396,5 @@ The feature-enabled build completed, but the native replay selected nothing: the
 The broader no-feature selection still fails `agent_hooks`' runtime self-test, an existing test that needs embedded inference. `check-repo.ps1` still fails on the existing Heron link in `docs/arbiter/back-to-rust.md`. Report: `artifacts/bearing/target-codex/bearing-0g-runner-codex-3-report.md`. No processes were left running.
 
 Integration: seven files, byte-identical to the reviewed worktree, no `#[path]`. The coordinator did not rebuild, because the base differs from `feat/bearing` only by the ledger. The register’s N2 Replay cell now reads **partial** (covering-test-link subset). Review queue: C2 attempt 2 is in progress; nothing is waiting.
+
+**Dispatch — 0R-proposal-codex-1.** Codex, dispatch `ctx_c110f955209d`, task `task_5ef09f4a0fb2`, packet SHA-256 `11D65B59…`. A paper proposal for the A4 command-result observation and the shared receipt parser, written to `docs/Bearing/0R-receipt-observation-proposal.md`, uncommitted. It feeds a user-owned contract decision. No code.
