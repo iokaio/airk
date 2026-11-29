@@ -556,3 +556,5 @@ Each item has a bad and a good edit. The coordinator checked lines 37-38 and 46.
 - **Primary measure:** H1 non-inferior to S0 within a frozen margin, and a material lift over H0.
 - **Diagnostic only:** the subset where S0 succeeds and H0 fails.
 - **Budget:** paid from the ; if the balance is short, the sample shrinks by stratum and no arm is dropped. Not a release gate.
+
+**Haiku benchmark narrowed (user).** "We don't need to test 'ordinary AIRK' anywhere beyond what we already have." Arm H0 (Haiku on ordinary AIRK) is removed. H1 (Haiku with Bearing) is the only new arm, compared with the release study's S0 and S1. The primary measure is H1 non-inferior to S0. A stated limit now applies: without H0, the result cannot apportion a Haiku success between Bearing and Haiku's own ability.

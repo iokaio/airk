@@ -182,21 +182,22 @@ The [coverage register](coverage.md) assigns each requirement to one primary imp
 
 ## Post-completion benchmark: can AIRK let a smaller model do the work?
 
-Added by the user on 29 November 2026. Once the integrated release study has run with Sonnet, a separate benchmark asks: **can AIRK enable a less expensive and less capable model, such as Haiku, to accomplish tasks that would ordinarily require a more capable model?** The Sonnet study remains the baseline. This benchmark adds a smaller model on a sample of the same tasks. It is not a release gate, and its result does not change the release decision.
+The user added this benchmark on 29 November 2026 and narrowed it the same day. It runs after the integrated release study with Sonnet. It asks: **can AIRK enable a less expensive and less capable model, such as Haiku, to accomplish tasks that would ordinarily require a more capable model?** The Sonnet arms are the baseline, and the benchmark adds one Haiku arm. It is not a release gate, and its result does not change the release decision.
 
 | Arm | Model | AIRK | Source |
 | --- | --- | --- | --- |
-| S0 | Sonnet (`claude-sonnet-5-5`) | Ordinary AIRK | Reused from the release study |
-| S1 | Sonnet | Integrated Bearing | Reused from the release study |
-| H0 | Haiku (`claude-haiku-5-5`) | Ordinary AIRK | New |
-| H1 | Haiku | Integrated Bearing | New |
+| S0 | Sonnet (`claude-sonnet-5-5`) | Ordinary AIRK | Existing release-study arm |
+| S1 | Sonnet | Integrated Bearing | Existing release-study arm |
+| H1 | Haiku (`claude-haiku-5-5`) | Integrated Bearing | New, and the only new arm |
 
-- **Tasks.** Take a stratified sample of the release study's held-out tasks: at least one task for every decision type the study sampled, from munarium, askthefiles and ServiceWire only. Use the same task text, pinned checkout, client, permissions, hooks, rubric and blind independent grader as the Sonnet arms. Haiku runs at its default effort. Each arm starts in a fresh session. Run each Haiku task twice per arm, because Haiku runs are cheap and the extra run gives a variance estimate. If the Sonnet arms ran once, record that difference.
-- **Primary measure.** Compare H1's graded success rate with S0's on the full sample, against a non-inferiority margin frozen before any outcome is opened. S0 is the "ordinarily requires a more capable model" reference. The measure answers the question only when H1 is within the margin of S0 **and** H1 materially exceeds H0. A gain in H1 that is matched by H0 is a property of Haiku, not of AIRK.
-- **Secondary measures.** H1 − H0 (Bearing's contribution for Haiku), H0 − S0 (the capability gap before help), and S1 − S0 (Sonnet's own Bearing effect, from the release study). Report cost per graded success for each arm in its own units, plus elapsed time, delivered hints, false hints and serious harms. Report the subset of tasks where S0 succeeds and H0 fails as a diagnostic only. Selecting tasks on outcomes would bias the primary measure.
-- **Freeze and budget.** Before running, freeze the sample, margin, repetitions, stopping rule and ceiling. The paid runs come out of the user's $300 Bearing study budget, and the ledger records the observed spend. If the remaining balance cannot cover both Haiku arms on the frozen sample, shrink the sample by stratum before running. Do not drop an arm.
-- **Claim scope.** A positive result applies to the sampled tasks, client, models and AIRK build. Name the decision types where H1 fell short. A negative result is published with the same detail.
+No further ordinary-AIRK arm is run (user direction). The only ordinary-AIRK arm is the release study's existing S0.
 
+- **Tasks.** A stratified sample of the release study's held-out tasks, with at least one task for every sampled decision type, drawn from munarium, askthefiles and ServiceWire only. Task text, pinned checkout, client, permissions, hooks, rubric and blind independent grader are the same as in the Sonnet arms. Haiku runs at its default effort, each run in a fresh session. Each task runs twice, so the result carries a variance estimate.
+- **Primary measure.** H1's graded success rate is compared with S0's on the full sample, against a non-inferiority margin frozen before any outcome is opened. S0 is the reference for "would ordinarily require a more capable model". The question is answered yes when H1 is within the margin of S0.
+- **Secondary measures.** S1 − H1 (the gap that remains between the two models with Bearing), and cost per graded success for H1, S0 and S1, each in its own units. Also report elapsed time, delivered hints, false hints, serious harms, and the decision types where H1 fell short.
+- **Limit of the claim.** No Haiku arm runs on ordinary AIRK, so the benchmark shows whether Haiku *with AIRK and Bearing* matches ordinary-AIRK Sonnet. It cannot apportion the success between Bearing and Haiku's own ability. State this wherever the result is reported.
+- **Freeze and budget.** Freeze the sample, margin, repetitions, stopping rule and ceiling before running. Paid runs come from the user's $300 Bearing study budget, and the ledger records the observed spend. If the remaining balance cannot cover the frozen sample, shrink it by stratum before running.
+- **Claim scope.** A positive or negative result applies to the sampled tasks, client, models and AIRK build, and is reported in the same detail either way.
 ## Planning estimate after the Arbiter handoff
 
 The earlier **7–18 elapsed days** for Windows assumed sustained compute, ready inputs, 2.5–3 effective workstreams and a funded integrated study. It is a historical capacity estimate. The active plan uses four subscription seats with reset windows and zero incremental spend: Claude coordinates, reviews, integrates and authors a small share, and Codex, Copilot and Grok produce the rest, weighted 3:2:1:1 for Codex, Claude, Copilot and Grok. Establish the delivery forecast from the four-seat calibration and actual allowance headroom. Coverage still includes all 52 acceptance cases on declared Windows surfaces, eight shared groups, two specialist owners and installed qualification.
