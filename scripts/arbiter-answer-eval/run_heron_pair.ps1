@@ -101,6 +101,9 @@ foreach ($argValue in @('-u','-B',(Join-Path $PSScriptRoot 'study_series.py'),
     '--heron-part',"$Part",'--ceiling',$ceiling,'--reserve-per-session','1','--arms') + $arms) {
     $info.ArgumentList.Add($argValue)
 }
+if ($PSBoundParameters.ContainsKey('CeilingUsd')) {
+    $info.ArgumentList.Add('--user-raised-ceiling')
+}
 if ($Study4BProof) {
     $info.ArgumentList.Add('--study-4b-proof')
     $info.ArgumentList.Add($proofPath)

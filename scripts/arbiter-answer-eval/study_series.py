@@ -469,6 +469,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--first-repeat", type=int, default=1)
     parser.add_argument("--model", default="claude-sonnet-5-5")
     parser.add_argument("--ceiling", required=True, type=Decimal, help="USD; no session starts at or past it")
+    parser.add_argument("--user-raised-ceiling", action="store_true",
+                        help="Heron only: the user raised this phase's ceiling above the plan's default (at most $200)")
     parser.add_argument("--reserve-per-session", type=Decimal, default=Decimal("1"), help="USD assumed for the next session")
     parser.add_argument("--count-spend", nargs="*", default=[], type=pathlib.Path, help="other series folders that count")
     parser.add_argument("--study-4b-proof", type=pathlib.Path, help="fresh paired 4B/control proof for one matched task")
@@ -517,7 +519,12 @@ def main(argv: list[str] | None = None) -> int:
                 len(args.tasks) == 1 and args.g1_timing_replay):
             parser.error("the G1 timing contrast requires its replay, one G1 edit-only actor and the Part 1 ledger")
         args.g1_timing_replay = args.g1_timing_replay.resolve(strict=True)
-    if args.heron_part and (not checked or args.count_spend or args.ceiling != {1: 25, 2: 20}[args.heron_part]
+    default_ceiling = {1: 25, 2: 20}.get(args.heron_part)
+    # A raise above the plan's phase ceiling is explicit, bounded, and recorded in budget-scope.json.
+    raised = getattr(args, "user_raised_ceiling", False)
+    if raised and not (args.heron_part and default_ceiling < args.ceiling <= 200):
+        parser.error("--user-raised-ceiling needs a Heron part and a ceiling above its default, at most $200")
+    if args.heron_part and (not checked or args.count_spend or (args.ceiling != default_ceiling and not raised)
             or not set(args.arms).issubset({1: {"plain", "cover-only", "edit-only", *STUDY_4B_ARMS}, 2: {"small-map", "default-map"}}[args.heron_part])):
         parser.error("Heron part must match fixture, phase arms and ceiling; use frozen predecessors to carry spend")
     with budget_lock(args.series) if args.heron_part else nullcontext():
