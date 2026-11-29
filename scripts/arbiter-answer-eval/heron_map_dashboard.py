@@ -84,6 +84,24 @@ def prior_study_table(series, judging, arms, title):
     return "".join(parts)
 
 
+def observed_map_table(groups, planned):
+    parts = ["<h2>Matched outcomes by delivered startup map</h2>"
+             "<p>Descriptive comparison. Each task/repeat appears in one group using the observed startup bytes. "
+             "Later hook additions may differ within either group.</p><table>"
+             "<tr><th>Startup content</th><th>Matched / planned pairs</th><th>Arm</th><th>Passed / graded</th>"
+             "<th>Trips</th><th>Observed test runs</th><th>Billed USD</th></tr>"]
+    for label in ("Different bytes", "Identical bytes", "Exposure unknown"):
+        pairs = groups[label]
+        for arm in ARMS:
+            rows = [group[arm] for group in pairs]
+            parts.append(f"<tr><th>{label}</th><td>{len(pairs)}/{planned}</td><td>{arm}</td>"
+                         f"<td>{sum(row['passed'] is True for row in rows)}/{len(rows)}</td>"
+                         f"<td>{sum(row['round_trips'] for row in rows)}</td>"
+                         f"<td>{sum(row.get('test_runs', 0) for row in rows)}</td>"
+                         f"<td>${sum(row['billed_usd'] for row in rows):.7f}</td></tr>")
+    return "".join(parts) + "</table>"
+
+
 def dashboard(series, roster, judging, repeats, covering=False, pilot=None, ranking=None):
     arms = ("plain", "cover-only") if covering else ARMS
     title = "Heron Part 1 covering-test comparison" if covering else "Heron Part 2 map comparison"
@@ -144,6 +162,7 @@ def dashboard(series, roster, judging, repeats, covering=False, pilot=None, rank
                       f"<td>{trips}</td><td>{tests}</td><td>${billed:.7f}</td></tr>")
     page.insert(-1, "<table><tr><th>Matched arm</th><th>Passed</th><th>Trips</th><th>Test runs</th>"
                     "<th>Billed USD</th></tr>" + "".join(totals) + "</table><h2>Task and repeat</h2>")
+    observed = {"Different bytes": [], "Identical bytes": [], "Exposure unknown": []}
     for task, repeat in sorted(expected | {(task, repeat) for _, task, repeat in groups}):
         attempts = [(name, group) for (name, t, r), group in groups.items() if (t, r) == (task, repeat)]
         if not attempts:
@@ -163,8 +182,14 @@ def dashboard(series, roster, judging, repeats, covering=False, pilot=None, rank
                 same = "Identical map digests" if change["same_bytes"] else "Different map digests"
                 delta = f"{same}, default minus small {change['default_minus_small_bytes']:+d} bytes"
             matched = len(group) == 2 and all(row["matched"] for row in group.values())
+            if matched and not covering and (task, repeat) in expected:
+                label = ("Exposure unknown" if change is None else
+                         "Identical bytes" if change["same_bytes"] else "Different bytes")
+                observed[label].append(group)
             page.append(f"<tr><th>{esc(task)} r{repeat}<p>{esc(name)}</p>{delta}<p>{'Matched outcomes' if matched else 'Outside matched outcomes'}</p></th>{''.join(cells)}</tr>")
     page.append("</table>")
+    if not covering:
+        page.append(observed_map_table(observed, len(expected)))
     for timing in data.get("g1_same_binary_timing", []):
         page.append("<h2>ServiceWire G1 hook timing</h2><p>Separate early-versus-edit comparison.</p>"
                     "<table><tr><th>Early covering hook</th><th>Edit-only hook</th></tr><tr>")
