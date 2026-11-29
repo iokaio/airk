@@ -33,3 +33,18 @@ class RetiredWork(unittest.TestCase):
         self.assertIsNone(settled(None, {"completed": True, "runner_exit": 1}, None, None))
         with patch("heron_pause_settled.read", return_value={"completed": False}):
             self.assertIsNone(settled(Path("unused"), {"completed": True, "runner_exit": 0}, None, None))
+    def test_actor_transport_can_differ_from_the_measured_product_hook_profile(self):
+        folder = Path("measure")
+        work = folder / "work"
+        control, cli = Path("control"), Path("airkctl")
+        pub = {"binding": "b", "ok": True, "profile": "small-map", "publication": "p", "revision": "p"}
+        hooks = {"control": str(control), "airkctl": str(cli), "profile": "small-map", "fixture_publication": pub}
+        row = {"task": "a", "arm": "small-map", "runner_exit": 0, "completed": True, "cost_usd": 0.25, "graded": False}
+        session = {"arm": "plain", "product_hooks": hooks, "completed": True, "exit_code": 0, "timed_out": False,
+                   "cost_usd": 0.25, "prepared_workspace": {"work": str(work)}}
+        grade = {"session": str(folder), "task": "a", "graded": False}
+        with (patch("heron_pause_settled.read", side_effect=[session, grade, hooks]),
+              patch("heron_pause_settled.canonical", side_effect=Path),
+              patch("heron_pause_settled.terminal_result", return_value=True),
+              patch.object(Path, "is_dir", return_value=True), patch.object(Path, "is_file", return_value=True)):
+            self.assertEqual(settled(folder, row, control, cli), pub)

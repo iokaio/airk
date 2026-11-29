@@ -36,15 +36,17 @@ def settled(folder, row, control, cli):
     session = read(folder / "session.json")
     grade = read(folder / "grade" / "grade.json")
     if not (session["completed"] and session["exit_code"] == 0 and not session["timed_out"]
-            and session["cost_usd"] == row["cost_usd"] and session["arm"] == row["arm"]
+            and session["cost_usd"] == row["cost_usd"] and session["product_hooks"]["profile"] == row["arm"]
             and grade["task"] == row["task"] and grade["graded"] == row["graded"]
             and canonical(grade["session"]) == folder
             and canonical(session["prepared_workspace"]["work"]) == folder / "work"
             and terminal_result(folder / "stream.jsonl")):
         return None
     hooks = read(folder.parent / (folder.name + ".product-hooks.json"))
+    if not Path(hooks["control"]).is_dir() or not Path(hooks["airkctl"]).is_file():
+        return None
     pub = hooks["fixture_publication"]
-    if (canonical(hooks["control"]) == control and canonical(hooks["airkctl"]) == cli
+    if (session["product_hooks"] == hooks and canonical(hooks["control"]) == control and canonical(hooks["airkctl"]) == cli
             and pub["ok"] and pub["profile"] == row["arm"] and pub["publication"] == pub["revision"]):
         return pub
     return None
