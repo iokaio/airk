@@ -1840,6 +1840,12 @@ python -B scripts/arbiter-answer-eval/heron_hook_text.py --series $part2 --roste
 
 For Part 2, `heron_hook_text.py --series SERIES --out FRESH_PRIVATE_DIRECTORY --arms small-map default-map` exports both exact startup payloads, one-based stream references, and a line diff. The manifest records each arm's first successful explicit Read result for a source file in its own working tree. Shell commands and searches remain available in the transcript. Missing receipts or startup responses are reported separately; matching bytes establish that the actor received the same map under both settings.
 
+Refresh the private cross-series dashboard after new settlement or independent grading. Pass the original and replacement series in order and each scheduled repeat. The dashboard includes unsettled cells, failed hook records, exact downloadable text, the first subsequent assistant decision, grades, billed cost and separately reserved spend.
+
+```powershell
+python -B scripts/arbiter-answer-eval/heron_map_dashboard.py $original $replacement --roster $roster --judging $judging --repeat 1 --out "$study/part2-map-review"
+```
+
 The [ServiceWire hook replay](heron_g1_hook_replay.md) replays the frozen read, search and edit sequence without a model call. The [hook ranking comparisons](heron_ranking.md) cover the fresh native Focus controls and the separate source-bound 4B trial.
 
 For the predeclared a17 pair, use the frozen roster from `prepare_heron_4b_actor.ps1` and the qualified study service. Both actors start with the same prompt and source. Start the pair while the study broker is serving and the private fixture is ready.
@@ -1889,3 +1895,5 @@ process-local keyed fingerprints per eligible prompt word. It reports source
 terms and unrelated-scenario match counts. It also exercises independent
 CamelCase, credential, quotation, session-isolation and input-bound controls.
 Neither the ordinary hook nor the paid actor fixture uses this study.
+
+Run `heron_pause_settled.py --fixture FIXTURE --series SERIES [SERIES ...]` from the verified human shell to list completed Heron scopes with dispensable vector work. Add `--apply` to pause each eligible private project and request native cancellation for vectors already running. Capture its JSON lines in the private campaign receipt. Eligibility requires a terminal successful actor stream, matching journal and grade, an authenticated private service binding and vector-only outstanding work. Native project resume remains available for later maintenance.

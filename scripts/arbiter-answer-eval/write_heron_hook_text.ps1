@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: Apache-2.0
 # Write a complete, newly named private Heron transcript export as the interactive human.
-param([Parameter(Mandatory)][string]$Destination)
+param([Parameter(Mandatory)][string]$Destination, [switch]$RefreshDashboard)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 . (Join-Path $root 'scripts/dev/assert-human-execution.ps1')
@@ -19,6 +19,23 @@ function New-Folder([string]$Path) {
     Owned $Path
 }
 $plan = [Console]::In.ReadToEnd() | ConvertFrom-Json -AsHashtable
+if ($RefreshDashboard) {
+    if ($plan.Count -ne 1 -or !$plan.Contains('index.html') -or (Split-Path $dest -Leaf) -ne 'part2-map-review') { throw 'Unexpected dashboard destination or content' }
+    if (!(Test-Path -LiteralPath $dest)) { New-Folder $dest }
+    Owned $dest
+    $path = Get-AirkCheckedPath (Join-Path $dest 'index.html') $dest
+    Parent $path
+    if (Test-Path -LiteralPath $path) { Owned $path }
+    $stage = "$path.$([guid]::NewGuid().ToString('N')).tmp"
+    Parent $stage
+    $bytes = [Convert]::FromBase64String($plan['index.html'])
+    [IO.File]::WriteAllBytes($stage, $bytes)
+    Owned $stage
+    if ((Get-FileHash -LiteralPath $stage).Hash -ne [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($bytes))) { throw 'Dashboard verification failed' }
+    [IO.File]::Move($stage, $path, $true)
+    Owned $path
+    return
+}
 if (!$plan.Contains('index.html') -or !$plan.Contains('manifest.json')) { throw 'Incomplete report' }
 if (Test-Path -LiteralPath $dest) { throw 'Report output already exists' }
 New-Folder $dest

@@ -1172,6 +1172,8 @@ On the paid Munarium T1 repeat, the observed startup text matched the preflight 
 
 During the next ServiceWire tracing pair, the physical D-volume delta reached 2,167,382,016 bytes against a 2 GiB reservation. Its two actor directories and indexes accounted for under 17 MB. Concurrent Cargo staging had its own 32 GiB reservation on D. The wrapper stopped as configured. Five completed sessions cost $1.4746931 and the sixth ended without a billing receipt. Retain its partial stream, close the original series, reserve its full $1 limit separately from actual spend, and rerun the interrupted pair under a fresh series. The wrapper now records concurrent owners and their reservations before launch and enforces the physical floors throughout. Keep the same $20 ceiling and both map budgets.
 
+The private fixture later queued the ServiceWire G3 source-index job for 664.154 seconds behind background semantic jobs from completed scopes. Indexing itself took 2.375 seconds. A fixture-only observer now pauses outstanding vector work on a completed benchmark scope after confirming its service binding, terminal actor and grade. Active actors and verification jobs remain eligible. This operational change leaves the OS watcher and personal indexes alone. The private `study/heron/part2-map-review/index.html` lists both planned repeats and links the exact per-arm transcripts and results as they settle.
+
 #### First-read treatment and same-binary control
 
 The ServiceWire G1 exchange establishes a concrete timing opportunity. The first
