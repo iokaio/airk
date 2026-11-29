@@ -251,3 +251,28 @@ C3-impl-codex2-1 started ~00:05Z 30 Nov: packet SHA-256 `75826CA5…9DEB`, dispa
 - **C2-review-codex3-1.** Read-only, independent review of the C2 patch.
 
 **Review queue: two handoffs waiting** (C2 for Codex then the coordinator; 0G runner for the coordinator). The limit is reached, so no new implementation starts until one drains. Fixture and oracle seats continue.
+
+**0G runner, coordinator review (verified with two corrections).**
+
+The design is accepted:
+- external expectation file kept outside the checkout, neither printed nor persisted;
+- generic diagnostics for sealed names;
+- zero selection fails the run, and the row status takes the worst scenario;
+- late arrival is detected separately;
+- external repositories are restricted to the three names under the configured root, read through `git cat-file` and `git show` with size caps, and never modified.
+
+Corrections are queued as 0G-runner-codex-2 (message `msg_3ad7525b740e` to dispatch `ctx_7ab8fdebc548`, packet SHA-256 `06B479E8…`, to run after INF):
+1. Replace the new `#[path]` mounts with `tests/bearing/mod.rs` (AGENTS.md rule).
+2. If `AIRK_BEARING_EXPECTATIONS` is set explicitly and the file is missing, refused or unreadable, the run must fail. Today it reports every case unavailable and exits 0.
+
+Grading note: the runner refuses expectation files inside the build checkout. Sealed keys in `artifacts/bearing/sealed/` must therefore be copied to an approved location outside the repository at grading time. They stay out of every worker’s worktree either way.
+
+**Dispatches (~01:00Z), oracle and fixture work allowed while the review queue is full:**
+
+| Packet | Seat | Dispatch | Task | Packet SHA-256 |
+| --- | --- | --- | --- | --- |
+| N21-fixture-grok-1 | Grok | `ctx_37758bd41b3b` | `task_173c6761d4ae` | `A3289634…` |
+| N9-oracle-copilot-1 | Copilot | `ctx_3342281a4d77` | `task_0ff9bcde4009` | `FBD47577…` |
+
+- **N21-fixture-grok-1:** routing an issue to its owner, using munarium `.github/CODEOWNERS`. One signature with a single emitter, one with shared wording, and an environment that separates them.
+- **N9-oracle-copilot-1:** four or five held-out review controls (protected downstream, real inline exposure, platform-scoped, configuration-scoped, code default over README), sealed.
