@@ -1,12 +1,14 @@
-# AIRK intervention implementation and qualification plan
+# AIRK Bearing product roadmap
+
+This is the execution plan for the product described in the [Bearing charter](charter.md). Begin implementation on the clean `feat/bearing` branch after the Arbiter Phase 7 handoff. The first product decision is whether one receipt can improve coding, review and reporting without adding noise on clean cases.
 
 ## Decision and scope
 
 Build one hook path for coding, review, writing and reporting. Keep the two scenario catalogs as the owners of their hypotheses, examples and negative controls. This document governs implementation order, shared components, parallel work and promotion decisions. **The first milestone is a receipt interpreted correctly for three different jobs.** It can be built before a general task classifier or a qualified 4B runtime exists.
 
-- [Coding interventions](interventions-plan.md) defines C1–C10. Use the ranked heading numbers, not the original brainstorming numbers.
-- [Non-coding interventions](non-coding-interventions-plan.md) defines N1–N42, including the [task-recognition design](non-coding-interventions-plan.md#how-a-hook-would-recognize-the-task).
-- [Heron results](back-to-rust.md#completed-part-2-results) motivate measuring what the actor actually saw and did. This proposal is separate from Phase 7 and assigns no existing study budget, release approval or implementation status to these tasks.
+- [Coding interventions](coding-playbook.md) defines C1–C10. Use the ranked heading numbers, not the original brainstorming numbers.
+- [Non-coding interventions](developer-work-playbook.md) defines N1–N42, including the [task-recognition design](developer-work-playbook.md#how-a-hook-would-recognize-the-task).
+- [Heron results](../arbiter/back-to-rust.md#completed-part-2-results) motivate measuring what the actor actually saw and did. This proposal is separate from Phase 7 and assigns no existing study budget, release approval or implementation status to these tasks.
 
 ## What the components share
 
@@ -56,7 +58,7 @@ Repeat with a valid passing receipt, a receipt that already makes the answer obv
 
 ### Phase 3 — Make the requested deliverable change the evidence
 
-- [ ] **3A · After 1E.** Implement the deterministic turn router for N1 regression review and N10 runnable documentation in addition to Phase 1's purposes. Handle quoted instructions, explicit read-only constraints, mixed targets and a change of purpose. Adopt the [recognition lifecycle](non-coding-interventions-plan.md#how-a-hook-would-recognize-the-task) only to the extent needed by these slices.
+- [ ] **3A · After 1E.** Implement the deterministic turn router for N1 regression review and N10 runnable documentation in addition to Phase 1's purposes. Handle quoted instructions, explicit read-only constraints, mixed targets and a change of purpose. Adopt the [recognition lifecycle](developer-work-playbook.md#how-a-hook-would-recognize-the-task) only to the extent needed by these slices.
 - [ ] **3B · Parallel with 3A.** Review resolver owner links a changed behavior to one reachable unchanged caller and the condition under which the caller observes it.
 - [ ] **3C · Parallel with 3A/3B.** Documentation resolver owner binds a runnable example to the requested shipped version, parser, platform and prerequisites.
 - [ ] **3D · Parallel fixture work.** Use the same changed API and first read for a review prompt, a tutorial prompt and an ordinary coding control. Add a clean diff and an example valid only on a different release.
@@ -68,7 +70,7 @@ Repeat with a valid passing receipt, a receipt that already makes the answer obv
 - [ ] **4B · Parallel preparation after 3A.** Freeze candidate and prompt-clue fixtures for C7 generic-error diagnosis and N3 acceptance-criterion review. Include cases where the correct passage is absent, where two branches remain plausible and where the literal choice is already correct.
 - [ ] **4C · Parallel with 4A once 4B is frozen.** In the study harness compare literal and pinned local Qwen3-Reranker-4B orderings for identical, verified candidates. Separate retrieval misses from ranking errors. Compare route-only and passage-only scoring separately before combining them. Keep authorization, truth of receipts and config precedence deterministic.
 - [ ] **4D · Model admission.** Before a visible 4B experiment, verify actual model identity, resident/idle availability, deadlines, wrong-turn rejection and fallback on the chosen client. Count effective model decisions separately from fallback. No cold load or queue wait on the hook path.
-- [ ] **4E · Join 4B–4D for scoring; decide 4A independently.** Run matched actor tasks on promising 4B cases. Compare final correctness, changed decisions, bad hints, saved actions, bytes, latency, local compute and actor charges. Keep the deterministic feature available if the model adds no measured value. [4B evidence and ambiguity rule](back-to-rust.md#prospective-ambiguity-rule-for-two-verified-locations)
+- [ ] **4E · Join 4B–4D for scoring; decide 4A independently.** Run matched actor tasks on promising 4B cases. Compare final correctness, changed decisions, bad hints, saved actions, bytes, latency, local compute and actor charges. Keep the deterministic feature available if the model adds no measured value. [4B evidence and ambiguity rule](../arbiter/back-to-rust.md#prospective-ambiguity-rule-for-two-verified-locations)
 
 ### Phase 5 — Expand by evidence source
 

@@ -2,9 +2,9 @@
 
 Set 29 November 2026 at the user's request. The paid and free agent-study
 data is the baseline for later work in
-[interventions-plan.md](interventions-plan.md),
-[non-coding-interventions-plan.md](non-coding-interventions-plan.md) and
-[interventions-control.md](interventions-control.md). It must survive every
+[coding-playbook.md](../Bearing/coding-playbook.md),
+[developer-work-playbook.md](../Bearing/developer-work-playbook.md) and
+[product-roadmap.md](../Bearing/product-roadmap.md). It must survive every
 D: cleanup.
 
 ## Protected folders
