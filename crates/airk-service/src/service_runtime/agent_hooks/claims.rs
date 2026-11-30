@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 use tokio::time::Instant;
 
-const MAX_DOC_BYTES: u64 = 256 * 1024;
+pub(super) const MAX_DOC_BYTES: u64 = 256 * 1024;
 const MAX_FILE_BYTES: u64 = 512 * 1024;
 const MAX_TOTAL_BYTES: u64 = 8 * 1024 * 1024;
 const MAX_FILES: usize = 400;
@@ -56,7 +56,7 @@ const SECRET_SEGMENTS: [&str; 9] = [
 ];
 const SCOPING_WORDS: [&str; 5] = [" since ", " as of ", " before ", " until ", " prior to "];
 
-fn safe_path(path: &str) -> bool {
+pub(super) fn safe_path(path: &str) -> bool {
     !path.is_empty()
         && path.len() <= 512
         && !path.starts_with('/')
@@ -103,17 +103,17 @@ fn stamp(metadata: &std::fs::Metadata) -> Stamp {
 }
 
 /// Bounded, read-only, contained file access for one resolution.
-struct Tree<'a> {
+pub(super) struct Tree<'a> {
     root: PathBuf,
     cancel: &'a AtomicBool,
     files: usize,
     bytes: u64,
-    over: bool,
+    pub(super) over: bool,
     stamps: Vec<(String, PathBuf, Stamp)>,
 }
 
 impl<'a> Tree<'a> {
-    fn new(root: &Path, cancel: &'a AtomicBool) -> Option<Self> {
+    pub(super) fn new(root: &Path, cancel: &'a AtomicBool) -> Option<Self> {
         Some(Self {
             root: std::fs::canonicalize(root).ok()?,
             cancel,
@@ -163,7 +163,7 @@ impl<'a> Tree<'a> {
         Some(text)
     }
 
-    fn read(&mut self, relative: &str, limit: u64) -> Option<String> {
+    pub(super) fn read(&mut self, relative: &str, limit: u64) -> Option<String> {
         if !safe_path(relative) {
             return None;
         }
@@ -175,7 +175,7 @@ impl<'a> Tree<'a> {
     }
 
     /// Every cited file is still the file that was read.
-    fn current(&self, cited: &[&str]) -> bool {
+    pub(super) fn current(&self, cited: &[&str]) -> bool {
         !self.cancel.load(Ordering::Relaxed)
             && cited.iter().all(|relative| {
                 self.stamps.iter().any(|(path, absolute, seen)| {
@@ -836,7 +836,7 @@ fn hex_id(text: &str) -> Option<String> {
 }
 
 /// The seven-character commit the working folder is based on, from plain files only.
-fn head_commit(root: &Path) -> Option<String> {
+pub(super) fn head_commit(root: &Path) -> Option<String> {
     let dot = root.join(".git");
     let metadata = std::fs::symlink_metadata(&dot).ok()?;
     let (git_dir, common) = if metadata.is_dir() {
@@ -1026,7 +1026,7 @@ fn source_base(tree: &mut Tree<'_>, doc_dir: &str) -> String {
     }
 }
 
-fn is_prose(path: &str) -> bool {
+pub(super) fn is_prose(path: &str) -> bool {
     path.ends_with(".md") || path.ends_with(".markdown")
 }
 

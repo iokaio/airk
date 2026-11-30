@@ -14,6 +14,7 @@ mod behavior;
 mod covering;
 mod configuration;
 mod claims;
+mod definitions;
 mod generated;
 mod receipts;
 mod revision_history;
@@ -475,6 +476,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_change_handoff(&key, root, clues);
                 }
+                if current_prompt && s.fact_term_definitions
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_definition_check(&key, root, clues);
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -869,6 +875,17 @@ async fn after_tool(
             // N20 (decision A18) claims the shared window only for an explicit behavior question.
             if tool == ToolKind::Read && s.fact_profile_conditionals && !read_inside.is_empty()
                 && let Some(outcome) = behavior::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N19 (decision A27) claims the shared window only for an explicit definition request.
+            if tool == ToolKind::Read && s.fact_term_definitions && !read_inside.is_empty()
+                && let Some(outcome) = definitions::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

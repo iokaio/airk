@@ -1070,3 +1070,45 @@ completion-worktree witness and N28 candidate claims remain pending.
   lines, and state the scope of dirty and untracked edits. Render paths,
   line numbers and typed results. Do not emit receipt data, arbitrary
   excerpts or original command text. The hook does not execute the step.
+
+## Decision A27: where a specification term is defined (Bearing N19)
+
+`hooks.facts.termDefinitions` is a repository and profile scoped switch,
+off by default, in the A14 digest. Added after A21's switch, it changes the
+default digest from `61b55576c66b9c8d` to `d1b4ad250772ca3c`, after A22 and A23
+(re-pinned when later sibling switches merge). The closed A14 prompt intent `define_term` is an
+explicit positive request that names exactly one term in backticks or quotes
+(one to three words of at most 40 bytes, no secret-looking text), such as
+"define", "what does ... mean" or "what is meant by". Negated or ambiguous
+prompts set no intent. The term travels as the first bounded identifier; an
+older service rejects the intent or the identifier and fails open. The event
+and reply fields and the persisted session format are unchanged. The request
+is a transient, root-bound session slot that closes at the first edit.
+
+After the intent and a completed read of a Markdown file, the hook searches the
+file read plus at most 6 more Markdown files returned by the index's own text
+search for the term (never a repository scan; 256 KiB per file, bounded
+deadline inside the shared `afterTool` window). A definition site is one of
+four syntactic shapes outside code fences: a heading containing the term; a
+bold or italic lead (`**term**:`, `**term** means`); a glossary table row whose
+first cell is the term; or a sentence "X is ...", "X means ..." or "X are ...
+only when". The nearest status marker in the same file (ties go to the one
+above) comes from a closed vocabulary: `Status: <word>`; a line that is
+`Accepted`, `Proposed`, `Superseded [by ...]`, `Deprecated` or `Draft`; or
+`Decided <date>`. An "Open question(s)" heading opens a section that ends at
+the next heading of the same or higher level, and a site inside it is
+labelled open.
+
+Delivery is mechanical: each site as `path:line`, its marker as `path:line`
+and status word, one line naming superseded, proposed, draft, deprecated and
+open sites, and the accepted site only when exactly one site outside an open
+section carries an accepted or decided marker. Otherwise it states that the term
+has several unlabelled definitions and chooses none. It never summarizes or
+quotes a definition. Fewer than two sites, no marker, more than 8 sites, an
+unreadable, stale or over-bound file, or a failed search delivers nothing.
+It uses the turn ticket taken at admission, rechecked before delivery, a
+worktree-qualified fact ID and atomic admission under the session lock.
+
+Recorded exception: a superseded definition that exists only in Git history,
+such as a parent-commit version, is out of scope; it needs the
+revision-history reader.

@@ -92,6 +92,8 @@ pub struct Working {
     configuration_launch: Option<(String, &'static str)>,
     /// N8's explicit fact-check request and the working root it was made in, open until the first edit.
     claim_check: Option<String>,
+    /// N19's explicit definition request: the working root and the quoted term, open until the first edit.
+    definition_check: Option<(String, String)>,
     receipt_test: Option<String>,
     /// N20's bounded scope for this turn's working root, separate from ranking.
     profile_conditional_scope: Option<(String, BehaviorScope)>,
@@ -396,7 +398,28 @@ impl Sessions {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.configuration_launch = None;
             working.claim_check = None;
+            working.definition_check = None;
         }
+    }
+
+    /// Retain an explicit definition request for the current worktree (decision A27).
+    pub fn set_definition_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.definition_check = clues
+                .define_term()
+                .map(|term| (root.to_owned(), term.to_owned()));
+        }
+    }
+
+    pub fn definition_check(&self, key: &SessionKey, root: &str) -> Option<&str> {
+        let (worktree, term) = self
+            .records
+            .get(key)?
+            .working
+            .as_ref()?
+            .definition_check
+            .as_ref()?;
+        (worktree == root).then_some(term.as_str())
     }
 
     /// Retain an explicit fact-check request for the current worktree (decision A20).

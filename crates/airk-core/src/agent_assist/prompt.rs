@@ -109,6 +109,7 @@ const INTENTS: &[&str] = &[
     FACT_CHECK_INTENT,
     BEHAVIOR_INTENT,
     CHANGE_HANDOFF_INTENT,
+    DEFINE_TERM_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -120,6 +121,7 @@ const BEHAVIOR_REVISION: &str = "mode_revision.";
 
 const CONFIGURATION_INTENT: &str = "change_configuration";
 const FACT_CHECK_INTENT: &str = "fact_check";
+const DEFINE_TERM_INTENT: &str = "define_term";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
 const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
@@ -171,6 +173,17 @@ impl PromptClues {
     /// Whether the prompt was an explicit, positive request to fact-check existing prose (A20).
     pub fn fact_check(&self) -> bool {
         self.intent.as_deref() == Some(FACT_CHECK_INTENT)
+    }
+
+    /// The one quoted term of an explicit request to define it (A27). It leads the identifiers.
+    pub fn define_term(&self) -> Option<&str> {
+        if self.intent.as_deref() != Some(DEFINE_TERM_INTENT) {
+            return None;
+        }
+        self.identifiers
+            .first()
+            .map(String::as_str)
+            .filter(|term| definition_term(term))
     }
 
     /// A single qualified Rust test named by an explicit test request.
@@ -250,8 +263,9 @@ impl PromptClues {
                 self.change_handoff().is_some()
                     && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
             } else {
-                self.identifiers.iter().all(|s| {
+                self.identifiers.iter().enumerate().all(|(index, s)| {
                     code_name(s)
+                        || (index == 0 && self.define_term() == Some(s))
                         || (self.intent.as_deref() == Some(BEHAVIOR_INTENT)
                             && (s.strip_prefix(BEHAVIOR_VALUE).is_some_and(mode_value)
                                 || s.strip_prefix(BEHAVIOR_REVISION).is_some_and(mode_revision)))
@@ -581,6 +595,129 @@ fn fact_check_request(lower: &str) -> bool {
     }
 }
 
+/// One to three plain words, with nothing that could carry a credential.
+fn definition_term(term: &str) -> bool {
+    let words: Vec<&str> = term.split(' ').collect();
+    (3..=40).contains(&term.len())
+        && (1..=3).contains(&words.len())
+        && term.bytes().filter(u8::is_ascii_digit).count() <= 4
+        && !secret_marker(term)
+        && words.iter().all(|word| {
+            word.len() <= 24
+                && word.as_bytes().first().is_some_and(u8::is_ascii_alphabetic)
+                && word
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')
+        })
+}
+
+/// The text between a matching pair of quote marks, with the byte range of the pair.
+fn quoted_spans(sentence: &str) -> Vec<(usize, usize, &str)> {
+    let mut spans = Vec::new();
+    let chars: Vec<(usize, char)> = sentence.char_indices().collect();
+    let mut at = 0;
+    while at < chars.len() {
+        let (start, mark) = chars[at];
+        let close = match mark {
+            '`' | '"' => Some(mark),
+            '“' => Some('”'),
+            '‘' => Some('’'),
+            '\'' if at == 0 || !chars[at - 1].1.is_alphanumeric() => Some('\''),
+            _ => None,
+        };
+        let Some(close) = close else {
+            at += 1;
+            continue;
+        };
+        let end = (at + 1..chars.len()).find(|&i| {
+            chars[i].1 == close
+                && (close != '\'' || chars.get(i + 1).is_none_or(|(_, next)| !next.is_alphanumeric()))
+        });
+        let Some(end) = end else {
+            at += 1;
+            continue;
+        };
+        let after = chars.get(end + 1).map_or(sentence.len(), |(i, _)| *i);
+        spans.push((start, after, &sentence[start + mark.len_utf8()..chars[end].0]));
+        at = end + 1;
+    }
+    spans
+}
+
+fn sentences(prompt: &str) -> Vec<&str> {
+    let mut found = Vec::new();
+    let mut from = 0;
+    let chars: Vec<(usize, char)> = prompt.char_indices().collect();
+    for (n, (at, c)) in chars.iter().enumerate() {
+        let boundary = *c == '\n'
+            || (".?!".contains(*c) && chars.get(n + 1).is_none_or(|(_, next)| next.is_whitespace()));
+        if boundary {
+            found.push(&prompt[from..*at]);
+            from = at + c.len_utf8();
+        }
+    }
+    found.push(&prompt[from..]);
+    found
+}
+
+/// The one term a sentence asks to have defined: `define X`, `what does X mean` or `what is the
+/// definition of X`, with X the single quoted span and no negation.
+fn defined_in(sentence: &str) -> Option<String> {
+    let spans = quoted_spans(sentence);
+    let [(start, end, inner)] = spans.as_slice() else {
+        return None;
+    };
+    let tidy = |text: &str| {
+        text.to_ascii_lowercase()
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| ",;:".contains(c)))
+            .filter(|w| !w.is_empty())
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let (before, after) = (tidy(&sentence[..*start]), tidy(&sentence[*end..]));
+    if before
+        .split(' ')
+        .chain(after.split(' '))
+        .any(|w| matches!(w, "not" | "don't" | "dont" | "never" | "no" | "without" | "avoid" | "skip" | "instead"))
+    {
+        return None;
+    }
+    let mut before = before.as_str();
+    'trim: loop {
+        for polite in [
+            "please ", "can you tell me ", "could you tell me ", "tell me ", "i need to know ",
+            "i want to know ", "i need to ", "i want to ", "can you ", "could you ",
+        ] {
+            if let Some(rest) = before.strip_prefix(polite) {
+                before = rest;
+                continue 'trim;
+            }
+        }
+        break;
+    }
+    let request = match before {
+        "define" | "define the term" | "define the word" => true,
+        "what does" | "what do" | "what exactly does" | "what exactly do" | "what precisely does" => {
+            after.split(' ').next() == Some("mean")
+        }
+        "what is meant by"
+        | "what exactly is meant by"
+        | "what is the definition of"
+        | "what is the exact definition of" => true,
+        _ => false,
+    };
+    (request && definition_term(inner.trim())).then(|| inner.trim().to_owned())
+}
+
+/// The term of exactly one explicit, positive request to define it; any second request or
+/// unreadable sentence leaves the prompt without one.
+fn definition_request(prompt: &str) -> Option<String> {
+    let mut terms = sentences(prompt).into_iter().filter_map(defined_in);
+    let term = terms.next()?;
+    terms.next().is_none().then_some(term)
+}
+
 // Reuse the existing "test" wire intent so old peers can handle a verification prompt.
 fn asks_about_test_execution(prompt: &str) -> bool {
     let words: Vec<_> = prompt.trim_end_matches(['.', '?', '!']).split_whitespace().collect();
@@ -811,6 +948,12 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     if fact_check_request(&lower) {
         clues.intent = Some(FACT_CHECK_INTENT.to_owned());
     }
+    if clues.intent.is_none()
+        && let Some(term) = definition_request(prompt)
+    {
+        clues.intent = Some(DEFINE_TERM_INTENT.to_owned());
+        add(&mut clues.identifiers, &term, MAX_CLUES);
+    }
 
     if let Some(selectors) = behavior_request(prompt, &lower) {
         clues.intent = Some(BEHAVIOR_INTENT.to_owned());
@@ -918,6 +1061,46 @@ mod tests {
         hook::HookClient,
         session::{Policy, SessionKey, Sessions},
     };
+
+    #[test]
+    fn define_term_intent_requires_one_explicit_positive_request_with_one_quoted_term() {
+        for (prompt, term) in [
+            (
+                "We are adding a check. What exactly does 'independent' mean for these two results, so I can write the condition?",
+                "independent",
+            ),
+            ("Define `quorum` for the retention rules.", "quorum"),
+            ("Please define the term \"verifier independence\".", "verifier independence"),
+            ("What is the definition of “Tombstone”?", "Tombstone"),
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert_eq!(clues.intent.as_deref(), Some("define_term"), "{prompt}");
+            assert_eq!(clues.define_term(), Some(term), "{prompt}");
+        }
+        for prompt in [
+            "Don't define 'independent' here.",
+            "What does 'independent' and 'replica' mean?",
+            "What does independent mean?",
+            "Rename the 'independent' field.",
+            "Define 'independent'. Define 'replica'.",
+            "Define 'api_key_value' for the retention rules.",
+            "Explain what does 'independent' mean.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.define_term().is_none(), "{prompt}");
+        }
+        let mut clues = PromptClues {
+            intent: Some("define_term".into()),
+            identifiers: vec!["two words".into(), "not a term".into()],
+            ..PromptClues::default()
+        };
+        assert!(!clues.valid());
+        clues.identifiers = vec!["two words".into()];
+        assert!(clues.valid());
+        clues.intent = None;
+        assert!(!clues.valid());
+    }
 
     #[test]
     fn fact_check_intent_requires_one_explicit_positive_request() {

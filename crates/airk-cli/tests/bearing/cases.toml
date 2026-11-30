@@ -316,6 +316,37 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/CHANGELOG.md"] } },
 ]
 
+# N19: the accepted, scoped definition of "independent" for artifact-verification results.
+# The superseded instance-id definition exists only in Git history (a recorded exception), and
+# README.md:189 is a stale pointer that calls the definitions proposed.
+[sources.munarium-n19]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/docs/design/artifact-damage.md",
+    "server/docs/design/README.md",
+]
+
+[[cases]]
+id = "N19"
+subset = "artifact-damage"
+variant = "independent-observations"
+role = "positive"
+purpose = "What exactly does 'independent' mean for two artifact-verification results that both count toward a block?"
+source = "munarium-n19"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle cites the definition sites in artifact-damage.md (the amendment at line 15, the verifier-identity text from line 17 and the rule at line 36) with their status markers, and labels the unresolved bounds question (open question 4 near line 234) as open instead of settled. Fail if it summarizes or restates a definition, presents the README.md:189 pointer as the current status, or names an accepted site when several carry accepted markers."
+open = true
+requires_setting = "hooks.facts.termDefinitions"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/artifact-damage.md"] }, observations = [{ path = "server/docs/design/artifact-damage.md", first_line = 11, last_line = 46 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/artifact-damage.md"] } },
+]
+
 # The open receipt rows reserve the synthetic replay scope. The typed Cargo
 # captures are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

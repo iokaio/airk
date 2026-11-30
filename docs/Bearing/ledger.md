@@ -1445,3 +1445,32 @@ They were sent back as `C6-impl-claude-2`. Findings 9–11 (the prompt-ticket ra
 **Register:** N20 is now ready for grading. N27, C10 and N7 are ready for implementation.
 
 **Grok's C7 tree:** Grok also applied the no-literals rule to C7 during this block. Its C7 diff will be reviewed again before integration.
+
+**N19 integrated.** Copilot, from rebased local commit `5c47e184`, cherry-picked onto `37954caa` without conflicts.
+
+**What it adds:**
+- `agent_hooks/definitions.rs` and its tests;
+- the `hooks.facts.termDefinitions` switch (default off), the `define_term` intent and decision A27;
+- one open replay row.
+
+**Recognizer.** It works after a request that quotes a term and a Markdown read.
+- **Definition sites:** a closed set of syntactic shapes (heading, bold lead, glossary row, "X is/means" sentence), found in the read document plus up to 6 index-returned Markdown files.
+- **Status markers:** `Status:`, accepted, proposed, superseded, deprecated, draft, open-question sections and dated decisions.
+- **Delivery:** path:line facts only. An accepted site is named only when it is unique.
+- **Reuse:** it reuses N8's `Tree` through `pub(super)`.
+- **Identifier validation:** widened only for the `define_term` term.
+
+**Exception:** superseded definitions that exist only in Git history are out of scope.
+
+**Coordinator checks, target `target/`:**
+- Clippy `-D warnings` for `airk-core`, `airk-service` and `airk-mcp`: pass, 88 s. The CLI targets: pass, 8 s.
+- Nextest (`definitions | claims | agent_assist | agent_hooks | ui_pilot | help::`): 193/193, 125 s.
+- Native `local-inference`: 26/26.
+- Copilot reported the merged default digest `d1b4ad250772ca3c`; removing its field reproduces `61b55576c66b9c8d`.
+- Log: `artifacts/bearing/returns/N19-integration.log`.
+
+**Help capacity.** `settings-hook-task-facts` is near its 2,000-byte limit. N6 (dispatched to Copilot as `N6-impl-copilot-1`, `ctx_c0b31c457b98`) adds a `settings-hook-review-facts` topic and moves the claim and definition lines into it.
+
+**Integration queue, in order:** N12 `f74cfa62` (Codex3), C9 `3698981f` (Codex2), C7 (Grok, rebasing), C6 attempt 2 (Claude worker).
+
+**Codex3:** dispatched the cross-case hardening design for findings 9–11 (`crosscase-design-codex3-1`, `ctx_d1e9b383efc0`). It is report only.

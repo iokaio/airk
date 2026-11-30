@@ -145,7 +145,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N16 | `N16-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N17 | `N17-fixture-copilot-1` (Copilot) | `N17-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N18 | `N18-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
-| N19 | `N19-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
+| N19 | `N19-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Integrated (A27, `hooks.facts.termDefinitions`, default off); ready for grading |
 | N20 | `N20-fixture-copilot-1` (Copilot) | `keys-grok-5` (Grok) | munarium | Integrated (A18, `hooks.facts.profileConditionals`, default off); ready for grading |
 | N21 | `N21-fixture-grok-1` (Grok) | `N21-oracle-copilot-1` (Copilot) | munarium | Ready. The two-owner control is seeded only, because munarium's CODEOWNERS has a single owner |
 | N22 | `N22-fixture-grok-1` (Grok) | `N22-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
