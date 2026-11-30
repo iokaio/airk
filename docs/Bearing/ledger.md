@@ -992,3 +992,8 @@ The coordinator checked `datastore.md:632`. Report: `artifacts/bearing/returns/N
 - **Narrow controls:** `zip` appears only in the `munarium-retrieval-pg` dev-dependencies (`Cargo.toml:30`), and `instant` is used only as a type alias.
 
 No network access was used. The coordinator checked the `zip` line. Report: `artifacts/bearing/returns/N41-fixture-copilot-1.report.md` (`B02D262E…`).
+
+**Dispatches:**
+
+- **N37-fixture-claude-1:** Claude worker, dispatch `ctx_873668d1cc76`. Speaker-attribution fixture: decisions, actions with and without deadlines, and a retracted proposal. If no natural material exists, the worker reports a coverage gap and seeds a transcript.
+- **N23-fixture-copilot-1:** Copilot, dispatch `ctx_642a4f7025ad`. Reproduction-steps fixture: the failure record, its binding, an independent check, and an unexecuted hypothesis.
