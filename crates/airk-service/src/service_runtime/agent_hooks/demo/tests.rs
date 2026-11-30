@@ -167,6 +167,17 @@ fn the_keyless_lab_lists_prerequisites_pins_and_visible_outcomes() {
 }
 
 #[test]
+fn bash_fence_with_info_attributes_cites_the_install_without_an_outcome_claim() {
+    let doc = "# Quick start\n\n```bash title=x\npip install sample-tool==1.2.3\n```\n";
+    let text = delivered("docs/quick-start.md", doc, &["linux"]).unwrap();
+    assert!(
+        text.contains("- install of `sample-tool` at `docs/quick-start.md:4` pins `1.2.3`"),
+        "{text}"
+    );
+    assert!(!text.contains("learner-visible outcome"), "{text}");
+}
+
+#[test]
 fn an_account_or_device_the_audience_lacks_conflicts_by_the_closed_table() {
     let text = delivered(GUIDE, GUIDE_TEXT, &["minutes-20", "no-cloud-account"]).unwrap();
     assert!(
@@ -181,7 +192,7 @@ fn an_account_or_device_the_audience_lacks_conflicts_by_the_closed_table() {
         "{text}"
     );
     assert!(
-        text.contains("- no learner-visible outcome found in the lines read"),
+        !text.contains("learner-visible outcome"),
         "{text}"
     );
     let text = delivered(GUIDE, GUIDE_TEXT, &["linux", "no-gpu"]).unwrap();

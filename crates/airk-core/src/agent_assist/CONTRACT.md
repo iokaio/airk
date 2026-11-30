@@ -2887,9 +2887,9 @@ Delivery is fixed text, closed cue and audience labels, guarded package names
 and versions, and citations: the prerequisites, "prerequisite <x> at path:line
 conflicts with the stated audience constraint <y>", "install of <p> at path:line
 pins <v>", "the install at path:line is unpinned: a floating restore does not
-reproduce this revision", the outcome lines or "no learner-visible outcome found
-in the lines read", and "These are the document's stated facts; choosing the
-example is left to you." It never chooses the demo. At most 10 prerequisites, 12
+reproduce this revision", observed outcome lines when present, and "These are
+the document's stated facts; choosing the example is left to you." It never
+chooses the demo. At most 10 prerequisites, 12
 installs and 8 outcome lines are listed with the rest counted; more than 64
 findings of one kind, a fact over `hooks.addition.maxBytes`, a document without
 any finding, and any stale, unreadable, redirected or over-bound file deliver

@@ -765,9 +765,7 @@ fn render(found: &Found, style: Style) -> Option<FactText> {
         count(&mut text, more)?;
         text.literal(" further installs not listed")?;
     }
-    if found.outcomes.is_empty() {
-        text.literal("\n- no learner-visible outcome found in the lines read")?;
-    } else {
+    if !found.outcomes.is_empty() {
         text.literal("\n- learner-visible outcome: ")?;
         for (n, line) in found.outcomes.iter().take(MAX_OUTCOMES).enumerate() {
             if n > 0 {
