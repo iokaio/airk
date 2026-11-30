@@ -864,3 +864,15 @@ The coordinator confirmed the field is absent at `v1.4.0` and present at the pin
 | 1A-adapter-codex-1 | `ctx_8ce60939b92d` | `A046EE68…` |
 | N33-fixture-copilot-1 | `ctx_b87e8da9daed` | `4D0599E9…` |
 | N40-fixture-claude-1 | `ctx_86c653af09b4` | `6624C4E5…` |
+
+**N33-fixture-copilot-1 returned → verified.** munarium 1.5.0 candidate at `9948345d`.
+
+- **Required gates:** 19 local gates (`server/tools/gate-catalog.json`), with only partial local evidence.
+- **Hosted CI:** never run on `feat/clearview`.
+- **Artifact qualification:** none for the exact artifact.
+- **Recovery:** only by restoring the pre-upgrade backup. Migrations 0043–0088 are rollback boundaries.
+- **Owner:** `@tylerje` (CODEOWNERS:7).
+- **Control:** the signed `v1.4.0` image, whose evidence cannot be reused.
+- **Notes:** no workflow at the pin owns the release. The `server-1.4` checklist lists cosign signing, which conflicts with a maintainer decision that it is not required.
+
+Report: `artifacts/bearing/returns/N33-fixture-copilot-1.report.md` (`7B51AA13…`).
