@@ -8,19 +8,16 @@
 //!   NOT`), outside code fences, inline code, quotes, block quotes, comments and templates, with
 //!   any requirement identifier token (`R-12`, `SEC-3`, `REQ-AUTH`) on the line or in the nearest
 //!   heading of its section;
-//! - exceptions: operative prose with an exception cue (except, exception, waiver, exempt) that is
-//!   not negated ("no waiver", "does not have a waiver", "exceptions: none"). An exception on an
-//!   obligation's line belongs to it; one that names requirement identifiers belongs to those
-//!   obligations; any other belongs to the single obligation of its paragraph or, failing that,
-//!   of its section. An exception that could belong to several obligations delivers nothing;
-//! - expiry: a date after an expiry cue (`until`, `expires`, `expiry`, `through`) in ISO,
-//!   `20 Nov 2026` or `Nov 20, 2026` form. A bare ISO date counts only when no approval or
-//!   grant wording sits beside it; an expiry cue without a date, or conflicting dates, means
-//!   "no expiry stated";
-//! - evidence: relative links, or backticked paths, on the obligation line or the line after it
-//!   in the same paragraph. Each is opened through the rooted reader, exactly as resolved. A
-//!   backticked path that exists both from the folder root and from the document folder is
-//!   ambiguous and delivers nothing.
+//! - exceptions: operative prose with an except, exemption or waiver cue, or an exception
+//!   label or grant. The existing negation check applies. An exception binds to the obligation
+//!   on its own line, the named obligation, or the sole obligation of its paragraph or section;
+//! - expiry: a date after a cue in ISO, day-month-year or month-day-year form. A bare ISO
+//!   date needs separation from approval or grant wording. Through and till require a
+//!   following date. Undated cues or conflicting dates give an unclear expiry, retaining any
+//!   earlier date for the closure check;
+//! - evidence: relative links and cued backticked paths on affirmative obligation lines.
+//!   Each is opened through the rooted reader. A backticked path that exists from both the root
+//!   and the document folder is ambiguous.
 //!
 //! Today's date comes from the service clock. An exception dated before today is "expired"; a
 //! later or equal date is "in force until <date>". The nearest N19 status marker and "Open
@@ -38,7 +35,7 @@ use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{Markers, nearest, statuses};
 use super::evidence::{Evidence, ReadFailure, ReadLimits};
-use super::layout::{self, Note};
+use super::layout::{self, Expiry, Note};
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
@@ -63,9 +60,8 @@ const READS: ReadLimits = ReadLimits {
     total_bytes: 2 * 1024 * 1024,
 };
 const KEYWORDS: [&str; 3] = ["MUST", "SHALL", "REQUIRED"];
-const EXCEPTION_CUES: [&str; 9] = [
-    "except", "exception", "exceptions", "exempt", "exempted", "exemption", "exemptions", "waiver",
-    "waivers",
+const EXCEPTION_CUES: [&str; 7] = [
+    "except", "exempt", "exempted", "exemption", "exemptions", "waiver", "waivers",
 ];
 const NEGATIONS: [&str; 6] = ["no", "not", "without", "never", "nor", "cannot"];
 const EXPIRY_CUES: [&str; 6] = ["until", "till", "through", "expires", "expiry", "expiration"];
@@ -148,14 +144,14 @@ fn date_at(tokens: &[&str]) -> Option<Day> {
     valid((number(third, 4..=4)?, month_of(first)?, number(second, 1..=2)?))
 }
 
-/// The expiry of one exception line. A date after an expiry cue is the expiry; an undated cue or
-/// conflicting dates leave it unstated. A bare ISO date counts only beside no approval or grant
-/// wording, so an approval date is never reported as an expiry.
-pub(super) fn expiry(line: &str) -> Option<Day> {
-    let tokens = words(line);
-    let (mut dated, mut undated) = (BTreeSet::new(), 0usize);
+/// Keep the earliest explicit date when the expiry wording is unclear.
+pub(super) fn expiry(line: &str) -> Expiry {
+    let visible = operative(line);
+    let tokens = words(&visible);
+    let (mut dated, mut undated) = (BTreeSet::new(), false);
     for (at, token) in tokens.iter().enumerate() {
-        if !EXPIRY_CUES.contains(&token.to_ascii_lowercase().as_str()) {
+        let cue = token.to_ascii_lowercase();
+        if !EXPIRY_CUES.contains(&cue.as_str()) {
             continue;
         }
         let mut after = &tokens[at + 1..];
@@ -166,19 +162,22 @@ pub(super) fn expiry(line: &str) -> Option<Day> {
             Some(day) => {
                 dated.insert(day);
             }
-            None => undated += 1,
+            None if !matches!(cue.as_str(), "through" | "till") => undated = true,
+            None => {}
         }
     }
-    if undated > 0 || dated.len() > 1 {
-        return None;
+    let earliest = dated.first().copied();
+    if undated || dated.len() > 1 {
+        return Expiry::Unclear { earliest };
     }
-    if let Some(day) = dated.into_iter().next() {
-        return Some(day);
+    if let Some(day) = earliest {
+        return Expiry::Dated(day);
     }
+    // Keep a bare date separate from a nearby approval or grant.
     let bare: Vec<(usize, Day)> = tokens.iter().enumerate().filter_map(|(at, t)| Some((at, iso(t)?))).collect();
     let distinct: BTreeSet<Day> = bare.iter().map(|(_, day)| *day).collect();
     if distinct.len() != 1 {
-        return None;
+        return Expiry::Unstated;
     }
     let beside = |at: usize| {
         let (from, to) = (at.saturating_sub(3), (at + 3).min(tokens.len()));
@@ -187,7 +186,11 @@ pub(super) fn expiry(line: &str) -> Option<Day> {
             .enumerate()
             .any(|(offset, w)| from + offset != at && GRANT_WORDS.contains(&w.to_ascii_lowercase().as_str()))
     };
-    bare.iter().all(|(at, _)| !beside(*at)).then(|| bare[0].1)
+    if bare.iter().all(|(at, _)| !beside(*at)) {
+        Expiry::Dated(bare[0].1)
+    } else {
+        Expiry::Unstated
+    }
 }
 
 fn identifier(token: &str) -> bool {
@@ -239,30 +242,56 @@ pub(super) fn obligation(operative: &str) -> bool {
         .any(|word| KEYWORDS.contains(&word))
 }
 
-/// An exception cue that no negation or "none" disowns.
+/// An exception cue in operative prose, subject to the existing negation window.
 pub(super) fn exception(operative: &str) -> bool {
-    let tokens: Vec<String> = operative
-        .split(|c: char| !(c.is_ascii_alphabetic() || c == '\''))
-        .filter(|w| !w.is_empty())
-        .map(str::to_ascii_lowercase)
+    let tokens: Vec<_> = operative
+        .split_whitespace()
+        .map(|word| word.trim_start_matches(|c: char| !c.is_ascii_alphanumeric() && c != ':'))
+        .filter(|word| !word.is_empty())
         .collect();
-    tokens.iter().enumerate().any(|(at, word)| {
-        if !EXCEPTION_CUES.contains(&word.as_str()) {
+    let punctuation = [',', '.', ';', ')', ']', '*', '_'];
+    let normalized: Vec<_> = tokens
+        .iter()
+        .map(|word| word.trim_end_matches(punctuation).to_ascii_lowercase())
+        .collect();
+    normalized.iter().enumerate().any(|(at, token)| {
+        let (word, label) = token
+            .split_once(':')
+            .map_or((token.as_str(), None), |(word, tail)| (word, Some(tail)));
+        let next = normalized.get(at + 1).map(String::as_str);
+        let grant = tokens[at].eq_ignore_ascii_case("exception")
+            && (matches!(next, Some("for" | "granted"))
+                || next == Some("to") && tokens.get(at + 2).is_some_and(|id| identifier(id.trim_end_matches(punctuation))));
+        let label_cue = matches!(word, "exception" | "exceptions")
+            && (label.is_some() || next == Some(":"));
+        if !EXCEPTION_CUES.contains(&word) && !label_cue && !grant {
             return false;
         }
         let negated = (at.saturating_sub(4)..at).any(|index| {
-            let token = tokens[index].as_str();
-            (NEGATIONS.contains(&token) && !(index > 0 && matches!(tokens[index - 1].as_str(), "must" | "shall")))
+            let token = normalized[index].as_str();
+            (NEGATIONS.contains(&token)
+                && !(index > 0 && matches!(normalized[index - 1].as_str(), "must" | "shall")))
                 || token.ends_with("n't")
         });
-        let none = tokens.get(at + 1).is_some_and(|next| matches!(next.as_str(), "none" | "nil" | "na"));
+        let continuation = if next == Some(":") {
+            normalized.get(at + 2).map(String::as_str)
+        } else {
+            next
+        };
+        let none = label
+            .filter(|tail| !tail.is_empty())
+            .or(continuation)
+            .is_some_and(|word| matches!(word, "none" | "nil" | "na"));
         !negated && !none
     })
 }
 
 /// A relative path as written, normalized below `dir`; `None` when it leaves the working folder.
 fn join(dir: &str, target: &str) -> Option<String> {
-    let mut parts: Vec<&str> = if target.starts_with('/') || dir.is_empty() {
+    if target.starts_with(['/', '\\']) || target.contains(':') {
+        return None;
+    }
+    let mut parts: Vec<&str> = if dir.is_empty() {
         Vec::new()
     } else {
         dir.split('/').collect()
@@ -303,26 +332,103 @@ fn path_like(token: &str) -> Option<&str> {
     ((path.contains('/') || lettered) && !path.contains("://") && !path.contains(' ')).then_some(path)
 }
 
-/// The forms of one evidence reference to open: a link resolves from the document's folder only;
-/// a backticked path is tried from the folder root and from the document's folder.
-fn candidates(line: &str, dir: &str) -> Vec<Vec<String>> {
-    let mut found = Vec::new();
-    let mut rest = line;
-    while let Some(at) = rest.find("](") {
-        let tail = &rest[at + 2..];
-        if let Some(path) = link_target(tail).and_then(|target| join(dir, target)) {
-            found.push(vec![path]);
+/// Preserve the offsets of active markup while masking inline code and quoted prose.
+fn evidence_markup(line: &str) -> String {
+    let mut shown = String::with_capacity(line.len());
+    let (mut code, mut quoted) = (false, false);
+    for c in line.chars() {
+        match c {
+            '\x60' if !quoted => {
+                code = !code;
+                shown.push(c);
+            }
+            '"' | '\u{201c}' | '\u{201d}' if !code => {
+                quoted = !quoted;
+                shown.extend(std::iter::repeat_n(' ', c.len_utf8()));
+            }
+            _ if code || quoted => shown.extend(std::iter::repeat_n(' ', c.len_utf8())),
+            _ => shown.push(c),
         }
-        rest = tail;
     }
-    for (index, span) in line.split('`').enumerate() {
-        if index % 2 == 0 {
+    shown
+}
+
+fn first_phrase(text: &str, phrase: &str) -> Option<usize> {
+    let word_byte = |byte: &u8| byte.is_ascii_alphanumeric() || *byte == b'_';
+    text.match_indices(phrase).find_map(|(start, token)| {
+        let end = start + token.len();
+        let before = start.checked_sub(1).and_then(|at| text.as_bytes().get(at));
+        let after = text.as_bytes().get(end);
+        (!before.is_some_and(word_byte)
+            && (!token.ends_with(|c: char| c.is_ascii_alphanumeric())
+                || !after.is_some_and(word_byte)))
+        .then_some(end)
+    })
+}
+
+fn first_evidence_cue(prose: &str) -> Option<usize> {
+    ["evidence:", "see", "verified by", "checked by", "gate:", "gate script:"]
+        .into_iter()
+        .filter_map(|phrase| first_phrase(prose, phrase))
+        .min()
+}
+
+/// A relative link is itself an evidence reference. A backticked path needs a preceding cue
+/// on the same affirmative obligation line.
+fn candidates(line: &str, dir: &str) -> Vec<Vec<String>> {
+    if line.contains("\x60\x60") {
+        return Vec::new();
+    }
+    let sight = evidence_markup(line);
+    let lower = sight.to_ascii_lowercase();
+    if lower
+        .split(|c: char| !(c.is_ascii_alphabetic() || c == '\''))
+        .any(|word| NEGATIONS.contains(&word) || word.ends_with("n't"))
+    {
+        return Vec::new();
+    }
+    let Some(after_keyword) = KEYWORDS.iter().filter_map(|word| first_phrase(&sight, word)).min() else {
+        return Vec::new();
+    };
+    let mut cue = None;
+    let mut found = Vec::new();
+    let mut rest = &sight[after_keyword..];
+    while let Some(at) = rest.find("](") {
+        let label = rest[..at].rfind('[');
+        let base = sight.len() - rest.len();
+        let prose = &lower[base..base + label.unwrap_or(at)];
+        cue = cue.or_else(|| first_evidence_cue(prose).map(|end| base + end));
+        let tail = &rest[at + 2..];
+        let Some((destination, remainder)) = tail.split_once(')') else {
+            // The unbalanced markup leaves the later cue positions ambiguous.
+            return Vec::new();
+        };
+        if label.is_some()
+            && let Some(path) = link_target(destination).and_then(|target| join(dir, target))
+        {
+            found.push(vec![path]);
+            cue = cue.or(Some(sight.len() - remainder.len()));
+        }
+        rest = remainder;
+    }
+    let tail_start = sight.len() - rest.len();
+    cue = cue.or_else(|| first_evidence_cue(&lower[tail_start..]).map(|end| tail_start + end));
+
+    let mut ticks = sight[after_keyword..].match_indices('\x60');
+    while let (Some((open, _)), Some((close, _))) = (ticks.next(), ticks.next()) {
+        let (open, close) = (after_keyword + open, after_keyword + close);
+        let bare_gate = lower[after_keyword..open]
+            .trim_end()
+            .split_ascii_whitespace()
+            .next_back()
+            == Some("gate");
+        if !bare_gate && cue.is_none_or(|at| at > open) {
             continue;
         }
-        let Some(path) = path_like(span.trim()) else {
+        let Some(path) = path_like(line[open + 1..close].trim()) else {
             continue;
         };
-        let mut tries: Vec<String> = Vec::new();
+        let mut tries = Vec::new();
         for form in [join("", path), join(dir, path)].into_iter().flatten() {
             if !tries.contains(&form) {
                 tries.push(form);
@@ -350,7 +456,6 @@ struct Observed {
 struct Obligation {
     line: u32,
     id: Option<String>,
-    block: usize,
     exceptions: Vec<Note>,
     evidence: Vec<Observed>,
 }
@@ -398,7 +503,7 @@ fn prepare_bounded(
     let (markers, open): (Markers, Vec<(u32, u32)>) = statuses(&text);
     let lay = layout::layout(&text, MAX_LINES, |_| false, budget)?;
     let lines = &lay.lines;
-    let meta = &lay.meta;
+
     let rules = layout::Rules {
         operative,
         picks: |line, _| obligation(&operative(line)),
@@ -412,45 +517,36 @@ fn prepare_bounded(
         .map(|item| Obligation {
             line: item.line,
             id: item.id,
-            block: item.block,
+
             exceptions: item.exceptions,
             evidence: Vec::new(),
         })
         .collect();
 
-    let own: BTreeSet<u32> = found.iter().map(|item| item.line).collect();
     let mut seen: BTreeMap<String, Presence> = BTreeMap::new();
-    for item in found.iter_mut() {
+    for item in &mut found {
+        budget.token().checkpoint().ok()?;
         let mut shown: BTreeSet<String> = BTreeSet::new();
-        for number in [item.line, item.line + 1] {
-            let Some(at) = (number as usize).checked_sub(1).filter(|at| *at < lines.len()) else {
-                continue;
+        let line = lines.get(item.line as usize - 1)?;
+        for tries in candidates(line, dir) {
+            budget.charge_matches(1).ok()?;
+            let mut hits: Vec<(&String, Presence)> = Vec::new();
+            for path in &tries {
+                hits.push((path, probe(&mut reader, &mut seen, path)?));
+            }
+            let present: Vec<&(&String, Presence)> = hits.iter().filter(|(_, p)| *p == Presence::Present).collect();
+            let (path, presence) = match present.len() {
+                0 => hits.iter().find(|(_, p)| *p == Presence::Unread).unwrap_or(&hits[0]).to_owned(),
+                1 => *present[0],
+                _ => return None,
             };
-            // The next line is evidence only inside the span, in the same paragraph, and no obligation.
-            let next = number != item.line;
-            if !span.contains(&number) || !meta[at].usable || next && (own.contains(&number) || meta[at].block != item.block) {
+            if !shown.insert(path.clone()) {
                 continue;
             }
-            for tries in candidates(lines[at], dir) {
-                budget.charge_matches(1).ok()?;
-                let mut hits: Vec<(&String, Presence)> = Vec::new();
-                for path in &tries {
-                    hits.push((path, probe(&mut reader, &mut seen, path)?));
-                }
-                let present: Vec<&(&String, Presence)> = hits.iter().filter(|(_, p)| *p == Presence::Present).collect();
-                let (path, presence) = match present.len() {
-                    0 => hits.iter().find(|(_, p)| *p == Presence::Unread).unwrap_or(&hits[0]).to_owned(),
-                    1 => *present[0],
-                    _ => return None,
-                };
-                if !shown.insert(path.clone()) {
-                    continue;
-                }
-                if item.evidence.len() >= MAX_EVIDENCE {
-                    return None;
-                }
-                item.evidence.push(Observed { path: path.clone(), presence });
+            if item.evidence.len() >= MAX_EVIDENCE {
+                return None;
             }
+            item.evidence.push(Observed { path: path.clone(), presence });
         }
     }
 
@@ -496,17 +592,21 @@ fn prepare_bounded(
             out.push(&cite(entry.line)?)?;
             out.literal(": ")?;
             match entry.expiry {
-                Some(day) if day < today => {
+                Expiry::Dated(day) if day < today => {
                     cannot = true;
                     out.literal("expired (")?;
                     out.push(&render_token(TokenKind::Value, &show(day))?)?;
                     out.literal(")")?;
                 }
-                Some(day) => {
+                Expiry::Dated(day) => {
                     out.literal("in force until ")?;
                     out.push(&render_token(TokenKind::Value, &show(day))?)?;
                 }
-                None => out.literal("no expiry stated")?,
+                Expiry::Unclear { earliest } => {
+                    cannot |= earliest.is_some_and(|day| day < today);
+                    out.literal("expiry unclear")?;
+                }
+                Expiry::Unstated => out.literal("no expiry stated")?,
             }
         }
         if item.evidence.is_empty() {

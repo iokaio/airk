@@ -9,7 +9,7 @@ const CODE: Style = Style { wiki: false, prefix: true, max_bytes: 4096 };
 
 // R-1 carries a link and two backticked paths, one missing, and a live and a lapsed exception.
 // SEC-3 has an undated exception that names it and no evidence. The last bullet is no obligation.
-const POLICY: &str = "# Dependency policy\n\nStatus: Accepted\n\n## R-1 Licences\n\nThird-party crates MUST be in the allow list, see [the gate](../ci/gate.md) and `ci/deny.toml`.\nGate script: `ci/missing.sh`.\n\nException: libfoo is exempt until 2026-12-31.\nWaiver for libbar, valid until 2026-01-15.\n\n## R-2 Banned sources\n\nGit sources MUST NOT be used (SEC-3). No exceptions are recorded.\n\nExemption for SEC-3 recorded without a date.\n\n- the gate must run on every build\n";
+const POLICY: &str = "# Dependency policy\n\nStatus: Accepted\n\n## R-1 Licences\n\nThird-party crates MUST be in the allow list, see [the gate](../ci/gate.md) and `ci/deny.toml` and `ci/missing.sh`.\n\nException: libfoo is exempt until 2026-12-31.\nWaiver for libbar, valid until 2026-01-15.\n\n## R-2 Banned sources\n\nGit sources MUST NOT be used (SEC-3). No exceptions are recorded.\n\nExemption for SEC-3 recorded without a date.\n\n- the gate must run on every build\n";
 
 fn put(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -81,7 +81,7 @@ fn binds_each_obligation_to_its_exceptions_expiry_and_evidence_without_prose() {
 
 #[test]
 fn an_exception_is_expired_only_before_today_and_the_clock_is_injected() {
-    let text = "# P\n\nR-9 MUST hold. Exception until 2026-11-29.\n";
+    let text = "# P\n\nR-9 MUST hold. Exception: valid until 2026-11-29.\n";
     let tree = worktree(text);
     let same = audit_at(tree.path(), text, (2026, 11, 29)).unwrap();
     assert!(same.contains("in force until 2026-11-29") && !same.contains("cannot close"), "{same}");
@@ -102,20 +102,20 @@ fn the_service_clock_becomes_a_calendar_day() {
 
 #[test]
 fn expiry_dates_have_a_closed_vocabulary() {
-    assert_eq!(expiry("waiver until 2026-12-31"), Some((2026, 12, 31)));
-    assert_eq!(expiry("exempt until 31 Dec 2026."), Some((2026, 12, 31)));
-    assert_eq!(expiry("exempt until Dec 31, 2026"), Some((2026, 12, 31)));
-    assert_eq!(expiry("waiver expires on 2027-01-02, granted 2026-11-01"), Some((2027, 1, 2)));
-    assert_eq!(expiry("waiver until 2026-02-30"), None);
-    assert_eq!(expiry("waiver until further notice"), None);
+    assert_eq!(expiry("waiver until 2026-12-31"), Expiry::Dated((2026, 12, 31)));
+    assert_eq!(expiry("exempt until 31 Dec 2026."), Expiry::Dated((2026, 12, 31)));
+    assert_eq!(expiry("exempt until Dec 31, 2026"), Expiry::Dated((2026, 12, 31)));
+    assert_eq!(expiry("waiver expires on 2027-01-02, granted 2026-11-01"), Expiry::Dated((2027, 1, 2)));
+    assert_eq!(expiry("waiver until 2026-02-30"), Expiry::Unclear { earliest: None });
+    assert_eq!(expiry("waiver until further notice"), Expiry::Unclear { earliest: None });
 }
 
 #[test]
 fn an_approval_or_grant_date_is_never_the_expiry() {
-    assert_eq!(expiry("waiver granted 2026-11-01"), None);
-    assert_eq!(expiry("waiver approved on 2026-11-01"), None);
-    assert_eq!(expiry("waiver granted 2026-11-01 and reviewed 2026-11-05"), None);
-    assert_eq!(expiry("waiver until 2026-12-31, until 2027-03-01"), None);
+    assert_eq!(expiry("waiver granted 2026-11-01"), Expiry::Unstated);
+    assert_eq!(expiry("waiver approved on 2026-11-01"), Expiry::Unstated);
+    assert_eq!(expiry("waiver granted 2026-11-01 and reviewed 2026-11-05"), Expiry::Unstated);
+    assert_eq!(expiry("waiver until 2026-12-31, until 2027-03-01"), Expiry::Unclear { earliest: Some((2026, 12, 31)) });
     let text = "# P\n\nR-4 MUST hold. Waiver approved 2024-01-01.\n";
     let got = tree_audit(text).unwrap();
     assert!(got.contains("no expiry stated") && !got.contains("expired") && !got.contains("in force"), "{got}");
@@ -195,17 +195,17 @@ fn an_exception_that_could_belong_to_several_obligations_delivers_nothing() {
 }
 
 #[test]
-fn evidence_is_the_obligation_line_or_the_line_after_it_and_stays_in_the_folder() {
-    let text = "# P\n\nR-1 MUST pass: `ci/deny.toml:3-9`.\nSee [gate](../ci/gate.md#top) and [web](https://example.com/a.md) and [up](../../x.md).\nLater line cites `ci/missing.toml`.\n\nR-2 MUST be reviewed.\n`ci/gate.md` covers R-3 MUST hold.\n";
+fn evidence_follows_an_explicit_cue_on_the_obligation_line_and_stays_in_the_folder() {
+    let text = "# P\n\nR-1 MUST pass, see [gate](../ci/gate.md#top) and `ci/deny.toml:3-9`, [web](https://example.com/a.md) and [up](../../x.md).\nSee `ci/missing.toml`.\n\nR-2 MUST be reviewed.\n`ci/gate.md` covers R-3 MUST hold.\n";
     let got = tree_audit(text).unwrap();
-    assert!(got.contains("evidence: `ci/deny.toml` present; `ci/gate.md` present"), "{got}");
+    assert!(got.contains("evidence: `ci/gate.md` present; `ci/deny.toml` present"), "{got}");
     assert!(!got.contains("example.com") && !got.contains("x.md") && !got.contains("missing.toml"), "{got}");
     assert!(got.contains("R-2") && got.contains("R-3"), "{got}");
 }
 
 #[test]
 fn a_path_that_resolves_two_ways_delivers_nothing_and_a_unique_one_is_exact() {
-    let text = "# P\n\nR-1 MUST pass: `ci/gate.md`.\n";
+    let text = "# P\n\nR-1 MUST pass, evidence: `ci/gate.md`.\n";
     let tree = worktree(text);
     assert!(audit(tree.path(), text).unwrap().contains("`ci/gate.md` present"));
     put(tree.path(), "docs/ci/gate.md", "another gate\n");
@@ -217,7 +217,7 @@ fn a_path_that_resolves_two_ways_delivers_nothing_and_a_unique_one_is_exact() {
 
 #[test]
 fn an_unreadable_or_missing_artifact_cannot_close_the_obligation() {
-    let text = "# P\n\nR-1 MUST pass: `ci/gate.md`.\n\nR-2 MUST pass: `ci/absent.md`.\n";
+    let text = "# P\n\nR-1 MUST pass, evidence: `ci/gate.md`.\n\nR-2 MUST pass, evidence: `ci/absent.md`.\n";
     let tree = worktree(text);
     std::fs::remove_file(tree.path().join("ci/gate.md")).unwrap();
     std::fs::create_dir_all(tree.path().join("ci/gate.md")).unwrap();
@@ -275,7 +275,7 @@ fn over_bound_documents_and_counts_deliver_nothing() {
     assert!(tree_audit(&many).is_none());
 
     let links: String = (0..=MAX_EVIDENCE).map(|n| format!("`ci/e{n}.md` ")).collect();
-    assert!(tree_audit(&format!("R-1 MUST hold {links}\n")).is_none());
+    assert!(tree_audit(&format!("R-1 MUST hold, evidence: {links}\n")).is_none());
 
     let waivers: String = (0..=MAX_EXCEPTIONS).map(|n| format!("Waiver {n} until 2027-01-01.\n\n")).collect();
     assert!(tree_audit(&format!("R-1 MUST hold.\n\n{waivers}")).is_none());
@@ -284,7 +284,7 @@ fn over_bound_documents_and_counts_deliver_nothing() {
 #[test]
 fn credential_looking_text_never_appears() {
     let canary = "sk-live-CANARY0123456789";
-    let prose = format!("# P\n\nR-1 MUST hold for {canary}. Exception until 2027-01-01 for {canary}.\n");
+    let prose = format!("# P\n\nR-1 MUST hold for {canary}. Exception: valid until 2027-01-01 for {canary}.\n");
     let got = tree_audit(&prose).unwrap();
     assert!(!got.contains("CANARY") && !got.contains("sk-"), "{got}");
     let path = format!("# P\n\nR-1 MUST hold, see `keys/{canary}.txt`.\n");
@@ -301,4 +301,61 @@ fn module_source_has_no_evaluation_repository_literals_and_no_legacy_admission()
         assert!(!source.contains(word), "{word}");
     }
     assert!(!source.contains(concat!("admit_", "legacy_after_read")));
+}
+
+#[test]
+fn a_prohibition_never_classifies_its_subject_path_as_evidence() {
+    let policy = "# P\n\nR-1 Secrets MUST NOT be committed to `config/secrets.yaml`.\n\nR-2 Files SHALL NOT use this mode, evidence: `config/secrets.yaml`.\n\nR-3 Accounts are not REQUIRED to use [this file](../config/secrets.yaml).\n";
+    let tree = worktree(policy);
+    let absent = audit(tree.path(), policy).unwrap();
+    assert_eq!(absent.matches("no evidence path stated").count(), 3, "{absent}");
+    assert!(!absent.contains("config/secrets.yaml") && !absent.contains("cannot close"), "{absent}");
+    put(tree.path(), "config/secrets.yaml", "unused\n");
+    assert_eq!(audit(tree.path(), policy).unwrap(), absent);
+}
+
+#[test]
+fn ambiguous_paths_and_uncued_subjects_are_left_unresolved() {
+    let policy = "# P\n\nR-1 A report MUST mention `ci/gate.md`.\n\nR-2 A report MUST mention `ci/gate.md`, see `/var/example/host.txt` and `C:/example/host.txt`.\n\nR-3 A report MUST include a note; use the wording \"see\" `ci/gate.md`.\n\nR-4 A report MUST mention [see](https://example.test/see) and `ci/gate.md`.\n";
+    let tree = worktree(policy);
+    put(tree.path(), "var/example/host.txt", "not an absolute path\n");
+    let got = audit(tree.path(), policy).unwrap();
+    assert_eq!(got.matches("no evidence path stated").count(), 4, "{got}");
+    assert!(!got.contains("ci/gate.md") && !got.contains("host.txt") && !got.contains("cannot close"), "{got}");
+}
+
+#[test]
+fn programming_exceptions_never_supply_an_exception_note() {
+    let policy = "# P\n\nUnhandled exceptions MUST be logged with the request ID (R-7).\n\nR-8 Handlers MUST NOT swallow exceptions.\n\nA language exception, for example, MUST carry details (R-9).\n";
+    let got = tree_audit(policy).unwrap();
+    assert!(got.contains("- R-7") && got.contains("- R-8") && got.contains("- R-9"), "{got}");
+    assert!(!got.contains("\n  exception "), "{got}");
+
+    for grant in ["Exception: for R-7", "Exception for R-7", "Exception granted for R-7", "Exception to R-7"] {
+        let with_grant = format!("{policy}\n{grant} until 2027-01-01.\n");
+        let got = tree_audit(&with_grant).unwrap();
+        assert_eq!(got.matches("\n  exception ").count(), 1, "{got}");
+        assert!(got.contains("in force until 2027-01-01"), "{got}");
+    }
+}
+
+#[test]
+fn a_preposition_or_unclear_expiry_never_hides_a_dated_lapse() {
+    for preposition in ["through", "till"] {
+        let policy = format!("# P\n\nR-7 MUST hold.\n\nWaiver for R-7, routed {preposition} the mirror, expires 2026-01-15.\n");
+        let got = tree_audit(&policy).unwrap();
+        assert!(got.contains("expired (2026-01-15)") && got.contains("cannot close this obligation"), "{got}");
+    }
+
+    let mixed = "# P\n\nR-7 MUST hold.\n\nWaiver for R-7, until further notice, expires 2026-01-15.\n";
+    let got = tree_audit(mixed).unwrap();
+    assert!(got.contains("expiry unclear") && got.contains("cannot close this obligation"), "{got}");
+    assert!(!got.contains("no expiry stated") && !got.contains("in force"), "{got}");
+    let future = mixed.replace("2026-01-15", "2027-01-15");
+    let future = tree_audit(&future).unwrap();
+    assert!(future.contains("expiry unclear") && !future.contains("cannot close"), "{future}");
+    let conflicting = mixed.replace("until further notice", "until 2027-01-15");
+    let conflicting = tree_audit(&conflicting).unwrap();
+    assert!(conflicting.contains("expiry unclear") && conflicting.contains("cannot close"), "{conflicting}");
+    assert_eq!(expiry("waiver through 2027-01-14"), Expiry::Dated((2027, 1, 14)));
 }

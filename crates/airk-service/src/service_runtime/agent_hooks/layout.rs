@@ -13,6 +13,13 @@ use super::definitions::heading;
 
 pub(super) type Day = (u32, u32, u32);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Expiry {
+    Unstated,
+    Dated(Day),
+    Unclear { earliest: Option<Day> },
+}
+
 pub(super) struct Meta {
     pub usable: bool,
     pub section: usize,
@@ -28,7 +35,7 @@ pub(super) struct Layout<'a> {
 
 pub(super) struct Note {
     pub line: u32,
-    pub expiry: Option<Day>,
+    pub expiry: Expiry,
 }
 
 pub(super) struct Item {
@@ -46,7 +53,7 @@ pub(super) struct Rules {
     pub id: fn(&str) -> Option<String>,
     pub named: fn(&str) -> Vec<String>,
     pub exception: fn(&str) -> bool,
-    pub expiry: fn(&str) -> Option<Day>,
+    pub expiry: fn(&str) -> Expiry,
 }
 
 /// A fence marker of at least three backticks or tildes: its character and length.
@@ -117,7 +124,7 @@ struct Pending {
     section: usize,
     block: usize,
     named: Vec<String>,
-    expiry: Option<Day>,
+    expiry: Expiry,
 }
 
 /// The items of the returned span with their exceptions. `None` when a bound is exceeded, the

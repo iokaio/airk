@@ -130,7 +130,7 @@ fn a_standalone_exclusion_binds_to_the_labels_it_names_and_an_unnamed_one_must_b
     let plan = plan_of(tree.path(), named).unwrap();
     assert!(plan.criteria[0].exceptions.is_empty());
     assert_eq!(plan.criteria[1].exceptions.len(), 1);
-    assert_eq!(plan.criteria[1].exceptions[0].expiry, Some((2027, 1, 1)));
+    assert_eq!(plan.criteria[1].exceptions[0].expiry, Expiry::Dated((2027, 1, 1)));
     let unnamed = "# Spec\n\n**R1-T1.** First `one_name`.\n\n**R1-T2.** Second `two_name`.\n\nThe launch step is out of scope.\n";
     assert!(plan_of(worktree(unnamed).path(), unnamed).is_none());
     let alone = "# Spec\n\n**R1-T1.** First `one_name`.\n\nThe launch step is out of scope.\n";

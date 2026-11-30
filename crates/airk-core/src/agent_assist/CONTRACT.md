@@ -1691,15 +1691,20 @@ After the intent and a completed read of a Markdown file, the hook examines
 only the returned span, outside code fences and headings. An obligation is a
 line with a capitalised whole-word MUST, SHALL or REQUIRED (including
 MUST NOT), with its first requirement ID token (`R-12`, `SEC-3`, `REQ-...`),
-falling back to an ID in its section heading. An exception is a line with
-except, exception, exempt or waiver cues, attached to the obligations it names
-by ID, otherwise to every obligation in its section. Its date (ISO, `31 Dec
-2026` or `Dec 31, 2026`, preferring one after until, expires or through) is
-compared with the service clock: `expired`, `in force until DATE` or `no
-expiry stated`. Evidence is a relative Markdown link or backticked path on the
-obligation line or the line after, each checked as present or missing through
-the rooted claims tree (A16), never outside the working folder. Status uses
-A27's marker reader. The clock is injected in tests.
+falling back to an ID in its section heading. Exception cues include except,
+exemption and waiver terms, the `Exception:` or `Exceptions:` label, and the
+grant forms `exception for`, `exception granted` and `exception to R-…`.
+Dates use ISO, `31 Dec 2026` or `Dec 31, 2026`. The service clock
+determines whether a date has expired.
+
+Evidence comes from the text after MUST, SHALL or REQUIRED on a
+non-negated obligation line. A relative Markdown link qualifies directly.
+A relative backticked path requires an earlier evidence cue on the same
+line, such as `evidence:`, `see`, `verified by`, `checked by`, a gate
+label or another relative Markdown link. Absolute paths stay unresolved,
+and prohibitions supply only the obligation and applicable exceptions.
+The rooted reader checks each resolved path within the working folder.
+Status uses A27's marker reader. Tests inject the clock.
 
 Delivery is mechanical: each obligation with ID and `path:line`, its
 exceptions and their state, its evidence paths marked present or missing, and
@@ -1724,12 +1729,23 @@ exceptions are read from operative prose only, so inline code, quotes, block
 quotes, comments, templates, RFC 2119 boilerplate and negated wording ("no
 waiver", "does not have a waiver", "exceptions: none") add nothing. A bare
 date counts as an expiry only when no approval or grant wording sits beside
-it, and an expiry cue without a date, or with conflicting dates, is `no expiry
-stated`. An exception binds to its own line's obligation, the obligations it
+it. Through and till qualify only before a date. An undated expiry cue or
+conflicting dates give `expiry unclear`. An explicit date before today
+still prevents closure when other wording makes the expiry unclear.
+An exception binds to its own line's obligation, the obligations it
 names, or the single obligation of its paragraph then its section; an
 exception that could belong to several obligations delivers nothing. A
 backticked path that exists both from the root and from the document folder is
 ambiguous and delivers nothing.
+
+Known exceptions from the N34 review.
+
+- F1. The negation window can omit a real waiver on a line such as `There is no expiry for this waiver`.
+- F2. Unreadable evidence still receives the same closure warning as missing evidence.
+- F3. Presence checks read the complete bounded file, so large files can exhaust the audit budget.
+- F4. Technical tokens such as `P-256` can be mistaken for requirement identifiers.
+- F5. Indented code blocks and single-quoted text can be treated as operative prose.
+- F6. A waiver in a sub-bullet can fall back to an ambiguous section and silence the audit.
 
 Public replay row: the verified task asks for an audit of `server/deny.toml`,
 which is TOML, so the Markdown-only trigger and hook cannot deliver on it. The

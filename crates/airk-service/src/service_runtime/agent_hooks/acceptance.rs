@@ -35,7 +35,7 @@ use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{Markers, nearest, statuses};
 use super::evidence::{Evidence, ReadLimits};
-use super::layout::{self, Note, Rules};
+use super::layout::{self, Expiry, Note, Rules};
 use super::obligations::{self, Day, NOT_IDENTIFIERS};
 use super::proposals;
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
@@ -407,16 +407,17 @@ fn finish_bounded(
             out.literal("\n  exception or exclusion ")?;
             out.push(&at(&plan.doc, note.line)?)?;
             match note.expiry {
-                Some(day) if day < today => {
+                Expiry::Dated(day) if day < today => {
                     out.literal("; expired (")?;
                     out.push(&render_token(TokenKind::Value, &show(day))?)?;
                     out.literal(")")?;
                 }
-                Some(day) => {
+                Expiry::Dated(day) => {
                     out.literal("; in force until ")?;
                     out.push(&render_token(TokenKind::Value, &show(day))?)?;
                 }
-                None => {}
+                Expiry::Unclear { .. } => out.literal("; expiry unclear")?,
+                Expiry::Unstated => {}
             }
         }
         if criterion.tokens.is_empty() {
