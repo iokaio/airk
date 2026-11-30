@@ -1854,8 +1854,8 @@ from the function under test count as one source with the test.
 Delivery is mechanical: the expectation `path:line`, the function under test
 `path:line`, each independent source `path:line` labelled independent (at most
 3), the same-source items (at most 3), and, when no source qualifies, "No
-independent source found: the expectation cannot be justified by the
-implementation alone." It never quotes prose. A missing definition, an
+independent source found in the completed search: the expectation cannot be
+justified by the implementation alone." It never quotes prose. A missing definition, an
 unverified or stale range, an unreadable or over-bound file, or a failed search
 delivers nothing. It uses the turn ticket taken at admission, rechecked before
 delivery, a worktree-qualified fact ID and atomic admission under the session
@@ -1883,6 +1883,10 @@ search or read refuses; when searches are cut or evidence is missing, no
 "independent source" absence is claimed. Each typed find reply must report
 indexed coverage, no dropped results, no time or size limit, and a total
 matching the returned results. A full result page is also inconclusive.
+Phase 6C decodes those pages separately from transport metadata and requires
+complete search proof for the absence sentence. Shared live spans supply the
+assertion and table syntax, with literals and data values as typed operands.
+Only a closed leading comment marker supplies generated-header exclusion.
 
 Recorded exception: the same-source caller list includes production callers
 of the function under test. They derive from the same implementation and

@@ -2002,70 +2002,30 @@ fn acceptance_review_request(lower: &str) -> bool {
 /// word somewhere in the prompt, and a sentence that asks to update, change or fix an expectation
 /// with no negation in it. A quoted opening and any other shape are not requests (decision A35).
 fn expectation_update_request(lower: &str) -> bool {
-    let lower = lower.trim();
-    if lower.starts_with(['"', '\'', '`', '“', '‘']) {
+    const FAILURE: &[&str] = &[
+        "assertion", "failed", "fails", "failing", "expected", "expectation", "snapshot", "golden",
+    ];
+    const TARGETS: &[&str] = &[
+        "it", "expectation", "expectations", "expected", "assertion", "snapshot", "golden",
+        "test", "row", "table", "value",
+    ];
+    if !FAILURE.iter().any(|word| cue::has_identifier(lower, word)) {
         return false;
     }
-    let failing = [
-        "assertion",
-        "failed",
-        "fails",
-        "failing",
-        "expected",
-        "expectation",
-        "snapshot",
-        "golden",
-    ]
-    .iter()
-    .any(|word| lower.contains(word));
-    if !failing {
-        return false;
+    if cue::has_request_cue(lower, &["update", "change", "rewrite"], TARGETS) {
+        return true;
     }
-    lower.split(['.', '?', '!', '\n']).any(|sentence| {
-        let words: Vec<&str> = sentence
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c: char| ",;()`\"'".contains(c)))
-            .filter(|w| !w.is_empty())
-            .collect();
-        if words.iter().any(|w| {
-            matches!(
-                *w,
-                "not" | "don't" | "dont" | "never" | "without" | "instead" | "shouldn't" | "no"
-            )
-        }) {
-            return false;
-        }
-        let verb = |w: &str| {
-            matches!(
-                w,
-                "update" | "change" | "rewrite" | "fix" | "edit" | "adjust" | "regenerate"
-            )
-        };
-        let target = |w: &str| {
-            matches!(
-                w,
-                "it" | "expectation"
-                    | "expectations"
-                    | "expected"
-                    | "assertion"
-                    | "snapshot"
-                    | "golden"
-                    | "test"
-                    | "row"
-                    | "table"
-                    | "value"
-            )
-        };
-        let target_named = words.iter().any(|w| target(w));
-        let asking = target_named && words.windows(3).any(|w| {
-            (matches!(w[0], "should" | "can" | "could" | "may" | "do") && w[1] == "i" && verb(w[2]))
-                || (w[0] == "to" && verb(w[1]) && target(w[2]))
-        });
-        let imperative = words
-            .iter()
-            .position(|w| *w != "please")
-            .is_some_and(|at| matches!(words[at], "update" | "change" | "rewrite") && words[at + 1..].iter().any(|w| target(w)));
-        asking || imperative
+    // The case also handles a direct first-person question about the failing row.
+    lower.split(';').flat_map(sentences).any(|sentence| {
+        let sentence = sentence.trim();
+        [
+            "should i ", "can i ", "could i ", "may i ", "do i need to ", "do i have to ",
+        ]
+        .iter()
+        .filter_map(|prefix| sentence.strip_prefix(prefix))
+        .any(|request| cue::has_request_cue(
+            request, &["update", "change", "rewrite", "fix", "edit", "adjust", "regenerate"], TARGETS,
+        ))
     })
 }
 

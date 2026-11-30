@@ -230,7 +230,7 @@ fn restricted_claims_render_only_by_the_typed_path() {
         ),
         (
             AbsenceClaim::NoIndependentSource,
-            "no independent source found in the completed search",
+            "No independent source found in the completed search",
         ),
     ] {
         let mut text = ClaimText::new(128);

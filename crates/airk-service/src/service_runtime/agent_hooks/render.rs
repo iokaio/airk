@@ -431,7 +431,7 @@ impl ClaimText {
             AbsenceClaim::Unmeasured => "unmeasured in the checked evidence",
             AbsenceClaim::NoMatchingTestName => "no inspected test is named for both",
             AbsenceClaim::NoIndependentSource => {
-                "no independent source found in the completed search"
+                "No independent source found in the completed search"
             }
         })
     }

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::budget::StopToken;
 use super::*;
-use airk_core::agent_assist::hook::line_sha256;
+use airk_core::agent_assist::{hook::line_sha256, tools::Outcome};
 use std::sync::atomic::AtomicBool;
 
 const TEST: &str = "tests/hints.rs";
@@ -18,7 +18,7 @@ const FIXTURE_JSON: &str = "{\n  \"stale\": \"refetch\",\n  \"busy\": \"wait_mor
 const HEADLESS_JSON: &str = "{\n  \"stale\": \"refetch\"\n}\n";
 const GENERATOR: &str = "import json\n\n\ndef outputs():\n    return {\n        \"docs/table.json\": json.dumps({\"stale\": \"refetch\"}) + \"\\n\",\n    }\n";
 const NO_SOURCE: &str =
-    "No independent source found: the expectation cannot be justified by the implementation alone.";
+    "No independent source found in the completed search: the expectation cannot be justified by the implementation alone.";
 const STYLE: Style = Style { wiki: false, prefix: true, max_bytes: 4096 };
 
 fn put(root: &Path, path: &str, text: &str) {
@@ -82,6 +82,7 @@ fn inputs(candidates: &[&str]) -> Inputs {
         candidates: candidates.iter().map(|c| (*c).to_owned()).collect(),
         generators: candidates.iter().map(|c| ((*c).to_owned(), Vec::new())).collect(),
         complete: true,
+        complete_page: Some((empty_reply(), SEARCH_LIMIT)),
     }
 }
 
@@ -161,16 +162,20 @@ fn json_lines_are_sources_and_a_generator_that_names_one_removes_it() {
 #[test]
 fn only_equality_assertions_with_a_whole_span_in_view_are_expectations() {
     let masked = |text: &str| {
-        let lexed = lex(text).unwrap();
+        let flag = AtomicBool::new(false);
+        let budget = ScanBudget::new(StopToken::new(&flag, None), SCAN);
+        let lexed = lex(text, TextFormat::Rust, &budget).unwrap();
         (lexed.text.clone(), lexed.literals)
     };
+    let flag = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&flag, None), SCAN);
     let check = |text: &str| {
         let (masked, literals) = masked(text);
         let lines: Vec<&str> = masked.split('\n').collect();
-        (0..lines.len()).find_map(|index| assertion_at(&lines, index, &literals))
+        (0..lines.len()).find_map(|index| assertion_at(&lines, index, &literals, &budget))
     };
     let got = check("Assert.Equal(\"abc\", Policy.Hint(slug));").unwrap();
-    assert_eq!(calls(&got.actual), [("Hint".to_owned(), None)]);
+    assert_eq!(calls(&got.actual, &budget).unwrap(), [("Hint".to_owned(), None)]);
     assert!(check("Assert.Equal(Hint(slug), \"abc\");").is_some());
     assert!(check("Assert.True(Hint(slug) == \"abc\");").is_some());
     assert!(check("assert!(hint(a) == EXPECTED);").is_some());
@@ -194,10 +199,11 @@ fn only_equality_assertions_with_a_whole_span_in_view_are_expectations() {
         assert!(check(refused).is_none(), "{refused}");
     }
     let multi = check("    assert_eq!(\n        lookup(\"a,b\", (1, 2)),\n        EXPECTED,\n    );").unwrap();
-    assert_eq!((multi.last, calls(&multi.actual)[0].0.as_str()), (3, "lookup"));
+    assert_eq!((multi.last, calls(&multi.actual, &budget).unwrap()[0].0.as_str()), (3, "lookup"));
     // Comments and strings keep their lines.
-    let lexed = lex("a /* x\n y */ b\n\"p\nq\" c\n").unwrap();
-    assert_eq!(lexed.text.matches('\n').count(), 4);
+    let (text, operands) = masked("a /* x\n y */ b\n\"p\nq\" c\n");
+    assert_eq!(text.lines().count(), 4);
+    assert!(operands.is_empty());
 
     // A span that leaves the returned lines, or a changed line, is not an expectation.
     let tree = worktree(TEST_FILE);
@@ -267,6 +273,18 @@ fn notes_negations_fixtures_and_unstated_rows_are_not_independent_sources() {
 }
 
 #[test]
+fn a_markdown_table_inside_a_fence_or_comment_is_not_an_independent_source() {
+    let tree = worktree(TEST_FILE);
+    let found = locate_text(tree.path(), TEST_FILE, 1, span_end()).unwrap();
+    for (open, close) in [("<!--", "-->"), ("~~~", "~~~")] {
+        put(tree.path(), API, &format!("{open}\n{API_DOC}{close}\n"));
+        let text = deliver(tree.path(), &found, TEST_FILE, span_end(), &inputs(&[API])).unwrap();
+        assert!(!text.contains("independent source:"), "{text}");
+        assert!(text.ends_with(NO_SOURCE), "{text}");
+    }
+}
+
+#[test]
 fn failed_provenance_or_truncated_evidence_never_reads_as_no_source() {
     let tree = worktree(TEST_FILE);
     let found = locate_text(tree.path(), TEST_FILE, 1, span_end()).unwrap();
@@ -301,6 +319,8 @@ fn failed_provenance_or_truncated_evidence_never_reads_as_no_source() {
 
 #[test]
 fn the_function_under_test_has_one_live_definition() {
+    let flag = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&flag, None), SCAN);
     let call = |qualifier: Option<&str>| Located {
         path: TEST.into(),
         line: 1,
@@ -310,11 +330,11 @@ fn the_function_under_test_has_one_live_definition() {
         other_call: None,
     };
     let both = [("src/legacy.rs".to_owned(), 1), ("src/active.rs".to_owned(), 1)];
-    assert_eq!(select_definition(&call(Some("legacy")), &both), Some(("src/legacy.rs".into(), 1)));
-    assert_eq!(select_definition(&call(Some("active")), &both), Some(("src/active.rs".into(), 1)));
-    assert!(select_definition(&call(None), &both).is_none());
-    assert!(select_definition(&call(Some("other")), &both).is_none());
-    assert_eq!(select_definition(&call(None), &both[..1]), Some(("src/legacy.rs".into(), 1)));
+    assert_eq!(select_definition(&call(Some("legacy")), &both, &scan), Some(("src/legacy.rs".into(), 1)));
+    assert_eq!(select_definition(&call(Some("active")), &both, &scan), Some(("src/active.rs".into(), 1)));
+    assert!(select_definition(&call(None), &both, &scan).is_none());
+    assert!(select_definition(&call(Some("other")), &both, &scan).is_none());
+    assert_eq!(select_definition(&call(None), &both[..1], &scan), Some(("src/legacy.rs".into(), 1)));
 
     // The live definition must be at the indexed line, once.
     let tree = worktree(TEST_FILE);
@@ -328,13 +348,15 @@ fn the_function_under_test_has_one_live_definition() {
 
 #[test]
 fn compared_values_share_a_source_only_through_a_direct_call() {
-    let masked = lex(TEST_FILE).unwrap();
+    let flag = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&flag, None), SCAN);
+    let masked = lex(TEST_FILE, TextFormat::Rust, &budget).unwrap();
     let lines: Vec<&str> = masked.text.split('\n').collect();
     let head = line_of(TEST_FILE, "fn grpc_hint");
-    assert_eq!(shared_call(&lines, "grpc_hint", "rest_hint"), Some((head, "hint".into())));
+    assert_eq!(shared_call(&lines, "grpc_hint", "rest_hint", &budget), Some((head, "hint".into())));
     // `noisy_hint` has two callees, so no shared source is claimed.
-    assert!(shared_call(&lines, "noisy_hint", "rest_hint").is_none());
-    assert_eq!(callee(&lines, "rest_hint").map(|c| c.1), Some("hint".into()));
+    assert!(shared_call(&lines, "noisy_hint", "rest_hint", &budget).is_none());
+    assert_eq!(callee(&lines, "rest_hint", &budget).map(|c| c.1), Some("hint".into()));
 
     let tree = worktree(TEST_FILE);
     let first = line_of(TEST_FILE, "fn transports_agree");
@@ -421,7 +443,9 @@ fn caps_and_a_stopped_budget_cut_or_deliver_nothing() {
 
 #[test]
 fn definitions_and_replies_are_read_strictly() {
-    assert!(definitions_of(&empty_reply()).is_empty());
+    let flag = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&flag, None), SCAN);
+    assert!(definitions_of(&empty_reply(), &scan).unwrap().is_empty());
     let mut response = empty_reply();
     response.results = serde_json::from_value(serde_json::json!([
         {"path":"tests/helper.rs","line":9,"kind":"definition","role":"test","live":"current"},
@@ -430,7 +454,7 @@ fn definitions_and_replies_are_read_strictly() {
         {"path":"docs/api.md","line":3,"kind":"definition","role":"document","live":"current"},
         {"path":"src/lib.rs","line":5,"kind":"uses","role":"source","live":"current"}
     ])).unwrap();
-    assert_eq!(definitions_of(&response), [("src/lib.rs".to_owned(), 3)]);
+    assert_eq!(definitions_of(&response, &scan).unwrap(), [("src/lib.rs".to_owned(), 3)]);
 
     let mut invalid = serde_json::to_value(empty_reply()).unwrap();
     invalid["results"] = serde_json::json!(3);
@@ -522,23 +546,58 @@ fn admission_needs_the_switch_and_a_ranged_code_read() {
 }
 
 #[test]
-fn test_paths_and_headers_and_tokens_are_recognized() {
+fn test_paths_and_tokens_are_recognized() {
     assert!(test_like("src/parse_test.json") && test_like("src/ParseTests.json"));
     assert!(test_like("docs/__snapshots__/a.json") && test_like("docs/tests/a.md"));
     assert!(test_like("docs/fixtures/a.md") && test_like("docs/archive/a.md"));
     assert!(!test_like("docs/latest.md") && !test_like("docs/contest.md"));
-    assert!(generated_header("// DO NOT EDIT\n") && !generated_header("# Title\n\nBody\n"));
-    assert!(token_in("| `stale` |", "stale") && !token_in("| `stale-more` |", "stale"));
+    let halted = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&halted, None), SCAN);
+    assert_eq!(token_in("| `stale` |", "stale", &budget), Some(true));
+    assert_eq!(token_in("| `stale-more` |", "stale", &budget), Some(false));
+}
+
+#[test]
+fn table_evidence_uses_live_cells_and_intentional_inline_operands() {
+    let halted = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&halted, None), SCAN);
+    let rows = [Row { key: Some("busy".into()), value: "wait_more".into() }];
+    let documents = [
+        ("| `busy` | `wait_more` | <!-- deprecated -->\n", true),
+        ("| `busy` | <!-- `wait_more` --> |\n", false),
+        ("| `busy` | `wait_more` | Deprecated. |\n", false),
+        ("| `busy|wait_more` | unrelated |\n", false),
+        ("~~~markdown\n| `busy` | `wait_more` |\n~~~\n", false),
+        ("<pre>\n| `busy` | `wait_more` |\n</pre>\n", false),
+        ("| busy | \\| wait_more |\n", false),
+    ];
+    for (text, independent) in documents {
+        assert_eq!(
+            corroboration(text, API, &rows, &budget).unwrap().is_some(),
+            independent,
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_non_header_comment_cannot_mark_an_independent_source_generated() {
+    let tree = worktree(TEST_FILE);
+    let doc = API_DOC.replace(
+        "Wait for the condition to clear.",
+        "<!-- Generated by example. Do not edit. -->",
+    );
+    put(tree.path(), API, &doc);
+    let found = locate_text(tree.path(), TEST_FILE, 1, span_end()).unwrap();
+    let answer = deliver(tree.path(), &found, TEST_FILE, span_end(), &inputs(&[API])).unwrap();
+    assert!(answer.contains("- independent source:"), "{answer}");
+    assert!(!answer.contains("Generated by example"), "{answer}");
 }
 
 #[test]
 fn module_source_has_no_evaluation_repository_literals() {
     let source = include_str!("../expectations.rs");
     for word in [
-        "munarium",
-        "MUNARIUM",
-        "askthefiles",
-        "ServiceWire",
         "ClearView",
         "COMPAT",
         "head-conflict",

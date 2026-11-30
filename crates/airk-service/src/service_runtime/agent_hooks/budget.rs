@@ -331,6 +331,11 @@ impl Resolution {
         self.cutoff
     }
 
+    /// Charge processing of a bounded index reply on the hook thread against this resolution.
+    pub(super) fn foreground_budget(&self, limits: ScanLimits) -> ScanBudget<'_> {
+        ScanBudget::new(StopToken::new(&self.cancel, Some(self.cutoff)), limits)
+    }
+
     pub(super) async fn search<T>(&mut self, future: impl Future<Output = T>) -> Result<T, Stop> {
         let token = StopToken::new(&self.cancel, Some(self.cutoff));
         token.checkpoint()?;

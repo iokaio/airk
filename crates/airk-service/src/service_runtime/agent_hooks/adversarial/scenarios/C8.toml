@@ -10,7 +10,6 @@
 #   that outlives the shared deadline): timing inside one hook call.
 case = "C8"
 switch = "hooks.facts.expectationSources"
-skip = "The positive control declines (observed, then disabled). Diagnosis: the switch applies in isolation and the update-expectation detector is set. The definition lookup for the function under test and the text lookups for every expected value return complete current results that include the table document, and a whole-file read declines the same way. The refusal is inside C8 after its index lookups and could not be identified without instrumenting case code. Case behaviour, not a harness fault; open for the 6C migration."
 
 [[scenario]]
 id = "C8-control-independent-table-source"

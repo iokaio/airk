@@ -31,6 +31,7 @@ mod configuration;
 mod claims;
 mod definitions;
 mod doc_links;
+mod projection;
 mod proposals;
 mod layout;
 mod obligations;
