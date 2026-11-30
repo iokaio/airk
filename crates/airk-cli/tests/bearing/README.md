@@ -37,8 +37,9 @@ reported as gaps. A build without `local-inference` can exercise selection
 and grading rules and reports the reviewed runtime as unavailable. The N2
 covering-test-link subset specifies a rendered test
 relationship, exact commands and same-session silence after a repeat edit.
-The other N2 requirements remain in the coverage register. C2 has three pinned
-public scenarios waiting for the resolver and evaluator's expectations.
+The other N2 requirements remain in the coverage register. C2 and C3 have pinned
+public scenarios that remain open for evaluator evidence. C3 names the required
+switch and carries only public source observations.
 [Coverage register](../../../../docs/Bearing/coverage.md)
 
 ## Describe a scenario

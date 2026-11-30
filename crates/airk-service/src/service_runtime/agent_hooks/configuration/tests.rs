@@ -71,6 +71,7 @@ fn fixture<'a>(files: &'a [Document<'a>]) -> Launch<'a> {
             reference: "synthetic-web:local",
             dotnet_entrypoint: true,
             empty_command: true,
+            requires_root_dockerfile: false,
         }),
         mounts: Presence::Unobserved,
         directory: None,
@@ -148,7 +149,7 @@ fn external_mount_preserves_private_configured_value_conditionally() {
             blockers: BTreeSet::from([Blocker::Mounts, Blocker::KeyPerFile]),
         }
     );
-    assert!(result.render().contains("key-per-file"));
+    assert!(result.render("fixture").contains("key-per-file"));
 }
 
 #[test]
@@ -379,7 +380,7 @@ fn rejects_over_budget_inputs_without_reporting_a_winner() {
     has_blocker(&result, Blocker::FileLimit);
     assert!(
         result
-            .render()
+            .render("fixture")
             .contains("sets Knowledge:AllowLocalHttp to true")
     );
 
@@ -512,23 +513,23 @@ fn incomplete_compose_inputs_keep_the_best_observed_profile_value() {
             blockers: BTreeSet::from([Blocker::Interpolation]),
         }
     );
-    assert!(!result.render().contains("CANARY"));
+    assert!(!result.render("fixture").contains("CANARY"));
 }
 
 #[test]
 fn rendered_results_contain_only_allowed_values_and_locations() {
     let files = overlays(PROFILE_WITH_ARGS);
-    let winner = resolve(&fixture(&files)).render();
+    let winner = resolve(&fixture(&files)).render("fixture");
     let files = overlays(PROFILE);
-    let profile = resolve(&fixture(&files)).render();
+    let profile = resolve(&fixture(&files)).render("fixture");
     let files = [doc("deploy/compose.private.yaml", PRIVATE)];
-    let conditional = resolve(&fixture(&files)).render();
+    let conditional = resolve(&fixture(&files)).render("fixture");
     let files = overlays(
         "services:\n  web:\n    environment:\n      Knowledge__AllowLocalHttp: TARGET_SECRET_CANARY\n",
     );
     let invalid = resolve(&fixture(&files));
     has_blocker(&invalid, Blocker::InvalidValue);
-    for rendered in [winner, profile, conditional, invalid.render()] {
+    for rendered in [winner, profile, conditional, invalid.render("fixture")] {
         assert!(rendered.contains(KEY));
         assert!(!rendered.contains("CANARY"), "{rendered}");
         assert!(!rendered.contains("/run/example/config"), "{rendered}");

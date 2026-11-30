@@ -11,7 +11,7 @@
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
 mod covering;
-#[cfg(test)] mod configuration; // Unwired until the C3 contract decision.
+mod configuration;
 mod generated;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
@@ -42,7 +42,7 @@ pub(super) struct Hooks {
     loaded: bool,
     /// `hooks.prefetch`: reads started at a before-tool event, by session, tool and arguments.
     prefetched: std::collections::BTreeMap<String, tokio::task::JoinHandle<airk_core::service::ControlResponse>>,
-    /// Generated-file ownership work (decision A16): one resolution per session, a few at once.
+    /// After-read resolution gate (decisions A16 and A17), shared by C2 and C3.
     generated: Arc<generated::Gate>,
 }
 
@@ -354,8 +354,23 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     let is_prompt = matches!(&event.event, HookEventKind::UserPromptSubmit { .. });
     // A prompt starts a new turn before any lookup, enabled or not, so a read still being
     // resolved for the previous turn cannot pass its ticket (decision A16).
-    if is_prompt && let Ok(mut hooks) = state.agent_hooks.lock() {
+    let prompt_ticket = if is_prompt && let Ok(mut hooks) = state.agent_hooks.lock() {
         hooks.sessions.new_turn(&key);
+        hooks.sessions.ticket(&key)
+    } else {
+        None
+    };
+    if matches!(
+        event.event,
+        HookEventKind::PreToolUse { tool: ToolKind::Edit, .. }
+            | HookEventKind::PostToolUse { tool: ToolKind::Edit, .. }
+            | HookEventKind::PreCompact
+            | HookEventKind::SessionStart {
+                source: airk_core::agent_assist::hook::StartSource::Compact
+                    | airk_core::agent_assist::hook::StartSource::Clear,
+            }
+    ) && let Ok(mut hooks) = state.agent_hooks.lock() {
+        hooks.sessions.close_configuration_launch(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -398,8 +413,21 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 return plain(HookReply::nothing(HookReason::Observed));
             }
             HookEventKind::UserPromptSubmit { names, clues } => {
+                let current_prompt = if prompt_ticket.is_some() {
+                    hooks.sessions.ticket(&key) == prompt_ticket
+                } else {
+                    // Restoring the supplied-fact list can create an untouched record here.
+                    hooks.sessions.get(&key).is_none_or(|record| {
+                        record.working.is_none() && record.turn == 0
+                    })
+                };
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
                 hooks.sessions.prompt(&key);
+                if current_prompt && s.fact_configuration_overrides
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_configuration_launch(&key, root, clues);
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -728,6 +756,17 @@ async fn after_tool(
                     return outcome;
                 }
             }
+            // C3 claims the shared window only if this turn and read are candidates.
+            if tool == ToolKind::Read && s.fact_configuration_overrides && !read_inside.is_empty()
+                && let Some(outcome) = configuration::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
             if s.fact_covering
                 && s.covering_on_read
                 && !returned.is_empty()
@@ -778,6 +817,55 @@ async fn after_tool(
             }
             covering_after_tool(cx, folder, inside, None).await
         }
+    }
+}
+
+/// Decide and account for a finished C2 or C3 hint under the current turn's lock.
+fn admit_after_read(
+    cx: &Context<'_>,
+    fact: &str,
+    text: String,
+    deadline: tokio::time::Instant,
+    still_relevant: impl FnOnce(&Sessions) -> bool,
+) -> HookReply {
+    use airk_core::agent_assist::session::Admission;
+    let Some(ticket) = &cx.ticket else {
+        return HookReply::nothing(HookReason::NothingToAdd);
+    };
+    if text.len() > cx.wording.max_bytes {
+        return HookReply::nothing(HookReason::NothingToAdd);
+    }
+    let policy = Policy::from(cx.s);
+    let deliver = !cx.s.shadow;
+    let Ok(mut hooks) = cx.state.agent_hooks.lock() else {
+        return HookReply::nothing(HookReason::NothingToAdd);
+    };
+    if tokio::time::Instant::now() >= deadline {
+        return HookReply::nothing(HookReason::Late);
+    }
+    if !still_relevant(&hooks.sessions) {
+        return HookReply::nothing(HookReason::NothingToAdd);
+    }
+    let admission = hooks.sessions.admit(
+        &policy,
+        cx.key,
+        ticket,
+        fact,
+        text.len(),
+        settings::usize_of(cx.s.addition_max_bytes_per_prompt),
+        cx.now,
+        deliver,
+    );
+    match admission {
+        Admission::Admitted => {
+            if deliver {
+                hooks.save(cx.control);
+            }
+            HookReply::added(text)
+        }
+        Admission::AlreadySupplied => HookReply::nothing(HookReason::AlreadySupplied),
+        Admission::BudgetSpent => HookReply::nothing(HookReason::BudgetSpent),
+        Admission::Stale => HookReply::nothing(HookReason::NothingToAdd),
     }
 }
 

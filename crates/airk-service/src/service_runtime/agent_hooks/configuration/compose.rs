@@ -341,7 +341,7 @@ pub(super) struct Merged<'a> {
     entrypoint: Option<Vec<Atom<'a>>>,
     image: Option<String>,
     has_mounts: bool,
-    has_build: bool,
+    build: Option<bool>,
     blockers: BTreeSet<Blocker>,
 }
 
@@ -403,7 +403,7 @@ fn read_service<'a>(
                 Ok(())
             }
             "build" => {
-                found.has_build = true;
+                found.build = Some(root_dockerfile(&field).unwrap_or(false));
                 Ok(())
             }
             "ports" | "expose" | "networks" | "depends_on" | "restart" | "read_only" | "user"
@@ -418,6 +418,25 @@ fn read_service<'a>(
     Ok(())
 }
 
+// Compose resolves build.context relative to the first file in deploy/.
+// Prove only a single literal build mapping selecting the repository Dockerfile.
+fn root_dockerfile(field: &Field<'_, '_>) -> Result<bool, Blocker> {
+    let fields = mapping(block(field)?)?;
+    let mut context = false;
+    let mut dockerfile = false;
+    for field in fields {
+        if !field.children.is_empty() {
+            return Ok(false);
+        }
+        match (field.name.as_str(), scalar(field.value)?.as_str()) {
+            ("context", "..") => context = true,
+            ("dockerfile", "Dockerfile") => dockerfile = true,
+            _ => return Ok(false),
+        }
+    }
+    Ok(context && dockerfile)
+}
+
 impl<'a> Merged<'a> {
     pub(super) fn merge(&mut self, layer: Self) {
         self.seen_service |= layer.seen_service;
@@ -426,7 +445,10 @@ impl<'a> Merged<'a> {
         self.entrypoint = layer.entrypoint.or(self.entrypoint.take());
         self.image = layer.image.or(self.image.take());
         self.has_mounts |= layer.has_mounts;
-        self.has_build |= layer.has_build;
+        self.build = match (self.build, layer.build) {
+            (Some(_), Some(_)) => Some(false),
+            (existing, incoming) => incoming.or(existing),
+        };
         self.blockers.extend(layer.blockers);
     }
 
@@ -436,7 +458,9 @@ impl<'a> Merged<'a> {
         blockers: &mut BTreeSet<Blocker>,
     ) -> (Layer<'a>, Layer<'a>) {
         let image = launch.image.as_ref().filter(|image| {
-            !image.reference.is_empty() && Some(image.reference) == self.image.as_deref()
+            !image.reference.is_empty()
+                && Some(image.reference) == self.image.as_deref()
+                && (!image.requires_root_dockerfile || self.build == Some(true))
         });
         blockers.extend(self.blockers);
         if !self.seen_service {
@@ -445,7 +469,7 @@ impl<'a> Merged<'a> {
         if image.is_none() {
             blockers.insert(Blocker::ImageDefaults);
         }
-        if self.has_build && image.is_none() {
+        if self.build.is_some() && image.is_none() {
             blockers.insert(Blocker::Build);
         }
         if self.has_mounts && matches!(launch.mounts, Presence::Unobserved) {

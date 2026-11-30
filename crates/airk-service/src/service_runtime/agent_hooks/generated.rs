@@ -41,11 +41,7 @@
 //! file. One resolution opens at most 24 files and reads at most 16 MiB; the tokenizer and the
 //! recognizer check cancellation as they go. Nothing is run and nothing is written.
 use super::{Context, HookReason, HookReply};
-use airk_core::agent_assist::{
-    hook::{Observation, line_sha256},
-    session::{Admission, Policy},
-    settings,
-};
+use airk_core::agent_assist::hook::{Observation, line_sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -143,7 +139,7 @@ impl Drop for CancelOnDrop {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-enum Run<T> {
+pub(super) enum Run<T> {
     /// The session already has a resolution running, or the service is at its job limit.
     Busy,
     Late,
@@ -152,7 +148,7 @@ enum Run<T> {
 }
 
 /// Run `job` on the blocking pool for `session`, waiting until `deadline`.
-async fn run<T: Send + 'static>(
+pub(super) async fn run<T: Send + 'static>(
     gate: &Arc<Gate>,
     session: String,
     deadline: tokio::time::Instant,
@@ -249,7 +245,7 @@ fn same_file(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
 /// At most `limit` bytes of `source`, or `None` when it holds more (a file that grew after its
 /// preflight) or fails. The buffer is sized from the limit, never from a length the file reports;
 /// at most `limit + 1` bytes are read. Also returns how many bytes were read.
-fn read_bounded(source: impl Read, limit: u64) -> (u64, Option<Vec<u8>>) {
+pub(super) fn read_bounded(source: impl Read, limit: u64) -> (u64, Option<Vec<u8>>) {
     let mut bytes = Vec::with_capacity(usize::try_from(limit.min(64 * 1024)).unwrap_or(0));
     let outcome = source.take(limit.saturating_add(1)).read_to_end(&mut bytes);
     let read = bytes.len() as u64;
@@ -1083,7 +1079,7 @@ fn header_generator(text: &str) -> Option<(String, u32)> {
 }
 
 /// The returned lines still match the file, as line numbers; `None` on any mismatch or no range.
-fn observed_lines(text: &str, observed: &[Observation]) -> Option<BTreeSet<u32>> {
+pub(super) fn observed_lines(text: &str, observed: &[Observation]) -> Option<BTreeSet<u32>> {
     let lines: Vec<&str> = text.split('\n').collect();
     let mut numbers = BTreeSet::new();
     for item in observed {
@@ -1290,8 +1286,8 @@ fn render(owner: &Owner, wording: &super::Wording) -> String {
     text
 }
 
-/// The service's C2 gate, or `None` when the hook state's lock is poisoned.
-fn gate_of(hooks: &Mutex<super::Hooks>) -> Option<Arc<Gate>> {
+/// The shared after-read gate, or `None` when the hook state's lock is poisoned.
+pub(super) fn gate_of(hooks: &Mutex<super::Hooks>) -> Option<Arc<Gate>> {
     hooks.lock().ok().map(|hooks| hooks.generated.clone())
 }
 
@@ -1311,7 +1307,7 @@ pub(super) async fn after_read(
     returned: &[Observation],
     deadline: tokio::time::Instant,
 ) -> anyhow::Result<HookReply> {
-    let (Some(ticket), Some(first)) = (cx.ticket.clone(), returned.first()) else {
+    let (Some(_), Some(first)) = (&cx.ticket, returned.first()) else {
         return Ok(HookReply::nothing(HookReason::NothingToAdd));
     };
     let relative = first.path.clone();
@@ -1338,40 +1334,13 @@ pub(super) async fn after_read(
         Run::Done(Some(owner)) => owner,
     };
     let text = render(&owner, &cx.wording);
-    // Too large for one addition: leave the window to the ordinary path.
-    if text.len() > cx.wording.max_bytes {
-        return Ok(HookReply::nothing(HookReason::NothingToAdd));
-    }
-    let fact = owner.fact(index);
-    let policy = Policy::from(cx.s);
-    let deliver = !cx.s.shadow;
-    let Ok(mut hooks) = cx.state.agent_hooks.lock() else {
-        return Ok(HookReply::nothing(HookReason::NothingToAdd));
-    };
-    if tokio::time::Instant::now() >= deadline {
-        return Ok(HookReply::nothing(HookReason::Late));
-    }
-    let admission = hooks.sessions.admit(
-        &policy,
-        cx.key,
-        &ticket,
-        &fact,
-        text.len(),
-        settings::usize_of(cx.s.addition_max_bytes_per_prompt),
-        cx.now,
-        deliver,
-    );
-    Ok(match admission {
-        Admission::Admitted => {
-            if deliver {
-                hooks.save(cx.control);
-            }
-            HookReply::added(text)
-        }
-        Admission::AlreadySupplied => HookReply::nothing(HookReason::AlreadySupplied),
-        Admission::BudgetSpent => HookReply::nothing(HookReason::BudgetSpent),
-        Admission::Stale => HookReply::nothing(HookReason::NothingToAdd),
-    })
+    Ok(super::admit_after_read(
+        cx,
+        &owner.fact(index),
+        text,
+        deadline,
+        |_| true,
+    ))
 }
 
 #[cfg(test)]

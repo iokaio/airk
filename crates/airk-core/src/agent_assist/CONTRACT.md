@@ -568,7 +568,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 131 keys in 22 groups as of A16, which added `hooks.facts.generatedOwner` (128 keys in 19 groups when this decision was recorded), each with a description, kind
+**The catalog.** 132 keys in 22 groups as of A17 (128 keys in 19 groups when this decision was recorded), each with a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
 file changed nothing (checked by the existing kernel and end-to-end tests).
@@ -627,6 +627,12 @@ requires an eligible resident reranker and a result within the hook deadline.
 `hooks.prompt.useNames` separately controls the older related-location preference.
 
 A4 prompt events may include a `clues` object beside the existing `names`.
+A17 adds the closed intent `change_configuration` for an explicit positive
+change request naming `Knowledge:AllowLocalHttp` and one supported Compose
+launch. It uses the existing identifier list and bounds. The adapter carries
+the normalized key `Knowledge__AllowLocalHttp` and one of
+`compose.knowledge.yaml` or `compose.private.yaml`. An older service rejects
+the intent and the hook fails open. The adapter performs no retry.
 Each of `identifiers`, `errors`, `symptoms` and `constraints` holds at most eight
 values. Identifiers are bounded code-shaped names or relative paths. Errors
 are recognized codes or standard phrases. Symptoms, constraints and the optional
@@ -804,3 +810,47 @@ is `Sessions::admit` in `session.rs`.
   generator (the generator is never run); reachability of the returning
   function; a path swapped between the canonical check and the open, beyond the
   handle identity check.
+
+## Decision A17: the effective setting for a named launch (Bearing C3)
+
+Recorded 29 November 2026 from the user's accepted Bearing decisions. Owners
+are `prompt.rs`, `settings.rs`, and
+`airk-service/src/service_runtime/agent_hooks/configuration.rs`.
+The worktree resolver is read-only and answers only for
+`Knowledge:AllowLocalHttp` in the supported .NET 10 loader and named Compose
+launches. It uses the reviewed askthefiles loader at
+`f8081f521930a5d311896fdd574561d9190cf1d7` or the exact minimal loader form
+documented in the resolver.
+
+- **When.** A positive change request states this key and an explicit knowledge
+  or private Compose launch. A completed read returns matching fingerprints at
+  a loader, setting or selected profile anchor inside that worktree. The launch
+  identity follows the documented recipe in the live source. An implicit,
+  unsupported or ambiguous launch leaves the ordinary read path available.
+  AIRK's own settings profile continues to select AIRK settings.
+- **Evidence and wording.** Precedence follows the module's pinned .NET 10
+  rule, the recognized loader's additions and the observed Compose file order.
+  A verified assignment requires every higher source to be observed or ruled
+  out. When an unresolved source might win, give the observed configured
+  boolean, its location and the condition under which it applies. Opened
+  sources are bounded to 16 paths, 128 KiB per file and 512 KiB total. Rooted
+  file opens refuse redirected sources. Source identities and write times
+  are checked again after resolution. Repository snippets, other setting
+  values, raw argv, runtime mount contents and secrets stay out of the hint.
+  The inline result describes the documented launch and does not attest a
+  running process. External images, app arguments and mounted configuration
+  remain unobservable without the required source evidence.
+- **Admission.** C3 follows C2 inside the same after-tool deadline and uses the
+  same bounded background gate and atomic session admission. The scope is an
+  explicit prompt and its worktree before the first edit. Later prompts,
+  compaction, expiry, session end and edits invalidate it. The ticket and
+  applicable launch are checked again under the session lock. The fact ID is
+  a digest of the index, worktree, recipe and rendered conclusion. Only
+  delivered complete hints spend the existing prompt/session and byte budgets.
+  An inapplicable, failed, duplicate or over-budget hint leaves other read
+  handling available within the remaining window.
+- **Settings.** `hooks.facts.configurationOverrides` defaults off and is
+  repository/profile scoped. The key is a normal A14 digest input. Adding it
+  changed the default digest from `7f226c0918d33d2a` to `c261bcd38887257f`.
+  Clues used for C3 stay in working memory independently of prompt ranking.
+  The event and reply fields and the persisted session format are unchanged.

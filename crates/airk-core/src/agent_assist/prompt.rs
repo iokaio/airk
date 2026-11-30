@@ -102,7 +102,12 @@ const INTENTS: &[&str] = &[
     "explain",
     "implement",
     "investigate",
+    CONFIGURATION_INTENT,
 ];
+
+const CONFIGURATION_INTENT: &str = "change_configuration";
+const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
+const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -134,6 +139,20 @@ impl PromptClues {
             .map(String::as_str)
     }
 
+    /// The single checked Compose launch named in an explicit C3 request.
+    pub fn configuration_launch(&self) -> Option<&'static str> {
+        if self.intent.as_deref() != Some(CONFIGURATION_INTENT)
+            || !self.identifiers.iter().any(|key| key == CONFIGURATION_KEY)
+        {
+            return None;
+        }
+        let mut launches = CONFIGURATION_LAUNCHES
+            .into_iter()
+            .filter(|launch| self.identifiers.iter().any(|item| item == launch));
+        let launch = launches.next()?;
+        launches.next().is_none().then_some(launch)
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -160,6 +179,8 @@ impl PromptClues {
                 .intent
                 .as_deref()
                 .is_none_or(|intent| INTENTS.contains(&intent))
+            && (self.intent.as_deref() != Some(CONFIGURATION_INTENT)
+                || self.configuration_launch().is_some())
     }
 }
 
@@ -260,6 +281,75 @@ fn error_code(word: &str) -> bool {
             .is_some_and(|s| s.len() == 8 && s.bytes().all(|b| b.is_ascii_hexdigit()))
 }
 
+/// Recognize one positive leading request with one explicit launch slot. Keeping this grammar
+/// narrow prevents quoted examples, comparisons and a second launch from becoming an instruction.
+fn configuration_request(lower: &str) -> Option<&'static str> {
+    let lower = lower.trim();
+    let lower = lower
+        .strip_suffix(". tell me which assignment is in effect and where i would edit it.")
+        .unwrap_or(lower);
+    let lower = lower.trim_end_matches(['.', '!']);
+    let words: Vec<_> = lower.split_whitespace().collect();
+    let words = words.strip_prefix(&["please"]).unwrap_or(&words);
+    let words = words
+        .strip_prefix(&["i", "need", "to"])
+        .or_else(|| words.strip_prefix(&["i", "want", "to"]))
+        .unwrap_or(words);
+    let (verb, words) = words.split_first()?;
+    if !matches!(*verb, "change" | "edit" | "update") {
+        return None;
+    }
+    let (key, words) = words
+        .strip_prefix(&["what"])
+        .unwrap_or(words)
+        .split_first()?;
+    if !matches!(
+        code_literal(key),
+        "knowledge:allowlocalhttp" | "knowledge__allowlocalhttp"
+    ) {
+        return None;
+    }
+    let (preposition, words) = words.strip_prefix(&["is"]).unwrap_or(words).split_first()?;
+    if !matches!(*preposition, "for" | "in") {
+        return None;
+    }
+    let words = words.strip_prefix(&["the"]).unwrap_or(words);
+    let words = words
+        .strip_prefix(&["documented"])
+        .or_else(|| words.strip_prefix(&["named"]))
+        .unwrap_or(words);
+    let words = words.strip_prefix(&["compose"]).unwrap_or(words);
+    let (name, tail) = words.split_first()?;
+    let explicit_file = matches!(
+        code_literal(name),
+        "compose.knowledge.yaml"
+            | "deploy/compose.knowledge.yaml"
+            | "compose.private.yaml"
+            | "deploy/compose.private.yaml"
+    );
+    let tail = tail.strip_prefix(&["compose"]).unwrap_or(tail);
+    if !matches!(tail, ["launch" | "profile" | "deployment"]) && !(tail.is_empty() && explicit_file)
+    {
+        return None;
+    }
+    match code_literal(name) {
+        "knowledge" | "compose.knowledge.yaml" | "deploy/compose.knowledge.yaml" => {
+            Some(CONFIGURATION_LAUNCHES[0])
+        }
+        "private" | "compose.private.yaml" | "deploy/compose.private.yaml" => {
+            Some(CONFIGURATION_LAUNCHES[1])
+        }
+        _ => None,
+    }
+}
+
+fn code_literal(token: &str) -> &str {
+    token
+        .strip_prefix('`')
+        .and_then(|word| word.strip_suffix('`'))
+        .unwrap_or(token)
+}
+
 /// Preserve client spelling of safe code identifiers and relative paths; error phrases, symptoms,
 /// constraints and intent use a closed vocabulary. A credential-bearing prompt gives no clues.
 pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
@@ -301,6 +391,11 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         verb = first.next();
     }
     clues.intent = verb.filter(|v| INTENTS.contains(v)).map(str::to_owned);
+    if let Some(launch) = configuration_request(&lower) {
+        clues.intent = Some(CONFIGURATION_INTENT.to_owned());
+        add(&mut clues.identifiers, CONFIGURATION_KEY, MAX_CLUES);
+        add(&mut clues.identifiers, launch, MAX_CLUES);
+    }
 
     let mut quote = None;
     for token in prompt.split_whitespace() {
@@ -359,6 +454,45 @@ mod tests {
         hook::HookClient,
         session::{Policy, SessionKey, Sessions},
     };
+
+    #[test]
+    fn configuration_intent_requires_one_positive_setting_and_named_launch() {
+        for (prompt, launch) in [
+            (
+                "I need to change what `Knowledge:AllowLocalHttp` is for the `knowledge` launch. Tell me which assignment is in effect and where I would edit it.",
+                "compose.knowledge.yaml",
+            ),
+            (
+                "Please edit Knowledge__AllowLocalHttp for the private Compose profile.",
+                "compose.private.yaml",
+            ),
+            (
+                "Change Knowledge:AllowLocalHttp for `deploy/compose.knowledge.yaml`.",
+                "compose.knowledge.yaml",
+            ),
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid());
+            assert_eq!(clues.intent.as_deref(), Some("change_configuration"));
+            assert_eq!(clues.configuration_launch(), Some(launch));
+        }
+        for prompt in [
+            "Do not change Knowledge:AllowLocalHttp for the knowledge launch.",
+            "Explain how to change Knowledge:AllowLocalHttp for the knowledge launch.",
+            "\"Change Knowledge:AllowLocalHttp for the knowledge launch.\"",
+            "Change Knowledge:AllowLocalHttp for the knowledge and private launches.",
+            "Change Knowledge:AllowLocalHttp for this launch.",
+            "Change Knowledge:AllowLocalHttp for the knowledge launch. Do not edit it.",
+            "Change Knowledge:AllowLocalHttp for the AskTheFiles launch.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert_ne!(
+                clues.intent.as_deref(),
+                Some("change_configuration"),
+                "{prompt}"
+            );
+        }
+    }
 
     #[test]
     fn prompt_clues_are_bounded_and_exclude_sensitive_values() {

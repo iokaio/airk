@@ -233,6 +233,7 @@ settings! {
     fact_covering: bool = true, "hooks.facts.coveringTests", "Hook facts", Limit::Flag, false, "Offer covering tests after reads and edits.";
     fact_related: bool = true, "hooks.facts.related", "Hook facts", Limit::Flag, false, "Add related locations after reads or searches on tracing work.";
     fact_generated_owner: bool = false, "hooks.facts.generatedOwner", "Hook facts", Limit::Flag, false, "After a read of a generated file whose Python generator returns an output map naming it, say which maintained files own a change to it.";
+    fact_configuration_overrides: bool = false, "hooks.facts.configurationOverrides", "Hook facts", Limit::Flag, false, "After a verified read for an explicit named Compose launch, identify the effective Knowledge:AllowLocalHttp assignment or state the condition on its configured value.";
 
     budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
     budget_per_session: u64 = 60, "hooks.budget.perSession", "Hook budgets", Limit::Int(0, 1_000), false, "Additions over one session.";
@@ -1331,14 +1332,33 @@ mod tests {
         let bearing = store.resolve(Some("bearing"), None).settings;
         assert!(bearing.fact_generated_owner);
         assert!(store.document("").problems.is_empty());
-        // Recorded by hand, not by `digest()`: the default serialization of the code before the
-        // key existed (base 0d822fcf; its own digest is 5ad3b26940cdb2e2) with
-        // `"fact_generated_owner":false,` inserted right after `"fact_related":true,` (the key's
-        // place in the catalog), hashed with Python `hashlib.sha256` and cut to 16 hex digits.
-        // With `true` there instead, the same recipe gives b3107c71816c8472.
-        let defaults = AssistSettings::default();
-        assert_eq!(defaults.digest(), "7f226c0918d33d2a");
-        assert_eq!(bearing.digest(), "b3107c71816c8472");
+        // C3 appends another serialized field after the C2 switch. The corresponding
+        // independently calculated digest with only C2 enabled is 6f7414b8f4498b9b.
+        assert_eq!(bearing.digest(), "6f7414b8f4498b9b");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn configuration_override_hints_default_off_and_enter_the_digest() {
+        let (store, dir) = temp_store(
+            "configuration-overrides",
+            Some(r#"{ "[profile:bearing]": { "hooks.facts.configurationOverrides": true } }"#),
+        );
+        assert!(
+            !store
+                .resolve(None, None)
+                .settings
+                .fact_configuration_overrides
+        );
+        let enabled = store.resolve(Some("bearing"), None).settings;
+        assert!(enabled.fact_configuration_overrides);
+        assert!(store.document("").problems.is_empty());
+        // Recorded independently: the 4b9c9b35 default serialization (7f226c0918d33d2a),
+        // with `"fact_configuration_overrides":false,` immediately after
+        // `"fact_generated_owner":false,`, hashed with Python hashlib.sha256 and cut to
+        // 16 hex digits. Using true in the new field gives ea5e45a9fdedac11.
+        assert_eq!(AssistSettings::default().digest(), "c261bcd38887257f");
+        assert_eq!(enabled.digest(), "ea5e45a9fdedac11");
         let _ = std::fs::remove_dir_all(dir);
     }
 

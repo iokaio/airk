@@ -22,6 +22,9 @@
 //! evidence identifies the launch, loader, source locations and observed absences.
 
 mod compose;
+mod live;
+pub(super) use live::after_read;
+#[cfg(test)]
 mod tests;
 
 use serde::de::{MapAccess, Visitor};
@@ -155,7 +158,7 @@ enum Outcome<'a> {
 }
 
 impl Outcome<'_> {
-    fn render(&self) -> String {
+    fn render(&self, launch: &str) -> String {
         fn cite(assignment: &Assignment<'_>) -> String {
             format!(
                 "{} at {}:{}",
@@ -166,12 +169,12 @@ impl Outcome<'_> {
         }
         match self {
             Self::VerifiedWinner(assignment) => format!(
-                "For this launch, {KEY} takes effect as {} from {}. Edit that assignment.",
+                "For the documented {launch} launch, {KEY} takes effect as {} from {}. Edit that assignment.",
                 assignment.value,
                 cite(assignment)
             ),
             Self::VerifiedProfile(assignment) => format!(
-                "For this launch, {KEY} takes effect as {} from {}. Edit the profile environment assignment there.",
+                "For the documented {launch} launch, {KEY} takes effect as {} from {}. Edit the profile environment assignment there.",
                 assignment.value,
                 cite(assignment)
             ),
@@ -186,7 +189,7 @@ impl Outcome<'_> {
                     .join(", ");
                 if let Some(assignment) = configured {
                     format!(
-                        "The observed {} sets {KEY} to {}. That value applies if the unresolved sources supply no override ({conditions}).",
+                        "For the {launch} launch, the observed {} sets {KEY} to {}. That value applies if the unresolved sources supply no override ({conditions}).",
                         cite(assignment),
                         assignment.value
                     )
@@ -227,6 +230,7 @@ struct ImageDefaults<'a> {
     reference: &'a str,
     dotnet_entrypoint: bool,
     empty_command: bool,
+    requires_root_dockerfile: bool,
 }
 
 struct Directory<'a> {

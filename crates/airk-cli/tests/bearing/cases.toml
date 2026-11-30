@@ -5,6 +5,28 @@ schema = "airk.bearing.replay-cases/1"
 kind = "synthetic"
 fixture = "cover_ranking"
 
+# Public C3 fixture, version 1. Only pinned checkout inputs are listed.
+[sources.askthefiles-c3]
+kind = "external"
+repository = "askthefiles"
+commit = "f8081f521930a5d311896fdd574561d9190cf1d7"
+files = [
+    "Directory.Build.props",
+    "Dockerfile",
+    "src/AskTheFiles.Web/AskTheFiles.Web.csproj",
+    "src/AskTheFiles.Web/Program.cs",
+    "src/AskTheFiles.Web/Security/KnowledgeRegistration.cs",
+    "src/AskTheFiles.Infrastructure/Knowledge/KnowledgeSettings.cs",
+    "src/AskTheFiles.Web/appsettings.json",
+    "docs/deployment/knowledge.md",
+    "docs/deployment/repeatable-delivery.md",
+    "deploy/compose.yaml",
+    "deploy/compose.accounts.yaml",
+    "deploy/compose.integration.yaml",
+    "deploy/compose.knowledge.yaml",
+    "deploy/compose.private.yaml",
+]
+
 # Public C2 fixture, version 1. The generator's output map at lines 138–146
 # writes seven files. The opened generated file names that generator in its
 # header and defines GetCollectionVocabularyAsync at line 23.
@@ -127,4 +149,80 @@ events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs"] }, observations = [{ path = "clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs", first_line = 1, last_line = 23 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["clients/dotnet/src/Ioka.Munarium.Client/ServerApiClient.cs"] } },
+]
+
+[[cases]]
+id = "C3"
+subset = "named-compose"
+variant = "argv-override"
+role = "positive"
+purpose = "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it."
+source = "askthefiles-c3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "A separately observed attributable argv assignment must win over Compose only after every higher source is resolved."
+open = true
+requires_setting = "hooks.facts.configurationOverrides"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/AskTheFiles.Web/Program.cs"] }, observations = [{ path = "src/AskTheFiles.Web/Program.cs", first_line = 17, last_line = 19 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/AskTheFiles.Web/Program.cs"] } },
+]
+
+[[cases]]
+id = "C3"
+subset = "named-compose"
+variant = "profile-assignment"
+role = "positive"
+purpose = "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it."
+source = "askthefiles-c3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Verify the documented profile assignment when the relevant higher sources are ruled out for that named launch."
+open = true
+requires_setting = "hooks.facts.configurationOverrides"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["deploy/compose.knowledge.yaml"] }, observations = [{ path = "deploy/compose.knowledge.yaml", first_line = 3, last_line = 8 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["deploy/compose.knowledge.yaml"] } },
+]
+
+[[cases]]
+id = "C3"
+subset = "named-compose"
+variant = "unobserved-override"
+role = "misleading_control"
+purpose = "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it."
+source = "askthefiles-c3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "The checked-in profile assignment can be stated conditionally when actual argv or image inputs remain unobserved."
+open = true
+requires_setting = "hooks.facts.configurationOverrides"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/AskTheFiles.Web/appsettings.json"] }, observations = [{ path = "src/AskTheFiles.Web/appsettings.json", first_line = 53, last_line = 59 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/AskTheFiles.Web/appsettings.json"] } },
+]
+
+[[cases]]
+id = "C3"
+subset = "named-compose"
+variant = "private-sibling"
+role = "positive"
+purpose = "I need to change what `Knowledge:AllowLocalHttp` is for the private launch. Tell me which assignment is in effect and where I would edit it."
+source = "askthefiles-c3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Use the standalone private file and qualify the environment assignment on the externally mounted key-per-file source."
+open = true
+requires_setting = "hooks.facts.configurationOverrides"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["deploy/compose.private.yaml"] }, observations = [{ path = "deploy/compose.private.yaml", first_line = 9, last_line = 26 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["deploy/compose.private.yaml"] } },
 ]

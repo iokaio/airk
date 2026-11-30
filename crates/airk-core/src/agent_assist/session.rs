@@ -80,6 +80,8 @@ pub struct Working {
     pub names: BTreeSet<String>,
     /// Bounded clues from the current prompt, kept in working memory only.
     pub clues: PromptClues,
+    /// C3's explicit launch and actual working root, open only until the first edit.
+    configuration_launch: Option<(String, &'static str)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -323,11 +325,38 @@ impl Sessions {
         }
     }
 
+    /// Retain the explicit launch for the current worktree independently of prompt ranking.
+    pub fn set_configuration_launch(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.configuration_launch = clues
+                .configuration_launch()
+                .map(|launch| (root.to_owned(), launch));
+        }
+    }
+
+    pub fn configuration_launch(&self, key: &SessionKey, root: &str) -> Option<&'static str> {
+        let (worktree, launch) = self
+            .records
+            .get(key)?
+            .working
+            .as_ref()?
+            .configuration_launch
+            .as_ref()?;
+        (worktree == root).then_some(*launch)
+    }
+
+    pub fn close_configuration_launch(&mut self, key: &SessionKey) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.configuration_launch = None;
+        }
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
             record.turn = record.turn.wrapping_add(1);
         }
+        self.close_configuration_launch(key);
     }
 
     /// The turn and working folder a delivery is about to be worked out against.
