@@ -652,6 +652,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::ProfileConditionals(scope),
                         });
                     }
+                    if s.fact_expectation_sources && clues.update_expectation() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ExpectationUpdate,
+                        });
+                    }
                     if s.fact_caller_regressions
                         && let Some((base, head)) = clues.review_change()
                     {
@@ -727,11 +733,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_api_declaration(&key, root, clues);
-                }
-                if current_prompt && s.fact_expectation_sources
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_expectation_check(&key, root, clues);
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);

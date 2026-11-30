@@ -1750,6 +1750,24 @@ lock.
 Recorded exception: only Rust and C# assertions are read, and same-source
 detection follows direct calls one level deep.
 
+A64 migration: the request is an `ExpectationUpdate` task slot of the shared
+session store (no per-case session field). The hook reads through `Evidence`
+(rooted, identity-checked, every cited file verified immediately before
+delivery), runs one `Resolution` with a `ScanBudget`, and renders only through
+`render_token` and `render_citation`; admission accepts a `VerifiedFact` only,
+and the commit label is no longer read. Only equality assertions count
+(`assert_eq!`, `assert!(a == b)`, `Assert.Equal`, `expect(..).toEqual`); comments,
+strings, `!=`, negations and `assert_ne!` add nothing. The expected operand must
+be a bare name bound to exactly one named table whose whole span lies inside the
+returned lines; inline literals and ambiguous bindings deliver nothing, and the
+failing row is not singled out, so every row of the table is checked. The
+function under test must have one indexed non-test definition that the live file
+confirms at the indexed line. An independent source is a Markdown table row or a
+`key: value` line that states both the key and the value, outside test, fixture,
+archive and generated files, with no negating wording on the line. Any failed
+search or read refuses; when searches are cut or evidence is missing, no
+"independent source" absence is claimed.
+
 ## Decision A37: where a named field's data goes (Bearing N5)
 
 `hooks.facts.dataSinks` is a repository and profile scoped switch, off by

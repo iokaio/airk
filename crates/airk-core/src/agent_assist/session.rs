@@ -92,8 +92,6 @@ pub struct Working {
     /// Bounded clues from the current prompt, kept in working memory only.
     pub clues: PromptClues,
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
-    /// C8's explicit expectation-update request and the working root it was made in, open until the first edit.
-    expectation_check: Option<String>,
     receipt_test: Option<String>,
     /// N32's ordered selectors and authorized working root for the current prompt.
     /// N12 tag selectors for the authorized root and current prompt.
@@ -172,6 +170,8 @@ pub enum TaskKind {
     RequirementAudit,
     Contention,
     ProfileConditionals,
+    /// C8 (A35): an explicit request to update a failing expectation.
+    ExpectationUpdate,
     /// N13 (A43): an explicit upgrade-guide request.
     UpgradeGuide,
     ReviewChange,
@@ -202,6 +202,7 @@ pub enum TaskPayload {
     RequirementAudit,
     Contention,
     ProfileConditionals(BehaviorScope),
+    ExpectationUpdate,
     ClaimCheck,
     Definition(String),
     ProposalCheck,
@@ -243,6 +244,7 @@ impl TaskPayload {
             Self::RequirementAudit => TaskKind::RequirementAudit,
             Self::Contention => TaskKind::Contention,
             Self::ProfileConditionals(_) => TaskKind::ProfileConditionals,
+            Self::ExpectationUpdate => TaskKind::ExpectationUpdate,
             Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,
             Self::ReviewChange { .. } => TaskKind::ReviewChange,
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
@@ -706,23 +708,7 @@ impl Sessions {
     pub fn close_configuration_launch(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.tasks.clear();
-            working.expectation_check = None;
         }
-    }
-
-    /// Retain an explicit expectation-update request for the current worktree (decision A35).
-    pub fn set_expectation_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.expectation_check = clues.update_expectation().then(|| root.to_owned());
-        }
-    }
-
-    pub fn expectation_check(&self, key: &SessionKey, root: &str) -> bool {
-        self.records
-            .get(key)
-            .and_then(|record| record.working.as_ref())
-            .and_then(|working| working.expectation_check.as_deref())
-            == Some(root)
     }
 
     pub fn set_receipt_test(&mut self, key: &SessionKey, name: &str) {
