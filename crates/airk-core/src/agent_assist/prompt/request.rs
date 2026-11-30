@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{MAX_PROMPT_BYTES, quoted_spans, secret_marker, sentences, valid_release_tag, version_tag};
+use super::{
+    MAX_PROMPT_BYTES, MAX_PROMPT_NAME_BYTES, quoted_spans, secret_marker, sentences,
+    valid_history_path, valid_release_tag, version_tag,
+};
+use std::collections::BTreeSet;
 
 const OPAQUE: &str = " airk-opaque-request-text ";
 
@@ -480,6 +484,120 @@ pub(super) fn doc_link_request(view: &RequestView) -> bool {
         preceding_issue = has_doc && has_link && problem;
     }
     repair
+}
+
+pub(super) fn dependency_atom(value: &str, hyphen: bool) -> bool {
+    !value.is_empty()
+        && value.len() <= 64
+        && value.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+        && value.bytes().filter(u8::is_ascii_digit).count() <= 8
+        && value
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || c == b'_' || (hyphen && c == b'-'))
+        && !secret_marker(value)
+}
+
+pub(super) fn dependency_selector(value: &str) -> bool {
+    value.len() <= MAX_PROMPT_NAME_BYTES
+        && value.split("::").count() <= 4
+        && value.split("::").all(|part| dependency_atom(part, false))
+}
+
+pub(super) fn dependency_source(value: &str) -> bool {
+    value.len() <= 120 && value.ends_with(".rs") && valid_history_path(value)
+}
+
+pub(super) fn compile_fix_request(view: &RequestView, lower: &str) -> Option<Vec<String>> {
+    let direction = lower.trim().trim_start_matches("please ");
+    if [
+        "do not ",
+        "don't ",
+        "without fixing",
+        "only explain",
+        "how to fix",
+        "how do i fix",
+    ]
+    .iter()
+    .any(|clue| direction.contains(clue))
+    {
+        return None;
+    }
+    let diagnostic = [
+        "compile error",
+        "compiler error",
+        "fails to compile",
+        "compilation error",
+    ]
+    .iter()
+    .any(|clue| direction.contains(clue));
+    let requested = ["fix ", "repair ", "resolve "]
+        .iter()
+        .any(|lead| direction.starts_with(lead))
+        || [
+            ". fix the compile error",
+            ". fix this compile error",
+            ". please fix the compile error",
+        ]
+        .iter()
+        .any(|clause| {
+            direction
+                .trim_end_matches(['.', '!', '?'])
+                .ends_with(clause)
+        });
+    if !diagnostic || !requested {
+        return None;
+    }
+
+    fn trim(value: &str) -> &str {
+        value.trim_matches(['`', ',', '.', ':', ';', '(', ')', '[', ']', '"'])
+    }
+    let words = view.selectors().split_whitespace().collect::<Vec<_>>();
+    let mut qualified = BTreeSet::new();
+    let mut named = BTreeSet::new();
+    let mut packages = BTreeSet::new();
+    let mut files = BTreeSet::new();
+    for (i, raw) in words.iter().enumerate() {
+        let word = trim(raw);
+        if dependency_source(word) {
+            files.insert(word);
+        } else if word.contains("::") && dependency_selector(word) {
+            qualified.insert(word.split("::").next()?);
+        } else if i > 0
+            && matches!(trim(words[i - 1]), "-p" | "--package")
+            && dependency_atom(word, true)
+        {
+            packages.insert(word);
+        } else if dependency_selector(word)
+            && (raw.starts_with('`') && raw.trim_end_matches(['.', ',', ':', ';']).ends_with('`')
+                || i > 0 && matches!(trim(words[i - 1]), "crate" | "method" | "function"))
+        {
+            named.insert(word);
+        }
+    }
+    // A quoted Cargo command is an operand. Its words cannot activate this detector.
+    for (start, _, command) in quoted_spans(view.definition()) {
+        if view.definition().as_bytes().get(start) != Some(&b'`') {
+            continue;
+        }
+        let parts: Vec<_> = command.split_whitespace().collect();
+        if let ["cargo", "build" | "check", "-p" | "--package", package] = parts.as_slice()
+            && dependency_atom(package, true)
+        {
+            packages.insert(*package);
+        }
+    }
+    let choices = if qualified.is_empty() {
+        &named
+    } else {
+        &qualified
+    };
+    if choices.len() != 1 || packages.len() > 1 || files.len() > 1 {
+        return None;
+    }
+    let mut clues = vec![choices.first()?.to_string()];
+    clues.extend(packages.first().map(|name| format!("package.{name}")));
+    clues.extend(files.first().map(|path| format!("file.{path}")));
+    Some(clues)
 }
 
 #[cfg(test)]

@@ -129,7 +129,7 @@ fn prepare(root: &Path, returned: &[Observation], scan: &ScanBudget<'_>) -> Opti
     })
 }
 
-fn search_reply(response: &ControlResponse) -> Option<SearchResponse> {
+pub(super) fn search_reply(response: &ControlResponse) -> Option<SearchResponse> {
     fn find(value: &Value) -> Option<SearchResponse> {
         if value.get("hits").is_some() && value.get("collection").is_some() {
             return serde_json::from_value(value.clone()).ok();

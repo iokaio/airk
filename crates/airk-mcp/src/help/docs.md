@@ -717,6 +717,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.unitBoundaries: on a unit-fix request, a Rust read cites a field's units on each side.
 - hooks.facts.persistedFormats cites the old decoder arm, golden fixtures and compatibility policy after a verified codec read for an encoding change.
 - hooks.facts.apiDeclarations cites a requested Rust field at HEAD or a named release, with Serde defaults, enum values and available tag history.
+- hooks.facts.dependencyTargets cites a Cargo target's locked dependency and local uses.
 - hooks.facts.docLinks cites an unresolved local Markdown fragment after an explicit doc-link repair request.
 - hooks.facts.dataSinks. After an explicit data-handling review naming one Rust field, reading its declaration lists the SQL, serde, log and file-write sinks its typed readers reach, and says a sink is redacted only when every value reaching it passed a redaction call.
 

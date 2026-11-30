@@ -1488,3 +1488,115 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     service.shutdown_reviewed()?;
     Ok(())
 }
+
+#[test]
+fn a_repeated_dependency_read_reaches_the_later_dispatcher_branch() -> Result<()> {
+    use airk_core::agent_assist::{
+        hook::{Observation, PromptDetector, extract_prompt_with_detectors, line_sha256},
+        settings::{SettingChange, SettingsApply},
+    };
+
+    const TARGET: &str = "src/handler.rs";
+    const SOURCE: &str = "fn handle(response: wire::Response) {\n    wire::Response::body_parts(&response);\n}\n";
+    let root = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    write(root.path(), TARGET, SOURCE)?;
+    write(
+        root.path(),
+        "Cargo.toml",
+        r#"[package]
+name = "reader"
+version = "0.4.0"
+
+[dependencies]
+wire = { package = "edge-client", version = "0.12" }
+"#,
+    )?;
+    write(
+        root.path(),
+        "Cargo.lock",
+        r#"version = 4
+
+[[package]]
+name = "reader"
+version = "0.4.0"
+dependencies = ["edge-client"]
+
+[[package]]
+name = "edge-client"
+version = "0.12.28"
+"#,
+    )?;
+    let service = common::Service::reviewed(root.path(), state.path(), "default");
+    common::call(root.path(), state.path(), "default", &["index"])?;
+    let ControlResponse::AgentSettings { document } =
+        service.request(ControlMethod::AgentSettings { section: String::new() })
+    else {
+        anyhow::bail!("missing global hook settings");
+    };
+    let configured = service.request(ControlMethod::AgentSettingsApply {
+        request: SettingsApply {
+            expected_revision: document.revision,
+            section: String::new(),
+            changes: [
+                ("hooks.facts.dependencyTargets", true),
+                ("hooks.facts.coveringTests", false),
+                ("hooks.facts.related", false),
+            ]
+            .into_iter()
+            .map(|(key, value)| SettingChange {
+                key: key.into(),
+                value: Some(value.into()),
+            })
+            .collect(),
+            restore_all: false,
+            remove_section: false,
+        },
+    });
+    assert!(matches!(configured, ControlResponse::AgentSettings { .. }));
+
+    let cwd = folder(root.path())?;
+    let (names, clues) = extract_prompt_with_detectors(
+        "`cargo build -p reader` fails in `handler.rs`: no method named `body_parts` found for `wire::Response`. Fix the compile error.",
+        &[PromptDetector::DependencyTarget],
+    );
+    assert_eq!(
+        clues.dependency_fix(),
+        Some(("wire", Some("reader"), Some("handler.rs")))
+    );
+    reply(service.request(event(
+        &cwd,
+        HookEventKind::UserPromptSubmit { names, clues },
+    )))?;
+
+    let path = format!("{cwd}/{TARGET}");
+    let read = || -> Result<_> {
+        let ControlMethod::AgentHook { mut event } = event(
+            &cwd,
+            HookEventKind::PostToolUse {
+                tool: ToolKind::Read,
+                paths: vec![path.clone()],
+            },
+        ) else {
+            unreachable!()
+        };
+        event.observations.push(Observation {
+            path: path.clone(),
+            first_line: Some(1),
+            last_line: Some(3),
+            line_sha256: SOURCE.lines().map(line_sha256).collect(),
+        });
+        reply(service.request(ControlMethod::AgentHook { event }))
+    };
+    let first = read()?;
+    assert_eq!(first.reason, HookReason::Added, "{first:?}");
+    let addition = first.add.context("C4 dependency hint")?;
+    assert!(addition.contains("0.12.28"), "{addition}");
+
+    let repeated = read()?;
+    // A duplicate C4 hint leaves the dispatcher open to later read handling.
+    // The fixture disables related hints, so that branch returns Disabled.
+    assert_eq!(repeated.reason, HookReason::Disabled, "{repeated:?}");
+    assert!(repeated.add.is_none());
+    Ok(())
+}

@@ -17,6 +17,7 @@ mod demo;
 mod evidence;
 mod render;
 mod api_docs;
+mod dependency_api;
 mod behavior;
 mod covering;
 mod configuration;
@@ -661,6 +662,18 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::ApiDeclaration {
                                 field: field.to_owned(),
                                 tag: tag.map(str::to_owned),
+                            },
+                        });
+                    }
+                    if s.fact_dependency_targets
+                        && let Some((selector, package, file)) = clues.dependency_fix()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::DependencyTarget {
+                                selector: selector.to_owned(),
+                                package: package.map(str::to_owned),
+                                file: file.map(str::to_owned),
                             },
                         });
                     }
@@ -1393,6 +1406,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_caller_regressions && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(regression::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_dependency_targets && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(dependency_api::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

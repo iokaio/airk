@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 178);
+    assert_eq!(fixture.prompts.len(), 179);
     let ids = fixture
         .prompts
         .iter()
@@ -66,6 +66,7 @@ fn intent(detector: PromptDetector) -> &'static str {
     match detector {
         PromptDetector::AcceptanceReview => "review_acceptance",
         PromptDetector::ApiDeclaration => "document_api",
+        PromptDetector::DependencyTarget => "fix_compile_error",
         PromptDetector::ChangeHandoff => "prepare_change_handoff",
         PromptDetector::Configuration => "change_configuration",
         PromptDetector::Contention => "fix_contended_write",
@@ -103,6 +104,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
     match detector {
         PromptDetector::AcceptanceReview => settings.fact_acceptance_criteria = true,
         PromptDetector::ApiDeclaration => settings.fact_api_declarations = true,
+        PromptDetector::DependencyTarget => settings.fact_dependency_targets = true,
         PromptDetector::ChangeHandoff => settings.fact_change_handoff = true,
         PromptDetector::Configuration => settings.fact_configuration_overrides = true,
         PromptDetector::Contention => settings.fact_contention_siblings = true,

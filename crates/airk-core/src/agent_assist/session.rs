@@ -184,6 +184,7 @@ pub enum TaskKind {
     ExpectationUpdate,
     /// N13 (A43): an explicit upgrade-guide request.
     UpgradeGuide,
+    DependencyTarget,
     /// N42 (A61): an explicit demo request and its audience constraints.
     DemoCheckpoints,
     ReleaseNotes,
@@ -239,6 +240,7 @@ pub enum TaskPayload {
     /// The one Markdown file the prompt names for the rewrite.
     ProseEdit(String),
     UpgradeGuide { from: String, to: String },
+    DependencyTarget { selector: String, package: Option<String>, file: Option<String> },
     /// The closed audience codes of the request, such as `no-cloud-account`.
     DemoCheckpoints(Vec<String>),
     ReleaseNotes(ReleaseNotesRequest),
@@ -310,6 +312,7 @@ impl TaskPayload {
             Self::ProfileConditionals(_) => TaskKind::ProfileConditionals,
             Self::ExpectationUpdate => TaskKind::ExpectationUpdate,
             Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,
+            Self::DependencyTarget { .. } => TaskKind::DependencyTarget,
             Self::DemoCheckpoints(_) => TaskKind::DemoCheckpoints,
             Self::ReleaseNotes(_) => TaskKind::ReleaseNotes,
             Self::ReviewChange { .. } => TaskKind::ReviewChange,

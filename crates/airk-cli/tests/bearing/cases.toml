@@ -19,6 +19,19 @@ repository = "munarium"
 commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
 files = ["server/src/munarium-server/src/config.rs"]
 
+# Public C4 dependency target fixture.
+[sources.munarium-c4]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/Cargo.toml",
+    "server/Cargo.lock",
+    "server/src/munarium-providers/Cargo.toml",
+    "server/src/munarium-providers/src/openai_compatible.rs",
+    "server/src/munarium-cli/Cargo.toml",
+]
+
 # Public N11 declaration fixture.
 [sources.munarium-n11]
 kind = "external"
@@ -1279,4 +1292,23 @@ events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/README.md"] }, observations = [{ path = "docs/README.md", first_line = 5, last_line = 5 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/README.md"] } },
+]
+
+[[cases]]
+id = "C4"
+subset = "dependency-target"
+variant = "inherited-reqwest"
+role = "positive"
+purpose = "`cargo build -p munarium-providers` fails with E0599 in `openai_compatible.rs`: no method named `bytes_stream` found for `reqwest::Response`. Fix the compile error."
+source = "munarium-c4"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Cite the consuming member's locked dependency, its inherited declaration and declared features, and the local use site. The diagnostic is seeded. The pinned source retains the working call. A different member's API supplies no evidence for the consumer."
+open = true
+requires_setting = "hooks.facts.dependencyTargets"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-providers/src/openai_compatible.rs"] }, observations = [{ path = "server/src/munarium-providers/src/openai_compatible.rs", first_line = 412, last_line = 429 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-providers/src/openai_compatible.rs"] } },
 ]

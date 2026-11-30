@@ -1,0 +1,371 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::super::budget::StopToken;
+use super::*;
+use airk_core::{
+    Citation, DocumentLocation,
+    agent_assist::{hook::line_sha256, settings::AssistSettings},
+};
+use std::{fs, sync::atomic::AtomicBool};
+
+const TARGET: &str = "apps/reader/src/handler.rs";
+const CONTROL: &str = "apps/dumper/src/main.rs";
+const ROOT: &str = r#"[workspace]
+members = ["apps/*"]
+exclude = ["apps/outside"]
+
+[workspace.package]
+version = "0.4.0"
+
+[workspace.dependencies]
+wire = { package = "edge-client", version = "0.12", features = ["json", "tls"], default-features = false }
+"#;
+const MEMBER: &str = r#"[package]
+name = "reader"
+version.workspace = true
+
+[dependencies]
+wire = { workspace = true, features = ["minimal"] }
+"#;
+const OTHER: &str = r#"[package]
+name = "dumper"
+version.workspace = true
+
+[dependencies]
+wire = { workspace = true, features = ["blocking"] }
+"#;
+const SOURCE: &str = r#"fn receive(request: wire::Request) {
+    let mut response = request.prepare().send().await;
+    response.chunk();
+    wire::Response::bounded(&mut response, "PRIVATE_API_CANARY");
+}
+"#;
+const LOCK: &str = r#"version = 4
+
+[[package]]
+name = "reader"
+version = "0.4.0"
+dependencies = ["edge-client 0.12.28"]
+
+[[package]]
+name = "dumper"
+version = "0.4.0"
+dependencies = ["edge-client 0.12.28"]
+
+[[package]]
+name = "edge-client"
+version = "0.12.28"
+source = "registry+https://PRIVATE_LOCK_CANARY.invalid/index"
+
+[[package]]
+name = "edge-client"
+version = "0.12.31"
+source = "registry+https://PRIVATE_LOCK_CANARY.invalid/index"
+
+[[package]]
+name = "edge-client"
+version = "0.13.4"
+source = "registry+https://PRIVATE_LOCK_CANARY.invalid/index"
+"#;
+
+fn put(root: &Path, path: &str, text: &str) {
+    let path = root.join(path);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, text).unwrap();
+}
+
+fn tree(root: &Path) {
+    put(root, "Cargo.toml", ROOT);
+    put(root, "apps/reader/Cargo.toml", MEMBER);
+    put(root, "apps/dumper/Cargo.toml", OTHER);
+    put(root, "Cargo.lock", LOCK);
+    put(root, TARGET, SOURCE);
+    put(root, CONTROL, SOURCE);
+}
+
+fn observed(path: &str, source: &str, line: u32) -> Observation {
+    let text = source.lines().nth(line as usize - 1).unwrap();
+    Observation {
+        path: path.into(),
+        first_line: Some(line),
+        last_line: Some(line),
+        line_sha256: vec![line_sha256(text)],
+    }
+}
+
+fn hit(path: &str, text: &str) -> Hit {
+    let end = text.lines().count();
+    Hit {
+        citation: Citation {
+            path: path.into(),
+            content_hash: "bounded-retrieval-evidence".into(),
+            start_line: 1,
+            end_line: end,
+            location: DocumentLocation::Lines { start: 1, end },
+        },
+        text: text.into(),
+        truncated: false,
+    }
+}
+
+fn request() -> Request<'static> {
+    Request {
+        selector: "wire",
+        package: Some("reader"),
+        file: None,
+    }
+}
+
+fn scan(cancel: &AtomicBool) -> ScanBudget<'_> {
+    ScanBudget::new(StopToken::new(cancel, None), SCAN_LIMITS)
+}
+
+fn wording() -> Wording {
+    Wording {
+        full: false,
+        prefix: false,
+        wiki: false,
+        max_bytes: 4096,
+    }
+}
+
+fn resolve(root: &Path, request: &Request<'_>, path: &str, records: &[Hit]) -> Option<String> {
+    prepare(
+        root,
+        &[observed(path, SOURCE, 3)],
+        request,
+        &[],
+        records,
+        &scan(&AtomicBool::new(false)),
+        wording(),
+    )
+    .map(VerifiedFact::into_text)
+}
+
+#[test]
+fn inherited_alias_and_exact_lock_edge_bind_the_consuming_target() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let fact = resolve(
+        dir.path(),
+        &request(),
+        TARGET,
+        &[hit("apps/dumper/Cargo.toml", OTHER)],
+    )
+    .unwrap();
+    for want in [
+        "Consumer reader: apps/reader/Cargo.toml:6 declares wire for package edge-client (requirement 0.12).",
+        "Inherited entry: Cargo.toml:9.",
+        "Resolved version 0.12.28: Cargo.lock:15.",
+        "Declared features [json, minimal, tls], default-features off.",
+        "Other locked version 0.12.31: Cargo.lock:20.",
+        "Other locked version 0.13.4: Cargo.lock:25.",
+        "Related receiver call apps/reader/src/handler.rs:3: chunk.",
+        "In-crate use apps/reader/src/handler.rs:4: bounded.",
+    ] {
+        assert!(fact.contains(want), "{want}\n{fact}");
+    }
+    for canary in [
+        "PRIVATE_API_CANARY",
+        "PRIVATE_LOCK_CANARY",
+        "registry+",
+        "&mut response",
+    ] {
+        assert!(!fact.contains(canary), "{fact}");
+    }
+}
+
+#[test]
+fn another_members_locked_version_is_reported_without_its_rust_uses() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let alternate = OTHER.replace(
+        "workspace = true, features = [\"blocking\"]",
+        "package = \"edge-client\", version = \"0.13\", features = [\"json\", \"minimal\", \"tls\"], default-features = false",
+    );
+    let lock = LOCK.replace(
+        "name = \"dumper\"\nversion = \"0.4.0\"\ndependencies = [\"edge-client 0.12.28\"]",
+        "name = \"dumper\"\nversion = \"0.4.0\"\ndependencies = [\"edge-client 0.13.4\"]",
+    );
+    put(dir.path(), "Cargo.lock", &lock);
+    put(dir.path(), "Cargo.toml", &format!("{ROOT}\n{MEMBER}"));
+    put(dir.path(), "src/handler.rs", SOURCE);
+    put(dir.path(), "apps/dumper/Cargo.toml", &alternate);
+    let sibling = hit("apps/dumper/Cargo.toml", &alternate);
+    let wrong_site = hit(CONTROL, "fn x() { wire::Response::unrelated(); }");
+    let fact = prepare(
+        dir.path(),
+        &[observed("src/handler.rs", SOURCE, 3)],
+        &request(),
+        &[wrong_site],
+        std::slice::from_ref(&sibling),
+        &scan(&AtomicBool::new(false)),
+        wording(),
+    )
+    .unwrap()
+    .into_text();
+    assert!(
+        fact.contains("Another member dumper uses 0.13.4 with features [json, minimal, tls]"),
+        "{fact}"
+    );
+    assert!(!fact.contains("unrelated"), "{fact}");
+    put(dir.path(), "apps/dumper/Cargo.toml", OTHER);
+    let stale = resolve(dir.path(), &request(), "src/handler.rs", &[sibling]).unwrap();
+    assert!(!stale.contains("Another member"), "{stale}");
+}
+
+#[test]
+fn a_different_target_read_does_not_supply_its_api_to_the_consumer() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    assert!(resolve(dir.path(), &request(), CONTROL, &[]).is_none());
+
+    let outside = hit("apps/outside/Cargo.toml", OTHER);
+    let separate = hit("clients/dumper/Cargo.toml", OTHER);
+    let fact = resolve(dir.path(), &request(), TARGET, &[outside, separate]).unwrap();
+    assert!(!fact.contains("Another member"), "{fact}");
+}
+
+#[test]
+fn stale_or_ambiguous_edges_leave_the_ordinary_hook_available() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let mut stale = observed(TARGET, SOURCE, 3);
+    stale.line_sha256[0] = line_sha256("mutated read");
+    assert!(
+        prepare(
+            dir.path(),
+            &[stale],
+            &request(),
+            &[],
+            &[],
+            &scan(&AtomicBool::new(false)),
+            wording()
+        )
+        .is_none()
+    );
+    for bad_lock in [
+        LOCK.replace("edge-client 0.12.28", "edge-client"),
+        LOCK.replace("edge-client 0.12.28", "edge-client 0.13.4"),
+    ] {
+        put(dir.path(), "Cargo.lock", &bad_lock);
+        assert!(resolve(dir.path(), &request(), TARGET, &[]).is_none());
+    }
+    put(dir.path(), "Cargo.lock", LOCK);
+    put(
+        dir.path(),
+        "apps/reader/Cargo.toml",
+        &format!("{MEMBER}\n[target.'cfg(windows)'.dependencies]\nwire = \"0.12\"\n"),
+    );
+    assert!(resolve(dir.path(), &request(), TARGET, &[]).is_none());
+}
+
+#[test]
+fn disabled_and_over_bound_inputs_are_silent() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let obs = [observed(TARGET, SOURCE, 3)];
+    assert!(!eligible(
+        AssistSettings::default().fact_dependency_targets,
+        &obs
+    ));
+    assert!(eligible(true, &obs));
+    put(
+        dir.path(),
+        "Cargo.lock",
+        &format!("{LOCK}\n#{}\n", "x".repeat(MAX_LOCK_BYTES)),
+    );
+    assert!(resolve(dir.path(), &request(), TARGET, &[]).is_none());
+    put(dir.path(), "Cargo.lock", LOCK);
+    put(
+        dir.path(),
+        "Cargo.toml",
+        &format!("{ROOT}\n#{}\n", "x".repeat(MAX_MANIFEST_BYTES)),
+    );
+    assert!(resolve(dir.path(), &request(), TARGET, &[]).is_none());
+}
+
+#[test]
+fn typed_receivers_can_bind_an_unqualified_method_and_unrelated_calls_cannot() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    let request = Request {
+        selector: "changed",
+        package: Some("reader"),
+        file: None,
+    };
+    let typed = "fn invoke(value: &mut wire::Client) {\n    value.changed();\n}\n";
+    put(dir.path(), TARGET, typed);
+    let fact = prepare(
+        dir.path(),
+        &[observed(TARGET, typed, 2)],
+        &request,
+        &[],
+        &[],
+        &scan(&AtomicBool::new(false)),
+        wording(),
+    )
+    .unwrap()
+    .into_text();
+    assert!(fact.contains("In-crate use apps/reader/src/handler.rs:2: changed."));
+    let unrelated = "fn invoke(value: &mut String) {\n    value.changed();\n}\n";
+    put(dir.path(), TARGET, unrelated);
+    assert!(
+        prepare(
+            dir.path(),
+            &[observed(TARGET, unrelated, 2)],
+            &request,
+            &[],
+            &[],
+            &scan(&AtomicBool::new(false)),
+            wording()
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn local_imports_can_shadow_the_dependency_in_both_request_modes() {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    for import in [
+        "use crate::wire;",
+        "use crate::{wire, tasks};",
+        "use super::wire;",
+        "use crate::local::*;",
+    ] {
+        let source = format!("{import}\nfn body() {{ wire::Response::bounded(); }}\n");
+        put(dir.path(), TARGET, &source);
+        for selector in ["wire", "bounded"] {
+            let request = Request {
+                selector,
+                package: Some("reader"),
+                file: Some("handler.rs"),
+            };
+            assert!(
+                prepare(
+                    dir.path(),
+                    &[observed(TARGET, &source, 2)],
+                    &request,
+                    &[],
+                    &[],
+                    &scan(&AtomicBool::new(false)),
+                    wording()
+                )
+                .is_none()
+            );
+        }
+    }
+}
+
+#[test]
+fn c4_keeps_its_hook_future_out_of_the_shared_stack_frame() {
+    fn inline_bytes<F: std::future::Future>(
+        _: impl FnOnce(&'static Context<'static>) -> F,
+    ) -> usize {
+        std::mem::size_of::<F>()
+    }
+    assert_eq!(
+        inline_bytes(|cx| after_read(cx, "", "", &[], Instant::now())),
+        std::mem::size_of::<usize>()
+    );
+}

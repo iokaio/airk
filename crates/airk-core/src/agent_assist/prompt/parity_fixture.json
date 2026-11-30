@@ -2,6 +2,16 @@
   "baseline": "3677cef65001965ab6905697aa0b682d0036222b",
   "prompts": [
     {
+      "id": "bearing/C4/compiler-error/positive",
+      "prompt": "Fix the compile error for crate `wire`.",
+      "expected": [
+        [],
+        {"symptoms": ["error"], "intent": "fix"}
+      ],
+      "allowed_intent": "fix_compile_error",
+      "enabled_identifiers": ["wire"]
+    },
+    {
       "id": "prompt-tests/control-01",
       "prompt": "Explain the wire format.",
       "expected": [

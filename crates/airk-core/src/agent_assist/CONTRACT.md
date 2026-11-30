@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 162 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 163 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2117,6 +2117,38 @@ verification and verified admission. The resolver rechecks the rooted
 Git tag map and the hook rechecks the slot and turn. The pinned public
 fixture names an untagged destination and stays open under this tagged
 contract.
+
+## Decision A46: resolve the Cargo dependency API for the consuming target (Bearing C4)
+
+The closed A14 intent `fix_compile_error` accepts an explicit positive
+compile repair request with a dependency path or identifier. It can carry an
+explicit Cargo package or Rust path. A64's request detector and prompt permit
+install a typed, root-bound slot. Older services reject the intent and fail
+open without retry.
+
+A fingerprinted Rust read in a package's `src/` can anchor a normal dependency
+entry, including aliases and workspace inheritance. The consuming member's
+lock edge must resolve uniquely. The fact cites the entry, any inherited
+entry, the locked version and declared features. Optional, target-specific
+and ambiguous dependencies fall through. Transitive unification and actual
+command-line features remain unverified.
+
+Checked local calls with an unambiguous dependency path or a typed receiver
+supply locations. A derived receiver is a related use. The slice does not
+resolve method signatures. A shadowing import, alias or module suppresses
+the use evidence. A candidate member comparison requires its complete live
+manifest to match the index hint. The consumer must itself declare the
+workspace for a comparison to fit the two-manifest limit.
+
+A64 bounds two index searches and the blocking scan inside one resolution.
+The reader handles up to two manifests (64 KiB each), one lockfile (256 KiB)
+and up to two same-directory Rust neighbors in addition to the anchor.
+Rooted evidence and guarded rendering produce the fact. Atomic admission
+checks the slot ID and turn ticket, and the worktree qualifies deduplication.
+The hook never runs Cargo or queries a registry.
+
+`hooks.facts.dependencyTargets` defaults off and enters the settings digest.
+Event, reply and persisted session shapes are unchanged.
 
 ## Decision A48: a caption's measure against its cited source (Bearing N38)
 

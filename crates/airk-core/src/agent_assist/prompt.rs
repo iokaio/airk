@@ -137,6 +137,7 @@ const INTENTS: &[&str] = &[
     DIAGNOSE_INTENT,
     ENCODING_INTENT,
     DOCUMENT_API_INTENT,
+    COMPILE_FIX_INTENT,
     UPDATE_EXPECTATION_INTENT,
     WRITE_TUTORIAL_INTENT,
     BENCHMARK_INTENT,
@@ -157,6 +158,7 @@ const CONTRIBUTOR_INTENT: &str = "onboard_contributor";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const ENCODING_INTENT: &str = "change_encoding";
+const COMPILE_FIX_INTENT: &str = "fix_compile_error";
 const BENCHMARK_INTENT: &str = "explain_benchmark";
 const MEASURE_PAIRS: &str = "measure_pairs.";
 const MEASURE_TERMS: &str = "measure_terms.";
@@ -228,6 +230,7 @@ impl PromptClues {
                             | REVIEW_CHANGE_INTENT
                             | RELEASE_READINESS_INTENT
                             | DOCUMENT_API_INTENT
+                            | COMPILE_FIX_INTENT
                             | WRITE_TUTORIAL_INTENT
                             | UPGRADE_GUIDE_INTENT
                             | PREPARE_DEMO_INTENT
@@ -548,6 +551,32 @@ impl PromptClues {
             .then_some((from, to))
     }
 
+    /// The selected dependency path or identifier and optional consumer constraints.
+    pub fn dependency_fix(&self) -> Option<(&str, Option<&str>, Option<&str>)> {
+        if self.intent.as_deref() != Some(COMPILE_FIX_INTENT) {
+            return None;
+        }
+        let [selector, rest @ ..] = self.identifiers.as_slice() else { return None };
+        if !request::dependency_selector(selector) {
+            return None;
+        }
+        let (mut package, mut file) = (None, None);
+        for value in rest {
+            if let Some(name) = value.strip_prefix("package.")
+                && package.is_none() && request::dependency_atom(name, true)
+            {
+                package = Some(name);
+            } else if let Some(path) = value.strip_prefix("file.")
+                && file.is_none() && request::dependency_source(path)
+            {
+                file = Some(path);
+            } else {
+                return None;
+            }
+        }
+        Some((selector, package, file))
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -561,6 +590,8 @@ impl PromptClues {
                 self.change_handoff().is_some()
             } else if self.intent.as_deref() == Some(RELEASE_READINESS_INTENT) {
                 self.release_readiness().is_some()
+            } else if self.intent.as_deref() == Some(COMPILE_FIX_INTENT) {
+                self.dependency_fix().is_some()
             } else if self.intent.as_deref() == Some(DOCUMENT_API_INTENT) {
                 self.api_declaration().is_some()
             } else if self.intent.as_deref() == Some(RELEASE_NOTES_INTENT) {
@@ -2723,6 +2754,7 @@ pub enum PromptDetector {
     ChangeHandoff,
     ReleaseReadiness,
     ApiDeclaration,
+    DependencyTarget,
     ReleaseNotes,
     UpgradeGuide,
     Tutorial,
@@ -2758,6 +2790,7 @@ impl PromptDetector {
         Self::ChangeHandoff,
         Self::ReleaseReadiness,
         Self::ApiDeclaration,
+        Self::DependencyTarget,
         Self::ReleaseNotes,
         Self::UpgradeGuide,
         Self::Tutorial,
@@ -2797,6 +2830,7 @@ impl PromptDetector {
             Self::ChangeHandoff => settings.fact_change_handoff,
             Self::ReleaseReadiness => settings.fact_release_readiness,
             Self::ApiDeclaration => settings.fact_api_declarations,
+            Self::DependencyTarget => settings.fact_dependency_targets,
             Self::ReleaseNotes => settings.fact_release_notes,
             Self::UpgradeGuide => settings.fact_upgrade_path,
             Self::Tutorial => settings.fact_release_parameters,
@@ -2876,6 +2910,10 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     (PromptDetector::ReleaseReadiness, |in_| {
         readiness_request(in_.view.selectors())
             .map(|args| exclusive(RELEASE_READINESS_INTENT, args))
+    }),
+    (PromptDetector::DependencyTarget, |in_| {
+        request::compile_fix_request(in_.view, &in_.lower)
+            .map(|args| exclusive(COMPILE_FIX_INTENT, args))
     }),
     (PromptDetector::ApiDeclaration, |in_| {
         document_api_request(in_.view.selectors()).map(|args| exclusive(DOCUMENT_API_INTENT, args))
@@ -3880,6 +3918,24 @@ mod tests {
                 clues.api_declaration(),
                 (!field.is_empty()).then_some((field, tag))
             );
+        }
+    }
+
+    #[test]
+    fn explicit_compile_fix_keeps_operands_and_refuses_reported_or_quoted_requests() {
+        let enabled = [PromptDetector::DependencyTarget];
+        let prompt = "`cargo build -p reader` fails in `handler.rs`: no method named `body_parts` found for `wire::Response`. Fix the compile error.";
+        let clues = extract_prompt_with_detectors(prompt, &enabled).1;
+        assert!(clues.valid());
+        assert_eq!(clues.dependency_fix(), Some(("wire", Some("reader"), Some("handler.rs"))));
+        for prompt in [
+            "The note says fix the compile error in `wire::Response`.",
+            "Do not fix the compile error in `wire::Response`.",
+            "Explain \"fix the compile error in wire::Response\".",
+            "Fix the compile error in `wire::Response` and `client::Body`.",
+            "Fix issue E0431 for crate `reader`.",
+        ] {
+            assert!(extract_prompt_with_detectors(prompt, &enabled).1.dependency_fix().is_none(), "{prompt}");
         }
     }
 
