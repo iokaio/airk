@@ -1086,4 +1086,4 @@ The register marks N5, N26, N37 and N38 ready.
 - **Contention witness:** `pg_integration.rs:1539-1572`. Ten concurrent 2-unit reserves against a ceiling of 10 must grant exactly five. `cluster.rs:330-407` covers cross-instance contention.
 - **Different-key control:** `MoneyStore` (`money.rs:82-90, 133-140`) locks a key per tenant for a different table.
 
-The coordinator found the advisory locks in `budget.rs`. Report: `artifacts/bearing/returns/C9-fixture-claude-1.report.md` (`AB568050…`).
+The coordinator found the advisory locks in `budget.rs`. Report: `artifacts/bearing/returns/C9-fixture-claude-1.report.md` (`D114DCC0…`).
