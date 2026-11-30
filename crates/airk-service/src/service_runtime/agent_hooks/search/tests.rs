@@ -45,6 +45,25 @@ fn found_reply() -> FindReply {
 }
 
 #[test]
+fn scoped_transport_annotations_leave_strict_search_evidence_intact() {
+    let reply = found_reply();
+    let mut wire = serde_json::to_value(&reply).unwrap();
+    wire["read_scope"] = serde_json::json!({"index_ids": ["synthetic"], "source": "named"});
+    wire["request_id"] = serde_json::json!("fixture-attempt");
+    wire["scope_observation"] = serde_json::json!({"qualifier": "selected_subset"});
+    assert_eq!(decode_reply(wire.clone()), Some(reply));
+
+    wire["dropped"] = serde_json::json!(1);
+    let incomplete = decode_reply(wire.clone()).unwrap();
+    assert!(matches!(
+        classify(&incomplete, 2),
+        SearchCompleteness::Incomplete
+    ));
+    wire["extra_evidence"] = serde_json::json!(true);
+    assert!(decode_reply(wire).is_none());
+}
+
+#[test]
 fn complete_pages_can_be_empty_or_contain_results() {
     for (reply, lines) in [(empty_reply(), vec![]), (found_reply(), vec![2])] {
         let SearchCompleteness::Complete(proof) = classify(&reply, 2) else {

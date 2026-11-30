@@ -2,6 +2,17 @@
 //! Proof that a particular index reply completed inside the requested page.
 
 use airk_core::agent_assist::tools::{FIND_SCHEMA, FindReply, Outcome};
+use serde_json::Value;
+
+/// Decode the typed body of a canonical find reply. The scoped read adds
+/// these transport annotations separately from the search evidence.
+pub(super) fn decode_reply(mut value: Value) -> Option<FindReply> {
+    let fields = value.as_object_mut()?;
+    for field in ["read_scope", "request_id", "scope_observation"] {
+        fields.remove(field);
+    }
+    serde_json::from_value(value).ok()
+}
 
 pub(super) struct CompleteSearch<'a> {
     reply: &'a FindReply,
