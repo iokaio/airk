@@ -1016,3 +1016,8 @@ Report: `artifacts/bearing/returns/N23-fixture-copilot-1.report.md` (`B62B7D20â€
 - **Coverage gap:** none of the three repositories records speaker turns or an owner with an explicit due date. A seeded 12-line transcript, grounded in these decisions and using roles only, covers them. Its only dated action is seeded and marked.
 
 The coordinator checked ledger line 18. Report: `artifacts/bearing/returns/N37-fixture-claude-1.report.md` (`51059070â€¦`).
+
+**Dispatches:**
+
+- **N38-fixture-claude-1:** Claude worker, dispatch `ctx_4e42dac10895`. Stakeholder-brief fixture: a headline with its qualifications, a caveat lost in rendering, and an internal-only number.
+- **N42-fixture-copilot-1:** Copilot, dispatch `ctx_cd4b324cf526`. Demo fixture: a runnable example, its prerequisites, and an example invalid for the stated audience.
