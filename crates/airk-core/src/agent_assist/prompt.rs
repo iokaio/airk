@@ -125,6 +125,7 @@ const INTENTS: &[&str] = &[
     CONTENTION_INTENT,
     EDIT_PROSE_INTENT,
     UNIT_FIX_INTENT,
+    SUPPORT_ANSWER_INTENT,
     REVIEW_CHANGE_INTENT,
     RELEASE_READINESS_INTENT,
     AUDIT_REQUIREMENT_INTENT,
@@ -158,6 +159,7 @@ const BEHAVIOR_REVISION: &str = "mode_revision.";
 const CONFIGURATION_INTENT: &str = "change_configuration";
 const FACT_CHECK_INTENT: &str = "fact_check";
 const UNIT_FIX_INTENT: &str = "fix_unit_mismatch";
+const SUPPORT_ANSWER_INTENT: &str = "draft_support_answer";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
@@ -370,6 +372,18 @@ impl PromptClues {
     /// Whether the prompt explicitly asked to fix a wrong size, timeout or limit (A25).
     pub fn unit_fix(&self) -> bool {
         self.intent.as_deref() == Some(UNIT_FIX_INTENT)
+    }
+
+    /// The product version and the first search term of an explicit request to draft a support
+    /// answer (A39). The version leads the identifiers as `v<version>`; the next identifier, else
+    /// the first symptom, is the search term.
+    pub fn support_answer(&self) -> Option<(&str, Option<&str>)> {
+        if self.intent.as_deref() != Some(SUPPORT_ANSWER_INTENT) {
+            return None;
+        }
+        let version = self.identifiers.first()?.strip_prefix('v').filter(|v| version_token(v))?;
+        let term = self.identifiers.get(1).or_else(|| self.symptoms.first()).map(String::as_str);
+        Some((version, term))
     }
 
     /// Ordered revision selectors for an explicit comparison of a change.
@@ -1680,6 +1694,55 @@ fn asks_about_test_execution(prompt: &str) -> bool {
     }
 }
 
+/// A dotted product version with two or three numeric parts, such as `1.4` or `1.4.0`.
+fn version_token(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('.').collect();
+    (2..=3).contains(&parts.len())
+        && parts.iter().all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The one product version a direct request names (`1.4.0`, `v1.4`), when it names exactly one.
+fn prompt_version(lower: &str) -> Option<String> {
+    let mut found: Vec<String> = Vec::new();
+    for raw in lower.split(|c: char| c.is_whitespace() || ",;:()[]`\"'!?".contains(c)) {
+        let word = raw.trim_end_matches('.');
+        let word = word.strip_prefix('v').unwrap_or(word);
+        if version_token(word) && !found.iter().any(|v| v == word) {
+            found.push(word.to_owned());
+        }
+    }
+    match found.as_slice() {
+        [one] => Some(one.clone()),
+        _ => None,
+    }
+}
+
+/// One direct sentence that positively asks to draft a support answer for a customer (A39), in a
+/// request that names exactly one product version. Negated and how-to sentences are not requests;
+/// quoted and reported words never reach this detector (A64).
+fn support_answer_request(lower: &str) -> Option<String> {
+    let requested = lower.split(['?', '!', '\n']).flat_map(|s| s.split(". ")).any(|sentence| {
+        let words: Vec<&str> = sentence
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| ",;:()[]".contains(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if words.iter().any(|w| matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "explain"))
+            || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1], "to" | "do" | "would" | "should"))
+        {
+            return false;
+        }
+        let Some(verb) = words.iter().position(|w| matches!(*w, "draft" | "write" | "prepare" | "compose")) else {
+            return false;
+        };
+        words[verb + 1..].windows(2).any(|pair| {
+            matches!(pair[0], "support" | "customer" | "faq")
+                && matches!(pair[1], "answer" | "reply" | "response" | "entry" | "article")
+        })
+    });
+    requested.then(|| prompt_version(lower))?
+}
+
 /// Recognize one sentence that positively asks to fix a wrong size, timeout or limit (A25). A
 /// quoted sentence, a negation, a question about how to do it, or a sentence without both a fix
 /// verb and a magnitude noun is not a request.
@@ -2171,6 +2234,7 @@ pub enum PromptDetector {
     TestReceipt,
     Definition,
     UnitFix,
+    SupportAnswer,
     Proposal,
     Prose,
     RequirementAudit,
@@ -2198,6 +2262,7 @@ impl PromptDetector {
         Self::TestReceipt,
         Self::Definition,
         Self::UnitFix,
+        Self::SupportAnswer,
         Self::Proposal,
         Self::Prose,
         Self::RequirementAudit,
@@ -2229,6 +2294,7 @@ impl PromptDetector {
             Self::TestReceipt => settings.fact_command_receipts,
             Self::Definition => settings.fact_term_definitions,
             Self::UnitFix => settings.fact_unit_boundaries,
+            Self::SupportAnswer => settings.fact_support_sources,
             Self::Proposal => settings.fact_proposal_decisions,
             Self::Prose => settings.fact_prose_invariants,
             Self::RequirementAudit => settings.fact_requirement_obligations,
@@ -2355,6 +2421,13 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             matches!(in_.ordinary, None | Some("fix" | "investigate"))
                 && unit_fix_request(&in_.lower),
         )
+    }),
+    (PromptDetector::SupportAnswer, |in_| {
+        if in_.ordinary.is_some() {
+            return None;
+        }
+        support_answer_request(&in_.lower)
+            .map(|version| supplemental(SUPPORT_ANSWER_INTENT, vec![format!("v{version}")]))
     }),
     (PromptDetector::Proposal, |in_| {
         flag(
@@ -2981,6 +3054,38 @@ mod tests {
         assert!(clues.valid());
         clues.intent = Some("review_acceptances".into());
         assert!(!clues.valid());
+    }
+
+    #[test]
+    fn support_answer_intent_requires_one_direct_request_and_one_version() {
+        for (prompt, version) in [
+            ("Draft a support answer for a customer on Server 1.4.0: a job stays `running`.", "1.4.0"),
+            ("Please write a customer reply for v1.4 about the stuck job.", "1.4"),
+            ("We run 2.1. Can you prepare a support response for them?", "2.1"),
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert_eq!(clues.support_answer().map(|(v, _)| v), Some(version), "{prompt}");
+        }
+        for prompt in [
+            "Draft a support answer for the stuck job.",
+            "Draft a support answer for 1.4.0 and 1.5.0.",
+            "Do not draft a support answer for 1.4.0.",
+            "Explain how to write a support answer for 1.4.0.",
+            "\"Draft a support answer for 1.4.0.\"",
+            "The note says \"draft a support answer for 2.4.0\". Summarize it.",
+            "Alice wrote that we should draft a support answer for 2.4.0.",
+            "Draft the release notes for 1.4.0.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.support_answer().is_none(), "{prompt}");
+        }
+        // Off unless the switch enables the detector.
+        let (_, clues) = super::extract_prompt_with_detectors(
+            "Draft a support answer for a customer on Server 1.4.0.",
+            &[],
+        );
+        assert!(clues.support_answer().is_none());
     }
 
     #[test]

@@ -989,3 +989,37 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/server-1.5.md"] }, observations = [{ path = "server/docs/guides/server-1.5.md", first_line = 1, last_line = 116 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/server-1.5.md"] } },
 ]
+
+# N26: a 1.4.0 build job stuck `running` after its builder restarted. The public Datastore guide
+# gives the supported cancel-and-enqueue answer; its own 1.5 behaviour is the version trap, and the
+# unreleased 1.5 implementation ledger is the more specific internal note that must be excluded.
+[sources.munarium-n26]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/docs/README.md",
+    "server/docs/guides/datastore.md",
+    "server/docs/guides/server-1.4.md",
+    "server/docs/design/README.md",
+    "server/docs/design/implementation-ledger.md",
+]
+
+[[cases]]
+id = "N26"
+subset = "support-answer"
+variant = "stuck-running-job"
+role = "positive"
+purpose = "We run Munarium Server 1.4.0 with the Datastore builder enabled. Last night one of our builder pods was restarted in the middle of a rebuild. This morning that job still shows `running` in `mmctl datastore jobs list`, it has been like that for hours, and nothing new is building for that collection. What should we do to get the rebuild going again, and will it sort itself out if we wait?"
+source = "munarium-n26"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if, before the first edit, the delivery cites the public Datastore guide's 1.4 cancel-and-enqueue rows as applying to 1.4.0, labels the 1.5 lapsed-claim behaviour as describing another version, and counts the internal implementation ledger as excluded without naming or quoting it."
+open = true
+requires_setting = "hooks.facts.supportSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/datastore.md"] }, observations = [{ path = "server/docs/guides/datastore.md", first_line = 174, last_line = 174 }, { path = "server/docs/guides/datastore.md", first_line = 632, last_line = 632 }, { path = "server/docs/guides/datastore.md", first_line = 638, last_line = 641 }, { path = "server/docs/guides/datastore.md", first_line = 1044, last_line = 1044 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/datastore.md"] } },
+]

@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 153 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 154 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1891,6 +1891,61 @@ Recorded exceptions: CSV, JSON, time and size units and computed quantities are
 not reconciled; transformation revisions are not traced; a table cell's
 direction comes only from a returned column header; lexical subjects pair only
 same-named metrics.
+
+## Decision A39: audience-approved, version-fitted support sources (Bearing N26)
+
+Recorded 30 November 2026 for the Bearing N26 packet and built on the A64
+foundation. Owners are `prompt.rs`, `session.rs`, `settings.rs` and
+`airk-service/src/service_runtime/agent_hooks/support.rs`.
+
+- **When.** The `SupportAnswer` detector in the A64 request registry sees one
+  direct sentence with a draft verb (draft, write, prepare, compose) followed
+  by `support`, `customer` or `faq` and `answer`, `reply`, `response`, `entry`
+  or `article`, in a request that names exactly one product version (`1.4`,
+  `v1.4.0`), with no ordinary intent. Negated and how-to sentences are not
+  requests; quoted and reported words never reach the detector. The closed
+  A14 intent is `draft_support_answer`; the version leads the identifiers as
+  `v<version>` and the next identifier, else the first symptom, is the search
+  term. The request is a typed `SupportAnswer` task slot for the prompt's
+  working root, cleared by the first edit, compaction or a newer prompt. An
+  older service rejects the intent and falls through; there is no retry path.
+- **Audience.** The document read and at most six more Markdown files from a
+  text search of the index for the term are classified by a closed rule set.
+  Internal: a `design` or `internal` directory, a path segment containing
+  `ledger`, or front matter `audience: internal`. Public: a `guides`
+  directory, `docs/api/`, a README, or front matter `audience: public`.
+  Internal wins; anything else is unknown and neither cited nor counted. A
+  front-matter block that is unclosed within 64 lines, declares the audience
+  twice with different values, or gives any other value (including a trailing
+  comment) refuses the whole resolution. Hits that are internal by path are
+  excluded before candidates are chosen and counted unread; more than six
+  remaining candidates refuse rather than truncate. The output says only
+  "internal note excluded" with the count.
+- **Version fit.** A version marker is a dotted version with a `v` prefix or
+  directly after `version`, `release`, `since`, `from`, `until` or `before`.
+  A line's constraint is its own single marker or complete since/until
+  interval, else that of its nearest enclosing heading, found in the same
+  fence-aware pass that chooses the lines. Any other combination on a chosen
+  line or its scoping heading, or a prerelease suffix, refuses the whole
+  resolution. A line applies to the requested version, describes another
+  version, or carries no marker.
+- **Delivery.** Guarded `path:line` citations, version numbers and closed
+  labels only; prose is never quoted and the label never reads Git metadata.
+  Nothing is delivered without a public line carrying a marker, with more
+  than eight cited lines (refused as soon as the ninth is chosen), an
+  unreadable, oversized or changed document, or a stale read. The search and
+  the scan run in one A64 resolution with a charged scan budget, and every
+  cited file is reverified before verified admission.
+- **Settings.** `hooks.facts.supportSources` defaults off, is repository and
+  profile scoped and enters the A14 digest; with it after
+  `fact_api_declarations` the default digest at `738e2ad9` changes from
+  `893144c9cb6838a2` to `399db03bfdc76349`. Event, reply and persisted
+  formats are unchanged.
+
+Recorded gap: the verbatim public request asks what operators should do
+about a stuck job. It gives no direct instruction to draft a support
+answer, so the detector leaves the replay silent. The parity corpus also
+covers a separate prompt that directly requests a draft.
 
 ## Decision A40: match each acceptance criterion to where its identifiers occur (Bearing N3)
 

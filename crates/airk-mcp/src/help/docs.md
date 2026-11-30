@@ -706,6 +706,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.diagnosticBranches defaults off. One read names one method's .Debug branches and a trigger. The message selects nothing.
 - hooks.facts.commandReceipts is global. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.
 - hooks.facts.contentionSiblings cites a protected Rust SQL writer for the same key and its contention test.
+- hooks.facts.supportSources: for a support answer naming one version, a Markdown read cites public lines by version fit and counts internal notes excluded.
 
 ## settings-hook-code-facts
 title: Which code and data hook facts can I turn on?

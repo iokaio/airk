@@ -182,6 +182,8 @@ pub enum TaskKind {
     ProseEdit,
     /// C5 (A34): an explicit request to change a persisted encoding.
     PersistedEncoding,
+    /// N26 (A39): an explicit request to draft a support answer for one product version.
+    SupportAnswer,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -216,6 +218,8 @@ pub enum TaskPayload {
     /// N3's explicit request to review a change against its requirement.
     AcceptanceReview,
     PersistedEncoding(Vec<String>),
+    /// The requested product version and the first search term.
+    SupportAnswer { version: String, term: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -256,6 +260,7 @@ impl TaskPayload {
             Self::ProposalCheck => TaskKind::ProposalCheck,
             Self::ProseEdit(_) => TaskKind::ProseEdit,
             Self::PersistedEncoding(_) => TaskKind::PersistedEncoding,
+            Self::SupportAnswer { .. } => TaskKind::SupportAnswer,
         }
     }
 }

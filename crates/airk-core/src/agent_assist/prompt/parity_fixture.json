@@ -1960,6 +1960,26 @@
       "enabled_identifiers": [
         "user_email"
       ]
+    },
+    {
+      "id": "bearing/N26/stuck-running-job/positive",
+      "prompt": "We run Munarium Server 1.4.0 with the Datastore builder enabled. Last night one of our builder pods was restarted in the middle of a rebuild. This morning that job still shows `running` in `mmctl datastore jobs list`, it has been like that for hours, and nothing new is building for that collection. What should we do to get the rebuild going again, and will it sort itself out if we wait?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/support-answer-positive-draft",
+      "prompt": "Draft a support answer for a customer on Munarium Server 1.4.0: a Datastore build job still shows `running` hours after its builder pod restarted, and nothing new builds for that collection. What should they do, and will it sort itself out if they wait?",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "draft_support_answer",
+      "enabled_identifiers": [
+        "v1.4.0"
+      ]
     }
   ]
 }

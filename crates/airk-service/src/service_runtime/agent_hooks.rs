@@ -34,6 +34,7 @@ mod receipts;
 mod reconcile;
 mod regression;
 mod revision_history;
+mod support;
 mod units;
 mod data_sinks;
 use super::{State, open_reads, unix_ms};
@@ -694,6 +695,17 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::PersistedEncoding(clues.identifiers.clone()),
                         });
                     }
+                    if s.fact_support_sources
+                        && let Some((version, term)) = clues.support_answer()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::SupportAnswer {
+                                version: version.to_owned(),
+                                term: term.map(str::to_owned),
+                            },
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1194,6 +1206,17 @@ async fn after_tool(
             // C6 (decision A25) claims the shared window only for an explicit unit-fix turn.
             if tool == ToolKind::Read && s.fact_unit_boundaries && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(units::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N26 (decision A39) claims the shared window only for an explicit support-answer turn.
+            if tool == ToolKind::Read && s.fact_support_sources && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(support::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {
