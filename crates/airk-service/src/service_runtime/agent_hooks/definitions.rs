@@ -9,7 +9,9 @@
 //!
 //! See A27 for the grammar, scan bounds and unsupported Markdown and historical definitions.
 
-use super::budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits, StopToken};
+#[cfg(test)]
+use super::budget::StopToken;
+use super::budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::evidence::{Evidence, ReadLimits};
 use super::render::{
@@ -29,6 +31,7 @@ use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
+#[cfg(test)]
 use std::sync::atomic::AtomicBool;
 use tokio::time::Instant;
 
@@ -405,6 +408,7 @@ fn commented(mut line: &str, inside: &mut bool, budget: &ScanBudget<'_>) -> Opti
     }
 }
 
+#[cfg(test)]
 fn scan(text: &str, term: &str) -> Scan {
     let idle = AtomicBool::new(false);
     let budget = ScanBudget::new(

@@ -114,7 +114,7 @@ fn a_conflicting_or_truncated_definition_is_omitted() {
     }).collect::<Vec<_>>());
     full["total"] = SEARCH_LIMIT.into();
     let cancel = AtomicBool::new(false);
-    assert!(markdown_hits(full, DOC, &budget(&cancel)).is_none());
+    assert!(markdown_hits(full, "widget", DOC, &budget(&cancel)).is_none());
 }
 
 #[test]
@@ -176,7 +176,7 @@ fn a_definition_candidate_requires_a_complete_find_page() {
     let cancel = AtomicBool::new(false);
     let scan = budget(&cancel);
     assert_eq!(
-        markdown_hits(full.clone(), DOC, &scan),
+        markdown_hits(full.clone(), "widget", DOC, &scan),
         Some(vec![OTHER.to_owned()])
     );
     for (field, incomplete) in [
@@ -185,11 +185,16 @@ fn a_definition_candidate_requires_a_complete_find_page() {
         ("total", serde_json::json!(2)),
         ("outcome", serde_json::json!("not_indexed")),
         ("changed", serde_json::json!([OTHER])),
+        ("query", serde_json::json!("another term")),
+        ("kind", serde_json::json!("definition")),
     ] {
         let mut reply = full.clone();
         reply[field] = incomplete;
-        assert!(markdown_hits(reply, DOC, &scan).is_none(), "{field}");
+        assert!(markdown_hits(reply, "widget", DOC, &scan).is_none(), "{field}");
     }
+    let mut wrong_hit = full;
+    wrong_hit["results"][0]["kind"] = serde_json::json!("definition");
+    assert!(markdown_hits(wrong_hit, "widget", DOC, &scan).is_none());
 }
 
 #[test]
@@ -202,10 +207,17 @@ fn a_comment_cannot_supply_a_missing_definition() {
 }
 
 #[test]
-fn live_words_are_not_joined_across_a_comment_or_html_tag() {
-    let doc = "# Notes\n\nThe client MUST NOT retry. A retry is allowed only <!-- aside --> after reset.\n<p hidden>The client SHALL retry, unless expired.</p>\n";
+fn a_hidden_gap_cannot_turn_a_prohibition_into_an_affirmative_modal() {
+    let doc = "# Notes\n\nClients MUST <!-- rationale --> NOT reuse a token.\n";
     let tree = worktree(doc);
-    let text = text(run(tree.path(), doc, 3, 4, &[]));
+    assert!(run(tree.path(), doc, 3, 3, &[]).unwrap().fact.is_none());
+}
+
+#[test]
+fn live_words_are_not_joined_across_a_comment_or_html_tag() {
+    let doc = "# Notes\n\nThe client MUST NOT retry.\nA retry is allowed only <!-- aside --> after reset.\n<p hidden>The client SHALL retry, unless expired.</p>\n";
+    let tree = worktree(doc);
+    let text = text(run(tree.path(), doc, 3, 5, &[]));
     assert!(text.contains("normative keyword `MUST NOT` at"), "{text}");
     assert!(!text.contains("only after") && !text.contains("SHALL") && !text.contains("unless"), "{text}");
 }

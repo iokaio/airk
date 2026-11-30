@@ -27,6 +27,7 @@ use super::search::{SearchCompleteness, classify, decode_reply};
 use super::text::{OperandKind, TextFormat, span_range, structural_spans};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
+use airk_core::agent_assist::tools::FindKind;
 use airk_core::agent_assist::{hook::Observation, secret_marker, settings::AssistSettings};
 use airk_core::identity::framed_digest;
 use serde_json::Value;
@@ -433,13 +434,22 @@ fn scan(doc: &Doc, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option<S
         let line = doc.lines.get(index)?;
         let mut line_cue = None;
         let mut found = Vec::new();
+        let mut statement = line.complete.as_ref().map(|line| String::with_capacity(line.len()));
         for item in budget.iter(&line.prose) {
             let prose = &doc.text[item.ok()?.clone()];
-            if line_cue.is_none() {
-                line_cue = cue(prose, budget)?;
-            }
             placeholders(prose, false, &mut found, budget)?;
-            for word in normative(prose, budget)? {
+            if let Some(statement) = &mut statement {
+                // Complete coverage proves the only intervening bytes are typed inline
+                // operands. Keep an operand in that position without interpreting it.
+                if !statement.is_empty() {
+                    statement.push_str(" inline-code-operand ");
+                }
+                statement.push_str(prose);
+            }
+        }
+        if let Some(statement) = &statement {
+            line_cue = cue(statement, budget)?;
+            for word in normative(statement, budget)? {
                 push(&mut items, budget, number, Kind::Normative(word))?;
             }
         }
@@ -670,18 +680,21 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
 
 /// The other Markdown documents a text search returned. A full page or more than `MAX_DOCS`
 /// documents may hide a competing definition, so the term is left unresolved.
-fn markdown_hits(reply: Value, doc: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
+fn markdown_hits(reply: Value, term: &str, doc: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
     let reply = decode_reply(reply)?;
     let SearchCompleteness::Complete(complete) = classify(&reply, SEARCH_LIMIT) else {
         return None;
     };
     let reply = complete.reply();
-    if !reply.changed.is_empty() {
+    if reply.query != term || reply.kind != Some(FindKind::Text) || !reply.changed.is_empty() {
         return None;
     }
     let mut found = Vec::new();
     for item in budget.iter(&reply.results) {
         let hit = item.ok()?;
+        if hit.kind != FindKind::Text {
+            return None;
+        }
         let path = &hit.path;
         if path != doc && is_prose(path) {
             if !safe_path(path) {
@@ -722,7 +735,7 @@ async fn pass(
         let mut found = Vec::new();
         for item in budget.iter(replies) {
             let (term, reply) = item.ok()?;
-            if let Some(paths) = markdown_hits(reply, &shared.doc, budget) {
+            if let Some(paths) = markdown_hits(reply, &term, &shared.doc, budget) {
                 found.push((term, paths));
             }
             budget.checkpoint().ok()?;

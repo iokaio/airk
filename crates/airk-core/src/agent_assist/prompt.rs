@@ -1893,20 +1893,45 @@ fn timeline_request(lower: &str) -> bool {
     })
 }
 
-fn prose_edit_request(opening: &str) -> bool {
+fn prose_edit_request(clause: &str) -> bool {
     const OBJECTS: &[&str] = &[
         "wording", "paragraph", "paragraphs", "section", "clause", "sentence",
         "sentences", "prose", "text", "passage", "docs", "documentation", "readme", "it",
     ];
-    let clause = opening.split(';').next().unwrap_or("");
+    const EDIT: &[&str] = &[
+        "tighten", "shorten", "condense", "simplify", "reword", "rephrase", "trim", "streamline",
+    ];
+    const GOALS: &[&str] = &["shorter", "clearer", "simpler", "tighter", "concise"];
     let has = |verbs, objects| cue::has_request_cue(clause, verbs, objects);
-    has(
-        &["tighten", "shorten", "condense", "simplify", "reword", "rephrase", "trim", "streamline"],
-        OBJECTS,
-    ) || has(&["rewrite"], OBJECTS)
-        && has(&["rewrite"], &["wording", "shorter", "clearer", "simpler", "concise"])
-        || has(&["make"], OBJECTS)
-            && has(&["make"], &["shorter", "simpler", "tighter", "concise"])
+    let has_object = |verbs: &[&str]| {
+        cue::has_request_cue(clause, verbs, OBJECTS) || clause.split_ascii_whitespace().any(|token| {
+            let operand = token.trim_end_matches(['.', ',', '!', '?']);
+            let path = operand.strip_prefix('\x60').and_then(|name| name.strip_suffix('\x60'))
+                .unwrap_or(operand);
+            if !(path.ends_with(".md") || path.ends_with(".markdown")) || !valid_history_path(path) {
+                return false;
+            }
+            let start = token.as_ptr().addr() - clause.as_ptr().addr();
+            let prefix = &clause[..start];
+            prefix.split_ascii_whitespace().next_back().is_some_and(|last| {
+                verbs.iter().any(|verb| last.eq_ignore_ascii_case(verb))
+            }) && cue::has_request_cue_matching(prefix, verbs, |_, object| object.is_empty())
+                && cue::has_request_cue_matching(clause, verbs, |_, _| true)
+        })
+    };
+    let rewrite_goal = || {
+        let Some(view) = request::RequestView::new(clause) else { return false };
+        let lower = view.keywords().to_ascii_lowercase();
+        let first = lower.split([',', ';', ':', '—', '–']).next().unwrap_or("");
+        let words: Vec<_> = first.split_ascii_whitespace()
+            .map(|word| word.trim_end_matches(['.', '?', '!']))
+            .take_while(|word| !matches!(*word, "and" | "or" | "but" | "then" | "before" | "after"))
+            .collect();
+        words.windows(3).any(|part| part[0] == "to" && part[1] == "be" && GOALS.contains(&part[2]))
+    };
+    has_object(EDIT)
+        || has_object(&["rewrite"]) && (has(&["rewrite"], &["wording"]) || rewrite_goal())
+        || has(&["make"], OBJECTS) && has(&["make"], GOALS)
 }
 
 /// An opening "audit ..." request for a requirement, policy or inventory, with no negation. A
@@ -4097,6 +4122,8 @@ mod tests {
             "Shorten the paragraph about retries.",
             "Can you simplify this section of the README?",
             "Make it shorter and clearer.",
+            "Shorten \x60docs/guide.md\x60",
+            "Rewrite this paragraph to be clearer in \x60docs/guide.md\x60",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(clues.valid(), "{prompt}");
@@ -4109,6 +4136,10 @@ mod tests {
             "What does it mean to tighten a section?",
             "Fix the section parser.",
             "Shorten the build and keep the wording of `docs/guide.md` accurate.",
+            "Don't shorten \x60docs/guide.md\x60.",
+            "Shorten the build to save time in \x60docs/guide.md\x60.",
+            "Rewrite this section and ask the author to be clearer in \x60docs/guide.md\x60.",
+            "Rewrite this paragraph to be \x60clearer\x60 in \x60docs/guide.md\x60.",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.edit_prose(), "{prompt}");
