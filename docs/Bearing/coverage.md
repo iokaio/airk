@@ -108,7 +108,7 @@ The decision window identifies the last useful point for delivery. An unobserved
 
 | ID | User decision | Delivery window | Witness and expected result | Misleading or silent control | Replay | Client | Actor |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| N39 | Review usability, accessibility or localized copy | Rendered flow or accessibility-tree observation, before the finding | Use the active locale, accessible name, focus observation or measured layout for the claim. | A source string alone cannot prove clipping or focus order. | Open | Open | Open |
+| N39 | Review usability, accessibility or localized copy | Rendered flow or accessibility-tree observation, before the finding | Use the active locale, accessible name, focus observation or measured layout for the claim. | **6C migrated** (Codex; on feat/bearing; Grok adopt-ok; control fires). Previously: A source string alone cannot prove clipping or focus order. | Open | Open | Open |
 
 ## Fixture and held-out key tracking
 
