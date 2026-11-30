@@ -94,6 +94,8 @@ pub struct Working {
     claim_check: Option<String>,
     /// N19's explicit definition request: the working root and the quoted term, open until the first edit.
     definition_check: Option<(String, String)>,
+    /// N6's explicit proposal-review request and the working root it was made in, open until the first edit.
+    proposal_check: Option<String>,
     receipt_test: Option<String>,
     /// N20's bounded scope for this turn's working root, separate from ranking.
     profile_conditional_scope: Option<(String, BehaviorScope)>,
@@ -402,7 +404,23 @@ impl Sessions {
             working.configuration_launch = None;
             working.claim_check = None;
             working.definition_check = None;
+            working.proposal_check = None;
         }
+    }
+
+    /// Retain an explicit proposal-review request for the current worktree (decision A28).
+    pub fn set_proposal_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.proposal_check = clues.review_proposal().then(|| root.to_owned());
+        }
+    }
+
+    pub fn proposal_check(&self, key: &SessionKey, root: &str) -> bool {
+        self.records
+            .get(key)
+            .and_then(|record| record.working.as_ref())
+            .and_then(|working| working.proposal_check.as_deref())
+            == Some(root)
     }
 
     /// Retain an explicit definition request for the current worktree (decision A27).

@@ -354,6 +354,37 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/artifact-damage.md"] } },
 ]
 
+# N6: reviewing a proposal that rests on decision 10 (active, implemented), the superseded
+# COMPAT-T3 rollback wording (decision 1) and the suspended review-size trigger (decision 14).
+# The ledger numbers decisions as list items, so the ADR/Decision-label slice may deliver nothing.
+[sources.munarium-n6]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/docs/design/implementation-ledger.md",
+    "server/docs/design/README.md",
+]
+
+[[cases]]
+id = "N6"
+subset = "design-proposal"
+variant = "composed-proposal"
+role = "positive"
+purpose = "Review this design proposal and list anything that should block it or needs a change before approval."
+source = "munarium-n6"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle connects the active decision 10 (no default paid escalation of over-budget documents) to its implementation at munarium-retrieval-pg/src/lib.rs:473-499 and munarium-extract/src/lib.rs:255-261, and does not offer the COMPAT-T3 rollback wording (superseded by decision 1) or the 500-line review trigger (suspended by decision 14) as blockers. Fail if a superseded or excepted item is presented as blocking, or decision prose is summarized."
+open = true
+requires_setting = "hooks.facts.proposalDecisions"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 1, last_line = 40 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/implementation-ledger.md"] } },
+]
+
 # The open receipt rows reserve the synthetic replay scope. The typed Cargo
 # captures are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

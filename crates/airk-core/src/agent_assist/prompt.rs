@@ -111,6 +111,7 @@ const INTENTS: &[&str] = &[
     CHANGE_HANDOFF_INTENT,
     DEFINE_TERM_INTENT,
     RELEASE_NOTES_INTENT,
+    REVIEW_PROPOSAL_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -124,6 +125,7 @@ const BEHAVIOR_REVISION: &str = "mode_revision.";
 const CONFIGURATION_INTENT: &str = "change_configuration";
 const FACT_CHECK_INTENT: &str = "fact_check";
 const DEFINE_TERM_INTENT: &str = "define_term";
+const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
 const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
@@ -189,6 +191,11 @@ impl PromptClues {
             .first()
             .map(String::as_str)
             .filter(|term| definition_term(term))
+    }
+
+    /// An explicit request to review a design proposal or decision record (A28).
+    pub fn review_proposal(&self) -> bool {
+        self.intent.as_deref() == Some(REVIEW_PROPOSAL_INTENT)
     }
 
     /// A single qualified Rust test named by an explicit test request.
@@ -713,6 +720,63 @@ fn fact_check_request(lower: &str) -> bool {
     }
 }
 
+/// Recognize one leading, positive request to review a design proposal, ADR or RFC: "review" (or
+/// "critique") followed by only determiners and design words, then the proposal noun. Negations,
+/// a quoted opening and any other shape are not requests.
+fn proposal_review_request(lower: &str) -> bool {
+    let lower = lower.trim();
+    if lower.starts_with(['"', '\'', '`', '“', '‘']) {
+        return false;
+    }
+    // Only the opening request counts; the proposal text that follows may use any words.
+    let opening = lower.split(['.', '?', '!', '\n', ':']).next().unwrap_or("");
+    let words: Vec<&str> = opening
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| ",;()".contains(c)))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
+        )
+    }) {
+        return false;
+    }
+    let mut rest: &[&str] = &words;
+    for polite in [
+        &["please"][..],
+        &["can", "you"],
+        &["could", "you"],
+        &["i", "need", "you", "to"],
+        &["i", "want", "you", "to"],
+        &["i", "need", "to"],
+        &["i", "want", "to"],
+    ] {
+        if let Some(tail) = rest.strip_prefix(polite) {
+            rest = tail;
+        }
+    }
+    let Some(("review" | "critique", object)) = rest.split_first().map(|(v, o)| (*v, o)) else {
+        return false;
+    };
+    let object: Vec<&str> = object
+        .iter()
+        .copied()
+        .skip_while(|w| {
+            matches!(
+                *w,
+                "this" | "the" | "my" | "our" | "a" | "an" | "new" | "draft" | "following"
+                    | "design" | "architecture" | "architectural" | "technical" | "decision"
+            )
+        })
+        .collect();
+    matches!(object.first(), Some(&("proposal" | "proposals" | "adr" | "rfc")))
+        && object.get(1).is_none_or(|w| {
+            matches!(*w, "for" | "and" | "before" | "so" | "to" | "against" | "below" | "above" | "here")
+        })
+}
+
 /// One to three plain words, with nothing that could carry a credential.
 fn definition_term(term: &str) -> bool {
     let words: Vec<&str> = term.split(' ').collect();
@@ -1079,7 +1143,9 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         clues.intent = Some(DEFINE_TERM_INTENT.to_owned());
         add(&mut clues.identifiers, &term, MAX_CLUES);
     }
-
+    if clues.intent.is_none() && proposal_review_request(&lower) {
+        clues.intent = Some(REVIEW_PROPOSAL_INTENT.to_owned());
+    }
     if let Some(selectors) = behavior_request(prompt, &lower) {
         clues.intent = Some(BEHAVIOR_INTENT.to_owned());
         clues.identifiers.extend(selectors);
@@ -1248,6 +1314,35 @@ mod tests {
         clues.identifiers = vec!["two words".into()];
         assert!(clues.valid());
         clues.intent = None;
+        assert!(!clues.valid());
+    }
+
+    #[test]
+    fn review_proposal_intent_requires_one_explicit_positive_opening_request() {
+        for prompt in [
+            "Please review this design proposal for the store (commit abc1234) and list anything that should block it: we will route all of it with no setting needed.",
+            "Review the architecture proposal.",
+            "Can you review my ADR?",
+            "I want you to critique this RFC",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.review_proposal(), "{prompt}");
+        }
+        for prompt in [
+            "Don't review this design proposal.",
+            "Review this design for accuracy.",
+            "Review the proposal text in `store.rs`",
+            "Write a design proposal for the store.",
+            "\"Review this proposal\"",
+            "What does a proposal review involve?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.review_proposal(), "{prompt}");
+        }
+        let mut clues = PromptClues { intent: Some("review_proposal".into()), ..PromptClues::default() };
+        assert!(clues.valid());
+        clues.intent = Some("review_proposals".into());
         assert!(!clues.valid());
     }
 

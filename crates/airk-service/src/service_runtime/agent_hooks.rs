@@ -15,6 +15,7 @@ mod covering;
 mod configuration;
 mod claims;
 mod definitions;
+mod proposals;
 mod generated;
 mod receipts;
 mod revision_history;
@@ -487,6 +488,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_release_notes(&key, root, clues);
                 }
+                if current_prompt && s.fact_proposal_decisions
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_proposal_check(&key, root, clues);
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -892,6 +898,17 @@ async fn after_tool(
             // N19 (decision A27) claims the shared window only for an explicit definition request.
             if tool == ToolKind::Read && s.fact_term_definitions && !read_inside.is_empty()
                 && let Some(outcome) = definitions::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N6 (decision A28) claims the shared window only for an explicit proposal review.
+            if tool == ToolKind::Read && s.fact_proposal_decisions && !read_inside.is_empty()
+                && let Some(outcome) = proposals::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

@@ -1151,3 +1151,43 @@ worktree-qualified fact ID and atomic admission under the session lock.
 Recorded exception: a superseded definition that exists only in Git history,
 such as a parent-commit version, is out of scope; it needs the
 revision-history reader.
+
+## Decision A28: which decisions a design proposal rests on (Bearing N6)
+
+`hooks.facts.proposalDecisions` is a repository and profile scoped switch,
+off by default, in the A14 digest. Added after A27's switch, it changes the
+default digest from `48f7bb3fbfb0b2cd` to `3e44c24e2aed1b48` (after A24's
+switch; re-pinned when later sibling switches merge). The closed A14 prompt intent
+`review_proposal` is an explicit positive opening request to review or
+critique a proposal, design, ADR or RFC; negated, quoted or ambiguous
+prompts set no intent. An older service rejects the value and fails open.
+The event and reply fields and the persisted session format are unchanged.
+The request is a transient, root-bound session slot that closes at the first
+edit.
+
+After the intent and a completed read of a Markdown file, the hook takes the
+decisions that file names: `ADR 0028` or `Decision A14` forms (whole words)
+and relative links to Markdown files under adr, decision or rfc folders, at
+most 6 (more are counted, not examined). Each ID is resolved only through the
+index's own text search (at most 4 Markdown candidates each, 256 KiB per file,
+never a repository scan) plus the file read, and counts only where a heading or
+line-leading citation has a status marker. Status uses A27's marker reader:
+accepted, decided, proposed, superseded [by X], deprecated, draft or open
+(inside an open-questions section). An explicit exception line (`exception`,
+`except`) in the same decision is recorded, labelled proposed when it says so.
+When an accepted decision outside open sections states an invariant with a
+code identifier in backticks, the identifier's definition is found through the
+index (at most 4 lookups) and verified in the live file; otherwise it states
+that no implementation was found.
+
+Delivery is mechanical: each decision with status and `path:line`; "superseded
+by X ..., so it cannot block"; "accepted exception at `path:line`"; and for
+each accepted invariant the identifier and its implementation `path:line`. It
+never summarizes or quotes decision prose and carries no secret-looking
+identifier. No resolved decision, a stale, unreadable or over-bound file, or a
+failed search delivers nothing. It uses the turn ticket taken at admission,
+rechecked before delivery, a worktree-qualified fact ID and atomic admission
+under the session lock.
+
+Recorded exception: list-numbered decisions without an ADR or Decision label,
+and superseded text that exists only in Git history, are out of scope.

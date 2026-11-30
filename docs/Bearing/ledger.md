@@ -1552,3 +1552,38 @@ Attempt 3 (`C6-impl-claude-3`, `ctx_df2694e27aec`) narrows the case instead of e
 - one gate for the whole resolution.
 
 Following the user's standing guidance, a third failed review closes C6 complete with exceptions.
+
+**N6 integrated.** Copilot, from rebased local commit `3b7f9bdd`, cherry-picked cleanly onto `488e7184`.
+
+**What it adds:**
+- `agent_hooks/proposals.rs` and its tests;
+- the `hooks.facts.proposalDecisions` switch (default off), the `review_proposal` intent and decision A28;
+- a help line in `settings-hook-review-facts`;
+- one open replay row.
+
+**What it delivers:**
+- the ADR or Decision IDs, or decision-file links, that a proposal cites, at most 6, through the index;
+- each one's status, using N19's marker reader;
+- "superseded, cannot block" where that applies;
+- an accepted exception, when there is one;
+- the implementation site for an accepted invariant's backticked identifier.
+
+**Known gap:** the public munarium ledger numbers its decisions as list items, so the public case may get no delivery.
+
+**Process note:** Copilot ran `npm ci` in its own worktree's `packages/` folders. The installs went to ignored `node_modules` and the lockfiles are unchanged, but it was an unrequested network install. It has been told not to repeat it. Codex2 did the same for the C9 node tests, with `--ignore-scripts`.
+
+**Coordinator checks, target `target/`:**
+- Clippy for core, service and MCP: pass, 89 s. The CLI targets: pass, 8 s.
+- Nextest (`proposals | definitions | agent_assist | agent_hooks | ui_pilot | help::`): 212/212, 131 s.
+- UI Node tests: 10/10.
+- Native: pass.
+- Digests, as reported by Copilot: default `3e44c24e2aed1b48`; removing N6's field reproduces `48f7bb3fbfb0b2cd`.
+- Log: `artifacts/bearing/returns/N6-integration.log`.
+
+**Dispatched:**
+- `N1-impl-codex-1` (`ctx_8e2192f2027e`, A29);
+- `N33-impl-codex3-1` (`ctx_5c96a9d48561`, A30);
+- `N17-impl-copilot-1` (`ctx_301a62348083`, A31);
+- `N11-impl-codex2-1` (`ctx_f8b520fd6288`, A32).
+
+The common packet rules now include the full help regeneration chain: `content.json`, the UI-pilot snapshot plus a hand patch of `native_reads.json`, and the help manifest, followed by the UI tests.

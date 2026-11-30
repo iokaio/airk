@@ -133,7 +133,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N41 | `N41-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N42 | `N42-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N5 | `N5-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Ready for implementation |
-| N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
+| N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Integrated (A28, `hooks.facts.proposalDecisions`, default off); public case may be silent |
 | N10 | `N10-fixture-codex-1` (Codex) | `keys-copilot-2` (Copilot) | munarium | Ready for implementation |
 | N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Integrated (A20, `hooks.facts.claimSources`, default off); replay graded later |
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |

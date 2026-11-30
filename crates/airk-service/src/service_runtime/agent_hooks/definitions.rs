@@ -31,7 +31,7 @@ const MAX_SITES: usize = 8;
 const SEARCH_LIMIT: usize = 32;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Status {
+pub(super) enum Status {
     Accepted,
     Proposed,
     Superseded,
@@ -41,7 +41,7 @@ enum Status {
 }
 
 impl Status {
-    fn word(self) -> &'static str {
+    pub(super) fn word(self) -> &'static str {
         match self {
             Self::Accepted => "accepted",
             Self::Proposed => "proposed",
@@ -63,7 +63,7 @@ impl Status {
         })
     }
 
-    fn accepted(self) -> bool {
+    pub(super) fn accepted(self) -> bool {
         matches!(self, Self::Accepted | Self::Decided)
     }
 }
@@ -76,12 +76,12 @@ struct Scan {
     open: Vec<(u32, u32)>,
 }
 
-fn word_byte(b: u8) -> bool {
+pub(super) fn word_byte(b: u8) -> bool {
     b.is_ascii_alphanumeric() || b == b'-' || b == b'_' || b >= 0x80
 }
 
 /// `term` (already lowercase) as a whole word of `text`, ignoring case.
-fn has_term(text: &str, term: &str) -> bool {
+pub(super) fn has_term(text: &str, term: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     let bytes = lower.as_bytes();
     let mut from = 0;
@@ -95,14 +95,14 @@ fn has_term(text: &str, term: &str) -> bool {
     false
 }
 
-fn heading(line: &str) -> Option<(usize, &str)> {
+pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
     let level = line.bytes().take_while(|b| *b == b'#').count();
     ((1..=6).contains(&level) && line[level..].starts_with(' '))
         .then(|| (level, line[level..].trim().trim_end_matches('#').trim()))
 }
 
 /// The text of a list item or quotation without its marker.
-fn block_text(line: &str) -> &str {
+pub(super) fn block_text(line: &str) -> &str {
     let mut text = line.trim();
     loop {
         if let Some(rest) = text.strip_prefix("> ") {
@@ -204,7 +204,7 @@ fn dated(after: &str) -> bool {
     iso || (digits(first, 2) && month(second)) || (month(first) && digits(second, 4))
 }
 
-fn marker(line: &str) -> Option<Status> {
+pub(super) fn marker(line: &str) -> Option<Status> {
     let text = block_text(line).trim_start_matches('#');
     let cleaned = text.to_ascii_lowercase().replace(['*', '_', '`'], "");
     let cleaned = cleaned.trim();
@@ -273,11 +273,20 @@ fn scan(text: &str, term: &str) -> Scan {
 }
 
 /// The marker nearest to `line`; the one above it when two are equally near.
-fn nearest(markers: &[(u32, Status)], line: u32) -> Option<(u32, Status)> {
+pub(super) fn nearest(markers: &[(u32, Status)], line: u32) -> Option<(u32, Status)> {
     markers
         .iter()
         .copied()
         .min_by_key(|(at, _)| (at.abs_diff(line), *at > line))
+}
+
+/// Every status marker and the "Open questions" line ranges of a document, outside code fences.
+/// Sibling fact readers (decision A28) reuse this reader instead of keeping their own.
+pub(super) type Markers = Vec<(u32, Status)>;
+
+pub(super) fn statuses(text: &str) -> (Markers, Vec<(u32, u32)>) {
+    let found = scan(text, "\u{1}");
+    (found.markers, found.open)
 }
 
 struct Row {
