@@ -916,4 +916,6 @@ The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N40-
 - **N35:** the PDF peaks come from one campaign; the allowance export has independent support; the Windows 10 s CPU cap is superseded by the Linux evidence.
 - **C5:** the seven-field completion reader still decodes; proto3 sentinels are retired; execution gets new tags.
 
-The coordinator checked `server/CHANGELOG.md` monetary-accounting text at 126-128. The keys are in the sealed Grok history. The register marks N12, N13, N29, N35 and C5 ready. Grok sealed N11 too? No: N11, N32, N33, N40 and N5/N18 (in progress) still need keys.
+The coordinator checked `server/CHANGELOG.md` monetary-accounting text at 126-128. The keys are in the sealed Grok history. The register marks N12, N13, N29, N35 and C5 ready. Keys still pending: N11, N32, N33 and N40, and later N5 and N18 once their fixtures return.
+
+**Dispatch — keys-grok-4.** Grok, dispatch `ctx_629edeb5787c`. It seals held-out keys for N11, N32, N33 and N40.

@@ -127,7 +127,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N10 | `N10-fixture-codex-1` (Codex) | `keys-copilot-2` (Copilot) | munarium | Ready for implementation |
 | N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Ready for implementation |
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
-| N11 | `N11-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
+| N11 | `N11-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
 | N12 | `N12-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
 | N13 | `N13-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
@@ -141,12 +141,12 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N29 | `N29-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
 | N30 | `N30-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
 | N31 | `N31-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
-| N32 | `N32-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
-| N33 | `N33-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
+| N32 | `N32-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
+| N33 | `N33-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
 | N34 | `N34-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
 | N35 | `N35-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | ServiceWire | Ready for implementation |
 | N36 | `N36-fixture-grok-1` (Grok) | `keys-copilot-2` (Copilot) | ServiceWire | Ready for implementation |
-| N40 | `N40-fixture-claude-1` (Claude worker) | Not started (Grok) | ServiceWire | Key pending |
+| N40 | `N40-fixture-claude-1` (Claude worker) | In progress (Grok) | ServiceWire | Key pending |
 
 The 21 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
 
