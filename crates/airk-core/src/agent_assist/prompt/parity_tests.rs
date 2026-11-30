@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 153);
+    assert_eq!(fixture.prompts.len(), 154);
     let ids = fixture
         .prompts
         .iter()

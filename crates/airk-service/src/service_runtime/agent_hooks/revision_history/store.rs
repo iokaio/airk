@@ -44,6 +44,16 @@ pub(super) enum Error {
 type Result<T> = std::result::Result<T, Error>;
 pub(super) type Id = [u8; 20];
 
+/// Only a decoded Git commit whose content hashes to this ID produces the proof.
+#[derive(Clone, Copy)]
+pub(in crate::service_runtime::agent_hooks) struct VerifiedCommitId(Id);
+
+impl VerifiedCommitId {
+    pub(in crate::service_runtime::agent_hooks) fn matches(self, text: &str) -> bool {
+        text == hex(self.0)
+    }
+}
+
 fn oid(text: &str) -> Result<Id> {
     if text.len() != 40 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
         return Err(Error::Corrupt);
@@ -85,12 +95,17 @@ fn optional<T>(result: io::Result<T>) -> Result<Option<T>> {
     }
 }
 
-fn file(root: &OpenedDirectory, path: &str) -> Result<Option<File>> {
+fn file(root: &OpenedDirectory, path: &str, strict: bool) -> Result<Option<File>> {
     let mut directory = root.clone();
     let mut parts = path.split('/').peekable();
     while let Some(part) = parts.next() {
         if parts.peek().is_none() {
-            return optional(directory.open_file(OsStr::new(part)));
+            let name = OsStr::new(part);
+            return optional(if strict {
+                directory.open_regular_file(name)
+            } else {
+                directory.open_file(name)
+            });
         }
         let Some(child) = optional(directory.open_child(OsStr::new(part)))? else {
             return Ok(None);
@@ -175,12 +190,30 @@ pub(super) struct Store<'a> {
     deadline: Instant,
     bytes: usize,
     decoded: usize,
-    // Retain parent IDs only, never commit messages.
+    // Retain parent IDs and optional proofs, never commit messages.
     parents: BTreeMap<Id, Vec<Id>>,
+    verified: Option<BTreeSet<Id>>,
 }
 
 impl<'a> Store<'a> {
     pub(super) fn open(root: &Path, cancel: &'a AtomicBool, deadline: Instant) -> Result<Self> {
+        Self::open_inner(root, cancel, deadline, false)
+    }
+
+    pub(super) fn open_verified(
+        root: &Path,
+        cancel: &'a AtomicBool,
+        deadline: Instant,
+    ) -> Result<Self> {
+        Self::open_inner(root, cancel, deadline, true)
+    }
+
+    fn open_inner(
+        root: &Path,
+        cancel: &'a AtomicBool,
+        deadline: Instant,
+        strict: bool,
+    ) -> Result<Self> {
         if cancel.load(Ordering::Relaxed) || Instant::now() >= deadline {
             return Err(Error::Late);
         }
@@ -208,6 +241,7 @@ impl<'a> Store<'a> {
             bytes: 0,
             decoded: 0,
             parents: BTreeMap::new(),
+            verified: strict.then(BTreeSet::new),
         };
         for path in [
             "commondir",
@@ -219,7 +253,7 @@ impl<'a> Store<'a> {
             "objects/pack/multi-pack-index",
         ] {
             store.tick()?;
-            if file(&store.git, path)?.is_some() {
+            if file(&store.git, path, strict)?.is_some() {
                 return Err(Error::Unsupported);
             }
         }
@@ -314,14 +348,14 @@ impl<'a> Store<'a> {
 
     fn git_bytes(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
         self.tick()?;
-        file(&self.git, path)?
+        file(&self.git, path, self.verified.is_some())?
             .map(|f| self.read(f, MAX_METADATA))
             .transpose()
     }
 
     pub(super) fn source(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
         self.tick()?;
-        file(&self.root, path)?
+        file(&self.root, path, false)?
             .map(|f| self.read(f, MAX_METADATA))
             .transpose()
     }
@@ -955,7 +989,7 @@ impl<'a> Store<'a> {
         self.tick()?;
         let hash = hex(id);
         let path = format!("{}/{}", &hash[..2], &hash[2..]);
-        if let Some(file) = file(&self.objects, &path)? {
+        if let Some(file) = file(&self.objects, &path, self.verified.is_some())? {
             let data = self.read(file, MAX_COMPRESSED)?;
             let object = self.inflate(&data, None)?;
             let n = object.iter().position(|b| *b == 0).ok_or(Error::Corrupt)?;
@@ -971,7 +1005,7 @@ impl<'a> Store<'a> {
                 "blob" => Kind::Blob,
                 _ => return Err(Error::Unsupported),
             };
-            return Ok(Object {
+            return self.verify_object(id, Object {
                 kind,
                 body: body.to_vec(),
             });
@@ -986,7 +1020,35 @@ impl<'a> Store<'a> {
                 .find_map(|(i, p)| p.by_id.get(&id).map(|offset| (i, *offset)))
         });
         let (pack, offset) = location.ok_or(Error::IncompleteHistory)?;
-        self.packed_object(pack, offset, active)
+        let object = self.packed_object(pack, offset, active)?;
+        self.verify_object(id, object)
+    }
+
+    fn verify_object(&mut self, id: Id, object: Object) -> Result<Object> {
+        if let Some(verified) = &mut self.verified {
+            let kind = match object.kind {
+                Kind::Commit => "commit",
+                Kind::Tag => "tag",
+                Kind::Tree => "tree",
+                Kind::Blob => "blob",
+            };
+            let header = format!("{kind} {}\0", object.body.len());
+            let mut hash = ring::digest::Context::new(&ring::digest::SHA1_FOR_LEGACY_USE_ONLY);
+            hash.update(header.as_bytes());
+            hash.update(&object.body);
+            if hash.finish().as_ref() != id {
+                return Err(Error::Corrupt);
+            }
+            if object.kind == Kind::Commit {
+                verified.insert(id);
+            }
+        }
+        self.tick()?;
+        Ok(object)
+    }
+
+    pub(super) fn commit_proof(&self, id: Id) -> Option<VerifiedCommitId> {
+        self.verified.as_ref()?.contains(&id).then_some(VerifiedCommitId(id))
     }
 
     fn load_packs(&mut self) -> Result<()> {
@@ -994,12 +1056,10 @@ impl<'a> Store<'a> {
         for name in self.pack_names.clone() {
             self.tick()?;
             let dir = self.pack_dir.as_ref().ok_or(Error::Corrupt)?;
-            let idx = dir
-                .open_file(OsStr::new(&format!("{name}.idx")))
-                .map_err(|_| Error::IncompleteHistory)?;
-            let mut pack = dir
-                .open_file(OsStr::new(&format!("{name}.pack")))
-                .map_err(|_| Error::IncompleteHistory)?;
+            let strict = self.verified.is_some();
+            let idx = file(dir, &format!("{name}.idx"), strict)?.ok_or(Error::IncompleteHistory)?;
+            let mut pack =
+                file(dir, &format!("{name}.pack"), strict)?.ok_or(Error::IncompleteHistory)?;
             identity(&pack).map_err(|_| Error::IncompleteHistory)?;
             let len = pack.metadata().map_err(|_| Error::IncompleteHistory)?.len();
             if !(32..=MAX_PACK).contains(&len) {

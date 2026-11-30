@@ -41,12 +41,17 @@ fn legacy_admission_is_confined_to_unmigrated_modules() {
         "proposals.rs",
         "prose.rs",
         "regression.rs",
-        "revision_history.rs",
+        "revision_history.rs", // Legacy N12 and N33 dispatch only.
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/service_runtime/agent_hooks");
     let owner = root.join("admission.rs");
     assert_eq!(references(&owner), 1, "the definition only");
     assert_eq!(references(&root.with_extension("rs")), 1, "the import only");
+    assert_eq!(
+        references(&root.join("revision_history.rs")),
+        3,
+        "the import and the N12 and N33 legacy calls only"
+    );
 
     let mut sources = Vec::new();
     walk(&root, &mut sources);

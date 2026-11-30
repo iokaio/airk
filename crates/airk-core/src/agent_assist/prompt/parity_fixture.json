@@ -1702,6 +1702,13 @@
       "allowed_intent": "route_issue"
     },
     {
+      "id": "bearing/N32/named-ref-handoff/positive",
+      "prompt": "Please prepare a handoff from baseline to stable.",
+      "expected": [[], {}],
+      "allowed_intent": "prepare_change_handoff",
+      "enabled_identifiers": ["baseline", "stable"]
+    },
+    {
       "id": "bearing/N32/previous-public-text/positive",
       "prompt": "Prepare a change handoff from e8a0076490cde6c2973fa68cbeb2cd109b986c2f to 9948345d1d148525f644bc4b8bc5e6da9cf73ca0 at server/docs/design/handoff-128.md using receipts server/docs/design/implementation-ledger.md#L80 server/docs/design/compat-local-receipts.md#L233",
       "expected": [

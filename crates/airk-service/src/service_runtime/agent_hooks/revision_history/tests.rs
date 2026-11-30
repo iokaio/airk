@@ -205,10 +205,15 @@ fn packed_commit_deltas_match_git() {
         );
         let expected = repo.git(&["rev-list", &format!("{baseline}..{head}")]);
         let cancel = AtomicBool::new(false);
-        let mut store = repo.open(&cancel);
+        let mut store = store::Store::open_verified(
+            repo.root(),
+            &cancel,
+            Instant::now() + Duration::from_secs(30),
+        ).unwrap();
         let a = store.resolve(&baseline).unwrap();
         let b = store.resolve(&head).unwrap();
         let actual = store.range(&a, &b).unwrap();
+        assert!(actual.commits.iter().all(|&id| store.commit_proof(id).is_some()));
         assert_eq!(
             actual
                 .commits
@@ -239,7 +244,11 @@ fn late_resolution_leaves_fallback_time() {
 
 #[test]
 fn verified_handoff_fences_dirty_scope_and_keeps_receipt_values_private() {
-    use airk_core::agent_assist::hook::line_sha256;
+    use crate::service_runtime::agent_hooks::{
+        Wording,
+        budget::{ScanBudget, StopToken},
+    };
+    use airk_core::agent_assist::{hook::line_sha256, session::HandoffRequest};
 
     let repo = Repo::new();
     let base = repo.commit("baseline");
@@ -257,7 +266,7 @@ fn verified_handoff_fences_dirty_scope_and_keeps_receipt_values_private() {
         ),
         (
             "old.md",
-            format!("The image was built from source\n\x60{base}\x60\n"),
+            format!("Built from:\n\x60{base}\x60\n"),
         ),
         (
             "dirty.json",
@@ -271,7 +280,7 @@ fn verified_handoff_fences_dirty_scope_and_keeps_receipt_values_private() {
     for (name, contents) in receipts {
         fs::write(repo.root().join("docs").join(name), contents).unwrap();
     }
-    let request = Request {
+    let request = HandoffRequest {
         base: base.clone(),
         head: head.clone(),
         handoff: Some(path.to_owned()),
@@ -292,7 +301,13 @@ fn verified_handoff_fences_dirty_scope_and_keeps_receipt_values_private() {
     };
     let cancel = AtomicBool::new(false);
     let deadline = Instant::now() + Duration::from_secs(30);
-    let hint = prepare(repo.root(), &request, &anchor, &cancel, deadline).unwrap();
+    let prepare = |anchor: &Observation, cutoff: Instant, max_bytes: usize| {
+        let scan = ScanBudget::new(StopToken::new(&cancel, Some(cutoff)), handoff::SCAN_LIMITS);
+        let wording = Wording { wiki: false, max_bytes, ..Wording::default() };
+        handoff::prepare(repo.root(), &request, anchor, &scan, cutoff, wording)
+    };
+    let fact = prepare(&anchor, deadline, 4096).unwrap();
+    let hint = fact.text();
     assert!(hint.contains(&format!("{base}..{head} (1 commit)")));
     for (name, state) in [
         ("same.json", "same"),
@@ -313,18 +328,13 @@ fn verified_handoff_fences_dirty_scope_and_keeps_receipt_values_private() {
         format!("Handoff\n## Next steps\n{dirty}\n"),
     )
     .unwrap();
-    assert_eq!(
-        prepare(repo.root(), &request, &anchor, &cancel, deadline),
-        Err(store::Error::IncompleteHistory)
-    );
+    assert!(prepare(&anchor, deadline, 4096).is_none());
     anchor.line_sha256 = vec![line_sha256(dirty)];
-    let hint = prepare(repo.root(), &request, &anchor, &cancel, deadline).unwrap();
-    assert!(hint.contains("unverified at head (different_blob)"));
-    assert!(!hint.contains(dirty));
-    assert_eq!(
-        prepare(repo.root(), &request, &anchor, &cancel, Instant::now()),
-        Err(store::Error::Late)
-    );
+    let fact = prepare(&anchor, deadline, 4096).unwrap();
+    assert!(fact.text().contains("unverified at head (different_blob)"));
+    assert!(!fact.text().contains(dirty));
+    assert!(prepare(&anchor, Instant::now(), 4096).is_none());
+    assert!(prepare(&anchor, deadline, 80).is_none());
 }
 
 #[test]
@@ -369,6 +379,8 @@ fn history_module_contains_no_evaluation_repository_names() {
     let source = [
         include_str!("../revision_history.rs"),
         include_str!("recognizers.rs"),
+        include_str!("handoff.rs"),
+        include_str!("handoff/tests.rs"),
         include_str!("readiness.rs"),
         include_str!("readiness/tests.rs"),
         include_str!("release_notes.rs"),
@@ -384,31 +396,6 @@ fn history_module_contains_no_evaluation_repository_names() {
     ] {
         assert!(!source.contains(word), "{word}");
     }
-}
-
-#[test]
-fn disabled_switch_and_unrecognized_prompt_leave_no_request() {
-    use airk_core::agent_assist::{
-        hook::{HookClient, PromptDetector, extract_prompt_with_detectors},
-        session::Policy,
-    };
-    let mut sessions = Sessions::default();
-    let key = SessionKey {
-        client: HookClient::ClaudeCode,
-        session: "handoff".into(),
-        agent: None,
-    };
-    let policy = Policy::default();
-    let root = "/example";
-    sessions.observe(&policy, &key, root, 1);
-    let (_, clues) = extract_prompt_with_detectors("Summarize the handoff.", &[PromptDetector::ChangeHandoff]);
-    sessions.set_change_handoff(&key, root, &clues);
-    let ticket = sessions.ticket(&key).unwrap();
-    assert!(request_for(true, &sessions, &key, root, &ticket).is_none());
-    let (_, clues) = extract_prompt_with_detectors("Prepare a handoff from baseline to HEAD", &[PromptDetector::ChangeHandoff]);
-    sessions.set_change_handoff(&key, root, &clues);
-    assert!(request_for(false, &sessions, &key, root, &ticket).is_none());
-    assert!(request_for(true, &sessions, &key, root, &ticket).is_some());
 }
 
 fn release_read(path: &str, line: &str) -> Observation {

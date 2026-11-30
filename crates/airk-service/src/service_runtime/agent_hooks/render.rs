@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Guard source text before admitting it to a bounded hook fact.
 
-use super::evidence::{VerifiedEvidence, valid_relative_path};
+use super::{
+    evidence::{VerifiedEvidence, valid_relative_path},
+    revision_history::VerifiedCommitId,
+};
 use airk_core::agent_assist::secret_marker;
 use std::{
     collections::BTreeSet,
@@ -13,6 +16,7 @@ pub(super) enum TokenKind {
     Identifier,
     Path,
     Value,
+    GitCommit(VerifiedCommitId),
     Role(&'static [&'static str]),
     Prose(&'static [&'static str]),
 }
@@ -61,6 +65,7 @@ fn high_entropy(run: &str, threshold: f64) -> bool {
 fn token_shape(kind: TokenKind, text: &str) -> bool {
     match kind {
         TokenKind::Path => valid_relative_path(text),
+        TokenKind::GitCommit(id) => id.matches(text),
         TokenKind::Identifier => text.replace("::", ".").split('.').all(|part| {
             part.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
                 && part
@@ -89,6 +94,7 @@ fn token_shape(kind: TokenKind, text: &str) -> bool {
 pub(super) fn render_token(kind: TokenKind, text: &str) -> Option<Guarded<&str>> {
     let cap = match kind {
         TokenKind::Path => 512,
+        TokenKind::GitCommit(_) => 40,
         TokenKind::Identifier | TokenKind::Value => 160,
         TokenKind::Role(_) => 64,
         TokenKind::Prose(_) => 96,

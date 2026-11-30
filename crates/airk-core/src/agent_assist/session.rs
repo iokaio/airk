@@ -106,7 +106,6 @@ pub struct Working {
     /// N20's bounded scope for this turn's working root, separate from ranking.
     profile_conditional_scope: Option<(String, BehaviorScope)>,
     /// N32's ordered selectors and authorized working root for the current prompt.
-    change_handoff: Option<(String, PromptClues)>,
     /// N12 tag selectors for the authorized root and current prompt.
     release_notes: Option<(String, PromptClues)>,
     review_change: Option<(String, PromptClues)>,
@@ -179,6 +178,7 @@ pub enum Decision {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum TaskKind {
     ConfigurationLaunch,
+    ChangeHandoff,
     /// C6 (A25): an explicit unit-fix request.
     UnitFix,
     RequirementAudit,
@@ -190,6 +190,7 @@ pub enum TaskKind {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskPayload {
     ConfigurationLaunch(&'static str),
+    ChangeHandoff(HandoffRequest),
     /// The prompt's identifiers, which link a field when several are returned.
     UnitFix(Vec<String>),
     /// N34's explicit requirement-audit request.
@@ -198,10 +199,29 @@ pub enum TaskPayload {
     UpgradeGuide { from: String, to: String },
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HandoffRequest {
+    pub base: String,
+    pub head: String,
+    pub handoff: Option<String>,
+    pub receipts: Vec<String>,
+}
+
 impl TaskPayload {
+    pub fn change_handoff(clues: &PromptClues) -> Option<Self> {
+        let (base, head, handoff, receipts) = clues.change_handoff()?;
+        Some(Self::ChangeHandoff(HandoffRequest {
+            base: base.to_owned(),
+            head: head.to_owned(),
+            handoff: handoff.map(str::to_owned),
+            receipts: receipts.to_vec(),
+        }))
+    }
+
     fn kind(&self) -> TaskKind {
         match self {
             Self::ConfigurationLaunch(_) => TaskKind::ConfigurationLaunch,
+            Self::ChangeHandoff(_) => TaskKind::ChangeHandoff,
             Self::UnitFix(_) => TaskKind::UnitFix,
             Self::RequirementAudit => TaskKind::RequirementAudit,
             Self::Contention => TaskKind::Contention,
@@ -475,7 +495,6 @@ impl Sessions {
             if let Some(working) = record.working.as_mut() {
                 working.clues = PromptClues::default();
                 working.receipt_test = None;
-                working.change_handoff = None;
                 working.release_notes = None;
                 working.review_change = None;
             }
@@ -779,26 +798,6 @@ impl Sessions {
         (worktree == root).then_some(scope)
     }
 
-    /// Retain only a validated handoff request and bind it to the actual worktree.
-    pub fn set_change_handoff(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if clues.change_handoff().is_some()
-            && let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
-        {
-            working.change_handoff = Some((root.to_owned(), clues.clone()));
-        }
-    }
-
-    pub fn change_handoff(&self, key: &SessionKey, root: &str) -> Option<super::prompt::ChangeHandoff<'_>> {
-        let (bound, clues) = self.records.get(key)?.working.as_ref()?.change_handoff.as_ref()?;
-        (bound == root).then(|| clues.change_handoff()).flatten()
-    }
-
-    pub fn close_change_handoff(&mut self, key: &SessionKey) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.change_handoff = None;
-        }
-    }
-
     pub fn set_release_notes(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
         if clues.release_notes().is_some()
             && let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
@@ -991,7 +990,6 @@ impl Sessions {
             }
         }
         self.close_configuration_launch(key);
-        self.close_change_handoff(key);
         self.close_release_notes(key);
         self.close_release_readiness(key);
         self.close_diagnose_root(key);
@@ -1714,15 +1712,30 @@ mod admission_tests {
             "Prepare a change handoff from refs/heads/base to refs/heads/main",
             &[crate::agent_assist::hook::PromptDetector::ChangeHandoff],
         );
-        sessions.set_change_handoff(&key, "/repo", &clues);
-        assert!(sessions.change_handoff(&key, "/repo").is_some());
-        assert!(sessions.change_handoff(&key, "/other").is_none());
+        let update = |now| PromptUpdate {
+            policy: &policy,
+            now,
+            ordinary_enabled: true,
+            tasks: vec![TaskInstall {
+                root: "/repo",
+                payload: TaskPayload::change_handoff(&clues).unwrap(),
+            }],
+        };
+        let permit = sessions.begin_hook_prompt(&key, "/repo", &policy, 1).unwrap();
+        assert_eq!(sessions.finish_hook_prompt(&key, permit, update(1)), PromptFinish::Tasks);
+        assert!(sessions.task_slot(&key, TaskKind::ChangeHandoff, "/repo").is_some());
+        assert!(sessions.task_slot(&key, TaskKind::ChangeHandoff, "/other").is_none());
         let ticket = sessions.ticket(&key).unwrap();
         assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:fact", 120, 200, 1, true), Admission::Admitted);
         assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:fact", 120, 200, 1, true), Admission::AlreadySupplied);
         sessions.new_turn(&key);
-        assert!(sessions.change_handoff(&key, "/repo").is_none());
+        assert!(sessions.task_slot(&key, TaskKind::ChangeHandoff, "/repo").is_none());
         assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:old-turn", 20, 200, 2, true), Admission::Stale);
         assert!(!sessions.was_supplied(&key, "n32:old-turn"));
+
+        let permit = sessions.begin_hook_prompt(&key, "/repo", &policy, 3).unwrap();
+        sessions.task_boundary(&key, TaskBoundary::Edit);
+        assert_eq!(sessions.finish_hook_prompt(&key, permit, update(3)), PromptFinish::Ordinary);
+        assert!(sessions.task_slot(&key, TaskKind::ChangeHandoff, "/repo").is_none());
     }
 }

@@ -497,7 +497,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             hooks.sessions.task_boundary(&key, TaskBoundary::Edit);
         }
         hooks.sessions.close_configuration_launch(&key);
-        hooks.sessions.close_change_handoff(&key);
         hooks.sessions.close_release_notes(&key);
         hooks.sessions.close_review_change(&key);
         hooks.sessions.close_release_readiness(&key);
@@ -586,6 +585,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             },
                         });
                     }
+                    if s.fact_change_handoff
+                        && let Some(payload) = TaskPayload::change_handoff(clues)
+                    {
+                        install.push(TaskInstall { root, payload });
+                    }
                     if s.fact_unit_boundaries && clues.unit_fix() {
                         install.push(TaskInstall {
                             root,
@@ -629,11 +633,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_profile_conditional_scope(&key, root, clues);
-                }
-                if current_prompt && s.fact_change_handoff
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_change_handoff(&key, root, clues);
                 }
                 if current_prompt && s.fact_term_definitions
                     && let Some((_, root)) = &prompt_folder
@@ -1189,11 +1188,14 @@ async fn after_tool(
                 }
             }
             if tool == ToolKind::Read && s.fact_change_handoff && !read_inside.is_empty()
-                && let Some(reply) = revision_history::after_read(
+                && let Some(outcome) = revision_history::handoff_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {
-                return Ok(reply);
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
             }
             if tool == ToolKind::Read && s.fact_release_notes && !read_inside.is_empty()
                 && let Some(outcome) = revision_history::release_notes_after_read(

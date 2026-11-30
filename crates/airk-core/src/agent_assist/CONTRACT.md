@@ -1084,8 +1084,10 @@ completion-worktree witness and N28 candidate claims remain pending.
   object, 24 delta levels, 16 MiB input and 8 MiB decoded per lookup.
   Incomplete, ambiguous, corrupt, unsupported, late or oversized range
   evidence leaves the ordinary hook path available.
-- This slice checks zlib integrity, type, size and index/pack consistency.
-  It does not recompute object SHA-1 identities. Linked worktrees,
+- Readers check zlib integrity, type, size and index/pack consistency.
+  N32 also recomputes the Git SHA-1 framing digest of every resolved object
+  before using it. The other A22 readers retain the original SHA-1 exception.
+  Linked worktrees,
   alternates, grafts, replace refs, shallow histories, commit graphs,
   multi-pack indexes and SHA-256 repositories are outside its support.
   General tree traversal and revert verification are deferred. Git data
@@ -1106,13 +1108,19 @@ completion-worktree witness and N28 candidate claims remain pending.
   named receipt or a diff with matching base/head headers can also
   trigger lookup. Returned line fingerprints must match the live
   anchored file. A new prompt, edit, compaction or session closure
-  closes the handoff. Apply shared deadline, ticket and atomic admission.
+  closes the handoff. Use the A64 prompt permit, worktree-bound task slot,
+  shared resolution and verified atomic admission. A declined handoff
+  leaves the reserved time for the ordinary hook.
 - A named JSON receipt supplies a source_commit and clean flag. A named
-  Markdown citation can declare an exact commit at the selected line.
-  Compare the declared source as same, different or unknown. A dirty
+  Markdown citation can declare an exact commit in an inline code span
+  immediately following a plain `Built from:`, `Source commit:` or
+  `Tested commit:` line. Compare the declared source as same, different
+  or unknown. A dirty
   or absent clean witness cannot establish a matching tested head.
-  Report the committed range when it fits, cite recognized pending-step
-  lines, and state the scope of dirty and untracked edits. Render paths,
+  Report the committed range when it fits. Cite numbered items and unchecked
+  tasks in an explicit next, remaining, pending or unfinished steps section.
+  State the scope of dirty and untracked edits. The A64 renderer accepts a
+  full commit ID only with a proof from the Git object reader. Render paths,
   line numbers and typed results. Do not emit receipt data, arbitrary
   excerpts or original command text. The hook does not execute the step.
 
