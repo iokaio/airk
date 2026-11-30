@@ -2065,3 +2065,4 @@ C2 and C3 are migrated.
 - **Migration batch 8:** N20 (`869326dc`, train `f6860a90`). The coordinator's check passed: Clippy, Nextest 494/494, native 31/31, 514 s (`target/coord-m16.log`).
 - **N15 built new** (`ba9a3982`, A66, Claude3, native 31/31): M46. **Help limit breach on the head:** `settings-hook-task-facts` (about 2,197 bytes) and `settings-hook-review-facts` (about 2,331) exceed the 2,000-byte limit, and no test enforced it. The train splits both and adds a unit test that enforces the limit.
 - **N36 narrow pass** (`2e9e304a`, Claude, native 31/31): M37b. The shared `reported()` exemption is narrowed, with counter-example tests; N36 closes complete with exceptions. N4 moves from Claude3 to Claude (build new).
+- **Grok's migrations:** C7 `ca0706eb`, N21 `9338a1e8` and N14 `6f1a8d7b` (native 31/31) are M47–M49. N14's verbatim public prompt does not fire (A14 secret gate). Grok now reviews N35 and N29, excluding any case whose key it sealed.
