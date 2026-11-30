@@ -1996,3 +1996,4 @@ C2 and C3 are migrated.
 - **C8 migrated** (`399f9a64`, native 31/31): train input M17. Its public prompt is restored to the verbatim fixture text. Because the parity row's `expected` changed with it, the train checks it against `extract_prompt` at the baseline `3677cef6` before accepting.
 - **N29** `728be936`: the grading rule is rewritten from the fixture. The implementation-shaped rule was a release blocker. The detector's limitation is recorded in A49. It is train input M15. N20 `80defac0` (Codex2) is M16, and N40 is replaced by `67c75450` (Claude3, rebased, native 31/31).
 - **N1** `a29619d8` uses N32's `GitCommit(VerifiedCommitId)` and replaces M6, after M14. Native 31/31.
+- **Copilot2 has also run out of quota** and has been stopped. N31 moves to Codex2 after C4. `parallel-execution.md` records both reassignments.
