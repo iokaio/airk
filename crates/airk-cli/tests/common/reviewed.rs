@@ -426,6 +426,14 @@ fn payload(owner: &Path) -> Result<(PathBuf, String)> {
     Ok((root, digest))
 }
 
+/// The registry's own unknown outcome: a registry request outlived its reply window, so it may or
+/// may not have committed (`service_management` answers `registry_response_unknown_retry_with_key`).
+/// Like `catalog_outcome_unknown`, it is settled by reading the receipt by key under the RPC
+/// budget's deadline, never by submitting the mutation again.
+fn registry_unknown(response: &Value) -> bool {
+    response["status"] == "failure" && response["code"] == "registry_response_unknown_retry_with_key"
+}
+
 fn apply(rpc: &mut Rpc, request: Value, preview: Value) -> Result<Value> {
     let typed: CatalogRequest = serde_json::from_value(request.clone())?;
     let digest = typed.identity()?;
@@ -498,6 +506,8 @@ fn apply(rpc: &mut Rpc, request: Value, preview: Value) -> Result<Value> {
                     && response["request_digest"] == serde_json::to_value(digest)?,
                 "crossed unknown catalog outcome"
             );
+        } else if registry_unknown(&response) {
+            // Settled below by the receipt read.
         } else if response["status"] != "catalog_receipt" {
             bail!("native reviewed mutation failed: {response}");
         }
@@ -543,6 +553,8 @@ fn setup_once(rpc: &mut Rpc, draft: Value) -> Result<IndexSetupReceipt> {
                     && response["request_digest"] == serde_json::to_value(digest)?,
                 "crossed unknown setup outcome"
             );
+        } else if registry_unknown(&response) {
+            // Settled below by the receipt read.
         } else {
             bail!("native reviewed setup failed: {response}");
         }
@@ -1668,4 +1680,29 @@ fn shutdown_paths(
         "owned service remains available after Stop"
     );
     Ok(())
+}
+
+/// The settle loops of `apply` and `setup_once` read receipts through the real control channel,
+/// so the unknown outcome cannot be injected into them without a second transport. These tests
+/// pin the classifier to the service's own wire form of the response instead.
+#[cfg(test)]
+mod registry_unknown_tests {
+    use super::*;
+
+    fn wire(code: &str) -> Value {
+        serde_json::to_value(ControlResponse::Failure { code: code.into() }).unwrap()
+    }
+
+    #[test]
+    fn an_unknown_registry_reply_is_settled_by_receipt() {
+        assert!(registry_unknown(&wire("registry_response_unknown_retry_with_key")));
+    }
+
+    #[test]
+    fn other_failures_still_fail_the_fixture() {
+        // A full queue never submitted the request; it is not an unknown outcome.
+        assert!(!registry_unknown(&wire("registry_busy")));
+        assert!(!registry_unknown(&wire("catalog_setup_refused")));
+        assert!(!registry_unknown(&json!({"status": "catalog_outcome_unknown"})));
+    }
 }
