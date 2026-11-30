@@ -108,8 +108,6 @@ pub struct Working {
     /// N32's ordered selectors and authorized working root for the current prompt.
     /// N12 tag selectors for the authorized root and current prompt.
     release_notes: Option<(String, PromptClues)>,
-    review_change: Option<(String, PromptClues)>,
-    review_closed: bool,
     release_readiness: Option<(String, PromptClues)>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
@@ -185,6 +183,7 @@ pub enum TaskKind {
     Contention,
     /// N13 (A43): an explicit upgrade-guide request.
     UpgradeGuide,
+    ReviewChange,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,6 +196,7 @@ pub enum TaskPayload {
     RequirementAudit,
     Contention,
     UpgradeGuide { from: String, to: String },
+    ReviewChange { base: String, head: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -226,6 +226,7 @@ impl TaskPayload {
             Self::RequirementAudit => TaskKind::RequirementAudit,
             Self::Contention => TaskKind::Contention,
             Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,
+            Self::ReviewChange { .. } => TaskKind::ReviewChange,
         }
     }
 }
@@ -496,7 +497,6 @@ impl Sessions {
                 working.clues = PromptClues::default();
                 working.receipt_test = None;
                 working.release_notes = None;
-                working.review_change = None;
             }
         }
     }
@@ -817,27 +817,6 @@ impl Sessions {
         }
     }
 
-    /// Bind the ordered review selectors to the current worktree.
-    pub fn set_review_change(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
-            && !working.review_closed
-        {
-            working.review_change = clues.review_change().map(|_| (root.to_owned(), clues.clone()));
-        }
-    }
-
-    pub fn review_change(&self, key: &SessionKey, root: &str) -> Option<(&str, &str)> {
-        let (bound, clues) = self.records.get(key)?.working.as_ref()?.review_change.as_ref()?;
-        (bound == root).then(|| clues.review_change()).flatten()
-    }
-
-    pub fn close_review_change(&mut self, key: &SessionKey) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.review_change = None;
-            working.review_closed = true;
-        }
-    }
-
     /// A pending lookup cannot install a readiness request after its first edit.
     pub fn reserve_readiness(&mut self, key: &SessionKey, capacity: usize) -> Option<u64> {
         if capacity == 0 {
@@ -984,8 +963,6 @@ impl Sessions {
             if let Some(working) = &mut record.working {
                 working.receipt_test = None;
                 working.profile_conditional_scope = None;
-                working.review_change = None;
-                working.review_closed = false;
                 working.persisted_scope = None;
             }
         }

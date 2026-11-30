@@ -1378,37 +1378,45 @@ and superseded text that exists only in Git history, are out of scope.
 ## Decision A29: caller review evidence (Bearing N1)
 
 An explicit `review_change` prompt of the form “Review the change from BASE
-to HEAD” records two validated A22 selectors in the current worktree and
-turn. A completed Rust or C# read must carry matching line fingerprints
-inside the changed function, and its full live file must match the head blob.
-An edit or a new turn closes the request. An older service refuses the new
-closed A14 intent and the adapter falls through without retrying.
+to HEAD” records two validated A22 selectors through the A64 request view
+and prompt permit. The task slot is bound to the worktree and turn. A completed
+read must carry matching line fingerprints inside the changed function. The
+slot closes on an edit, a new turn, compaction or session closure. An older
+service refuses the closed A14 intent and the adapter falls through without
+retrying.
 
-N1 uses A22 to resolve an ancestor range and read each nominated path at
-base and head. It follows at most eight distinct paths, including the
-observed file, with no tree enumeration. A22's existing commit, object
-and aggregate byte limits apply. Syntax is capped at 128 KiB per blob,
-32,768 tokens and 64 recognized functions per file. One shared gate covers
-the bounded references query and source checks inside the after-tool window.
-The query supplies at most 24 candidate lines. A report cites at most six
-unchanged direct calls.
+N1 uses A22 to resolve an ancestor range and read paths at base and head. It
+follows at most eight paths, including the observed file, the manifest and
+the crate root, with no tree enumeration. A22's existing commit, object and
+aggregate byte limits apply. A64 evidence must match the head bytes and is
+reopened before delivery. Syntax is bounded to 128 KiB per file, 32,768
+tokens and 64 functions. One admission to the shared work gate covers the
+reference query and scans. A saturated 24-hit response supplies no hint.
+The report cites at most six unchanged direct calls and labels its coverage
+as a sample.
 
-The recognizer pairs a unique public function with the same signature
-at both revisions. It supports braced C# static methods and Rust
-module-level functions. It cites one changed integer or comparator in
-the first conditional, or a changed literal integer returned directly.
-A reference only nominates a path and line. The caller must have identical
-base, head and live bytes and contain a sole, explicitly qualified return
-call in a supported public function. Dead or guarded call shapes, ambiguous
-symbols, unsupported compiler context, pure renames and moves, and missing
-or unverified evidence supply no hint. Reflection and transitive callers
-are outside this slice.
+The recognizer requires an unchanged Cargo library manifest and a conventional
+`src/lib.rs` containing only direct, unconditional module declarations and
+comments. The observed and caller files must be top-level sibling modules
+declared by that root. Inside these modules, only ordinary functions are
+recognized. A caller must have identical base, head and live bytes and a
+public body consisting solely of an explicitly qualified call to the changed
+function. That function must be public with the same signature on both ends.
+The fact cites one changed integer or comparator in the first simple guard,
+or a changed literal integer returned directly. Guarded calls, ambiguous
+symbols, renames and moves, and unsupported syntax supply no hint.
 
-The reply contains revision IDs, path and line ranges, and the kind of
-changed site. It requests caller reasoning or execution to establish
-behavior and states that Bearing did not observe it. Source excerpts,
-identifiers and secret values do not enter the reply. Root, ref and source
-checks precede worktree-qualified atomic admission against the turn ticket.
+The fact contains guarded revision IDs and path:line anchors, plus the kind
+of changed site. It asks the agent to establish the behavior by running or
+reasoning about the caller and states that Bearing did not observe it.
+Identifiers and source excerpts stay out of the reply. A64 verification
+and the ref checks precede worktree-qualified atomic admission against the
+current ticket and task slot.
+
+The public ServiceWire replay remains open. The direct callers are in the
+changed blob, and the unchanged route uses reflection. The recognizer also
+leaves C# silent until it can establish assembly and overload identity.
+
 The switch `hooks.facts.callerRegressions` defaults off. The A14 default
 digest with this field changes from `58e266d3e74f3f1e` to
 `0d46799a9e926262`.
@@ -1705,8 +1713,9 @@ New and migrated Bearing resolvers use the shared rendering, evidence and
 budget primitives. The fact builder accepts fixed prose and guarded tokens
 whose shape and length depend on their kind. Use the code-identifier grammar
 for identifiers. Values reject high-entropy hex and base64-like runs as well
-as credential markers. Roles and prose must exactly match an entry in a
-closed phrase set declared by the case. Citations require normalized
+as credential markers. Git commit IDs use the typed renderer with the A22
+proof that the decoded commit hashes to that ID. Roles and prose must exactly
+match an entry in a closed phrase set declared by the case. Citations require normalized
 worktree-relative components. Wiki links use code spans for markup
 delimiters. A code span chooses a fence longer than any internal backtick run.
 

@@ -97,7 +97,7 @@ impl<'a> ReviewRange<'a> {
         cancel: &'a std::sync::atomic::AtomicBool,
         deadline: Instant,
     ) -> Option<Self> {
-        let mut store = store::Store::open(root, cancel, deadline).ok()?;
+        let mut store = store::Store::open_verified(root, cancel, deadline).ok()?;
         let base = store.resolve(selectors.0).ok()?;
         let head = store.resolve(selectors.1).ok()?;
         if store.range(&base, &head).ok()?.commits.is_empty() {
@@ -106,8 +106,9 @@ impl<'a> ReviewRange<'a> {
         Some(Self { store, base, head })
     }
 
-    pub(super) fn commits(&self) -> [String; 2] {
-        [store::hex(self.base.commit), store::hex(self.head.commit)]
+    pub(super) fn commits(&self) -> Option<[(VerifiedCommitId, String); 2]> {
+        let proved = |id| Some((self.store.commit_proof(id)?, store::hex(id)));
+        Some([proved(self.base.commit)?, proved(self.head.commit)?])
     }
 
     pub(super) fn blobs(&mut self, path: &str) -> Option<(Vec<u8>, Vec<u8>)> {
@@ -115,10 +116,6 @@ impl<'a> ReviewRange<'a> {
             self.store.handoff_blob(self.base.commit, path).ok()??,
             self.store.handoff_blob(self.head.commit, path).ok()??,
         ))
-    }
-
-    pub(super) fn matches_live(&mut self, path: &str, expected: &[u8]) -> bool {
-        self.store.source(path).is_ok_and(|bytes| bytes.as_deref() == Some(expected))
     }
 
     pub(super) fn current(&mut self, root: &Path, selectors: (&str, &str)) -> bool {

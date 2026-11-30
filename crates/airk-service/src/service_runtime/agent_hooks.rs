@@ -498,7 +498,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         }
         hooks.sessions.close_configuration_launch(&key);
         hooks.sessions.close_release_notes(&key);
-        hooks.sessions.close_review_change(&key);
         hooks.sessions.close_release_readiness(&key);
         hooks.sessions.close_diagnose_root(&key);
         hooks.sessions.close_persisted_scope(&key);
@@ -608,6 +607,17 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::Contention,
                         });
                     }
+                    if s.fact_caller_regressions
+                        && let Some((base, head)) = clues.review_change()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ReviewChange {
+                                base: base.to_owned(),
+                                head: head.to_owned(),
+                            },
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -653,11 +663,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_prose_check(&key, root, clues);
-                }
-                if current_prompt && s.fact_caller_regressions
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_review_change(&key, root, clues);
                 }
                 if hooks.sessions.take_readiness(&key, readiness_permit)
                     && current_prompt && s.fact_release_readiness

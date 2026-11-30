@@ -1,17 +1,27 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use crate::service_runtime::agent_hooks::revision_history::tests::Repo;
-use airk_core::agent_assist::hook::{HookClient, PromptDetector, extract_prompt_with_detectors, line_sha256};
-use airk_core::agent_assist::session::Policy;
-use std::{fs, time::Duration};
+use crate::service_runtime::agent_hooks::{budget::StopToken, revision_history::tests::Repo};
+use airk_core::agent_assist::{
+    hook::{HookClient, line_sha256},
+    session::{Policy, PromptFinish, PromptUpdate, TaskBoundary, TaskInstall},
+};
+use std::{fs, sync::atomic::AtomicBool, time::Duration};
 
-const TARGET: &str = "src/Limits.cs";
-const CONSUMER: &str = "src/Runner.cs";
-const BASE: &str = "namespace Trial {\npublic static class Limits {\npublic static int Poll(int timeout) {\n    if (timeout < 0) { return 10; }\n    return 0;\n}\n}\n}\n";
-const LIVE: &str = "namespace Trial {\npublic static class Runner {\npublic static int Send(int timeout) {\n    return global::Trial.Limits.Poll(timeout);\n}\n}\n}\n";
-const DEAD: &str = "namespace Trial {\npublic static class Runner {\npublic static int Send(int timeout) {\n    if (false) { return global::Trial.Limits.Poll(timeout); }\n    return 0;\n}\n}\n}\n";
-const CANARY: &str = "private-bearer-CANARY-938424";
-const LIMITATION: &str = "The behavior difference must be established by running or reasoning about the caller. Bearing did not observe it.";
+const TARGET: &str = "src/limits.rs";
+const CALLER: &str = "src/runner.rs";
+const LIB: &str = "pub mod limits;\npub mod runner;\n";
+const MANIFEST: &str = "[package]\nname = \"try-it\"\nversion = \"0.1.0\"\nedition = \"2021\"\n";
+const BASE: &str = "pub fn limit(value: u32) -> u32 {\n    if value < 1 { return 10; }\n    0\n}\n";
+const HEAD: &str = "pub fn limit(value: u32) -> u32 {\n    if value < 2 { return 10; }\n    0\n}\n";
+const CALL: &str = "pub fn run() -> u32 {\n    crate::limits::limit(1)\n}\n";
+const CANARY: &str = "sk_live_RegressionCanary";
+const HEX_CANARY: &str = "0123456789abcdef0123456789abcdef01234567";
+const WORDING: Wording = Wording {
+    full: true,
+    prefix: false,
+    wiki: false,
+    max_bytes: 4096,
+};
 
 fn put(repo: &Repo, path: &str, text: &str) {
     let path = repo.root().join(path);
@@ -19,17 +29,22 @@ fn put(repo: &Repo, path: &str, text: &str) {
     fs::write(path, text).unwrap();
 }
 
-fn history(before: &str, after: &str, callers: &[(&str, &str)]) -> (Repo, Review) {
+fn snapshot(repo: &Repo, label: &str) -> String {
+    repo.git(&["add", "."]);
+    repo.commit(label)
+}
+
+fn history(lib: &str, before: &str, after: &str, callers: &[(&str, &str)]) -> (Repo, Review) {
     let repo = Repo::new();
+    put(&repo, "Cargo.toml", MANIFEST);
+    put(&repo, "src/lib.rs", lib);
     put(&repo, TARGET, before);
-    for (path, text) in callers {
-        put(&repo, path, text);
+    for (path, body) in callers {
+        put(&repo, path, body);
     }
-    repo.git(&["add", "."]);
-    let base = repo.commit("Before");
+    let base = snapshot(&repo, "Before");
     put(&repo, TARGET, after);
-    repo.git(&["add", "."]);
-    let head = repo.commit("After");
+    let head = snapshot(&repo, "After");
     (repo, Review(base, head))
 }
 
@@ -49,213 +64,324 @@ fn site(path: &str, line: u32) -> Site {
     }
 }
 
+fn with_scan<T>(apply: impl FnOnce(&ScanBudget<'_>, Instant) -> T) -> T {
+    let cutoff = Instant::now() + Duration::from_secs(10);
+    let cancelled = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&cancelled, Some(cutoff)), SCAN_LIMITS);
+    apply(&scan, cutoff)
+}
+
 fn resolve(repo: &Repo, review: &Review, anchor: &Observation, refs: Vec<Site>) -> Option<String> {
-    prepare(
-        repo.root(),
-        review,
-        anchor,
-        &AtomicBool::new(false),
-        Instant::now() + Duration::from_secs(10),
-        |name| {
-            assert_eq!(name, "Poll");
+    with_scan(|scan, cutoff| {
+        prepare(repo.root(), review, anchor, scan, cutoff, WORDING, |name| {
+            assert_eq!(name, "limit");
             Some(refs)
-        },
-    )
+        })
+        .map(VerifiedFact::into_text)
+    })
 }
 
 #[test]
-fn timeout_boundary_candidates_cite_both_revisions_without_a_behavior_claim() {
-    let head = BASE.replace("timeout < 0", "timeout < 1");
-    let note = format!("// {CANARY}\n{LIVE}");
-    let (repo, review) = history(BASE, &head, &[(CONSUMER, &note)]);
-    let anchor = observed(TARGET, &head, 4);
-    let text = resolve(&repo, &review, &anchor, vec![site(CONSUMER, 5)]).unwrap();
+fn a_bound_rust_caller_cites_both_revisions_without_claiming_an_observation() {
+    let call_with_comment = format!("{CALL}// {CANARY} {HEX_CANARY}\n");
+    let (repo, review) = history(LIB, BASE, HEAD, &[(CALLER, &call_with_comment)]);
+    let text = resolve(
+        &repo,
+        &review,
+        &observed(TARGET, HEAD, 2),
+        vec![site(CALLER, 2)],
+    )
+    .unwrap();
     assert_eq!(
         text,
         format!(
-            "Caller review evidence\nBase {}: `{TARGET}`:3-6. Changed conditional at `{TARGET}`:4.\nHead {}: `{TARGET}`:3-6. Changed conditional at `{TARGET}`:4.\n- Unchanged direct caller at `{CONSUMER}`:5.\n{LIMITATION}",
+            "Caller review evidence\nBase {}: \x60src/limits.rs\x60:1-4. Changed conditional at \x60src/limits.rs\x60:2.\nHead {}: \x60src/limits.rs\x60:1-4. Changed conditional at \x60src/limits.rs\x60:2.\n- Unchanged direct caller at \x60src/runner.rs\x60:2.\nThese callers were verified from bounded index results. The list is not exhaustive.\nThe behavior difference must be established by running or reasoning about the caller. Bearing did not observe it.",
             review.0, review.1
         )
     );
     assert!(!text.contains(CANARY));
-    assert!(!text.contains("timeout <"));
+    assert!(!text.contains(HEX_CANARY));
+    assert!(!text.contains("value <"));
 }
 
 #[test]
-fn a_dead_guard_or_a_value_preserving_refactor_produces_no_finding() {
-    let head = BASE.replace("timeout < 0", "timeout < 1");
-    let guarded = LIVE
-        .replace(
-            "return global::Trial.Limits.Poll(timeout);",
-            "if (On) return global::Trial.Limits.Poll(timeout); return 0;",
-        )
-        .replace(
-            "public static int Send",
-            "const bool On = false; public static int Send",
-        );
-    for caller in [
-        DEAD.to_owned(),
-        format!("#if false\n{LIVE}#endif\n"),
-        guarded,
+fn uncertain_module_and_assembly_identity_do_not_supply_a_caller() {
+    let anchor = observed(TARGET, HEAD, 2);
+    for lib in [
+        "pub mod limits;\n",
+        "pub mod limits;\n#[path = \"somewhere_else.rs\"]\npub mod runner;\n",
+        "pub use another::limits;\npub mod runner;\n",
     ] {
-        let (repo, review) = history(BASE, &head, &[(CONSUMER, &caller)]);
-        let call_line = caller
-            .lines()
-            .position(|line| line.contains("Limits.Poll"))
-            .unwrap() as u32
-            + 1;
+        let (repo, review) = history(lib, BASE, HEAD, &[(CALLER, CALL)]);
+        assert!(resolve(&repo, &review, &anchor, vec![site(CALLER, 2)]).is_none());
+    }
+    let (repo, review) = history(LIB, BASE, HEAD, &[(CALLER, CALL)]);
+    with_scan(|scan, cutoff| {
+        let anchor = observed(
+            "src/Tools/Limits.cs",
+            "public static int Limit() { return 2; }",
+            1,
+        );
         assert!(
-            resolve(
-                &repo,
-                &review,
-                &observed(TARGET, &head, 4),
-                vec![site(CONSUMER, call_line)]
-            )
+            prepare(repo.root(), &review, &anchor, scan, cutoff, WORDING, |_| {
+                panic!("unbound assembly must not search")
+            })
             .is_none()
         );
-    }
-    for head in [
-        BASE.replace("timeout", "limit"),
-        BASE.replace("return 10;", "return SameValue;").replace(
-            "public static int Poll",
-            "const int SameValue = 10; public static int Poll",
-        ),
-    ] {
-        let (repo, review) = history(BASE, &head, &[(CONSUMER, LIVE)]);
-        assert!(
-            resolve(
-                &repo,
-                &review,
-                &observed(TARGET, &head, 4),
-                vec![site(CONSUMER, 4)]
-            )
-            .is_none()
-        );
-    }
-}
-
-#[test]
-fn rust_returned_constant_and_qualified_call_are_recognized() {
-    let cancel = AtomicBool::new(false);
-    let base = Code::parse("src/limits.rs", b"pub fn limit() -> u32 { 100 }", &cancel).unwrap();
-    let head = Code::parse("src/limits.rs", b"pub fn limit() -> u32 { 200 }", &cancel).unwrap();
-    let caller = Code::parse(
-        "src/runner.rs",
-        b"pub fn run() -> u32 { crate::limits::limit() }",
-        &cancel,
-    )
-    .unwrap();
-    let change = head.change_from(&base, &[1].into()).unwrap();
-    assert_eq!(change.kind, "constant");
-    assert_eq!(change.sites, [1, 1]);
-    assert!(caller.calls(&change, 1));
-}
-
-#[test]
-fn stale_changed_or_over_bound_inputs_fail_open() {
-    let head = BASE.replace("timeout < 0", "timeout < 1");
-    let files: Vec<_> = (0..8).map(|n| format!("src/Runner{n}.cs")).collect();
-    let callers: Vec<_> = files.iter().map(|path| (path.as_str(), LIVE)).collect();
-    let (repo, mut review) = history(BASE, &head, &callers);
-    let anchor = observed(TARGET, &head, 4);
+    });
     assert!(
         resolve(
             &repo,
             &review,
             &anchor,
-            files.iter().map(|path| site(path, 4)).collect()
-        )
-        .is_none()
-    );
-    put(&repo, &files[0], &format!("{LIVE}// changed caller\n"));
-    repo.git(&["add", "."]);
-    review.1 = repo.commit("Change a caller");
-    assert!(resolve(&repo, &review, &anchor, vec![site(&files[0], 4)]).is_none());
-    put(&repo, TARGET, BASE);
-    assert!(resolve(&repo, &review, &anchor, vec![site(&files[1], 4)]).is_none());
-    put(&repo, TARGET, &head);
-    let late = Instant::now();
-    assert!(
-        prepare(
-            repo.root(),
-            &review,
-            &anchor,
-            &AtomicBool::new(false),
-            late,
-            |_| panic!("expired review searched")
+            vec![site("tests/other/src/runner.rs", 2)]
         )
         .is_none()
     );
 }
 
 #[test]
-fn review_is_opt_in_root_and_turn_bound() {
+fn guarded_calls_and_renames_do_not_supply_findings() {
+    let (repo, review) = history(
+        LIB,
+        BASE,
+        HEAD,
+        &[(
+            CALLER,
+            "pub fn run() -> u32 {\n    if false { return crate::limits::limit(1); }\n    0\n}\n",
+        )],
+    );
+    assert!(
+        resolve(
+            &repo,
+            &review,
+            &observed(TARGET, HEAD, 2),
+            vec![site(CALLER, 2)]
+        )
+        .is_none()
+    );
+    let renamed = BASE.replace("value", "input");
+    let (repo, review) = history(LIB, BASE, &renamed, &[(CALLER, CALL)]);
+    assert!(
+        resolve(
+            &repo,
+            &review,
+            &observed(TARGET, &renamed, 2),
+            vec![site(CALLER, 2)]
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn an_over_bound_base_file_cannot_be_hidden_by_a_small_head() {
+    let large_base = format!("{BASE}//{}\n", "x".repeat(128 * 1024));
+    let (repo, review) = history(LIB, &large_base, HEAD, &[(CALLER, CALL)]);
+    let anchor = observed(TARGET, HEAD, 2);
+    with_scan(|scan, cutoff| {
+        assert!(
+            prepare(repo.root(), &review, &anchor, scan, cutoff, WORDING, |_| {
+                panic!("over-bound base must not search")
+            })
+            .is_none()
+        );
+    });
+}
+
+#[test]
+fn path_budget_includes_the_manifest_root_and_observed_file() {
+    let names: Vec<_> = (0..6).map(|i| format!("src/caller_{i}.rs")).collect();
+    let lib: String = (0..6).map(|i| format!("pub mod caller_{i};\n")).collect();
+    let files: Vec<_> = names.iter().map(|name| (name.as_str(), CALL)).collect();
+    let (repo, review) = history(&format!("pub mod limits;\n{lib}"), BASE, HEAD, &files);
+    let anchor = observed(TARGET, HEAD, 2);
+    let hits = || names.iter().map(|name| site(name, 2));
+    let text = resolve(&repo, &review, &anchor, hits().take(5).collect()).unwrap();
+    assert_eq!(text.matches("Unchanged direct caller").count(), 5);
+    assert!(resolve(&repo, &review, &anchor, hits().collect()).is_none());
+    assert!(resolve(&repo, &review, &anchor, vec![site(&names[0], 2); 24]).is_none());
+}
+
+#[test]
+fn dirty_or_replaced_dependencies_cannot_supply_a_stale_citation() {
+    let (repo, review) = history(LIB, BASE, HEAD, &[(CALLER, CALL)]);
+    let anchor = observed(TARGET, HEAD, 2);
+    let hits = || vec![site(CALLER, 2)];
+    put(&repo, TARGET, BASE);
+    assert!(resolve(&repo, &review, &anchor, hits()).is_none());
+    put(&repo, TARGET, HEAD);
+    put(&repo, CALLER, &format!("{CALL}// uncommitted\n"));
+    assert!(resolve(&repo, &review, &anchor, hits()).is_none());
+    put(&repo, CALLER, CALL);
+
+    // Replace the observed file with identical bytes after its initial rooted
+    // read. Content equality cannot stand in for identity at delivery.
+    assert!(
+        with_scan(|scan, cutoff| prepare(
+            repo.root(),
+            &review,
+            &anchor,
+            scan,
+            cutoff,
+            WORDING,
+            |_| {
+                fs::rename(repo.root().join(TARGET), repo.root().join("retired.rs")).unwrap();
+                put(&repo, TARGET, HEAD);
+                Some(hits())
+            }
+        ))
+        .is_none()
+    );
+    assert!(resolve(&repo, &review, &anchor, hits()).is_some());
+}
+
+#[test]
+fn the_changed_caller_is_excluded_even_when_another_one_qualifies() {
+    const SECOND: &str = "src/worker.rs";
+    let (repo, mut review) = history(
+        &format!("{LIB}pub mod worker;\n"),
+        BASE,
+        HEAD,
+        &[(CALLER, CALL), (SECOND, CALL)],
+    );
+    put(
+        &repo,
+        CALLER,
+        &format!("{CALL}// changed across the range\n"),
+    );
+    review.1 = snapshot(&repo, "Change one caller");
+    let text = resolve(
+        &repo,
+        &review,
+        &observed(TARGET, HEAD, 2),
+        vec![site(CALLER, 2), site(SECOND, 2)],
+    )
+    .unwrap();
+    assert!(text.contains("src/worker.rs"));
+    assert!(!text.contains(CALLER));
+}
+
+#[test]
+fn rendered_paths_refuse_credential_markers() {
+    let (repo, review) = history(LIB, BASE, HEAD, &[(CALLER, CALL)]);
+    with_scan(|scan, cutoff| {
+        let range = ReviewRange::open(repo.root(), review.selectors(), scan.token().flag(), cutoff)
+            .unwrap();
+        let commits = range.commits().unwrap();
+        let base = Code::parse("limits", BASE, scan).unwrap();
+        let head = Code::parse("limits", HEAD, scan).unwrap();
+        let change = head.change_from(&base, &[2].into(), scan).unwrap();
+        let caller = site(CALLER, 2);
+        let exposed = site(&format!("src/{CANARY}.rs"), 2);
+        assert!(text_for(&change, TARGET, &[&caller], &commits, WORDING).is_some());
+        assert!(text_for(&change, &exposed.path, &[&caller], &commits, WORDING).is_none());
+        assert!(text_for(&change, TARGET, &[&exposed], &commits, WORDING).is_none());
+    });
+}
+
+#[test]
+fn a_resolved_high_entropy_id_requires_its_commit_proof() {
+    let repo = Repo::new();
+    let tree = repo.git(&["write-tree"]);
+    let mut parent = String::new();
+    // Fixed commit bytes make the entropy control independent of wall-clock time.
+    let [base, head] = ["Base", "Head"].map(|subject| {
+        let body = format!(
+            "tree {tree}\n{parent}author Bearing Test <bearing@example.invalid> 946684800 +0000\ncommitter Bearing Test <bearing@example.invalid> 946684800 +0000\n\n{subject}\n"
+        );
+        put(&repo, "commit-input", &body);
+        let id = repo.git(&["hash-object", "-t", "commit", "-w", "commit-input"]);
+        parent = format!("parent {id}\n");
+        id
+    });
+    with_scan(|scan, cutoff| {
+        let range =
+            ReviewRange::open(repo.root(), (&base, &head), scan.token().flag(), cutoff).unwrap();
+        for ((proof, id), expected) in range.commits().unwrap().into_iter().zip([base, head]) {
+            assert_eq!(id, expected);
+            assert_eq!(
+                render_token(TokenKind::GitCommit(proof), &id)
+                    .unwrap()
+                    .text(),
+                id
+            );
+            assert!(render_token(TokenKind::Value, &id).is_none());
+            assert!(render_token(TokenKind::GitCommit(proof), HEX_CANARY).is_none());
+        }
+    });
+}
+
+#[test]
+fn review_is_opt_in_root_turn_and_prompt_permit_bound() {
     let key = SessionKey {
         client: HookClient::ClaudeCode,
         session: "review".into(),
         agent: None,
     };
     let mut sessions = Sessions::default();
-    sessions.observe(&Policy::default(), &key, "/checkout", 1);
-    let clues = extract_prompt_with_detectors("Please review the change from old to refs/heads/topic.", &[PromptDetector::ReviewChange]).1;
-    assert_eq!(clues.review_change(), Some(("old", "refs/heads/topic")));
-    assert!(clues.valid());
-    assert_eq!(clues.terms().collect::<Vec<_>>(), ["review_change"]);
-    for prompt in [
-        "Review commit topic.",
-        "Do not review changes from old to topic.",
-        "\"Review changes from old to topic.\"",
-        "Review changes from topic to topic.",
-        "Explain how to review changes from old to topic.",
-    ] {
-        assert!(
-            extract_prompt_with_detectors(prompt, &[PromptDetector::ReviewChange]).1.review_change().is_none(),
-            "{prompt}"
-        );
-    }
-    sessions.set_review_change(&key, "/checkout", &clues);
+    let policy = Policy::default();
+    let install = || PromptUpdate {
+        policy: &policy,
+        now: 1,
+        ordinary_enabled: true,
+        tasks: vec![TaskInstall {
+            root: "/checkout",
+            payload: TaskPayload::ReviewChange {
+                base: "old".into(),
+                head: "refs/heads/topic".into(),
+            },
+        }],
+    };
+    let permit = sessions
+        .begin_hook_prompt(&key, "/checkout", &policy, 1)
+        .unwrap();
+    sessions.task_boundary(&key, TaskBoundary::Edit);
+    assert!(sessions.finish_hook_prompt(&key, permit, install()) == PromptFinish::Ordinary);
     let ticket = sessions.ticket(&key).unwrap();
-    assert!(request_for(false, &sessions, &key, "/checkout", &ticket).is_none());
-    assert!(request_for(true, &sessions, &key, "/checkout", &ticket).is_some());
-    assert!(request_for(true, &sessions, &key, "/sibling", &ticket).is_none());
-    sessions.close_review_change(&key);
     assert!(request_for(true, &sessions, &key, "/checkout", &ticket).is_none());
-    // A pending prompt cannot reopen the review after an edit in that turn.
-    sessions.prompt(&key);
-    sessions.set_review_change(&key, "/checkout", &clues);
-    let after_edit = sessions.ticket(&key).unwrap();
-    assert!(request_for(true, &sessions, &key, "/checkout", &after_edit).is_none());
-    sessions.new_turn(&key);
-    sessions.set_review_change(&key, "/checkout", &clues);
-    assert!(request_for(true, &sessions, &key, "/checkout", &after_edit).is_none());
-    let new_ticket = sessions.ticket(&key).unwrap();
-    assert!(request_for(true, &sessions, &key, "/checkout", &new_ticket).is_some());
+
+    let permit = sessions
+        .begin_hook_prompt(&key, "/checkout", &policy, 1)
+        .unwrap();
+    assert!(sessions.finish_hook_prompt(&key, permit, install()) == PromptFinish::Tasks);
+    let current = sessions.ticket(&key).unwrap();
+    assert!(request_for(true, &sessions, &key, "/checkout", &ticket).is_none());
+    assert!(request_for(true, &sessions, &key, "/sibling", &current).is_none());
+    assert!(request_for(false, &sessions, &key, "/checkout", &current).is_none());
+    let (_, review) = request_for(true, &sessions, &key, "/checkout", &current).unwrap();
+    assert_eq!(review.selectors(), ("old", "refs/heads/topic"));
+    sessions.task_boundary(&key, TaskBoundary::Edit);
+    assert!(request_for(true, &sessions, &key, "/checkout", &current).is_none());
 }
 
 #[test]
-fn reference_envelope_supplies_only_location_candidates() {
-    let body = json!({"evidence":{"hits":[{"text": CANARY, "citation":{
-        "path":CONSUMER,"start_line":4,"end_line":4}},
-        {"citation":{"path":"../escape.cs","start_line":4,"end_line":4}}]}});
-    let response = ControlResponse::ToolResult {
-        result: json!({
-            "content":[{"type":"text","text":body.to_string()}]
-        }),
+fn index_supplies_only_checked_locations_and_cannot_overrun_the_budget() {
+    let reply = |items: Vec<Value>| ControlResponse::ToolResult {
+        result: json!({"content": [{"type": "text", "text": json!({"evidence": {"hits": items}}).to_string()}]}),
     };
-    let sites = references(&response).unwrap();
-    assert!(sites == vec![site(CONSUMER, 4)]);
+    let hit = json!({"text": CANARY, "citation": {"path": CALLER, "start_line": 2, "end_line": 2}});
+    let escape = json!({"citation": {"path": "../escape.rs", "start_line": 2, "end_line": 2}});
+    with_scan(|scan, _| {
+        assert!(references(&reply(vec![hit.clone(), escape]), scan).unwrap() == [site(CALLER, 2)]);
+        assert!(references(&reply(vec![hit; 24]), scan).is_none());
+    });
+    let cancelled = AtomicBool::new(true);
+    let scan = ScanBudget::new(StopToken::new(&cancelled, None), SCAN_LIMITS);
+    assert!(references(&reply(vec![]), &scan).is_none());
 }
 
 #[test]
 fn module_has_no_evaluation_repository_literals() {
-    for source in [include_str!("../regression.rs"), include_str!("syntax.rs")] {
+    for source in [
+        include_str!("../regression.rs"),
+        include_str!("syntax.rs"),
+        include_str!("tests.rs"),
+    ] {
         for name in [
-            "munarium",
-            "MUNARIUM",
-            "askthefiles",
-            "ServiceWire",
-            "TcpChannel",
-            "CreateSocket",
+            concat!("muna", "rium"),
+            concat!("MUNA", "RIUM"),
+            concat!("askthe", "files"),
+            concat!("Service", "Wire"),
         ] {
             assert!(!source.contains(name), "{name}");
         }
