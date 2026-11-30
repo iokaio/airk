@@ -2083,3 +2083,4 @@ C2 and C3 are migrated.
 - **N7 review: accept with follow-ups** (Claude3); the replay pin matches the fixture and the live repository. The N21 narrow pass moves from Grok to Claude3.
 - The N9 narrow pass moves from Grok2 to Codex4 (Copilot sealed N9's key). **C1, N28, N2** (Codex4, built new, native 31/31) are M51–M53, after M35. **C8 stack landed:** `68dccf48` (migration), `231a2ad0` (dead claims helpers removed) and `bb5fa0cc` (B1 fix); the coordinator's check is running.
 - **N26 final safety fix** (`a2b5754c`, Codex, native 31/31): M18c. N26 closes complete with exceptions. Codex now runs a safety confirmation review of the N5 pass.
+- **N4 built new** (`22ad464e`, A67, Claude, native 31/31): M54. **Possible flake:** `units::a_timeout_during_the_search_releases_the_gate_slot` failed once under load (Disconnected) and passed alone. It is not retried until green; Claude diagnoses and fixes it as a separate commit.
