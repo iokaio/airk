@@ -1066,3 +1066,13 @@ Report: `artifacts/bearing/returns/N39-fixture-claude-1.report.md` (`5B5D4B82…
 The coordinator checked the argv handoff. Report: `artifacts/bearing/returns/C6-fixture-claude-1.report.md` (`AB568050…`).
 
 **Dispatch — C9-fixture-claude-1.** Claude worker, dispatch `ctx_8b2801e76962`. Contended-write fixture: the target writer, a sibling writer that handles contention, a contention witness, and a different-key control.
+
+**keys-copilot-3 returned → sealed.** `artifacts/bearing/sealed/keys-copilot-3.report.md` (`49782937…`). It holds three controls each for N5, N26, N37 and N38.
+
+- **N5:** only the token-mint response is redacted; request bodies are stored verbatim up to 32,768 bytes.
+- **N26:** `MUNARIUM_HEAVY_CONCURRENCY` and `error_code` are traps from after 1.4.0. The coordinator confirmed `MUNARIUM_HEAVY_CONCURRENCY` is absent at `v1.4.0`.
+- **N37:** the reranker default and the actions in Console-owner style have no owner or date.
+
+The register marks N5, N26, N37 and N38 ready.
+
+**Process issue found.** Copilot's worktree was never reset onto `feat/bearing`: Orca cut it from `origin/main`, and its read-only packets did not need a reset. So `docs/Bearing` was absent there, and Copilot worked from packet text only (it reported this). Its next packet resets the worktree first.
