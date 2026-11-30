@@ -862,3 +862,51 @@ documented in the resolver.
   changed the default digest from `7f226c0918d33d2a` to `c261bcd38887257f`.
   Clues used for C3 stay in working memory independently of prompt ranking.
   The event and reply fields and the persisted session format are unchanged.
+
+## Decision A20: fact-checking documentation against versioned source (Bearing N8)
+
+Recorded 30 November 2026 from the user's accepted Bearing decisions. Owners
+are `prompt.rs`, `settings.rs`, and
+`airk-service/src/service_runtime/agent_hooks/claims.rs`.
+
+- **When.** The prompt is an explicit positive fact-check request (the closed
+  A14 intent `fact_check`: "fact-check ...", "check whether ... matches the
+  source", "review/audit/verify ... for accuracy"). A negated, quoted or
+  indirect mention is not a request. An older service rejects the intent value
+  and falls through to the ordinary path; there is no retry path. A completed
+  read of a `.md` or `.markdown` file returns matching line fingerprints for
+  the lines the claims sit on.
+- **Closed claim shapes.** Only three shapes are recognized, on observed lines
+  only: a table row naming an environment variable or setting with its default
+  (including a `NAME / _SUFFIX` composite with `a / b / c` defaults), a stated
+  source or current version against the nearest manifest `version`, and a
+  stated required Rust version against `rust-version`. A name must be read
+  exactly once as a literal in non-test `.rs` code below the document's
+  package. The default must be mechanically evaluable: a literal or integer
+  argument, `unwrap_or`, or a field of a named constant profile. Every other
+  claim, correct statement, unverifiable value and ambiguous name gets no
+  delivery.
+- **Scope.** A claim under a released-version heading, or qualified by
+  since/as of/before/until/prior to, is a historical statement and is never
+  corrected against the present source. The service does not read release
+  tags, so claims scoped to a release stay silent.
+- **Evidence and wording.** A delivery states the documented value, the source
+  value, the source `path:line` (and the constant's line when a profile
+  supplies it) and the commit read from the working copy's `.git`. It keeps the
+  qualifiers: allowed values, "applies to X only", provisional, off by default,
+  floor, platform notes, the section's stable or fail-closed statement, a
+  source-declared `NAME=value requires OTHER` condition and a source comment
+  calling a documented-provisional profile frozen. Credential-looking names,
+  values and prose never appear. Bounds are 256 KiB for the document, 512 KiB
+  per source file, 8 MiB and 400 files in total, 4,000 directory entries, depth
+  8 and 6 findings. Source identities are checked again before delivery.
+- **Admission.** N8 follows C2 and C3 inside the same after-tool deadline, with
+  the same background gate, turn ticket and atomic session admission. The fact
+  ID is a digest of the index, worktree and rendered conclusion. An
+  inapplicable, failed, cancelled or over-bound check leaves other read
+  handling available.
+- **Settings.** `hooks.facts.claimSources` defaults off and is repository and
+  profile scoped. It is a normal A14 digest input; adding it changed the
+  default digest to `350c370b0bf5b951` (re-pinned when sibling switches
+  merge). The event and reply fields and the persisted session format are
+  unchanged.

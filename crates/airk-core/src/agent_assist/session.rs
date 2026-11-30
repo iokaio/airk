@@ -82,6 +82,8 @@ pub struct Working {
     pub clues: PromptClues,
     /// C3's explicit launch and actual working root, open only until the first edit.
     configuration_launch: Option<(String, &'static str)>,
+    /// N8's explicit fact-check request and the working root it was made in, open until the first edit.
+    claim_check: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -348,7 +350,23 @@ impl Sessions {
     pub fn close_configuration_launch(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.configuration_launch = None;
+            working.claim_check = None;
         }
+    }
+
+    /// Retain an explicit fact-check request for the current worktree (decision A20).
+    pub fn set_claim_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.claim_check = clues.fact_check().then(|| root.to_owned());
+        }
+    }
+
+    pub fn claim_check(&self, key: &SessionKey, root: &str) -> bool {
+        self.records
+            .get(key)
+            .and_then(|record| record.working.as_ref())
+            .and_then(|working| working.claim_check.as_deref())
+            == Some(root)
     }
 
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).

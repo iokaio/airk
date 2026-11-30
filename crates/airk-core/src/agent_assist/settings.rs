@@ -234,6 +234,7 @@ settings! {
     fact_related: bool = true, "hooks.facts.related", "Hook facts", Limit::Flag, false, "Add related locations after reads or searches on tracing work.";
     fact_generated_owner: bool = false, "hooks.facts.generatedOwner", "Hook facts", Limit::Flag, false, "After a read of a generated file whose Python generator returns an output map naming it, say which maintained files own a change to it.";
     fact_configuration_overrides: bool = false, "hooks.facts.configurationOverrides", "Hook facts", Limit::Flag, false, "After a verified read for an explicit named Compose launch, identify the effective Knowledge:AllowLocalHttp assignment or state the condition on its configured value.";
+    fact_claim_sources: bool = false, "hooks.facts.claimSources", "Hook facts", Limit::Flag, false, "After an explicit fact-check request and a read of prose, name the source line that contradicts a stated default or version, keeping the claim's qualifiers.";
 
     budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
     budget_per_session: u64 = 60, "hooks.budget.perSession", "Hook budgets", Limit::Int(0, 1_000), false, "Additions over one session.";
@@ -1332,9 +1333,9 @@ mod tests {
         let bearing = store.resolve(Some("bearing"), None).settings;
         assert!(bearing.fact_generated_owner);
         assert!(store.document("").problems.is_empty());
-        // C3 appends another serialized field after the C2 switch. The corresponding
-        // independently calculated digest with only C2 enabled is 6f7414b8f4498b9b.
-        assert_eq!(bearing.digest(), "6f7414b8f4498b9b");
+        // C3 appends another serialized field after the C2 switch, and N8 one after C3. The
+        // independently calculated digest with only C2 enabled is 3a23f04ee2aa8dbc.
+        assert_eq!(bearing.digest(), "3a23f04ee2aa8dbc");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1356,9 +1357,29 @@ mod tests {
         // Recorded independently: the 4b9c9b35 default serialization (7f226c0918d33d2a),
         // with `"fact_configuration_overrides":false,` immediately after
         // `"fact_generated_owner":false,`, hashed with Python hashlib.sha256 and cut to
-        // 16 hex digits. Using true in the new field gives ea5e45a9fdedac11.
-        assert_eq!(AssistSettings::default().digest(), "c261bcd38887257f");
-        assert_eq!(enabled.digest(), "ea5e45a9fdedac11");
+        // 16 hex digits. Using true in the new field gives 19b20fa1210b3976 once N8's
+        // `"fact_claim_sources":false,` follows it; the default is then 350c370b0bf5b951.
+        assert_eq!(AssistSettings::default().digest(), "350c370b0bf5b951");
+        assert_eq!(enabled.digest(), "19b20fa1210b3976");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn claim_source_checks_default_off_and_enter_the_digest() {
+        let (store, dir) = temp_store(
+            "claim-sources",
+            Some(r#"{ "[profile:bearing]": { "hooks.facts.claimSources": true } }"#),
+        );
+        assert!(!store.resolve(None, None).settings.fact_claim_sources);
+        let enabled = store.resolve(Some("bearing"), None).settings;
+        assert!(enabled.fact_claim_sources);
+        assert!(store.document("").problems.is_empty());
+        // Recorded independently: the default serialization with
+        // `"fact_claim_sources":false,` immediately after
+        // `"fact_configuration_overrides":false,`, hashed with Python hashlib.sha256 and cut
+        // to 16 hex digits (without the new field it reproduces c261bcd38887257f).
+        assert_eq!(AssistSettings::default().digest(), "350c370b0bf5b951");
+        assert_eq!(enabled.digest(), "392b3a5417bc8666");
         let _ = std::fs::remove_dir_all(dir);
     }
 

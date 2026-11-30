@@ -120,22 +120,22 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | C3 | `C3-public-v1` (Copilot) | `C3-controls-v1` (Copilot) | askthefiles | Wired `30efa549`, switch off by default; installed and real-launch evidence open |
 | C4 | `C4-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | C5 | `C5-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | ServiceWire | Ready for implementation |
-| C6 | `C6-fixture-claude-1` (Claude worker) | Not started (Grok) | munarium | Key pending |
+| C6 | `C6-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | Ready for implementation |
 | C7 | `C7-public-v1` (Grok) | `C7-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
 | C8 | `C8-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
-| C9 | `C9-fixture-claude-1` (Claude worker) | Not started (Grok) | munarium | Key pending |
-| N1 | `N1-fixture-claude-1` (Claude worker) | Not started (Grok) | ServiceWire | Key pending. Behavior observed by running base and head |
+| C9 | `C9-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | Ready for implementation |
+| N1 | `N1-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | ServiceWire | Ready for implementation. Behavior observed by running base and head |
 | N3 | `N3-fixture-copilot-1` (Copilot) | `N3-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N37 | `N37-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Ready for implementation |
 | N38 | `N38-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | ServiceWire | Ready for implementation |
-| N39 | `N39-fixture-claude-1` (Claude worker) | Not started (Grok) | ServiceWire | Key pending. Observed by a headless render |
+| N39 | `N39-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | ServiceWire | Ready for implementation. Observed by a headless render; key rendered observations derived from reading |
 | N4 | `N4-fixture-copilot-1` (Copilot) | Not started (Grok) | ServiceWire | Key pending |
 | N41 | `N41-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N42 | `N42-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N5 | `N5-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Ready for implementation |
 | N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N10 | `N10-fixture-codex-1` (Codex) | `keys-copilot-2` (Copilot) | munarium | Ready for implementation |
-| N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Ready for implementation |
+| N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Integrated (A20, `hooks.facts.claimSources`, default off); replay graded later |
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N11 | `N11-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Ready for implementation |
 | N12 | `N12-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |

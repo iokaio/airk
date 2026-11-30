@@ -103,9 +103,11 @@ const INTENTS: &[&str] = &[
     "implement",
     "investigate",
     CONFIGURATION_INTENT,
+    FACT_CHECK_INTENT,
 ];
 
 const CONFIGURATION_INTENT: &str = "change_configuration";
+const FACT_CHECK_INTENT: &str = "fact_check";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
 const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
@@ -151,6 +153,11 @@ impl PromptClues {
             .filter(|launch| self.identifiers.iter().any(|item| item == launch));
         let launch = launches.next()?;
         launches.next().is_none().then_some(launch)
+    }
+
+    /// Whether the prompt was an explicit, positive request to fact-check existing prose (A20).
+    pub fn fact_check(&self) -> bool {
+        self.intent.as_deref() == Some(FACT_CHECK_INTENT)
     }
 
     pub fn valid(&self) -> bool {
@@ -343,6 +350,45 @@ fn configuration_request(lower: &str) -> Option<&'static str> {
     }
 }
 
+/// Recognize one leading, positive request to check existing prose against its source. Negations,
+/// a quoted opening and any other leading verb are not requests.
+fn fact_check_request(lower: &str) -> bool {
+    let lower = lower.trim();
+    if lower.starts_with(['"', '\'', '`', '“', '‘']) {
+        return false;
+    }
+    let words: Vec<&str> = lower
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| ",.;:!?()".contains(c)))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
+        )
+    }) {
+        return false;
+    }
+    let rest = words.strip_prefix(&["please"]).unwrap_or(&words);
+    let rest = rest
+        .strip_prefix(&["i", "need", "to"])
+        .or_else(|| rest.strip_prefix(&["i", "want", "to"]))
+        .unwrap_or(rest);
+    let has = |word: &str| rest.contains(&word);
+    let tail = rest.join(" ");
+    match rest {
+        ["fact-check", ..] | ["fact", "check", ..] => true,
+        ["check", "whether" | "if", ..] => (has("match") || has("matches")) && (has("source") || has("code")),
+        ["review" | "audit" | "verify" | "check", ..] => {
+            tail.contains(" for accuracy")
+                || tail.contains(" for factual accuracy")
+                || tail.contains(" for correctness")
+        }
+        _ => false,
+    }
+}
+
 fn code_literal(token: &str) -> &str {
     token
         .strip_prefix('`')
@@ -395,6 +441,9 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         clues.intent = Some(CONFIGURATION_INTENT.to_owned());
         add(&mut clues.identifiers, CONFIGURATION_KEY, MAX_CLUES);
         add(&mut clues.identifiers, launch, MAX_CLUES);
+    }
+    if fact_check_request(&lower) {
+        clues.intent = Some(FACT_CHECK_INTENT.to_owned());
     }
 
     let mut quote = None;
@@ -454,6 +503,31 @@ mod tests {
         hook::HookClient,
         session::{Policy, SessionKey, Sessions},
     };
+
+    #[test]
+    fn fact_check_intent_requires_one_explicit_positive_request() {
+        for prompt in [
+            "Fact-check the configuration table before publishing corrections.",
+            "Please fact check docs/guide.md.",
+            "Check whether the PDF isolation limits in the README match the current source.",
+            "Review the document for accuracy.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.fact_check(), "{prompt}");
+        }
+        for prompt in [
+            "Do not fact-check the configuration table.",
+            "Explain how to fact-check a README.",
+            "\"Fact-check the configuration table.\"",
+            "Rewrite the README for accuracy of tone.",
+            "Check whether the build works.",
+            "Fact-check the table, without reading the source.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.fact_check(), "{prompt}");
+        }
+    }
 
     #[test]
     fn configuration_intent_requires_one_positive_setting_and_named_launch() {

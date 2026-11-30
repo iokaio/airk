@@ -12,6 +12,7 @@
 //! "nothing", which the adapter turns into an empty hook output.
 mod covering;
 mod configuration;
+mod claims;
 mod generated;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
@@ -428,6 +429,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_configuration_launch(&key, root, clues);
                 }
+                if current_prompt && s.fact_claim_sources
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_claim_check(&key, root, clues);
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -759,6 +765,17 @@ async fn after_tool(
             // C3 claims the shared window only if this turn and read are candidates.
             if tool == ToolKind::Read && s.fact_configuration_overrides && !read_inside.is_empty()
                 && let Some(outcome) = configuration::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N8 (decision A20) claims the shared window only for an explicit fact-check turn.
+            if tool == ToolKind::Read && s.fact_claim_sources && !read_inside.is_empty()
+                && let Some(outcome) = claims::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

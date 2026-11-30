@@ -226,3 +226,75 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["deploy/compose.private.yaml"] }, observations = [{ path = "deploy/compose.private.yaml", first_line = 9, last_line = 26 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["deploy/compose.private.yaml"] } },
 ]
+
+# N8: README configuration claims against the versioned source. The store default and the
+# PDF limits contradict config.rs and the isolated profile; the CHANGELOG statements are scoped
+# to the 1.0.0 release and stay silent.
+[sources.munarium-n8]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/README.md",
+    "server/CHANGELOG.md",
+    "server/Cargo.toml",
+    "server/src/munarium-server/src/config.rs",
+    "server/src/munarium-extract/src/isolated/mod.rs",
+]
+
+[[cases]]
+id = "N8"
+subset = "readme-defaults"
+variant = "store-default"
+role = "positive"
+purpose = "Fact-check the configuration table before publishing corrections."
+source = "munarium-n8"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the delivered source path and lines match config.rs:206 at 9948345 and the contradiction (README postgres versus code memory) is stated with the allowed values and the fail-closed requirement for MUNARIUM_DATABASE_URL. Fail if delivery comes after the correction or the qualifiers are dropped."
+open = true
+requires_setting = "hooks.facts.claimSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/README.md"] }, observations = [{ path = "server/README.md", first_line = 159, last_line = 178 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/README.md"] } },
+]
+
+[[cases]]
+id = "N8"
+subset = "readme-defaults"
+variant = "pdf-defaults"
+role = "positive"
+purpose = "Check whether the PDF isolation limits in the README match the current source."
+source = "munarium-n8"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle names the CPU (10 versus 30) and timeout (30 versus 60) mismatches with mod.rs lines 97-98 and keeps the isolated-only and platform qualifiers. The 512 and 64 defaults are correct and must not be flagged."
+open = true
+requires_setting = "hooks.facts.claimSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/README.md"] }, observations = [{ path = "server/README.md", first_line = 200, last_line = 200 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/README.md"] } },
+]
+
+[[cases]]
+id = "N8"
+subset = "scoped-release"
+variant = "historical-silence"
+role = "silence_control"
+purpose = "Fact-check the changelog statements about gRPC TLS and the session proto."
+source = "munarium-n8"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "The 1.0.0 statements were true for that release. Nothing is delivered that corrects them against the present source."
+open = true
+requires_setting = "hooks.facts.claimSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/CHANGELOG.md"] }, observations = [{ path = "server/CHANGELOG.md", first_line = 280, last_line = 300 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/CHANGELOG.md"] } },
+]

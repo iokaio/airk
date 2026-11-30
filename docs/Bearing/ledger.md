@@ -1222,3 +1222,25 @@ Attempt 2 (`N20-impl-codex2-2`, `ctx_290212603714`) keeps the switch, A18, the p
 **Rule applied to all producers from now on:** service code may contain no case literals. Reviews check for them.
 
 **A22 slice 1 widened for N32 (coordinator decision, at Codex3's request).** N32 needs the head commit to establish the handoff document; a parent walk alone cannot. Slice 1 may now walk the tree entries along the one named handoff path, from the head's root tree down to its blob, and read that blob. Bounds: 8 path components, 256 entries per tree, and the existing per-object decompression limit. If the blob differs from the live read, or is missing, or a bound is hit, the step is labelled "unverified at head" with a typed reason. General tree traversal and revert verification stay deferred.
+
+**N8 integrated.** Packet `N8-impl-copilot-1` (Copilot, `claude-sonnet-5.5`), with the no-literals follow-up.
+
+- **What it adds:** `agent_hooks/claims.rs` and its tests, the `hooks.facts.claimSources` switch (default off), the `fact_check` intent, decision A20, help text and three open replay cases.
+- **Recognizer:** after an explicit fact-check request and a read of Markdown, it accepts three syntactic claim shapes:
+  - environment-variable table rows with a default, resolved to the single non-test Rust read of that name;
+  - "source or current version is X.Y.Z" statements, checked against the nearest Cargo manifest;
+  - "requires Rust X.Y" statements, checked against `rust-version`.
+- **Delivery:** only contradictions, as path:line facts with the qualifiers kept. Release-scoped or "since/as of" text gets nothing.
+- **Bounds:** 400 files and 8 MiB per resolution, through C2's runner and `admit_after_read`. A source guard test finds no evaluation-repository literals.
+- **Review:** the coordinator reviewed it and accepted it. Minor point: `close_configuration_launch` also clears N8's slot; both close at the first edit.
+- **Digests:** default `350c370b0bf5b951`. The C2-only pin changes to `3a23f04ee2aa8dbc`.
+- **Coordinator checks, target `target/`:**
+  - Clippy `-D warnings` for `airk-core`, `airk-service` and `airk-mcp`, all targets: pass, 86 s.
+  - Nextest `claims | agent_assist | agent_hooks | help::`: 136/136, 117 s.
+  - Native `local-inference` `agent_hooks` plus `bearing_replay`: 25/25, 148 s.
+  - After syncing the literal-guard test, the `claims` selector: 12/12.
+  - Log: `artifacts/bearing/returns/N8-integration.log`.
+- **Copilot's self-reported failures:** three `agent_hooks` CLI failures in its own target were the native runtime self-test, because that target has no inference inputs. They pass in the coordinator target.
+- **Not gating:** the repository is not rustfmt-clean in existing files such as `hook.rs` and `map.rs`, so formatting is not used as a gate.
+
+**Keys sealed: `keys-copilot-4`** (Copilot, dispatch `ctx_e8ff43a5abf5`), with three held-out controls each for C6, C9, N1 and N39. The first worker_done carried an empty final message, so the keys were requested again (`ctx_bd82fe582a83`) and stored in `artifacts/bearing/sealed/keys-copilot-4.report.md` (`63D5B474…`). The N39 rendered observations are derived from reading. Copilot reports a second real N1 difference, through the unchanged `TcpZkEndPoint` constructor.
