@@ -972,3 +972,5 @@ The coordinator checked `interactions.rs:15-23`, runbook line 86 and the dev-gui
 - **Weak hops:** the two middle hops are cited at function level only.
 
 The coordinator checked the child-role dispatch in `main.rs` and commit `2c40480`. Report: `artifacts/bearing/returns/N15-fixture-copilot-1.report.md` (`8B3E9F3A…`).
+
+**Dispatch — N41-fixture-copilot-1.** Copilot, dispatch `ctx_5d171bcc9a3c`. Dependency-upgrade fixture, built only from what the repository records: resolved version, the APIs actually used, and a narrower-claim control.
