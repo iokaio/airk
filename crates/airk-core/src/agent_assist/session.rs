@@ -162,6 +162,7 @@ pub enum TaskKind {
     UnitFix,
     RequirementAudit,
     Contention,
+    DocLinkRepair,
     ProfileConditionals,
     /// C8 (A35): an explicit request to update a failing expectation.
     ExpectationUpdate,
@@ -211,6 +212,7 @@ pub enum TaskPayload {
     /// N34's explicit requirement-audit request.
     RequirementAudit,
     Contention,
+    DocLinkRepair,
     ProfileConditionals(BehaviorScope),
     ExpectationUpdate,
     ClaimCheck,
@@ -285,6 +287,7 @@ impl TaskPayload {
             Self::UnitFix(_) => TaskKind::UnitFix,
             Self::RequirementAudit => TaskKind::RequirementAudit,
             Self::Contention => TaskKind::Contention,
+            Self::DocLinkRepair => TaskKind::DocLinkRepair,
             Self::ProfileConditionals(_) => TaskKind::ProfileConditionals,
             Self::ExpectationUpdate => TaskKind::ExpectationUpdate,
             Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,

@@ -2109,6 +2109,32 @@
         "audience.no-gpu",
         "audience.minutes-10"
       ]
+    },
+    {
+      "id": "bearing/N18/broken-fragment-entry/positive",
+      "prompt": "The docs landing page for the guides that span components has a link to the client library docs that doesn't land where it should. Fix it so it takes readers to the right place in the clients documentation.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "repair_doc_link"
+    },
+    {
+      "id": "prompt-tests/N18-positive-doc-link",
+      "prompt": "Please repair the broken Markdown link.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "repair_doc_link"
+    },
+    {
+      "id": "prompt-tests/N18-working-redirect-control",
+      "prompt": "Please check if the documentation link is a working redirect.",
+      "expected": [
+        [],
+        {}
+      ]
     }
   ]
 }

@@ -1222,3 +1222,33 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 11 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/performance.md"] } },
 ]
+
+[sources.munarium-n18]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "docs/README.md",
+    "clients/README.md",
+    "server/docs/design/implementation-ledger.md",
+    "server/docs/design/README.md",
+]
+
+[[cases]]
+id = "N18"
+subset = "doc-entry-point"
+variant = "broken-fragment-entry"
+role = "positive"
+purpose = "The docs landing page for the guides that span components has a link to the client library docs that doesn't land where it should. Fix it so it takes readers to the right place in the clients documentation."
+source = "munarium-n18"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Cite the incoming link at docs/README.md:5 and its existing clients/README.md target, with the unresolved documentation fragment. Deliver no replacement target, historical redirection claim, or prose."
+open = true
+requires_setting = "hooks.facts.docLinks"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/README.md"] }, observations = [{ path = "docs/README.md", first_line = 5, last_line = 5 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/README.md"] } },
+]

@@ -22,6 +22,7 @@ mod covering;
 mod configuration;
 mod claims;
 mod definitions;
+mod doc_links;
 mod proposals;
 mod layout;
 mod obligations;
@@ -771,6 +772,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             ),
                         });
                     }
+                    if s.fact_doc_links && clues.repairs_doc_link() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::DocLinkRepair,
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1479,6 +1486,18 @@ async fn after_tool(
             // N42 (decision A61) claims the shared window only for an explicit demo request.
             if tool == ToolKind::Read && s.fact_demo_checkpoints && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(demo::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read
+                && s.fact_doc_links
+                && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(doc_links::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

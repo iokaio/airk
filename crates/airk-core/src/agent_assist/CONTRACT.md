@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 160 keys in 19 groups as of A61. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 161 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2505,3 +2505,27 @@ are reviewed only with their owning detector enabled. The N1 control that
 differs from its positive only by the optional "Please" is also allowed
 only with N1 enabled. The service still requires the case's evidence before
 delivering a fact.
+
+## Decision A65: verify a local documentation link fragment (Bearing N18)
+
+`hooks.facts.docLinks` defaults off and enters the A14 settings digest. An
+explicit positive documentation link repair request selects the closed
+`repair_doc_link` intent. A64 installs the current turn's root-bound task
+with its prompt permit. An edit, compaction or new turn closes the slot.
+
+A fingerprinted Markdown read anchors one working-tree document. Inspect
+simple inline navigation links in the verified lines, outside comments,
+code and quoted blocks. Follow only same-page and root-contained relative
+Markdown links with a plain fragment. For an existing destination, check
+supported GitHub-style ATX heading slugs in file order, including numeric
+suffixes on collisions, and explicit HTML IDs or anchor name aliases.
+Working fragments stay silent. When exactly one checked fragment is
+unresolved, cite the incoming line and existing target and give the
+fragment. The hook supplies no replacement and quotes no prose.
+
+The evidence scope is the working tree. External URLs, version-labeled paths
+and explicitly versioned repair requests remain outside it. Missing files,
+unsupported heading syntax, ambiguous markup, redirect metadata and
+unobservable destinations leave ordinary handling available. A single A64
+resolution checks file and scan budgets, reopens its evidence and admits
+only a guarded, worktree-qualified fact for the same turn and task slot.

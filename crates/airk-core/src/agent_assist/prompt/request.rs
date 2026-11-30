@@ -400,6 +400,88 @@ pub(super) fn contributor_request(view: &RequestView) -> Option<Vec<String>> {
     })
 }
 
+fn doc_word(word: &str) -> bool {
+    matches!(
+        word,
+        "doc" | "docs" | "documentation" | "markdown" | "readme" | "guide" | "guides"
+    )
+}
+
+fn link_word(word: &str) -> bool {
+    matches!(
+        word,
+        "link" | "links" | "anchor" | "anchors" | "fragment" | "fragments"
+    )
+}
+
+pub(super) fn doc_link_request(view: &RequestView) -> bool {
+    let lower = view.selectors().to_ascii_lowercase();
+    if lower
+        .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '.'))
+        .any(|word| {
+            matches!(word, "archived" | "historical" | "legacy")
+                || super::version_tag(word.trim_end_matches('.'))
+        })
+    {
+        return false;
+    }
+    let lower = view.keywords().to_ascii_lowercase();
+    let mut repair = false;
+    let mut preceding_issue = false;
+    for clause in direct_clauses(&lower) {
+        let words: Vec<_> = clause
+            .split(|ch: char| !(ch.is_ascii_alphanumeric() || ch == '\''))
+            .filter(|word| !word.is_empty())
+            .collect();
+        if words
+            .iter()
+            .any(|word| matches!(*word, "don't" | "never" | "instead"))
+            || words.windows(2).any(|part| part == ["do", "not"])
+        {
+            return false;
+        }
+        let has_doc = words.iter().any(|word| doc_word(word));
+        let has_link = words.iter().any(|word| link_word(word));
+        let direct = words.strip_prefix(&["please"]).unwrap_or(&words);
+        let direct = direct
+            .strip_prefix(&["could", "you"])
+            .or_else(|| direct.strip_prefix(&["can", "you"]))
+            .unwrap_or(direct);
+        if let [
+            "fix" | "repair" | "correct" | "repoint" | "retarget",
+            tail @ ..,
+        ] = direct
+        {
+            let object = tail
+                .strip_prefix(&["the"])
+                .or_else(|| tail.strip_prefix(&["this"]))
+                .or_else(|| tail.strip_prefix(&["that"]))
+                .unwrap_or(tail);
+            let direct_link = object
+                .iter()
+                .take_while(|word| {
+                    doc_word(word)
+                        || link_word(word)
+                        || matches!(**word, "broken" | "dead" | "stale" | "wrong")
+                })
+                .any(|word| link_word(word));
+            repair |= (direct_link && (has_doc || preceding_issue))
+                || (object.starts_with(&["it"]) && preceding_issue);
+        }
+        let problem = words
+            .iter()
+            .any(|word| matches!(*word, "broken" | "dead" | "stale"))
+            || words
+                .windows(2)
+                .any(|part| matches!(part, ["doesn't", "land" | "work"] | ["wrong", "place"]))
+            || words
+                .windows(3)
+                .any(|part| matches!(part, ["does", "not", "land" | "work"]));
+        preceding_issue = has_doc && has_link && problem;
+    }
+    repair
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{PromptClues, PromptDetector, extract_prompt_with_detectors};
@@ -457,6 +539,25 @@ mod tests {
                 .contributor_scope(),
             Some(Some("tools/format")),
         );
+    }
+
+    #[test]
+    fn doc_link_repair_requires_a_direct_current_document_request() {
+        for prompt in [
+            "The note says 'Fix the broken Markdown link'.",
+            "Can you fix the harness that checks documentation links?",
+            "Check whether our old documentation link is a working redirect.",
+            "Fix the broken documentation link for v1.2.3.",
+            "Don't repair the broken docs link.",
+        ] {
+            assert!(!extract_prompt(prompt).1.repairs_doc_link(), "{prompt}");
+        }
+        for prompt in [
+            "Please repair the broken Markdown link.",
+            "The link in the docs doesn't land where it should. Fix it.",
+        ] {
+            assert!(extract_prompt(prompt).1.repairs_doc_link(), "{prompt}");
+        }
     }
 
     #[test]

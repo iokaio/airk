@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 173);
+    assert_eq!(fixture.prompts.len(), 176);
     let ids = fixture
         .prompts
         .iter()
@@ -69,6 +69,7 @@ fn intent(detector: PromptDetector) -> &'static str {
         PromptDetector::ChangeHandoff => "prepare_change_handoff",
         PromptDetector::Configuration => "change_configuration",
         PromptDetector::Contention => "fix_contended_write",
+        PromptDetector::DocLinkRepair => "repair_doc_link",
         PromptDetector::ContributorOnboarding => "onboard_contributor",
         PromptDetector::Definition => "define_term",
         PromptDetector::Diagnose => "diagnose_error",
@@ -104,6 +105,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
         PromptDetector::ChangeHandoff => settings.fact_change_handoff = true,
         PromptDetector::Configuration => settings.fact_configuration_overrides = true,
         PromptDetector::Contention => settings.fact_contention_siblings = true,
+        PromptDetector::DocLinkRepair => settings.fact_doc_links = true,
         PromptDetector::ContributorOnboarding => settings.fact_contributor_pins = true,
         PromptDetector::Definition => settings.fact_term_definitions = true,
         PromptDetector::Diagnose => settings.fact_diagnostic_branches = true,

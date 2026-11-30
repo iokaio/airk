@@ -123,6 +123,7 @@ const INTENTS: &[&str] = &[
     RELEASE_NOTES_INTENT,
     REVIEW_PROPOSAL_INTENT,
     CONTENTION_INTENT,
+    DOC_LINK_INTENT,
     CONTRIBUTOR_INTENT,
     EDIT_PROSE_INTENT,
     UNIT_FIX_INTENT,
@@ -150,6 +151,7 @@ pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
 const CHANGE_HANDOFF_INTENT: &str = "prepare_change_handoff";
 const RELEASE_NOTES_INTENT: &str = "draft_release_notes";
 const CONTENTION_INTENT: &str = "fix_contended_write";
+const DOC_LINK_INTENT: &str = "repair_doc_link";
 const CONTRIBUTOR_INTENT: &str = "onboard_contributor";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
@@ -247,6 +249,11 @@ impl PromptClues {
                 .map(Some),
             _ => None,
         }
+    }
+
+    /// The task explicitly asks to repair a documentation link.
+    pub fn repairs_doc_link(&self) -> bool {
+        self.intent.as_deref() == Some(DOC_LINK_INTENT)
     }
 
     /// This turn explicitly asks to repair a contended write.
@@ -2517,6 +2524,7 @@ pub enum PromptDetector {
     Tutorial,
     ReviewChange,
     Contention,
+    DocLinkRepair,
     ContributorOnboarding,
     ProfileConditionals,
     FactCheck,
@@ -2550,6 +2558,7 @@ impl PromptDetector {
         Self::Tutorial,
         Self::ReviewChange,
         Self::Contention,
+        Self::DocLinkRepair,
         Self::ContributorOnboarding,
         Self::ProfileConditionals,
         Self::FactCheck,
@@ -2587,6 +2596,7 @@ impl PromptDetector {
             Self::Tutorial => settings.fact_release_parameters,
             Self::ReviewChange => settings.fact_caller_regressions,
             Self::Contention => settings.fact_contention_siblings,
+            Self::DocLinkRepair => settings.fact_doc_links,
             Self::ContributorOnboarding => settings.fact_contributor_pins,
             Self::ProfileConditionals => settings.fact_profile_conditionals,
             Self::FactCheck => settings.fact_claim_sources,
@@ -2685,6 +2695,9 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     (PromptDetector::ContributorOnboarding, |in_| {
         request::contributor_request(in_.view)
             .map(|selectors| exclusive(CONTRIBUTOR_INTENT, selectors))
+    }),
+    (PromptDetector::DocLinkRepair, |in_| {
+        flag(DOC_LINK_INTENT, request::doc_link_request(in_.view))
     }),
     (PromptDetector::ProfileConditionals, |in_| {
         behavior_request(in_.view.selectors(), &in_.lower)
