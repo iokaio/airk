@@ -1,0 +1,135 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Opt-in C# string bodies, with interpolation expressions kept opaque.
+
+use super::{MAX_DEPTH, OperandKind, Reader, Result, TextError};
+
+#[derive(Clone, Copy)]
+struct StringForm {
+    width: usize,
+    verbatim: bool,
+    interpolated: bool,
+}
+
+fn string_form(bytes: &[u8]) -> Option<StringForm> {
+    [
+        ("$@\"", true, true),
+        ("@$\"", true, true),
+        ("@\"", true, false),
+        ("$\"", false, true),
+        ("\"", false, false),
+    ]
+    .into_iter()
+    .find_map(|(prefix, verbatim, interpolated)| {
+        bytes.starts_with(prefix.as_bytes()).then_some(StringForm {
+            width: prefix.len(),
+            verbatim,
+            interpolated,
+        })
+    })
+}
+
+impl Reader<'_, '_, '_> {
+    pub(super) fn csharp(&mut self) -> Result<()> {
+        while !self.rest().is_empty() {
+            if !self.csharp_atom(0, true)? {
+                self.take(1, true)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn csharp_atom(&mut self, depth: usize, emit: bool) -> Result<bool> {
+        if self.see(b"//") {
+            while self.rest().first().is_some_and(|&byte| byte != b'\n') {
+                self.skip(1)?;
+            }
+        } else if self.see(b"/*") {
+            self.block_comment(false)?;
+        } else if self.see(b"\"\"\"") || self.see(b"$\"\"\"") || self.see(b"$$") {
+            return Err(TextError::Unsupported);
+        } else if let Some(form) = string_form(self.rest()) {
+            self.csharp_string(form, depth, emit)?;
+        } else if self.see(b"'") {
+            self.quoted(b'\'', false)?;
+        } else {
+            return Ok(false);
+        }
+        Ok(true)
+    }
+
+    fn csharp_string(&mut self, form: StringForm, depth: usize, emit: bool) -> Result<()> {
+        self.budget.charge_matches(1)?;
+        if depth >= MAX_DEPTH {
+            return Err(TextError::Limit);
+        }
+        self.skip(form.width)?;
+        let kind = OperandKind::CSharpString {
+            verbatim: form.verbatim,
+            interpolated: form.interpolated,
+        };
+        let (mut start, mut line) = (self.at, self.line);
+        while let Some(&byte) = self.rest().first() {
+            match byte {
+                b'"' if form.verbatim && self.see(b"\"\"") => self.skip(2)?,
+                b'"' => {
+                    if emit && (start != self.at || !form.interpolated) {
+                        self.push_operand(start, line, kind)?;
+                    }
+                    return self.skip(1);
+                }
+                b'\\' if !form.verbatim => {
+                    if self
+                        .rest()
+                        .get(1)
+                        .is_none_or(|byte| matches!(byte, b'\r' | b'\n'))
+                    {
+                        return Err(TextError::Unsupported);
+                    }
+                    self.skip(2)?;
+                }
+                b'\r' | b'\n' if !form.verbatim => return Err(TextError::Unsupported),
+                b'{' | b'}' if form.interpolated && self.rest().get(1) == Some(&byte) => {
+                    self.skip(2)?
+                }
+                b'{' if form.interpolated => {
+                    if emit && start != self.at {
+                        self.push_operand(start, line, kind)?;
+                    }
+                    self.skip(1)?;
+                    self.csharp_hole(depth + 1)?;
+                    (start, line) = (self.at, self.line);
+                }
+                b'}' if form.interpolated => return Err(TextError::Unsupported),
+                _ => self.skip(1)?,
+            }
+        }
+        Err(TextError::Unsupported)
+    }
+
+    fn csharp_hole(&mut self, depth: usize) -> Result<()> {
+        let mut braces = 1;
+        while let Some(&byte) = self.rest().first() {
+            self.budget.checkpoint()?;
+            if self.csharp_atom(depth, false)? {
+                continue;
+            }
+            self.skip(1)?;
+            match byte {
+                b'{' => {
+                    braces += 1;
+                    if braces + depth > MAX_DEPTH {
+                        return Err(TextError::Limit);
+                    }
+                }
+                b'}' => {
+                    braces -= 1;
+                    if braces == 0 {
+                        return Ok(());
+                    }
+                }
+                _ => {}
+            }
+        }
+        Err(TextError::Unsupported)
+    }
+}

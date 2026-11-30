@@ -2917,6 +2917,10 @@ scoped wording for not found, no matches, unmeasured and no independent source.
 The structural reader takes the file bytes, format and inclusive one-based
 read range. It reads from line one to establish context and returns the
 original visible slices and their physical line numbers within the range.
+An opt-in reader also returns closed live shell fences with their declared
+language, inline code, Rust literals, C# string fragments outside interpolation
+holes, and supported YAML, TOML and JSON values with structural paths as typed
+operands separate from prose and code.
 The Markdown reader excludes leading YAML or TOML front matter, fenced and
 indented code, inline code and HTML comments. A fence closes with the same
 character, at least the opener's length and only whitespace following it.

@@ -291,3 +291,321 @@ fn rejects_invalid_utf8_and_ranges_without_leaking_partial_spans() {
         Err(TextError::InvalidRange)
     );
 }
+
+fn read_structural(text: &str, format: TextFormat) -> StructuralSpans<'_> {
+    let flag = AtomicBool::new(false);
+    let budget = ScanBudget::new(
+        StopToken::new(&flag, None),
+        ScanLimits {
+            matches: 128,
+            bytes: 16 * 1024,
+        },
+    );
+    structural_spans(text.as_bytes(), format, &budget).unwrap()
+}
+
+#[test]
+fn live_fences_are_typed_operands_and_default_prose_is_identical() {
+    for (language, kind) in [
+        ("shell", FenceLanguage::Shell),
+        ("powershell", FenceLanguage::PowerShell),
+        ("ps1", FenceLanguage::Ps1),
+        ("bash", FenceLanguage::Bash),
+    ] {
+        let text = format!("before\n~~~~{language}\nprepare --check\r\napply\n~~~~\nafter\n");
+        let layout = read_structural(&text, TextFormat::Markdown);
+        assert_eq!(
+            layout.operands,
+            [OperandSpan {
+                line: 3,
+                text: "prepare --check\r\napply\n",
+                kind: OperandKind::Fence(kind),
+            }]
+        );
+        let prose: Vec<_> = layout
+            .live
+            .iter()
+            .map(|span| (span.line, span.text))
+            .collect();
+        assert_eq!(prose, [(1, "before"), (6, "after")]);
+        assert_eq!(read(&text, 1..=6, TextFormat::Markdown).unwrap(), prose);
+    }
+}
+
+#[test]
+fn a_fence_in_hidden_markup_remains_inert() {
+    for (open, close) in [("<!--", "-->"), ("<div hidden>", "</div>")] {
+        let text =
+            format!("before\n{open}\n~~~powershell\nnot an instruction\n~~~\n{close}\nafter");
+        let layout = read_structural(&text, TextFormat::Markdown);
+        assert!(layout.operands.is_empty());
+        assert_eq!(layout.live.len(), 2);
+    }
+}
+
+#[test]
+fn a_short_wrong_or_missing_closer_cannot_return_a_partial_operand() {
+    let incomplete = "~~~~bash\none\n~~~\ntwo\n\x60\x60\x60\x60\nthree\n";
+    assert!(
+        read_structural(incomplete, TextFormat::Markdown)
+            .operands
+            .is_empty()
+    );
+    let closed = format!("{incomplete}~~~~~\n");
+    let layout = read_structural(&closed, TextFormat::Markdown);
+    assert_eq!(
+        layout.operands,
+        [OperandSpan {
+            line: 2,
+            text: "one\n~~~\ntwo\n\x60\x60\x60\x60\nthree\n",
+            kind: OperandKind::Fence(FenceLanguage::Bash),
+        }]
+    );
+}
+
+#[test]
+fn rust_literals_are_separate_from_live_code_and_comment_literals_are_inert() {
+    let text = r###"// "unreachable"
+let _value = "safe"; /* r#"ignored"# */
+let _symbol = '"';
+let _raw = r#"// literal
+bytes"#;"###;
+    let layout = read_structural(text, TextFormat::Rust);
+    assert_eq!(
+        layout.operands,
+        [
+            OperandSpan {
+                line: 2,
+                text: "\"safe\"",
+                kind: OperandKind::RustString
+            },
+            OperandSpan {
+                line: 3,
+                text: "'\"'",
+                kind: OperandKind::RustChar
+            },
+            OperandSpan {
+                line: 4,
+                text: "r#\"// literal\nbytes\"#",
+                kind: OperandKind::RustString
+            },
+        ]
+    );
+    let code: Vec<_> = layout
+        .live
+        .iter()
+        .map(|span| (span.line, span.text))
+        .collect();
+    assert_eq!(
+        code,
+        [
+            (2, "let _value = "),
+            (2, "; "),
+            (3, "let _symbol = "),
+            (3, ";"),
+            (4, "let _raw = "),
+            (5, ";")
+        ]
+    );
+    assert_eq!(read(text, 1..=5, TextFormat::Rust).unwrap(), code);
+}
+
+#[test]
+fn operand_emission_consumes_the_match_budget() {
+    let flag = AtomicBool::new(false);
+    let bytes = b"~~~~bash\none\n~~~~\n";
+    let budget = ScanBudget::new(
+        StopToken::new(&flag, None),
+        ScanLimits {
+            matches: 0,
+            bytes: bytes.len(),
+        },
+    );
+    assert!(matches!(
+        structural_spans(bytes, TextFormat::Markdown, &budget),
+        Err(TextError::Stop(Stop::Limit))
+    ));
+}
+
+#[test]
+fn inline_code_is_typed_by_matching_backtick_runs_in_live_prose() {
+    let text = "say \x60\x60tool \x60arg\x60\x60 <!-- \x60hidden\x60 --> and \x60run\x60";
+    let layout = read_structural(text, TextFormat::Markdown);
+    assert_eq!(
+        layout.operands,
+        [
+            OperandSpan {
+                line: 1,
+                text: "tool \x60arg",
+                kind: OperandKind::InlineCode
+            },
+            OperandSpan {
+                line: 1,
+                text: "run",
+                kind: OperandKind::InlineCode
+            },
+        ]
+    );
+    assert_eq!(
+        read(text, 1..=1, TextFormat::Markdown).unwrap(),
+        [(1, "say "), (1, " and ")]
+    );
+}
+
+#[test]
+fn csharp_string_bodies_exclude_comment_text_and_interpolation_expressions() {
+    let text = r#"// $"hidden{Secret()}"
+var regular = "hello\n";
+var verbatim = @"quoted ""words""";
+var expanded = $"before {Pick("also hidden", new[] { 1, 2 })} after";
+var mixed = @$"name {Format("invisible")} size";"#;
+    let layout = read_structural(text, TextFormat::CSharp);
+    let tokens: Vec<_> = layout
+        .operands
+        .iter()
+        .map(|span| (span.line, span.text, span.kind))
+        .collect();
+    let kind = |verbatim, interpolated| OperandKind::CSharpString {
+        verbatim,
+        interpolated,
+    };
+    assert_eq!(
+        tokens,
+        [
+            (2, r"hello\n", kind(false, false)),
+            (3, r#"quoted ""words"""#, kind(true, false)),
+            (4, "before ", kind(false, true)),
+            (4, " after", kind(false, true)),
+            (5, "name ", kind(true, true)),
+            (5, " size", kind(true, true)),
+        ]
+    );
+    assert_eq!(
+        layout.live.iter().map(|span| span.text).collect::<Vec<_>>(),
+        [
+            "var regular = ",
+            ";",
+            "var verbatim = ",
+            ";",
+            "var expanded = ",
+            ";",
+            "var mixed = ",
+            ";"
+        ]
+    );
+}
+
+fn key(name: &str) -> DataKey {
+    DataKey::Key(name.to_owned())
+}
+
+#[test]
+fn yaml_values_have_nested_paths_and_exclude_comments() {
+    let text = "# untouched: bad\nserver:\n  name: 'chosen # inside' # outside\n  retry: 3 # 15\nclient:\n  retry: 5\n";
+    let layout = read_structural(text, TextFormat::Yaml);
+    assert_eq!(
+        layout.values,
+        [
+            DataValueSpan {
+                path: vec![key("server"), key("name")],
+                line: 3,
+                text: "'chosen # inside'"
+            },
+            DataValueSpan {
+                path: vec![key("server"), key("retry")],
+                line: 4,
+                text: "3"
+            },
+            DataValueSpan {
+                path: vec![key("client"), key("retry")],
+                line: 6,
+                text: "5"
+            },
+        ]
+    );
+    assert!(layout.live.is_empty() && layout.operands.is_empty());
+}
+
+#[test]
+fn toml_values_keep_source_locations_for_tables_dotted_keys_and_arrays() {
+    let text =
+        "# person = 'hidden'\n[feature]\nflags = [1, 2] # [3]\nvalue.one = \"# here\" # there\n";
+    let layout = read_structural(text, TextFormat::Toml);
+    assert_eq!(
+        layout.values,
+        [
+            DataValueSpan {
+                path: vec![key("feature"), key("flags"), DataKey::Index(0)],
+                line: 3,
+                text: "1"
+            },
+            DataValueSpan {
+                path: vec![key("feature"), key("flags"), DataKey::Index(1)],
+                line: 3,
+                text: "2"
+            },
+            DataValueSpan {
+                path: vec![key("feature"), key("value"), key("one")],
+                line: 4,
+                text: "\"# here\""
+            },
+        ]
+    );
+}
+
+#[test]
+fn json_values_distinguish_a_nested_path_from_a_key_containing_a_dot() {
+    let text =
+        "{\n \"a.b\": 4,\n \"a\": {\"b\": [\"# plain string\", false]},\n \"empty\": []\n}\n";
+    let layout = read_structural(text, TextFormat::Json);
+    assert_eq!(
+        layout.values,
+        [
+            DataValueSpan {
+                path: vec![key("a.b")],
+                line: 2,
+                text: "4"
+            },
+            DataValueSpan {
+                path: vec![key("a"), key("b"), DataKey::Index(0)],
+                line: 3,
+                text: "\"# plain string\""
+            },
+            DataValueSpan {
+                path: vec![key("a"), key("b"), DataKey::Index(1)],
+                line: 3,
+                text: "false"
+            },
+            DataValueSpan {
+                path: vec![key("empty")],
+                line: 4,
+                text: "[]"
+            },
+        ]
+    );
+}
+
+#[test]
+fn ambiguous_or_malformed_structured_input_never_yields_partial_values() {
+    for (format, text) in [
+        (TextFormat::Yaml, "kind: 2\nkind: 3\n"),
+        (TextFormat::Yaml, "kind: |-\n  ambiguous\n"),
+        (TextFormat::Toml, "limit = 2\nlimit = 3\n"),
+        (TextFormat::Json, "{\"limit\": 2, \"\\u006cimit\": 3}"),
+        (TextFormat::Json, "{\"limit\": 2 // no comment syntax\n}"),
+        (TextFormat::CSharp, r#"var s = $"before {unfinished(1)"#),
+    ] {
+        let cancel = AtomicBool::new(false);
+        let scan = ScanBudget::new(
+            StopToken::new(&cancel, None),
+            ScanLimits {
+                matches: 100,
+                bytes: 1024,
+            },
+        );
+        assert!(matches!(
+            structural_spans(text.as_bytes(), format, &scan),
+            Err(TextError::Unsupported)
+        ));
+    }
+}

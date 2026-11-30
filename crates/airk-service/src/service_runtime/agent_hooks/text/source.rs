@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Lexical spans for Rust, C, C++, C# and Java source.
 
-use super::{MAX_DEPTH, Reader, Result, TextError};
+use super::{MAX_DEPTH, OperandKind, Reader, Result, TextError};
 
 impl Reader<'_, '_, '_> {
     pub(super) fn source(&mut self, rust: bool) -> Result<()> {
@@ -20,14 +20,27 @@ impl Reader<'_, '_, '_> {
             } else if !rust && self.see(b"\"\"\"") {
                 self.triple_string()?;
             } else if let Some((prefix, quote)) = ordinary_string(self.rest(), rust) {
+                let (start, line) = (self.at, self.line);
                 self.skip(prefix)?;
                 self.quoted(quote, false)?;
+                if rust {
+                    let kind = if quote == b'\'' {
+                        OperandKind::RustChar
+                    } else {
+                        OperandKind::RustString
+                    };
+                    self.push_operand(start, line, kind)?;
+                }
             } else {
                 if !rust && (self.interpolated()? || self.see(b"@$\"") || self.see(b"`")) {
                     return Err(TextError::Unsupported);
                 }
                 if byte == b'\'' && (!rust || rust_char(self.rest())) {
+                    let (start, line) = (self.at, self.line);
                     self.quoted(b'\'', false)?;
+                    if rust {
+                        self.push_operand(start, line, OperandKind::RustChar)?;
+                    }
                 } else {
                     self.take(1, true)?;
                 }
@@ -36,7 +49,7 @@ impl Reader<'_, '_, '_> {
         Ok(())
     }
 
-    fn block_comment(&mut self, nested: bool) -> Result<()> {
+    pub(super) fn block_comment(&mut self, nested: bool) -> Result<()> {
         self.skip(2)?;
         let mut depth = 1;
         while !self.rest().is_empty() {
@@ -59,7 +72,7 @@ impl Reader<'_, '_, '_> {
         Err(TextError::Unsupported)
     }
 
-    fn quoted(&mut self, quote: u8, verbatim: bool) -> Result<()> {
+    pub(super) fn quoted(&mut self, quote: u8, verbatim: bool) -> Result<()> {
         self.skip(1)?;
         while let Some(&byte) = self.rest().first() {
             self.skip(1)?;
@@ -97,8 +110,10 @@ impl Reader<'_, '_, '_> {
         }
         let mut end = [b'#'; 256];
         end[0] = b'"';
+        let (start, line) = (self.at, self.line);
         self.skip(prefix.len() + hashes + 1)?;
         self.skip_through(&end[..=hashes])?;
+        self.push_operand(start, line, OperandKind::RustString)?;
         Ok(true)
     }
 

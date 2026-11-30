@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded structural spans from the read's original physical lines.
 
+mod csharp;
+mod data;
 mod html;
 mod source;
 
@@ -12,18 +14,83 @@ const MAX_LINE_BYTES: usize = 1024;
 const MAX_DEPTH: usize = 64;
 
 #[derive(Clone, Copy)]
+#[allow(dead_code, reason = "Phase 6C installs the opt-in callers separately")]
 pub(super) enum TextFormat {
     Markdown,
     YamlFrontMatter,
     TomlFrontMatter,
     Rust,
     CFamily,
+    CSharp,
+    Yaml,
+    Toml,
+    Json,
     Html,
     Svg,
 }
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct LiveSpan<'s> {
+    pub(super) line: usize,
+    pub(super) text: &'s str,
+}
+
+/// Languages for which the structural reader can return a closed, live fence.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FenceLanguage {
+    Shell,
+    PowerShell,
+    Ps1,
+    Bash,
+}
+
+impl FenceLanguage {
+    fn parse(info: &str) -> Option<Self> {
+        match info.trim() {
+            "shell" => Some(Self::Shell),
+            "powershell" => Some(Self::PowerShell),
+            "ps1" => Some(Self::Ps1),
+            "bash" => Some(Self::Bash),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum OperandKind {
+    Fence(FenceLanguage),
+    RustString,
+    RustChar,
+    InlineCode,
+    CSharpString { verbatim: bool, interpolated: bool },
+}
+
+/// Original bytes of one operand. Rust literals include delimiters; fences,
+/// inline code and C# string fragments contain only the body. Each fragment
+/// of an interpolated string remains separate.
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct OperandSpan<'s> {
+    pub(super) line: usize,
+    pub(super) text: &'s str,
+    pub(super) kind: OperandKind,
+}
+
+#[derive(Default)]
+pub(super) struct StructuralSpans<'s> {
+    pub(super) live: Vec<LiveSpan<'s>>,
+    pub(super) operands: Vec<OperandSpan<'s>>,
+    pub(super) values: Vec<DataValueSpan<'s>>,
+}
+
+#[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub(super) enum DataKey {
+    Key(String),
+    Index(usize),
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct DataValueSpan<'s> {
+    pub(super) path: Vec<DataKey>,
     pub(super) line: usize,
     pub(super) text: &'s str,
 }
@@ -57,6 +124,29 @@ pub(super) fn live_spans<'s>(
     if *range.start() == 0 || range.is_empty() {
         return Err(TextError::InvalidRange);
     }
+    Ok(scan_spans(bytes, Some(range), format, budget)?.live)
+}
+
+/// Read the bounded file once and return typed operands separately from
+/// live prose or code. Callers choose which operand grammar to accept.
+#[allow(
+    dead_code,
+    reason = "Phase 6C adds case consumers after the shared reader"
+)]
+pub(super) fn structural_spans<'s>(
+    bytes: &'s [u8],
+    format: TextFormat,
+    budget: &ScanBudget<'_>,
+) -> Result<StructuralSpans<'s>> {
+    scan_spans(bytes, None, format, budget)
+}
+
+fn scan_spans<'s>(
+    bytes: &'s [u8],
+    range: Option<RangeInclusive<usize>>,
+    format: TextFormat,
+    budget: &ScanBudget<'_>,
+) -> Result<StructuralSpans<'s>> {
     let mut reader = Reader {
         bytes,
         range,
@@ -67,7 +157,7 @@ pub(super) fn live_spans<'s>(
         line: 1,
         line_start: 0,
         run: None,
-        spans: Vec::new(),
+        spans: StructuralSpans::default(),
         forbid_splices: matches!(format, TextFormat::CFamily),
     };
     match format {
@@ -76,12 +166,19 @@ pub(super) fn live_spans<'s>(
         TextFormat::TomlFrontMatter => reader.markdown(Some("+++"))?,
         TextFormat::Rust => reader.source(true)?,
         TextFormat::CFamily => reader.source(false)?,
+        TextFormat::CSharp if reader.range.is_none() => reader.csharp()?,
+        TextFormat::Yaml if reader.range.is_none() => reader.yaml()?,
+        TextFormat::Toml if reader.range.is_none() => reader.toml()?,
+        TextFormat::Json if reader.range.is_none() => reader.json()?,
+        TextFormat::CSharp | TextFormat::Yaml | TextFormat::Toml | TextFormat::Json => {
+            return Err(TextError::Unsupported);
+        }
         TextFormat::Html => reader.html(false)?,
         TextFormat::Svg => reader.html(true)?,
     }
     reader.end_line()?;
     let lines = reader.line - usize::from(reader.at == reader.line_start && reader.line > 1);
-    if *reader.range.end() > lines {
+    if reader.range.is_some_and(|range| *range.end() > lines) {
         return Err(TextError::InvalidRange);
     }
     reader.budget.checkpoint()?;
@@ -90,7 +187,7 @@ pub(super) fn live_spans<'s>(
 
 struct Reader<'s, 'b, 'a> {
     bytes: &'s [u8],
-    range: RangeInclusive<usize>,
+    range: Option<RangeInclusive<usize>>,
     budget: &'b ScanBudget<'a>,
     chunks: ByteChunks<'b, 'a, 's>,
     at: usize,
@@ -98,7 +195,7 @@ struct Reader<'s, 'b, 'a> {
     line: usize,
     line_start: usize,
     run: Option<usize>,
-    spans: Vec<LiveSpan<'s>>,
+    spans: StructuralSpans<'s>,
     forbid_splices: bool,
 }
 
@@ -142,7 +239,12 @@ impl<'s> Reader<'s, '_, '_> {
                 if self.at - self.line_start >= MAX_LINE_BYTES {
                     return Err(TextError::Limit);
                 }
-                if live && self.range.contains(&self.line) {
+                if live
+                    && self
+                        .range
+                        .as_ref()
+                        .is_none_or(|range| range.contains(&self.line))
+                {
                     self.run.get_or_insert(self.at);
                 }
             }
@@ -168,11 +270,21 @@ impl<'s> Reader<'s, '_, '_> {
                 .map_err(|_| TextError::Encoding)?
                 .trim_end_matches('\r');
             if !text.trim().is_empty() {
-                self.spans.push(LiveSpan {
+                self.spans.live.push(LiveSpan {
                     line: self.line,
                     text,
                 });
             }
+        }
+        Ok(())
+    }
+
+    fn push_operand(&mut self, start: usize, line: usize, kind: OperandKind) -> Result<()> {
+        if self.range.is_none() {
+            self.budget.charge_matches(1)?;
+            let text =
+                str::from_utf8(&self.bytes[start..self.at]).map_err(|_| TextError::Encoding)?;
+            self.spans.operands.push(OperandSpan { line, text, kind });
         }
         Ok(())
     }
@@ -236,21 +348,24 @@ impl<'s> Reader<'s, '_, '_> {
         self.front_matter(front_matter)?;
         let mut markup = html::Markup::default();
         let mut fence = None;
-        let mut inline = 0;
+        let mut inline = None;
         let mut quoted = false;
         while let Some(&byte) = self.rest().first() {
-            if inline == 0 && !markup.hidden() && self.at == self.line_start {
+            if inline.is_none() && !markup.hidden() && self.at == self.line_start {
                 let (raw, width) = self.physical_line()?;
                 let block = raw.trim_start_matches([' ', '\t']);
                 let prefix = &raw[..raw.len() - block.len()];
                 let indented = prefix.len() > 3 || prefix.contains('\t');
-                if let Some((ch, len, indent)) = fence {
+                if let Some((ch, len, indent, operand)) = fence {
                     if (indent..=indent + 3).contains(&prefix.len())
                         && !prefix.contains('\t')
                         && fence_run(block).is_some_and(|(c, n, suffix)| {
                             c == ch && n >= len && suffix.trim_end_matches([' ', '\t']).is_empty()
                         })
                     {
+                        if let Some((start, line, language)) = operand {
+                            self.push_operand(start, line, OperandKind::Fence(language))?;
+                        }
                         fence = None;
                     }
                     self.skip(width)?;
@@ -278,32 +393,44 @@ impl<'s> Reader<'s, '_, '_> {
                     } else {
                         raw.len() - body.len()
                     };
-                    fence = Some((ch, len, indent));
+                    let operand = self
+                        .range
+                        .is_none()
+                        .then(|| FenceLanguage::parse(suffix))
+                        .flatten()
+                        .map(|language| (self.at + width, self.line + 1, language));
+                    fence = Some((ch, len, indent, operand));
                     self.skip(width)?;
                     continue;
                 }
             }
-            if inline == 0 && markup.step(self)? {
+            if inline.is_none() && markup.step(self)? {
                 continue;
             }
             if byte == b'`' {
                 let run = self.run_length(byte)?;
-                self.skip(run)?;
-                if inline == 0 {
-                    inline = run;
-                } else if inline == run {
-                    inline = 0;
+                match inline {
+                    None => {
+                        self.skip(run)?;
+                        inline = Some((run, self.at, self.line));
+                    }
+                    Some((width, start, line)) if width == run => {
+                        self.push_operand(start, line, OperandKind::InlineCode)?;
+                        self.skip(run)?;
+                        inline = None;
+                    }
+                    Some(_) => self.skip(run)?,
                 }
-            } else if inline == 0
+            } else if inline.is_none()
                 && byte == b'\\'
                 && self.rest().get(1).is_some_and(u8::is_ascii_punctuation)
             {
                 self.take(2, true)?;
             } else {
-                self.take(1, inline == 0)?;
+                self.take(1, inline.is_none())?;
             }
         }
-        if inline != 0 {
+        if inline.is_some() {
             return Err(TextError::Unsupported);
         }
         markup.finish()
