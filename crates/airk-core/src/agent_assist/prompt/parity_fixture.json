@@ -2091,6 +2091,24 @@
         }
       ],
       "allowed_intent": "check_accessibility"
+    },
+    {
+      "id": "prompt-tests/prepare-demo-positive-01",
+      "prompt": "Prepare a demo for Linux laptops with no GPU, 10 minutes long.",
+      "expected": [
+        [],
+        {
+          "constraints": [
+            "linux"
+          ]
+        }
+      ],
+      "allowed_intent": "prepare_demo",
+      "enabled_identifiers": [
+        "audience.linux",
+        "audience.no-gpu",
+        "audience.minutes-10"
+      ]
     }
   ]
 }

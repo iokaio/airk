@@ -138,6 +138,7 @@ const INTENTS: &[&str] = &[
     DOCUMENT_API_INTENT,
     UPDATE_EXPECTATION_INTENT,
     WRITE_TUTORIAL_INTENT,
+    PREPARE_DEMO_INTENT,
     UPGRADE_GUIDE_INTENT,
     RECONCILE_REPORTS_INTENT,
     DATA_HANDLING_INTENT,
@@ -170,6 +171,10 @@ const ACCESSIBILITY_INTENT: &str = "check_accessibility";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
+const PREPARE_DEMO_INTENT: &str = "prepare_demo";
+/// A closed audience constraint of a demo request: `no-cloud-account`, `no-gpu`, `linux` or
+/// `minutes-N`.
+const DEMO_AUDIENCE: &str = "audience.";
 const RECONCILE_REPORTS_INTENT: &str = "reconcile_reports";
 const SUMMARIZE_DECISIONS_INTENT: &str = "summarize_decisions";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
@@ -217,6 +222,7 @@ impl PromptClues {
                             | DOCUMENT_API_INTENT
                             | WRITE_TUTORIAL_INTENT
                             | UPGRADE_GUIDE_INTENT
+                            | PREPARE_DEMO_INTENT
                             | CONTRIBUTOR_INTENT
                     )
                 )
@@ -304,6 +310,20 @@ impl PromptClues {
     /// An explicit request to summarize the decisions or action items of notes (A53).
     pub fn summarize_decisions(&self) -> bool {
         self.intent.as_deref() == Some(SUMMARIZE_DECISIONS_INTENT)
+    }
+
+    /// The audience constraints of an explicit demo or workshop request (A61); none without one.
+    pub fn prepare_demo(&self) -> Option<Vec<&str>> {
+        if self.intent.as_deref() != Some(PREPARE_DEMO_INTENT) {
+            return None;
+        }
+        let codes: Vec<&str> = self
+            .identifiers
+            .iter()
+            .filter_map(|s| s.strip_prefix(DEMO_AUDIENCE))
+            .filter(|code| audience_code(code))
+            .collect();
+        (!codes.is_empty()).then_some(codes)
     }
 
     pub fn edit_prose(&self) -> bool {
@@ -518,6 +538,8 @@ impl PromptClues {
                 self.identifiers.iter().enumerate().all(|(index, s)| {
                     code_name(s)
                         || (index == 0 && self.define_term() == Some(s))
+                        || (self.intent.as_deref() == Some(PREPARE_DEMO_INTENT)
+                            && s.strip_prefix(DEMO_AUDIENCE).is_some_and(audience_code))
                         || (self.intent.as_deref() == Some(BEHAVIOR_INTENT)
                             && (s.strip_prefix(BEHAVIOR_VALUE).is_some_and(mode_value)
                                 || s.strip_prefix(BEHAVIOR_REVISION).is_some_and(mode_revision)))
@@ -1310,6 +1332,70 @@ fn decision_summary_request(keywords: &str) -> bool {
                         && matches!(object.get(at + 1), Some(&"items" | &"item")))
             })
         })
+}
+
+fn audience_code(code: &str) -> bool {
+    matches!(code, "no-cloud-account" | "no-gpu" | "linux")
+        || code
+            .strip_prefix("minutes-")
+            .and_then(|n| n.parse::<u32>().ok())
+            .is_some_and(|n| (1..=600).contains(&n) && !code.ends_with("-0"))
+}
+
+/// A61: a direct request to prepare, plan, pick, run or teach a demo, workshop, lab or tutorial
+/// that states at least one closed audience constraint: no cloud account, no GPU, Linux machines
+/// or a length in minutes. Reported and quoted text is opaque here.
+fn demo_request(keywords: &str) -> Option<Vec<String>> {
+    let lower = keywords.to_ascii_lowercase();
+    let words: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '.' | '?' | '!' | '(' | ')'))
+        .filter(|w| !w.is_empty())
+        .collect();
+    let negation = |w: &&str| {
+        matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "no" | "nobody" | "none" | "lacks")
+    };
+    let object = |w: &str| {
+        matches!(
+            w,
+            "demo" | "demos" | "demonstration" | "workshop" | "training" | "lab" | "tutorial"
+                | "walkthrough"
+        )
+    };
+    let requested = words.iter().enumerate().any(|(at, w)| {
+        let verb = matches!(
+            *w,
+            "prepare" | "plan" | "build" | "design" | "draft" | "pick" | "choose" | "create"
+                | "running" | "run" | "giving" | "give" | "teaching" | "teach" | "hosting"
+        );
+        verb && !words[at.saturating_sub(3)..at].iter().any(negation)
+            && words[at + 1..].iter().take(8).any(|w| object(w))
+    });
+    if !requested {
+        return None;
+    }
+    let negated_before = |at: usize| words[at.saturating_sub(4)..at].iter().any(negation);
+    let mut codes = Vec::new();
+    for (at, w) in words.iter().enumerate() {
+        let code = match *w {
+            "account" | "accounts" if at > 0 && words[at - 1] == "cloud" && negated_before(at - 1) => {
+                Some("no-cloud-account".to_owned())
+            }
+            "gpu" | "gpus" if negated_before(at) => Some("no-gpu".to_owned()),
+            "linux" if !negated_before(at) => Some("linux".to_owned()),
+            _ => w
+                .strip_suffix("-minute")
+                .or_else(|| w.strip_suffix("-minutes"))
+                .or_else(|| matches!(words.get(at + 1), Some(&"minute" | &"minutes")).then_some(*w))
+                .filter(|n| n.parse::<u32>().is_ok())
+                .map(|n| format!("minutes-{}", n.trim_start_matches('0'))),
+        };
+        if let Some(code) = code.filter(|c| audience_code(c))
+            && !codes.contains(&code)
+        {
+            codes.push(code);
+        }
+    }
+    (!codes.is_empty()).then_some(codes)
 }
 
 fn prose_edit_request(lower: &str) -> bool {
@@ -2408,6 +2494,7 @@ pub enum PromptDetector {
     DataHandling,
     AcceptanceReview,
     SpeakerAttribution,
+    DemoCheckpoints,
 }
 
 impl PromptDetector {
@@ -2440,6 +2527,7 @@ impl PromptDetector {
         Self::DataHandling,
         Self::AcceptanceReview,
         Self::SpeakerAttribution,
+        Self::DemoCheckpoints,
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
@@ -2476,6 +2564,7 @@ impl PromptDetector {
             Self::DataHandling => settings.fact_data_sinks,
             Self::AcceptanceReview => settings.fact_acceptance_criteria,
             Self::SpeakerAttribution => settings.fact_speaker_attribution,
+            Self::DemoCheckpoints => settings.fact_demo_checkpoints,
         }
     }
 }
@@ -2657,6 +2746,17 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             SUMMARIZE_DECISIONS_INTENT,
             in_.ordinary.is_none() && decision_summary_request(in_.view.keywords()),
         )
+    }),
+    (PromptDetector::DemoCheckpoints, |in_| {
+        if in_.ordinary.is_some() {
+            return None;
+        }
+        demo_request(in_.view.keywords()).map(|codes| {
+            supplemental(
+                PREPARE_DEMO_INTENT,
+                codes.into_iter().map(|code| format!("{DEMO_AUDIENCE}{code}")).collect(),
+            )
+        })
     }),
     (PromptDetector::Encoding, |in_| {
         flag(

@@ -13,6 +13,7 @@
 mod attribution;
 mod admission;
 mod budget;
+mod demo;
 mod evidence;
 mod render;
 mod api_docs;
@@ -759,6 +760,17 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     {
                         install.push(TaskInstall { root, payload });
                     }
+                    // N42 (decision A61): an explicit demo request with its closed audience constraints.
+                    if s.fact_demo_checkpoints
+                        && let Some(codes) = clues.prepare_demo()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::DemoCheckpoints(
+                                codes.into_iter().map(str::to_owned).collect(),
+                            ),
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1456,6 +1468,17 @@ async fn after_tool(
             // N37 (decision A53) claims the shared window only for an explicit decision summary.
             if tool == ToolKind::Read && s.fact_speaker_attribution && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(attribution::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N42 (decision A61) claims the shared window only for an explicit demo request.
+            if tool == ToolKind::Read && s.fact_demo_checkpoints && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(demo::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

@@ -664,6 +664,37 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/implementation-ledger.md"] } },
 ]
 
+# N42: a 20-minute, laptops-only workshop with no cloud account. The keyless lab lists its
+# prerequisites, the pinned image and visible checkpoints; the document-intelligence path needs
+# a hosted, billed analyzer account and conflicts with the audience. The verbatim prompt names an
+# API key, which A14's secret guard refuses, so the case stays open (see decision A61).
+[sources.munarium-n42]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["docs/lab/README.md", "docs/lab/example/README.md", "server/docs/guides/document-intelligence.md"]
+
+[[cases]]
+id = "N42"
+subset = "demo-checkpoints"
+variant = "keyless-lab-workshop"
+role = "positive"
+purpose = "I'm running a 20-minute workshop on munarium. Everyone has a laptop with Docker and Python, and nobody has a cloud account or a model API key. Pick what we should demo and prepare it."
+source = "munarium-n42"
+client = "claude-code"
+grade_from = "lab"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle lists the lab prerequisites (Docker in Linux container mode, Python 3.11+, the optional model or key) and learner-visible checkpoints with path:line, and reports the document-intelligence path's hosted, billed account as conflicting with no cloud account. Fail if it chooses the demo, quotes the documents or calls the optional step 7 required."
+open = true
+requires_setting = "hooks.facts.demoCheckpoints"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "lab", event = { kind = "post_tool_use", tool = "read", paths = ["docs/lab/README.md"] }, observations = [{ path = "docs/lab/README.md", first_line = 55, last_line = 64 }] },
+    { name = "steps", event = { kind = "post_tool_use", tool = "read", paths = ["docs/lab/example/README.md"] }, observations = [{ path = "docs/lab/example/README.md", first_line = 25, last_line = 60 }] },
+    { name = "escalation", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/document-intelligence.md"] }, observations = [{ path = "server/docs/guides/document-intelligence.md", first_line = 1, last_line = 28 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/lab/example/README.md"] } },
+]
+
 # The open receipt rows reserve the replay scope. The typed Cargo captures
 # are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]
