@@ -1042,3 +1042,11 @@ The coordinator confirmed `ce5fa96` and that `920` is absent from `README.md` at
 
 - **keys-copilot-3:** Copilot seals N5, N26, N37 and N38 (dispatch `ctx_cb08e5fb7e05`). Copilot did not author those fixtures; the Claude worker did. This moves work off Grok's queue.
 - **N39-fixture-claude-1:** Claude worker, the rendered and accessibility fixture (dispatch `ctx_79cebb71c9c6`). Any render runs only from a `git archive` copy under the worker's ignored `target/`.
+
+**N39-fixture-claude-1 returned → verified (rendered witness).** The Claude worker rendered ServiceWire `docs/images/performance.svg` and `docs/performance.md` offline in headless Chrome, from a `git archive` copy under its ignored `target/n39`, and read the accessibility tree and the text geometry.
+
+- **Accessible name:** embedded as the docs embed it (an `<img>` with the Markdown alt text), the chart's accessible name is only the alt text (`performance.md:5`). The SVG's own `role=img` aria-label summary (`performance.svg:1`) is exposed only when the SVG is inlined.
+- **Source-only trap:** in source, a 136-character legend footnote and an 88-character subtitle look as if they might overflow. When measured, they render within bounds, and none of the 36 text nodes overlaps another (Segoe UI only; other fonts were not measured).
+- **Cleanup:** the copy (167 files, 5,321,945 bytes) was removed and no headless Chrome is left running. The coordinator confirmed the alt text, that the copy is gone, and that no headless Chrome process remains.
+
+Report: `artifacts/bearing/returns/N39-fixture-claude-1.report.md` (`5B5D4B82…`). **All 7 of the Claude worker's cases now have fixtures.**
