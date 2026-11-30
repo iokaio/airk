@@ -1089,3 +1089,21 @@ The register marks N5, N26, N37 and N38 ready.
 The coordinator found the advisory locks in `budget.rs`. Report: `artifacts/bearing/returns/C9-fixture-claude-1.report.md` (`D114DCC0…`).
 
 **Dispatch — N1-fixture-claude-1.** Claude worker, dispatch `ctx_a9dfc90060b8`. Regression-outside-the-diff fixture: an unchanged reachable caller that observes a base/head difference, plus a dead-branch control and a refactor control.
+
+**keys-grok-4 returned → sealed.** Three controls each:
+
+- **N11:** vocabulary `auto_generate` omitted versus null (the PUT body has no serde default); the Helm image tag changed between the v1.3.0 chart (`1.2.1`) and the v1.4.0 chart (`1.3.0`); a tag copied from a later tree.
+- **N32:** the reverse-peer receipts match `67e368d`; `bfdb2a78` is a stale pass; scratch and raster items are excluded.
+- **N33:** Server 1.3.0 was published, with limits; the format gate alone is not enough; downgrading to 1.3 after migration 0041 is unsupported.
+- **N40:** the appendix's 21% versus 23% comes from a different denominator; NpRgJson's 61% is rounding only; the named-pipe ratio depends on the column used.
+
+The coordinator checked `values.yaml:5` at both tags. Keys: `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (`0D7D1C4F…`).
+
+**C4-fixture-copilot-1 returned → verified.**
+
+- Copilot's worktree was reset to `febc82a0`.
+- `munarium-providers` uses workspace `reqwest` 0.12.28 with `rustls-tls` and `json`.
+- A seeded `bytes_stream` E0599 at `openai_compatible.rs:413` is fixed by the existing chunk loop.
+- **Wrong-target control:** `clients/rust` `munarium-client` enables the `stream` feature (same version), and the CLI enables `blocking`.
+
+Report: `artifacts/bearing/returns/C4-fixture-copilot-1.report.md` (`2A610AFC…`).
