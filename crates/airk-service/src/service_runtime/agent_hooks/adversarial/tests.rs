@@ -89,7 +89,9 @@ fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) -> b
     assert!(id.starts_with(&format!("{case}-")), "{id}: the ID must start with {case}-");
     assert!(ids.insert(id.to_owned()), "{id}: duplicate scenario ID");
     let finding = string(scenario, "finding", id);
-    assert!(finding.contains("/reviews/") && finding.contains(".md"), "{id}: finding must name a review report");
+    let report = finding.contains("/reviews/") && finding.contains(".md");
+    let playbook = finding.starts_with("docs/Bearing/coding-playbook.md#");
+    assert!(report || playbook, "{id}: finding must name a review report or playbook case");
     string(scenario, "prompt", id);
     let mut tree = files(scenario, id);
     for generate in scenario.get("generate").and_then(Value::as_array).into_iter().flatten() {
