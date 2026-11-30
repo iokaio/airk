@@ -2067,3 +2067,4 @@ C2 and C3 are migrated.
 - **N36 narrow pass** (`2e9e304a`, Claude, native 31/31): M37b. The shared `reported()` exemption is narrowed, with counter-example tests; N36 closes complete with exceptions. N4 moves from Claude3 to Claude (build new).
 - **Grok's migrations:** C7 `ca0706eb`, N21 `9338a1e8` and N14 `6f1a8d7b` (native 31/31) are M47–M49. N14's verbatim public prompt does not fire (A14 secret gate). Grok now reviews N35 and N29, excluding any case whose key it sealed.
 - **C5 stack fix** (Grok2): `dafb64de` plus `af9b1d0c`, with never-inlined factories for the hook future and joined searches. Native 31/31 and no overflow. M3 is released. Grok2 now does the N22 and N9 narrow passes.
+- **N30 narrow pass** (`6e635fd6`, Claude3, native 31/31): M32b. All seven blockers are fixed; N30 closes complete with exceptions. Claude3 now reviews C7, N21, N14 and C5.
