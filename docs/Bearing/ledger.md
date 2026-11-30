@@ -1078,3 +1078,12 @@ The register marks N5, N26, N37 and N38 ready.
 **Process issue found.** Copilot's worktree was never reset onto `feat/bearing`: Orca cut it from `origin/main`, and its read-only packets did not need a reset. So `docs/Bearing` was absent there, and Copilot worked from packet text only (it reported this). Its next packet resets the worktree first.
 
 **Dispatch — C4-fixture-copilot-1.** Copilot, dispatch `ctx_e9cdbbc85e26`. The packet first resets Copilot's worktree to `febc82a0`, then builds a dependency-API fixture covering the consuming target, the applicable signature, and a wrong-target control.
+
+**C9-fixture-claude-1 returned → verified.** munarium daily token-budget scope: tenant, config_name and tier in `token_budget_reservations`.
+
+- **Target writer:** `PgBudgetStore::reserve` (`store-pg/src/budget.rs:95-165`). The seeded change swaps its advisory lock and `ACTIVE_SUM` read for the unlocked `INSERT ... SELECT` that the module docs say oversubscribes.
+- **Sibling writer:** `reconcile` (`:209-264`) takes the same `pg_advisory_xact_lock` (`:222-232`) plus `FOR UPDATE` and an idempotent adjustment id.
+- **Contention witness:** `pg_integration.rs:1539-1572`. Ten concurrent 2-unit reserves against a ceiling of 10 must grant exactly five. `cluster.rs:330-407` covers cross-instance contention.
+- **Different-key control:** `MoneyStore` (`money.rs:82-90, 133-140`) locks a key per tenant for a different table.
+
+The coordinator found the advisory locks in `budget.rs`. Report: `artifacts/bearing/returns/C9-fixture-claude-1.report.md` (`AB568050…`).
