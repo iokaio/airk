@@ -2056,3 +2056,4 @@ C2 and C3 are migrated.
 - **What remains:** the content is still in the history of unpushed commits on feat/bearing (first added on 29 November). Pushing would publish it. A history rewrite (or a squash before push) is a user decision, raised at check-in.
 - **Effect on evaluation:** graded replay for these cases is diagnostic only. The blind evidence for them must come from the integrated actor comparison (held-out tasks), or from new keys sealed by a seat that is then kept away from implementers.
 - **Rule going forward:** the ledger records only key names, hashes and case lists, never controls or expected outcomes.
+- **Migration batch 10:** N26 (`5cef32b1`, `d205fb09`, `a0e1e645`) and N16 (`0bfa9789`, `45bfa7c3`). The coordinator's check passed: Clippy, Nextest 545/545, UI 10/10, native 31/31, 440 s (`target/coord-n26-n16.log`). N26 closes complete with exceptions.
