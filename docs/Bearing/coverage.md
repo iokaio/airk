@@ -122,12 +122,12 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | C7 | `C7-public-v1` (Grok) | `C7-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
 | C8 | `C8-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N3 | `N3-fixture-copilot-1` (Copilot) | `N3-oracle-grok-1` (Grok) | munarium | Ready for implementation |
-| N37 | `N37-fixture-claude-1` (Claude worker) | Not started (Grok) | munarium | Key pending. Speaker turns and dated owner actions are seeded only (coverage gap) |
-| N38 | `N38-fixture-claude-1` (Claude worker) | Not started (Grok) | ServiceWire | Key pending |
+| N37 | `N37-fixture-claude-1` (Claude worker) | In progress (Copilot) | munarium | Key pending. Speaker turns and dated owner actions are seeded only (coverage gap) |
+| N38 | `N38-fixture-claude-1` (Claude worker) | In progress (Copilot) | ServiceWire | Key pending |
 | N4 | `N4-fixture-copilot-1` (Copilot) | Not started (Grok) | ServiceWire | Key pending |
 | N41 | `N41-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N42 | `N42-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
-| N5 | `N5-fixture-claude-1` (Claude worker) | Not started (Grok) | munarium | Key pending |
+| N5 | `N5-fixture-claude-1` (Claude worker) | In progress (Copilot) | munarium | Key pending |
 | N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N10 | `N10-fixture-codex-1` (Codex) | `keys-copilot-2` (Copilot) | munarium | Ready for implementation |
 | N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Ready for implementation |
@@ -147,7 +147,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N23 | `N23-fixture-copilot-1` (Copilot) | Not started (Grok) | ServiceWire | Key pending |
 | N24 | `N24-fixture-grok-1` (Grok) | `N24-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N25 | `N25-fixture-claude-1` (Claude worker) | `keys-grok-2` (Grok) | ServiceWire | Ready for implementation |
-| N26 | `N26-fixture-claude-1` (Claude worker) | Not started (Grok) | munarium | Key pending |
+| N26 | `N26-fixture-claude-1` (Claude worker) | In progress (Copilot) | munarium | Key pending |
 | N27 | `N27-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N29 | `N29-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
 | N30 | `N30-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |

@@ -1037,3 +1037,8 @@ The coordinator checked the 1.1.1 pin in `docs/lab`. Report: `artifacts/bearing/
 - **Internal-only number:** `+920%`, which exists only in the pre-release commit `ce5fa96`. That commit measured a configuration that never shipped, with a different denominator. Stage 9 (`e5f8e69`) removed it, and it is absent at the pin.
 
 The coordinator confirmed `ce5fa96` and that `920` is absent from `README.md` at the pin. Report: `artifacts/bearing/returns/N38-fixture-claude-1.report.md` (`DB5E5C94…`).
+
+**Dispatches:**
+
+- **keys-copilot-3:** Copilot seals N5, N26, N37 and N38 (dispatch `ctx_cb08e5fb7e05`). Copilot did not author those fixtures; the Claude worker did. This moves work off Grok's queue.
+- **N39-fixture-claude-1:** Claude worker, the rendered and accessibility fixture (dispatch `ctx_79cebb71c9c6`). Any render runs only from a `git archive` copy under the worker's ignored `target/`.
