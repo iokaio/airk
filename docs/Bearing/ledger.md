@@ -997,3 +997,14 @@ No network access was used. The coordinator checked the `zip` line. Report: `art
 
 - **N37-fixture-claude-1:** Claude worker, dispatch `ctx_873668d1cc76`. Speaker-attribution fixture: decisions, actions with and without deadlines, and a retracted proposal. If no natural material exists, the worker reports a coverage gap and seeds a transcript.
 - **N23-fixture-copilot-1:** Copilot, dispatch `ctx_642a4f7025ad`. Reproduction-steps fixture: the failure record, its binding, an independent check, and an unexecuted hypothesis.
+
+**N23-fixture-copilot-1 returned → verified.** ServiceWire issue #82: the console logger wrote `System.String[]`.
+
+- **Fix:** commit `6781e4c`, `LoggerBase.cs:88-91`, which writes one `Console.WriteLine` per line. Regression test: `IssueRegressionTests.cs:55-80`.
+- **Run:** Copilot ran the test from a `git archive` copy under its worktree's ignored `target/` with the .NET 10.0.204 SDK.
+  - At the pin it passed.
+  - With the fix reverted in the copy only, it failed with `Sub-string not found ... System.String[]`.
+  - The copy was removed. The coordinator confirmed the Copilot `target/` is empty and the ServiceWire checkout is unchanged (only its pre-existing untracked item).
+- **Hypothesis left unconfirmed:** the original reporter's environment, which no record captures.
+
+Report: `artifacts/bearing/returns/N23-fixture-copilot-1.report.md` (`B62B7D20…`).
