@@ -898,3 +898,12 @@ Report: `artifacts/bearing/returns/N32-fixture-copilot-1.report.md` (`D0FCB7F8â€
 The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N40-fixture-claude-1.report.md` (`64147B23â€¦`).
 
 **Claude worker worktree.** The worker refused `git reset --keep` because it would have discarded its superseded C2 copies, and it asked first. The coordinator approved discarding them, because they are integrated as `996aa255` and the patch is retained. The exact commands were sent as dispatch `ctx_04475e2da319`.
+
+**Claude worktree reset confirmed.** HEAD is `4b9c9b35`; only the probe remains.
+
+**Dispatches:**
+
+| Packet | Worker | Dispatch | Fixture |
+| --- | --- | --- | --- |
+| N5-fixture-claude-1 | Claude worker | `ctx_bb7bc1229880` | data-handling: active sink, redaction on another path, permitted identifier |
+| N18-fixture-copilot-1 | Copilot | `ctx_95ed13380b97` | documentation entry point: broken link, working redirect, release-root trap |
