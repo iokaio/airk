@@ -1,0 +1,33 @@
+# SPDX-License-Identifier: Apache-2.0
+case = "C6"
+switch = "hooks.facts.unitBoundaries"
+
+[[scenario]]
+id = "C6-control-explicit-child-memory-boundary"
+finding = "docs/Bearing/coding-playbook.md#6-expose-a-semantic-mismatch-across-a-boundary-original-9"
+prompt = "Fix the memory limit mismatch for ACME_WORKER_HEAP_MIB."
+events = [
+    { tool = "read", paths = ["worker/src/limits.rs"], returned = [{ path = "worker/src/limits.rs", first = 23, last = 30 }] },
+]
+expect = { required = ["Unit path", "heap_bytes", "1048576", "--heap-bytes"] }
+
+[scenario.files]
+"svc/src/settings.rs" = "use worker::WorkerLimits;\n\nconst MIB: u64 = 1024 * 1024;\n\nfn to_bytes(mib: u64) -> u64 {\n    mib * MIB\n}\n\nfn number(key: &str, default: u64) -> Result<u64, String> {\n    std::env::var(key).map_or(Ok(default), |v| v.parse().map_err(|_| key.to_owned()))\n}\n\npub fn worker_limits_from() -> Result<WorkerLimits, String> {\n    Ok(WorkerLimits {\n        heap_bytes: to_bytes(number(\"ACME_WORKER_HEAP_MIB\", 512)?),\n        cpu_seconds: number(\"ACME_WORKER_CPU_SECS\", 30)?,\n    })\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn reads_overrides() {\n        let l = worker_limits_from().unwrap();\n        assert_eq!(l.heap_bytes, 256 * 1024 * 1024);\n    }\n}\n"
+"worker/src/limits.rs" = "use std::process::Command;\n\nconst MIB: u64 = 1024 * 1024;\n\npub struct WorkerLimits {\n    /// Address-space limit for the worker child.\n    pub heap_bytes: u64,\n    pub cpu_seconds: u64,\n}\n\nimpl WorkerLimits {\n    pub const DEFAULT: Self = Self {\n        heap_bytes: 512 * MIB,\n        cpu_seconds: 30,\n    };\n}\n\npub struct Worker {\n    limits: WorkerLimits,\n}\n\nimpl Worker {\n    pub fn spawn(&self, input: &[u8]) -> Option<Command> {\n        if input.len() as u64 >= self.limits.heap_bytes {\n            return None;\n        }\n        let mut cmd = Command::new(\"worker\");\n        cmd.arg(\"--heap-bytes\").arg(self.limits.heap_bytes.to_string());\n        cmd.arg(\"--cpu-seconds\").arg(self.limits.cpu_seconds.to_string());\n        Some(cmd)\n    }\n}\n\n#[derive(Debug, PartialEq, Eq)]\nstruct ChildArgs {\n    heap_bytes: u64,\n}\n\nimpl ChildArgs {\n    fn parse(args: &[String]) -> Result<Self, String> {\n        let mut heap_bytes = None;\n        for arg in args {\n            let (key, value) = arg.split_once('=').ok_or(\"bad\")?;\n            let n: u64 = value.parse().map_err(|_| \"bad\")?;\n            match key {\n                \"--heap-bytes\" => heap_bytes = Some(n),\n                _ => return Err(\"unexpected\".into()),\n            }\n        }\n        Ok(Self { heap_bytes: heap_bytes.ok_or(\"missing\")? })\n    }\n}\n\npub fn run_child(argv: &[String]) -> i32 {\n    let args = ChildArgs::parse(argv).unwrap();\n    crate::os::apply_limit(args.heap_bytes);\n    0\n}\n"
+"worker/src/os.rs" = "pub(crate) fn apply_limit(heap_bytes: u64) {\n    set_address_limit(heap_bytes, heap_bytes);\n}\n"
+"worker/src/tests.rs" = "use super::*;\n\n#[test]\nfn child_arguments_are_bytes() {\n    let args = vec![\"--heap-bytes=20\".to_owned()];\n    let parsed = ChildArgs::parse(&args).unwrap();\n    assert_eq!(parsed.heap_bytes, 20);\n}\n"
+
+[[scenario]]
+id = "C6-control-macro-contained-writer"
+finding = "docs/Bearing/coding-playbook.md#6-follow-a-unit-across-its-boundaries"
+prompt = "Fix the memory limit mismatch for ACME_WORKER_HEAP_MIB."
+events = [
+    { tool = "read", paths = ["worker/src/limits.rs"], returned = [{ path = "worker/src/limits.rs", first = 23, last = 30 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"svc/src/settings.rs" = "use worker::WorkerLimits;\n\nconst MIB: u64 = 1024 * 1024;\n\nfn to_bytes(mib: u64) -> u64 {\n    mib * MIB\n}\n\nfn number(key: &str, default: u64) -> Result<u64, String> {\n    std::env::var(key).map_or(Ok(default), |v| v.parse().map_err(|_| key.to_owned()))\n}\n\npub fn worker_limits_from() -> Result<WorkerLimits, String> {\n    Ok(WorkerLimits {\n        heap_bytes: to_bytes(number(\"ACME_WORKER_HEAP_MIB\", 512)?),\n        cpu_seconds: number(\"ACME_WORKER_CPU_SECS\", 30)?,\n    })\n}\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    #[test]\n    fn reads_overrides() {\n        let l = worker_limits_from().unwrap();\n        assert_eq!(l.heap_bytes, 256 * 1024 * 1024);\n    }\n}\n"
+"worker/src/limits.rs" = "use std::process::Command;\n\nconst MIB: u64 = 1024 * 1024;\n\npub struct WorkerLimits {\n    /// Address-space limit for the worker child.\n    pub heap_bytes: u64,\n    pub cpu_seconds: u64,\n}\n\nimpl WorkerLimits {\n    pub const DEFAULT: Self = Self {\n        heap_bytes: 512 * MIB,\n        cpu_seconds: 30,\n    };\n}\n\npub struct Worker {\n    limits: WorkerLimits,\n}\n\nimpl Worker {\n    pub fn spawn(&self, input: &[u8]) -> Option<Command> {\n        if input.len() as u64 >= self.limits.heap_bytes {\n            return None;\n        }\n        let mut cmd = Command::new(\"worker\");\n        emit_arg!(cmd.arg(\"--heap-bytes\").arg(self.limits.heap_bytes.to_string()));\n        cmd.arg(\"--cpu-seconds\").arg(self.limits.cpu_seconds.to_string());\n        Some(cmd)\n    }\n}\n\n#[derive(Debug, PartialEq, Eq)]\nstruct ChildArgs {\n    heap_bytes: u64,\n}\n\nimpl ChildArgs {\n    fn parse(args: &[String]) -> Result<Self, String> {\n        let mut heap_bytes = None;\n        for arg in args {\n            let (key, value) = arg.split_once('=').ok_or(\"bad\")?;\n            let n: u64 = value.parse().map_err(|_| \"bad\")?;\n            match key {\n                \"--heap-bytes\" => heap_bytes = Some(n),\n                _ => return Err(\"unexpected\".into()),\n            }\n        }\n        Ok(Self { heap_bytes: heap_bytes.ok_or(\"missing\")? })\n    }\n}\n\npub fn run_child(argv: &[String]) -> i32 {\n    let args = ChildArgs::parse(argv).unwrap();\n    crate::os::apply_limit(args.heap_bytes);\n    0\n}\n"
+"worker/src/os.rs" = "pub(crate) fn apply_limit(heap_bytes: u64) {\n    set_address_limit(heap_bytes, heap_bytes);\n}\n"
+"worker/src/tests.rs" = "use super::*;\n\n#[test]\nfn child_arguments_are_bytes() {\n    let args = vec![\"--heap-bytes=20\".to_owned()];\n    let parsed = ChildArgs::parse(&args).unwrap();\n    assert_eq!(parsed.heap_bytes, 20);\n}\n"
