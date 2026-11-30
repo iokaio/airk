@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 181);
+    assert_eq!(fixture.prompts.len(), 182);
     let ids = fixture
         .prompts
         .iter()
@@ -89,6 +89,7 @@ fn intent(detector: PromptDetector) -> &'static str {
         PromptDetector::TestReceipt => "test",
         PromptDetector::Tutorial => "write_tutorial",
         PromptDetector::UnitFix => "fix_unit_mismatch",
+        PromptDetector::TestMatrix => "design_test_matrix",
         PromptDetector::Benchmark => "explain_benchmark",
         PromptDetector::DemoCheckpoints => "prepare_demo",
         PromptDetector::ReportReconciliation => "reconcile_reports",
@@ -128,6 +129,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
         PromptDetector::TestReceipt => settings.fact_command_receipts = true,
         PromptDetector::Tutorial => settings.fact_release_parameters = true,
         PromptDetector::UnitFix => settings.fact_unit_boundaries = true,
+        PromptDetector::TestMatrix => settings.fact_test_matrix = true,
         PromptDetector::Benchmark => settings.fact_measure_denominators = true,
         PromptDetector::DemoCheckpoints => settings.fact_demo_checkpoints = true,
         PromptDetector::ReportReconciliation => settings.fact_report_reconciliation = true,

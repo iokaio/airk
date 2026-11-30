@@ -127,6 +127,7 @@ const INTENTS: &[&str] = &[
     DOC_LINK_INTENT,
     CONTRIBUTOR_INTENT,
     EDIT_PROSE_INTENT,
+    TEST_MATRIX_INTENT,
     UNIT_FIX_INTENT,
     SUPPORT_ANSWER_INTENT,
     MEASURE_CAPTION_INTENT,
@@ -184,6 +185,7 @@ const ACCESSIBILITY_INTENT: &str = "check_accessibility";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
+const TEST_MATRIX_INTENT: &str = "design_test_matrix";
 const PREPARE_DEMO_INTENT: &str = "prepare_demo";
 /// A closed audience constraint of a demo request: `no-cloud-account`, `no-gpu`, `linux` or
 /// `minutes-N`.
@@ -370,6 +372,11 @@ impl PromptClues {
             && terms.len() <= MAX_MEASURE_TERMS
             && terms.iter().all(|t| measure_term(t)))
         .then_some(MeasureScope { pairs, terms })
+    }
+
+    /// An explicit request to design a QA or test matrix (A44).
+    pub fn design_test_matrix(&self) -> bool {
+        self.intent.as_deref() == Some(TEST_MATRIX_INTENT)
     }
 
     pub fn edit_prose(&self) -> bool {
@@ -1699,6 +1706,47 @@ fn benchmark_request(selectors: &str, lower: &str) -> Option<Vec<String>> {
     Some(packed)
 }
 
+/// A44: a direct clause that opens with a request verb (after `please`, `can you` and similar) and
+/// asks for a QA, test, acceptance or coverage matrix. Reported and quoted clauses are opaque.
+fn test_matrix_request(keywords: &str) -> bool {
+    let lower = keywords.to_ascii_lowercase();
+    lower
+        .split(['.', '?', '!', ';', '\n'])
+        .filter(|clause| !clause.contains("airk-opaque-request-text"))
+        .any(|clause| {
+            let words: Vec<&str> = clause
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'' && c != '-')
+                .filter(|w| !w.is_empty())
+                .collect();
+            let mut rest: &[&str] = &words;
+            for polite in [
+                &["please"][..],
+                &["can", "you"],
+                &["could", "you"],
+                &["would", "you"],
+                &["i", "need", "you", "to"],
+                &["i", "want", "you", "to"],
+                &["please"],
+            ] {
+                if let Some(tail) = rest.strip_prefix(polite) {
+                    rest = tail;
+                }
+            }
+            let Some((verb, object)) = rest.split_first() else {
+                return false;
+            };
+            matches!(
+                *verb,
+                "design" | "draft" | "build" | "create" | "write" | "prepare" | "plan" | "propose"
+                    | "outline"
+            ) && object.iter().take(6).enumerate().any(|(at, word)| {
+                *word == "matrix"
+                    && at > 0
+                    && matches!(object[at - 1], "qa" | "test" | "testing" | "acceptance" | "coverage")
+            })
+        })
+}
+
 fn prose_edit_request(lower: &str) -> bool {
     let lower = lower.trim();
     if lower.starts_with(['"', '\'', '`', '“', '‘']) {
@@ -2794,6 +2842,7 @@ pub enum PromptDetector {
     RequirementAudit,
     Expectation,
     Encoding,
+    TestMatrix,
     ReportReconciliation,
     DataHandling,
     AcceptanceReview,
@@ -2831,6 +2880,7 @@ impl PromptDetector {
         Self::RequirementAudit,
         Self::Expectation,
         Self::Encoding,
+        Self::TestMatrix,
         Self::ReportReconciliation,
         Self::DataHandling,
         Self::AcceptanceReview,
@@ -2872,6 +2922,7 @@ impl PromptDetector {
             Self::RequirementAudit => settings.fact_requirement_obligations,
             Self::Expectation => settings.fact_expectation_sources,
             Self::Encoding => settings.fact_persisted_formats,
+            Self::TestMatrix => settings.fact_test_matrix,
             Self::ReportReconciliation => settings.fact_report_reconciliation,
             Self::DataHandling => settings.fact_data_sinks,
             Self::AcceptanceReview => settings.fact_acceptance_criteria,
@@ -3081,6 +3132,12 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
                 codes.into_iter().map(|code| format!("{DEMO_AUDIENCE}{code}")).collect(),
             )
         })
+    }),
+    (PromptDetector::TestMatrix, |in_| {
+        flag(
+            TEST_MATRIX_INTENT,
+            in_.ordinary.is_none() && test_matrix_request(in_.view.keywords()),
+        )
     }),
     (PromptDetector::Encoding, |in_| {
         flag(

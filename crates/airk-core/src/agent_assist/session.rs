@@ -183,6 +183,8 @@ pub enum TaskKind {
     ExpectationUpdate,
     /// N13 (A43): an explicit upgrade-guide request.
     UpgradeGuide,
+    /// N30 (A44): an explicit QA matrix request.
+    TestMatrix,
     DependencyTarget,
     Reproduction,
     /// N42 (A61): an explicit demo request and its audience constraints.
@@ -241,6 +243,7 @@ pub enum TaskPayload {
     /// The one Markdown file the prompt names for the rewrite.
     ProseEdit(String),
     UpgradeGuide { from: String, to: String },
+    TestMatrix,
     DependencyTarget { selector: String, package: Option<String>, file: Option<String> },
     Reproduction(String),
     /// The closed audience codes of the request, such as `no-cloud-account`.
@@ -329,6 +332,7 @@ impl TaskPayload {
             Self::ProfileConditionals(_) => TaskKind::ProfileConditionals,
             Self::ExpectationUpdate => TaskKind::ExpectationUpdate,
             Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,
+            Self::TestMatrix => TaskKind::TestMatrix,
             Self::DependencyTarget { .. } => TaskKind::DependencyTarget,
             Self::Reproduction(_) => TaskKind::Reproduction,
             Self::DemoCheckpoints(_) => TaskKind::DemoCheckpoints,

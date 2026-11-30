@@ -764,6 +764,13 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.renderedAccessibility: on an accessibility review, says whether alt or aria-label names an image as embedded; a rendered check must confirm.
 - hooks.facts.demoCheckpoints. After a request to prepare a demo or workshop that states an audience constraint (no cloud account, no GPU, Linux, a length in minutes), reading a Markdown doc lists its prerequisites, install version pins and learner-visible outcome lines by path:line. It flags a cloud-account, Windows-only or GPU prerequisite that conflicts with the constraint, and an unpinned install. It never chooses the demo.
 
+## settings-hook-test-facts
+title: Which testing hook facts can I turn on?
+words: testing facts, test matrix, QA matrix, combinations, hooks.facts
+
+Each of these switches defaults off and enters the settings digest.
+- hooks.facts.testMatrix. After a request to design a QA or test matrix, reading a Markdown table with at least two named dimensions (platform, OS, version, mode, database and similar) lists each combination a row states, with the Rust tests whose names contain both values by path:line, or says no inspected test is named for it. Incomplete searches, ignored or cfg-gated tests and prose without a table give nothing. It never names an oracle.
+
 ## settings-hook-acceptance-facts
 title: Which acceptance review hook fact can I turn on?
 words: acceptance criteria, review against requirement, review change, acceptance review, requirement references, hooks.facts.acceptanceCriteria

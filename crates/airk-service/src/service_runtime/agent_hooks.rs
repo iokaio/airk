@@ -46,6 +46,7 @@ mod reconcile;
 mod regression;
 mod revision_history;
 mod support;
+mod test_matrix;
 mod accessibility;
 mod measure_caption;
 mod units;
@@ -685,6 +686,13 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::Contention,
+                        });
+                    }
+                    // N30 (decision A44): an explicit QA or test matrix request.
+                    if s.fact_test_matrix && clues.design_test_matrix() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::TestMatrix,
                         });
                     }
                     if s.fact_profile_conditionals
@@ -1551,6 +1559,17 @@ async fn after_tool(
                 && !read_inside.is_empty()
                 && let Some(outcome) =
                     Box::pin(measures::after_read(cx, &folder.root, &read_inside, deadline)).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N30 (decision A44) claims the shared window only for an explicit QA matrix request.
+            if tool == ToolKind::Read && s.fact_test_matrix && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(test_matrix::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {

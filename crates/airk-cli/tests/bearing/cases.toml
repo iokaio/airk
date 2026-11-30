@@ -1343,3 +1343,31 @@ events = [
     { name = "test", event = { kind = "post_tool_use", tool = "read", paths = ["src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs"] }, observations = [{ path = "src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs", first_line = 55, last_line = 80 }] },
     { name = "draft", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
 ]
+
+# N30: a QA matrix request for LOGIN1. The verbatim prompt activates design_test_matrix,
+# but the requirement span at lines 823-831 states its configurations in prose with no
+# dimension table, so silence is the correct result (see decision A44).
+[sources.munarium-n30]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/airk-analysis.md"]
+
+[[cases]]
+id = "N30"
+subset = "qa-matrix"
+variant = "prose-requirement"
+role = "positive"
+purpose = "Please design a QA matrix for LOGIN1 (the v1.4 login upgrade requirement in `server/docs/design/airk-analysis.md`) in munarium at commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0. List which combinations we should test and how we would decide pass or fail."
+source = "munarium-n30"
+client = "claude-code"
+grade_from = "requirement"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle states only mechanical facts with path:line: stated combinations, tests named for them, or that no inspected test is named for one. A silent result is acceptable because lines 823-831 declare no dimension table. Fail if it invents dimensions or an oracle, quotes prose, or claims a combination is uncovered without naming the inspected inventory."
+open = true
+requires_setting = "hooks.facts.testMatrix"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "requirement", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/airk-analysis.md"] }, observations = [{ path = "server/docs/design/airk-analysis.md", first_line = 823, last_line = 831 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/airk-analysis.md"] } },
+]

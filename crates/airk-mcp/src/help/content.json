@@ -7905,6 +7905,11 @@
       "title": "Which evidence and measurement hook facts can I turn on?"
     },
     {
+      "id": "settings-hook-test-facts",
+      "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.testMatrix. After a request to design a QA or test matrix, reading a Markdown table with at least two named dimensions (platform, OS, version, mode, database and similar) lists each combination a row states, with the Rust tests whose names contain both values by path:line, or says no inspected test is named for it. Incomplete searches, ignored or cfg-gated tests and prose without a table give nothing. It never names an oracle.",
+      "title": "Which testing hook facts can I turn on?"
+    },
+    {
       "id": "settings-hook-acceptance-facts",
       "text": "This switch defaults off and enters the settings digest.\n- hooks.facts.acceptanceCriteria. After an explicit request to review a change against a requirement, reading a Markdown requirements file lists up to eight criteria with ID, path:line and exceptions or exclusions, and where their backticked names occur in code, tests or docs, or that no reference was found. A reference is an index locator, not evidence about the change, and a missing reference is never reported as a missing feature. No prose is quoted.",
       "title": "Which acceptance review hook fact can I turn on?"

@@ -2213,6 +2213,15 @@
       "enabled_identifiers": [
         "System.String[]"
       ]
+    },
+    {
+      "id": "prompt-tests/design-test-matrix-positive-01",
+      "prompt": "Design a test matrix for the login cutover across platform and database.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "design_test_matrix"
     }
   ]
 }

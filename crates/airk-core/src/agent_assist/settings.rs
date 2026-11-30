@@ -240,6 +240,7 @@ settings! {
     fact_term_definitions: bool = false, "hooks.facts.termDefinitions", "Hook facts", Limit::Flag, false, "After an explicit request to define a quoted term and a read of a Markdown document, list where the document and up to six other indexed Markdown files define it, with each site's status marker.";
     fact_proposal_decisions: bool = false, "hooks.facts.proposalDecisions", "Hook facts", Limit::Flag, false, "After an explicit request to review a design proposal and a read of a Markdown document, list up to six cited decisions with their status, superseding records and exceptions, and the implementation that an accepted invariant names.";
     fact_prose_invariants: bool = false, "hooks.facts.proseInvariants", "Hook facts", Limit::Flag, false, "After an explicit request to shorten or reword prose and a read of a Markdown span, list the defined terms, exception clauses, placeholders and normative keywords inside the span, so a rewrite keeps them.";
+    fact_test_matrix: bool = false, "hooks.facts.testMatrix", "Hook facts", Limit::Flag, false, "After an explicit QA or test matrix request and a read of one Markdown table of named dimensions, list each stated combination with the Rust tests named for both values, by line reference, or say that no inspected test is named for it.";
     fact_demo_checkpoints: bool = false, "hooks.facts.demoCheckpoints", "Hook facts", Limit::Flag, false, "After an explicit demo or workshop request with an audience constraint and a read of a Markdown doc, list its prerequisites, install version pins and learner-visible outcome lines, and prerequisites that conflict with the constraint, by line reference only.";
     fact_speaker_attribution: bool = false, "hooks.facts.speakerAttribution", "Hook facts", Limit::Flag, false, "After an explicit request to summarize decisions or action items and a read of Markdown or text notes, cite who spoke at each line; report a decision only with an explicit decision cue and a first-person commitment only with its named speaker and one valid stated date.";
     fact_report_reconciliation: bool = false, "hooks.facts.reportReconciliation", "Hook facts", Limit::Flag, false, "After an explicit request to reconcile reported numbers and reads of two Markdown or SVG sources in one turn, pair percent and ratio claims with the same metric, unit and direction: say when they agree at the coarser precision with the same stated scope, otherwise cite both values and their qualifiers.";
@@ -1302,13 +1303,32 @@ mod tests {
     use super::*;
 
     #[test]
+    fn test_matrix_is_default_off_and_enters_the_digest() {
+        let (store, dir) = temp_store(
+            "test-matrix",
+            Some(r#"{ "[profile:bearing]": { "hooks.facts.testMatrix": true } }"#),
+        );
+        assert!(!store.resolve(None, None).settings.fact_test_matrix);
+        let enabled = store.resolve(Some("bearing"), None).settings;
+        assert!(enabled.fact_test_matrix);
+        assert!(store.document("").problems.is_empty());
+        // Recorded independently: the default serialization with
+        // `"fact_test_matrix":false` immediately after `"fact_prose_invariants":false`
+        // hashes with SHA-256 outside the crate to 48f723a42f6b7886 (without the field it
+        // reproduces e9c6ebfbb80e68f0); true gives a4f6393819aa1c93.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "a4f6393819aa1c93");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn repro_steps_default_off_and_enter_the_digest() {
         let mut settings = AssistSettings::default();
         assert!(!settings.fact_repro_steps);
         // Independently reconstructed and hashed the ordered JSON with SHA-256.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_repro_steps = true;
-        assert_eq!(settings.digest(), "dc7207906213edaa");
+        assert_eq!(settings.digest(), "dbdbecc3f349d1df");
     }
 
     #[test]
@@ -1318,14 +1338,14 @@ mod tests {
         // Insert "fact_dependency_targets":false after "fact_api_declarations"
         // in ordered compact JSON and hash with SHA-256 outside the crate.
         // Omitting only the new field reproduces 91307ff3c1f6976f.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         assert!(
             settings
                 .set("hooks.facts.dependencyTargets", &Value::Bool(true))
                 .unwrap()
         );
         assert!(settings.fact_dependency_targets);
-        assert_eq!(settings.digest(), "b952f85fe3c48cbc");
+        assert_eq!(settings.digest(), "8772f698fa108d6f");
     }
 
     #[test]
@@ -1341,10 +1361,10 @@ mod tests {
         // Recorded independently: the 150 ordered defaults reconstructed from the settings
         // macro source as compact JSON, with `"fact_measure_denominators":false` immediately
         // after `"fact_persisted_formats":false`, hash with SHA-256 outside the crate to
-        // e9c6ebfbb80e68f0 (without the field the same reconstruction reproduces
-        // 85f4ee3c2ec9b089); true gives 77cd82cebd8f6d86.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "77cd82cebd8f6d86");
+        // 48f723a42f6b7886 (without the field the same reconstruction reproduces
+        // 85f4ee3c2ec9b089); true gives 905c99f7ff84761c.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "905c99f7ff84761c");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1359,8 +1379,8 @@ mod tests {
         assert!(!base.fact_doc_links);
         assert!(enabled.fact_doc_links);
         // Compact settings JSON in declaration order, hashed independently with SHA-256.
-        assert_eq!(base.digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "81585bf3898830d4");
+        assert_eq!(base.digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "156c63ecd9364c1e");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1376,10 +1396,10 @@ mod tests {
         assert!(store.document("").problems.is_empty());
         // Recorded independently: the default serialization with
         // `"fact_demo_checkpoints":false` immediately after `"fact_prose_invariants":false`
-        // hashes with SHA-256 outside the crate to e9c6ebfbb80e68f0 (without the field it
-        // reproduces 317108038187ea55); true gives 1a620e8a995486d6.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "1a620e8a995486d6");
+        // hashes with SHA-256 outside the crate to 48f723a42f6b7886 (without the field it
+        // reproduces 317108038187ea55); true gives f4adf26fafa14b0f.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "f4adf26fafa14b0f");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1389,10 +1409,10 @@ mod tests {
         assert!(!settings.fact_rendered_accessibility);
         // The ordered default serialization at dd9c8d1e hashes to 64d0a6c82168e8de. Insert
         // "fact_rendered_accessibility":false after "fact_caption_measures" and take the first 16
-        // hex digits of Python hashlib.sha256 over the compact JSON; true gives 2bcb96eab6db7cab.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        // hex digits of Python hashlib.sha256 over the compact JSON; true gives 3ea74cfec8f705a8.
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_rendered_accessibility = true;
-        assert_eq!(settings.digest(), "2bcb96eab6db7cab");
+        assert_eq!(settings.digest(), "3ea74cfec8f705a8");
     }
 
     #[test]
@@ -1401,10 +1421,10 @@ mod tests {
         assert!(!settings.fact_caption_measures);
         // The ordered default serialization at d19cbdd9 hashes to 877d653b106e1713. Insert
         // "fact_caption_measures":false after "fact_api_declarations" and take the first 16 hex
-        // digits of Python hashlib.sha256 over the compact JSON; true gives 30441c7aa9b0ba85.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        // digits of Python hashlib.sha256 over the compact JSON; true gives c673717662334977.
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_caption_measures = true;
-        assert_eq!(settings.digest(), "30441c7aa9b0ba85");
+        assert_eq!(settings.digest(), "c673717662334977");
     }
 
     #[test]
@@ -1412,9 +1432,9 @@ mod tests {
         let mut settings = AssistSettings::default();
         assert!(!settings.fact_release_parameters);
         // Independently reconstructed the ordered settings JSON and hashed it with SHA-256.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_release_parameters = true;
-        assert_eq!(settings.digest(), "2ea27d358598b67d");
+        assert_eq!(settings.digest(), "15468b0b159747a3");
     }
 
     #[test]
@@ -1429,10 +1449,10 @@ mod tests {
         assert!(store.document("").problems.is_empty());
         // Recorded independently: the default serialization with
         // `"fact_speaker_attribution":false` immediately after `"fact_prose_invariants":false`
-        // hashes with SHA-256 outside the crate to e9c6ebfbb80e68f0 (without the field it
-        // reproduces 3c020c67fc7f3c8b); true gives 308a96ab6a300924.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "308a96ab6a300924");
+        // hashes with SHA-256 outside the crate to 48f723a42f6b7886 (without the field it
+        // reproduces 3c020c67fc7f3c8b); true gives e97fe2a519247530.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "e97fe2a519247530");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1448,8 +1468,8 @@ mod tests {
         assert!(enabled.fact_contributor_pins);
         // Inserted the default false field in the ordered settings JSON and hashed it
         // outside the crate using SHA-256, then repeated with that field enabled.
-        assert_eq!(baseline.digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "b3e7035c0b5be10e");
+        assert_eq!(baseline.digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "9bf10ac6332bab39");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1459,10 +1479,10 @@ mod tests {
         assert!(!settings.fact_support_sources);
         // The ordered default serialization at 738e2ad9 hashes to 893144c9cb6838a2. Insert
         // "fact_support_sources":false after "fact_api_declarations" and take the first 16 hex
-        // digits of Python hashlib.sha256 over the compact JSON; true gives ba3e6b64f343f537.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        // digits of Python hashlib.sha256 over the compact JSON; true gives 059f738809ceb67e.
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_support_sources = true;
-        assert_eq!(settings.digest(), "ba3e6b64f343f537");
+        assert_eq!(settings.digest(), "059f738809ceb67e");
     }
 
     #[test]
@@ -1472,9 +1492,9 @@ mod tests {
         // The default compact JSON hashed outside the crate with Python hashlib.sha256, with
         // `"fact_acceptance_criteria":false` last among the facts, then the same text with only
         // that value changed to true.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_acceptance_criteria = true;
-        assert_eq!(settings.digest(), "7d6a63637f2ec10f");
+        assert_eq!(settings.digest(), "1eadef4298658eaf");
     }
 
     #[test]
@@ -1490,10 +1510,10 @@ mod tests {
         // Recorded independently: the 150 ordered defaults reconstructed from the settings
         // macro source as compact JSON, with `"fact_data_sinks":false` immediately after
         // `"fact_persisted_formats":false`, hash with SHA-256 outside the crate to
-        // e9c6ebfbb80e68f0 (without the field the same reconstruction reproduces
-        // 568c31725934b541); true gives 65e4ebd09612aa0b.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "65e4ebd09612aa0b");
+        // 48f723a42f6b7886 (without the field the same reconstruction reproduces
+        // 568c31725934b541); true gives b5f459bcfcec77ad.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "b5f459bcfcec77ad");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1509,10 +1529,10 @@ mod tests {
         assert!(store.document("").problems.is_empty());
         // Recorded independently: the default serialization with
         // `"fact_report_reconciliation":false` immediately after `"fact_prose_invariants":false`
-        // hashes with SHA-256 outside the crate to e9c6ebfbb80e68f0 (without the field it
-        // reproduces 5f8a1b3454b09ab8); true gives 743dcf4e275f5c24.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "743dcf4e275f5c24");
+        // hashes with SHA-256 outside the crate to 48f723a42f6b7886 (without the field it
+        // reproduces 5f8a1b3454b09ab8); true gives edfbc56a47c9e902.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "edfbc56a47c9e902");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1583,8 +1603,8 @@ mod tests {
         assert!(bearing.fact_generated_owner);
         assert!(store.document("").problems.is_empty());
         // C3, N8, the 1A receipts, N20 and N32 append serialized fields after the C2 switch. The
-        // independently calculated digest with only C2 enabled is dec056cbd8415292.
-        assert_eq!(bearing.digest(), "dec056cbd8415292");
+        // independently calculated digest with only C2 enabled is e6744addfbb0a662.
+        assert_eq!(bearing.digest(), "e6744addfbb0a662");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1594,9 +1614,9 @@ mod tests {
         assert!(!settings.fact_change_handoff);
         // Independently encoded the ordered default settings as compact JSON
         // and hashed them with Python hashlib.sha256.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_change_handoff = true;
-        assert_eq!(settings.digest(), "1a17b1e7b5c28ce3");
+        assert_eq!(settings.digest(), "f196219a3edc5b2f");
     }
 
     #[test]
@@ -1605,11 +1625,11 @@ mod tests {
         assert!(!settings.fact_release_notes);
         // Ordered compact JSON with the new field directly after change handoff,
         // hashed independently with Python hashlib.sha256 and cut to 16 hex digits.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_release_notes = true;
-        assert_eq!(settings.digest(), "c9c02b2dc018687b");
+        assert_eq!(settings.digest(), "2056b3f6a52cad91");
         settings.fact_change_handoff = true;
-        assert_eq!(settings.digest(), "b9e36ca56f400320");
+        assert_eq!(settings.digest(), "ad26930cbe9550b4");
     }
 
     #[test]
@@ -1617,9 +1637,9 @@ mod tests {
         let mut settings = AssistSettings::default();
         assert!(!settings.fact_upgrade_path);
         // Independently hash compact JSON in settings declaration order.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_upgrade_path = true;
-        assert_eq!(settings.digest(), "13b97a1844b19db6");
+        assert_eq!(settings.digest(), "d21b330af6818d5a");
     }
 
     #[test]
@@ -1628,9 +1648,9 @@ mod tests {
         assert!(!settings.fact_release_readiness);
         // Independently hashed compact JSON of the ordered base catalog with
         // the new field immediately after release notes.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_release_readiness = true;
-        assert_eq!(settings.digest(), "38d83a396b7b3753");
+        assert_eq!(settings.digest(), "ce7cb5d1e8aff02e");
     }
 
     #[test]
@@ -1653,9 +1673,9 @@ mod tests {
         // `\"fact_command_receipts\":false,` and `\"fact_profile_conditionals\":false,` after
         // `\"fact_generated_owner\":false,`, hashed with
         // SHA-256 outside the crate and cut to 16 hex digits. Using true in the C3 field gives
-        // 26e2ace1beadf6d3.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "26e2ace1beadf6d3");
+        // e47cb6cc977ee7b4.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "e47cb6cc977ee7b4");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1673,8 +1693,8 @@ mod tests {
         // `"fact_claim_sources":false,` immediately after
         // `"fact_configuration_overrides":false,`, hashed with Python hashlib.sha256 and cut
         // to 16 hex digits (without the new field it reproduces c261bcd38887257f).
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "1af3832dead9ae26");
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "bf26fe8ca617a699");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1691,8 +1711,8 @@ mod tests {
         assert!(spec_of("hooks.facts.commandReceipts").unwrap().global_only);
         // In declaration order, the boolean follows fact_claim_sources.
         // Independently hashed as compact JSON using SHA-256, first 16 hex digits.
-        assert_eq!(baseline.digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "f7bceb40a3942121");
+        assert_eq!(baseline.digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "fa9b796d6c89278f");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1715,8 +1735,8 @@ mod tests {
         // inserted `"fact_profile_conditionals":false,` after
         // `"fact_configuration_overrides":false,` and hashed the compact JSON
         // with Python hashlib.sha256, taking its first 16 hex digits.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "d42bac4bc31d13a2");
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "ee0f000acc7cd928");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1732,9 +1752,9 @@ mod tests {
         assert!(store.document("").problems.is_empty());
         // Recorded independently: the merged default serialization with
         // `"fact_term_definitions":false` immediately after `"fact_command_receipts":false`
-        // hashes with SHA-256 outside the crate to e9c6ebfbb80e68f0 once N6 and N12 add their switches after it; true gives c287ed0d32dc7de6.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "c287ed0d32dc7de6");
+        // hashes with SHA-256 outside the crate to 48f723a42f6b7886 once N6 and N12 add their switches after it; true gives ec6593e0cc922561.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "ec6593e0cc922561");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1750,9 +1770,9 @@ mod tests {
         assert!(store.document("").problems.is_empty());
         // Recorded independently: the default serialization with
         // `"fact_proposal_decisions":false` immediately after `"fact_term_definitions":false`
-        // hashes with SHA-256 outside the crate to e9c6ebfbb80e68f0. Enabling only this switch gives db0f7e663b0cd60a.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "db0f7e663b0cd60a");
+        // hashes with SHA-256 outside the crate to 48f723a42f6b7886. Enabling only this switch gives 66a2857160ce676a.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "66a2857160ce676a");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1769,8 +1789,8 @@ mod tests {
         // Reconstructed the 138 ordered defaults from 8709e96b as compact JSON (48f7bb3fbfb0b2cd).
         // Inserted "fact_contention_siblings":false after "fact_release_notes"
         // and took the first 16 hex digits of Python hashlib.sha256 over those bytes.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "db1624598a2aae00");
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "ba6e8b5e3319970c");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1789,8 +1809,8 @@ mod tests {
         // `"fact_diagnostic_branches":false,` immediately after
         // `"fact_configuration_overrides":false,`, hashed outside the crate.
         // Removing that field reproduces 8ec7a74ff85c53fc.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "669047d7b47cd1da");
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "471dcff3fb37f9c5");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1812,10 +1832,10 @@ mod tests {
         // Recorded independently: the default serialization with
         // `"fact_requirement_obligations":false` immediately after
         // `"fact_contention_siblings":false` hashes with SHA-256 outside the crate to
-        // e9c6ebfbb80e68f0 in the merged catalog. Enabling only this switch gives
-        // 6272fb3241a392f7.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "6272fb3241a392f7");
+        // 48f723a42f6b7886 in the merged catalog. Enabling only this switch gives
+        // 618de5db1a6a1611.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "618de5db1a6a1611");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1831,9 +1851,9 @@ mod tests {
         assert!(store.document("").problems.is_empty());
         // Recorded independently: the default serialization with
         // `"fact_prose_invariants":false` immediately after `"fact_proposal_decisions":false`
-        // hashes with SHA-256 outside the crate to e9c6ebfbb80e68f0. Enabling only this switch gives d0adf44c126768d2.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "d0adf44c126768d2");
+        // hashes with SHA-256 outside the crate to 48f723a42f6b7886. Enabling only this switch gives 61c908c13e7f915d.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "61c908c13e7f915d");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1852,8 +1872,8 @@ mod tests {
         // hashed with Python hashlib.sha256 outside the crate and cut to 16 hex digits.
         // The original A25 removal check gave 7feacdfebefe3dc7. Every other pin in this module
         // was re-pinned from the same serialization with its own switches set to true.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "774c084a29289804");
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "91af4ed53e433133");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1870,8 +1890,8 @@ mod tests {
         // The 142 ordered defaults at 1e43e0be hash to 58e266d3e74f3f1e.
         // Insert "fact_api_declarations":false after "fact_unit_boundaries",
         // then take the first 16 hex digits of Python hashlib.sha256 over compact JSON.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "e8da5b67591cf1cb");
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "57d9b6fd2b0b780a");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1880,9 +1900,9 @@ mod tests {
         let mut settings = AssistSettings::default();
         assert!(!settings.fact_caller_regressions);
         // Compact default JSON in declaration order, hashed independently.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_caller_regressions = true;
-        assert_eq!(settings.digest(), "68574babb096e74a");
+        assert_eq!(settings.digest(), "dd6af5a4cceb6cf9");
     }
 
     #[test]
@@ -1897,10 +1917,10 @@ mod tests {
         assert!(store.document("").problems.is_empty());
         // Recorded independently: the default serialization with
         // `"fact_expectation_sources":false` immediately after `"fact_prose_invariants":false`
-        // hashes with SHA-256 outside the crate to e9c6ebfbb80e68f0 in the merged catalog. Enabling only this switch gives
-        // 822124c049258826.
-        assert_eq!(AssistSettings::default().digest(), "e9c6ebfbb80e68f0");
-        assert_eq!(enabled.digest(), "822124c049258826");
+        // hashes with SHA-256 outside the crate to 48f723a42f6b7886 in the merged catalog. Enabling only this switch gives
+        // b6fee2a606d66eb7.
+        assert_eq!(AssistSettings::default().digest(), "48f723a42f6b7886");
+        assert_eq!(enabled.digest(), "b6fee2a606d66eb7");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -2054,8 +2074,8 @@ mod tests {
         assert!(!settings.fact_persisted_formats);
         // Compact field-ordered JSON hashed independently with Python hashlib.sha256.
         // Removing fact_persisted_formats reproduces the preceding default serialization.
-        assert_eq!(settings.digest(), "e9c6ebfbb80e68f0");
+        assert_eq!(settings.digest(), "48f723a42f6b7886");
         settings.fact_persisted_formats = true;
-        assert_eq!(settings.digest(), "51fc92fabc56e9ff");
+        assert_eq!(settings.digest(), "cf19d0beb7168c82");
     }
 }

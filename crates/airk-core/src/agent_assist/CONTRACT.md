@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 164 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 165 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2119,6 +2119,62 @@ verification and verified admission. The resolver rechecks the rooted
 Git tag map and the hook rechecks the slot and turn. The pinned public
 fixture names an untagged destination and stays open under this tagged
 contract.
+
+## Decision A44: which stated combinations tests are named for (Bearing N30)
+
+`hooks.facts.testMatrix` is a repository and profile scoped switch, off by
+default, in the A14 digest; with it the default digest is `48f723a42f6b7886`
+(re-pinned when sibling switches merge). The closed A14 intent
+`design_test_matrix` is the `test_matrix` detector of the A64 registry and
+needs an empty ordinary intent. It accepts a direct clause that opens with
+`design`, `draft`, `build`, `create`, `write`, `prepare`, `plan`, `propose` or
+`outline` (after `please`, `can you` and similar) and names a `QA`, `test`,
+`testing`, `acceptance` or `coverage` `matrix` within six words; reported and
+quoted text cannot activate it. The request opens an A64 task slot for the turn
+and working root.
+
+After a completed read of a Markdown document with hash-verified returned lines
+(at most 400 lines of at most 4 KiB, a file of at most 256 KiB, read through
+A64's rooted evidence reader), the returned lines outside code fences must hold
+exactly one table whose header names at least two closed dimensions (`platform`,
+`OS`, `operating system`, `runtime`, `version`, `mode`, `profile`, `backend`,
+`database`, `store`, `transport`, `browser`, `arch`, `architecture`,
+`configuration`, `deployment`, `edition`, `tier`). Fences are tracked by marker
+and length. Each row is a stated configuration: only the value pairs one row
+states are combinations, and no cross product is formed. More than 24 rows, more
+than 6 distinct values, a value that is not a guarded A64 value of at most 40
+characters, a second dimension table, a list instead of a table, or no table
+delivers nothing.
+
+Each distinct value is searched once in the index (at most 6 text searches of
+20 results). Any failed, not-indexed, dropped, size- or time-limited search, or
+one that returns its full limit, refuses the fact, so an incomplete inventory is
+never reported as complete. At most 8 Rust test files from the results are read
+through the same evidence reader. A `#[test]` or `#[<path>::test]` function
+counts for a value only when its name contains the value's words in order;
+comments and string literals are blanked first, so commented-out or quoted tests
+are not tests. A test under any `cfg` or `ignore` attribute, or a file carrying a
+`cfg` other than `cfg(test)`, refuses the whole fact: whether those run is not
+established. File names are never evidence. Every cited file is reverified
+before admission, after all scanning, and the slot must still be the one opened
+by the request.
+
+Delivery is fixed text, closed dimension labels, guarded values and citations:
+the table's range, the number of stated combinations, test files and complete
+searches; for each combination (at most 8 listed, the rest counted) its row and
+either up to three tests named for both values, by line, or "no inspected test
+is named for both"; and "Test names show intent, not what a test exercises; no
+oracle is inferred." It never names an oracle, never calls a combination
+uncovered beyond the inspected files, and reads no Git metadata. A fact over
+`hooks.addition.maxBytes` delivers nothing.
+
+Recorded exceptions: the public N30 prompt activates the intent, but the LOGIN1
+requirement span (`server/docs/design/airk-analysis.md:823-831`) states its
+configurations in prose without a dimension table, so the case stays open with
+silence as the correct result rather than a matrix inferred from prose. Lists of
+values under a heading, `cfg` guards as positive evidence, equivalent-check
+detection and external oracles are not implemented; non-Rust tests are not
+inspected.
 
 ## Decision A46: resolve the Cargo dependency API for the consuming target (Bearing C4)
 
