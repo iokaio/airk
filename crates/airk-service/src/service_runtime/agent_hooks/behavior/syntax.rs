@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A bounded reader for literal Rust selector expressions and their branch sites.
 
-use super::super::budget::ScanBudget;
+use super::super::{budget::ScanBudget, text::CodeProjection};
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -150,6 +150,27 @@ fn punctuation_width(bytes: &[u8]) -> usize {
     }
 }
 
+pub(in crate::service_runtime::agent_hooks) fn lex_with_budget<'a>(
+    source: &'a str,
+    budget: &ScanBudget<'_>,
+) -> Option<Vec<Token<'a>>> {
+    lex_checked(source, budget.token().flag(), Some(budget))
+}
+
+pub(in crate::service_runtime::agent_hooks) fn lex_projected<'a>(
+    source: &'a CodeProjection,
+    budget: &ScanBudget<'_>,
+) -> Option<Vec<Token<'a>>> {
+    let tokens = lex_with_budget(source.as_str(), budget)?;
+    for item in budget.iter(&tokens) {
+        let token = item.ok()?;
+        if matches!(token.kind, Kind::Word | Kind::Punct) && !source.is_structural(token.raw) {
+            return None;
+        }
+    }
+    Some(tokens)
+}
+
 fn lex_checked<'a>(
     source: &'a str,
     cancel: &AtomicBool,
@@ -185,6 +206,9 @@ fn lex_checked<'a>(
             i += 2;
             let mut depth = 1;
             while depth != 0 {
+                if let Some(scan) = scan {
+                    scan.charge_matches(1).ok()?;
+                }
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
@@ -211,6 +235,9 @@ fn lex_checked<'a>(
         let (kind, text) = if let Some((prefix, hashes)) = raw_prefix(rest) {
             i += prefix;
             loop {
+                if let Some(scan) = scan {
+                    scan.charge_matches(1).ok()?;
+                }
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
@@ -233,6 +260,9 @@ fn lex_checked<'a>(
             let begin = i;
             let mut unescaped = plain;
             while *bytes.get(i)? != b'"' {
+                if let Some(scan) = scan {
+                    scan.charge_matches(1).ok()?;
+                }
                 if cancel.load(Ordering::Relaxed) {
                     return None;
                 }
@@ -845,7 +875,7 @@ impl<'a> Rust<'a, '_, '_> {
 }
 
 fn parsed<'a, 'b, 't>(text: &'a str, scan: &'b ScanBudget<'t>) -> Option<Rust<'a, 'b, 't>> {
-    let tokens = lex_checked(text, scan.token().flag(), Some(scan))?;
+    let tokens = lex_with_budget(text, scan)?;
     let mut rust = Rust {
         tokens,
         scan,

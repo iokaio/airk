@@ -56,12 +56,18 @@ def reader(body):
 
 
 EVENT = {"tool": "read", "paths": [TYPES], "returned": [DECL]}
-c = CaseFile("N5", "hooks.facts.dataSinks", skip='The positive control declines (observed, then disabled). Diagnosis: the switch applies in isolation and the data-handling detector selects the field. The uses lookup returns complete current results, with two uses more than the unit fixture lists (a JSON key literal and a same-named field of another struct), but a minimal tree without them declines the same way. The refusal is inside N5 after its uses lookup and could not be identified without instrumenting case code. Case behaviour, not a harness fault; open for the 6C migration.', header="""# N5 data sinks. Findings from target-codex2/reviews/N5-b38d3478.md (1-9) and
+c = CaseFile("N5", "hooks.facts.dataSinks", header="""# N5 data sinks. Findings from target-codex2/reviews/N5-b38d3478.md (1-9) and
 # target-codex/reviews/N5-cbc2fbd8.md (1-3).
 # Not representable as a dispatcher scenario: b38 9 (per-stage budgets and an
 # uncharged backward scan), which is a work-bound and cancellation finding.""")
-c.add("N5-control-audit-insert-without-redaction", RA + " control", PROMPT, tree(), [EVENT],
-      required("Data-handling path", "no redaction on this path"))
+control = (
+    "use crate::types::UploadRequest;\n\n"
+    + CAPTURE_TEXT.replace("pub fn", "pub async fn", 1)
+        .replace(".execute(&state.pool);", ".execute(&state.pool).await;")
+)
+c.add("N5-control-audit-insert-without-redaction", RA + " control", PROMPT,
+      tree(capture=control, extra={"src/lib.rs": "mod types;\nmod capture;\n"}), [EVENT],
+      required("Data-handling path", "SQL INSERT into audit_log", "On this path: raw."))
 legacy_types = TYPES_TEXT + "\npub mod legacy {\n    pub struct UploadRequest {\n        pub payload_base64: String,\n    }\n}\n"
 legacy_reader = ("pub fn capture_legacy(state: &State, req: &legacy::UploadRequest) {\n"
                  "    sqlx::query(\"INSERT INTO audit_log (request) VALUES ($1)\").bind(&req.payload_base64).execute(&state.pool);\n}\n")

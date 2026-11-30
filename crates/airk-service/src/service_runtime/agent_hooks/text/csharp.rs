@@ -50,7 +50,11 @@ impl Reader<'_, '_, '_> {
         } else if let Some(form) = string_form(self.rest()) {
             self.csharp_string(form, depth, emit)?;
         } else if self.see(b"'") {
+            let (start, line) = (self.at, self.line);
             self.quoted(b'\'', false)?;
+            if emit {
+                self.push_operand(start, line, OperandKind::CSharpChar)?;
+            }
         } else {
             return Ok(false);
         }
@@ -68,11 +72,12 @@ impl Reader<'_, '_, '_> {
             interpolated: form.interpolated,
         };
         let (mut start, mut line) = (self.at, self.line);
+        let mut emitted_fragment = false;
         while let Some(&byte) = self.rest().first() {
             match byte {
                 b'"' if form.verbatim && self.see(b"\"\"") => self.skip(2)?,
                 b'"' => {
-                    if emit && (start != self.at || !form.interpolated) {
+                    if emit && (start != self.at || !form.interpolated || !emitted_fragment) {
                         self.push_operand(start, line, kind)?;
                     }
                     return self.skip(1);
@@ -94,6 +99,7 @@ impl Reader<'_, '_, '_> {
                 b'{' if form.interpolated => {
                     if emit && start != self.at {
                         self.push_operand(start, line, kind)?;
+                        emitted_fragment = true;
                     }
                     self.skip(1)?;
                     self.csharp_hole(depth + 1)?;

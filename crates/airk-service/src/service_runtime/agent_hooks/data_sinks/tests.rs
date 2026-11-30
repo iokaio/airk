@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::service_runtime::agent_hooks::budget::StopToken;
-use airk_core::agent_assist::hook::{PromptDetector, extract_prompt_with_detectors, line_sha256};
+use airk_core::agent_assist::{
+    hook::{PromptDetector, extract_prompt_with_detectors, line_sha256},
+    tools::FIND_SCHEMA,
+};
 use std::sync::atomic::AtomicBool;
 
 const REVISION: &str = "airk-r1:04040404040404040404040404040404:7:0505050505050505050505050505050505050505050505050505050505050505";
@@ -102,7 +105,9 @@ fn reply(query: &str, uses: &[(&str, u32, &str, u32, u32)]) -> serde_json::Value
 }
 
 fn uses(value: serde_json::Value) -> Option<Uses> {
-    uses_of(serde_json::from_value(value).unwrap(), "body_base64")
+    let cancel = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&cancel, None), limits());
+    uses_of(&serde_json::from_value(value).unwrap(), "body_base64", &budget)
 }
 
 fn listed(rows: &[(&str, u32, &str, u32, u32)]) -> Uses {
@@ -139,7 +144,7 @@ fn review_with(
     let mut evidence =
         Evidence::open(root, budget.token(), read_limits(1 + MAX_READER_FILES)).ok()?;
     let traced = trace(&mut evidence, &budget, field, &declaration, uses)?;
-    let fact = render(field, &declaration, uses, &traced, bytes, false)?;
+    let fact = render(field, &declaration, uses, &traced, bytes, false, &budget)?;
     let verified = fact.finish(evidence.verify_cited(root)?)?;
     Some(verified.into_text())
 }

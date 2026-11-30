@@ -1930,14 +1930,16 @@ one A64 resolution asks the index for the field's uses (`airk_find_code`, kind
 no dropped results, no changed files, totals equal to the results, every use
 live, at most 8 files and at most 6 reading functions. The finder discloses a
 list cut for size or an incomplete index page as `limit_reached: size` even
-before its deadline. Every indexed use line must still name the field, or the
-list is stale. One work and byte budget spans the whole resolution: the reader
+before its deadline. Every indexed use line must still contain the live identifier or an exact string
+key, or the list is stale. A string key is not a typed field read. Structural
+tokens must be in a live Rust span. One work and byte budget spans the whole resolution: the reader
 stage continues what the declaration stage left, and backward scans charge
 every token they visit.
 
 A function is a reader only with typed evidence whose full type path resolves
 to the declaring struct. The struct's path is its crate (the directory before
-`src`), its module directories and file, and its name. A written path resolves
+`src`), its module directories and file, and its name. A repository-root `src`
+uses a private crate identity for `crate::` imports. A written path resolves
 through `crate::`, a single `use` import of the name or an external crate
 prefix, and a bare name declared in the same module resolves there. A path
 that ends in the struct's name but resolves elsewhere or not at all (a glob

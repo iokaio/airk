@@ -62,6 +62,7 @@ pub(super) enum OperandKind {
     RustString,
     RustChar,
     InlineCode,
+    CSharpChar,
     CSharpString { verbatim: bool, interpolated: bool },
 }
 
@@ -139,6 +140,79 @@ pub(super) fn structural_spans<'s>(
     budget: &ScanBudget<'_>,
 ) -> Result<StructuralSpans<'s>> {
     scan_spans(bytes, None, format, budget)
+}
+
+// A projection keeps only live structural text, typed literals and physical
+// line breaks, so a case lexer can preserve locations and argument shape.
+pub(super) struct CodeProjection {
+    text: String,
+    operands: Vec<std::ops::Range<usize>>,
+}
+
+impl CodeProjection {
+    pub(super) fn as_str(&self) -> &str {
+        &self.text
+    }
+
+    /// Refuse if the case lexer took any bytes of a literal for code syntax.
+    pub(super) fn is_structural(&self, token: &str) -> bool {
+        let Some(range) = span_range(&self.text, token) else {
+            return false;
+        };
+        let index = self.operands.partition_point(|operand| operand.end <= range.start);
+        self.operands.get(index).is_none_or(|operand| range.end <= operand.start)
+    }
+}
+
+pub(super) fn span_range(source: &str, span: &str) -> Option<std::ops::Range<usize>> {
+    let start = span.as_ptr().addr().checked_sub(source.as_ptr().addr())?;
+    let end = start.checked_add(span.len()).filter(|&end| end <= source.len())?;
+    Some(start..end)
+}
+
+pub(super) fn code_projection(
+    source: &str,
+    format: TextFormat,
+    budget: &ScanBudget<'_>,
+) -> Option<CodeProjection> {
+    if !matches!(format, TextFormat::Rust | TextFormat::CSharp) {
+        return None;
+    }
+    let spans = structural_spans(source.as_bytes(), format, budget).ok()?;
+    let mut code = vec![b' '; source.len()];
+    // The original buffer supplies physical positions only. Content comes
+    // exclusively from the reader's live and typed operand spans.
+    for item in budget.iter(source.match_indices('\n')) {
+        let (at, _) = item.ok()?;
+        code[at] = b'\n';
+    }
+    for item in budget.iter(spans.live) {
+        let span = item.ok()?;
+        if matches!(format, TextFormat::CSharp) && span.text.contains("\\u") {
+            return None;
+        }
+        code.get_mut(span_range(source, span.text)?)?
+            .copy_from_slice(span.text.as_bytes());
+    }
+    let mut operands = Vec::with_capacity(spans.operands.len());
+    for item in budget.iter(spans.operands) {
+        let span = item.ok()?;
+        let body = span_range(source, span.text)?;
+        let range = match span.kind {
+            OperandKind::RustString | OperandKind::RustChar | OperandKind::CSharpChar => body.clone(),
+            OperandKind::CSharpString { verbatim, interpolated: false } => {
+                let lead = if verbatim { b"@\"".as_slice() } else { b"\"".as_slice() };
+                let start = body.start.checked_sub(lead.len())?;
+                code.get_mut(start..body.start)?.copy_from_slice(lead);
+                *code.get_mut(body.end)? = b'"';
+                start..body.end + 1
+            }
+            _ => return None,
+        };
+        code.get_mut(body)?.copy_from_slice(span.text.as_bytes());
+        operands.push(range);
+    }
+    Some(CodeProjection { text: String::from_utf8(code).ok()?, operands })
 }
 
 fn scan_spans<'s>(
