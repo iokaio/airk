@@ -2195,3 +2195,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   - **One more round:** N18 (a closed fence can erase a nearby anchor) and N35 (the opening metadata check can veto an inert indented example), each now on its final round. N27 (skipped headings: false absence or admitted rejected rationale) gets its first follow-up.
   - Claude restacks N24 and N26 without N16.
 - **N26 6C landed** (Claude; Grok adopt-ok; train-validated alone on the C9 tree; literals 167 to 165).
+- **Grok 6C reviews of Codex2's batch:** C10, N7, N29 adopt-ok. C3 second round partial (the scan budget uses the caller clock; the csproj closed-XML matcher is not structural); C3 lands with that exception, and structural csproj matching follows Codex3's XML attribute view.
