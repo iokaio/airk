@@ -47,9 +47,16 @@ fn run(root: &Path, returned: &[Observation], extra: &[String], cancelled: bool)
     let flag = AtomicBool::new(cancelled);
     let budget = ScanBudget::new(
         StopToken::new(&flag, None),
-        ScanLimits { matches: 64, bytes: 8 * MAX_DOC_BYTES as usize },
+        ScanLimits {
+            matches: SCAN_MATCHES,
+            bytes: (MAX_EXTRA_DOCS + 1) * MAX_DOC_BYTES as usize,
+        },
     );
-    let shown = Settings { style: CitationStyle::Code, prefix: true, limit: 4096 };
+    let shown = Settings {
+        style: CitationStyle::Code,
+        prefix: true,
+        limit: 4096,
+    };
     prepare(root, &shown, "widget", returned, extra, &budget).map(VerifiedFact::into_text)
 }
 
@@ -67,13 +74,38 @@ fn lists_sites_markers_labels_and_the_single_accepted_site() {
         line(TERMS, "old shipping"),
         line(TERMS, "whatever the window"),
     );
-    let (accepted, superseded) = (line(TERMS, "Status: Accepted"), line(TERMS, "Superseded by"));
-    assert!(got.contains(&format!("`{DOC}:{current}` accepted (marker `{DOC}:{accepted}`)")), "{got}");
-    assert!(got.contains(&format!("`{DOC}:{legacy}` superseded (marker `{DOC}:{superseded}`)")), "{got}");
-    assert!(got.contains(&format!("`{DOC}:{open}`")) && got.contains("inside open questions"), "{got}");
-    assert!(got.contains(&format!("Accepted: `{DOC}:{current}`")), "{got}");
-    assert!(got.contains(&format!("superseded `{DOC}:{legacy}`")), "{got}");
-    assert!(!got.contains("shipping box") && !got.contains("ships alone"), "{got}");
+    let (accepted, superseded) = (
+        line(TERMS, "Status: Accepted"),
+        line(TERMS, "Superseded by"),
+    );
+    assert!(
+        got.contains(&format!(
+            "`{DOC}:{current}` accepted (marker `{DOC}:{accepted}`)"
+        )),
+        "{got}"
+    );
+    assert!(
+        got.contains(&format!(
+            "`{DOC}:{legacy}` superseded (marker `{DOC}:{superseded}`)"
+        )),
+        "{got}"
+    );
+    assert!(
+        got.contains(&format!("`{DOC}:{open}`")) && got.contains("inside open questions"),
+        "{got}"
+    );
+    assert!(
+        got.contains(&format!("Accepted: `{DOC}:{current}`")),
+        "{got}"
+    );
+    assert!(
+        got.contains(&format!("superseded `{DOC}:{legacy}`")),
+        "{got}"
+    );
+    assert!(
+        !got.contains("shipping box") && !got.contains("ships alone"),
+        "{got}"
+    );
 }
 
 #[test]
@@ -81,7 +113,10 @@ fn an_index_returned_file_adds_its_sites_and_labels() {
     let tree = worktree(TERMS);
     put(tree.path(), OTHER, PROPOSAL);
     let got = check(tree.path(), TERMS, &[OTHER]).unwrap();
-    assert!(got.contains(&format!("`{OTHER}:5` proposed (marker `{OTHER}:3`)")), "{got}");
+    assert!(
+        got.contains(&format!("`{OTHER}:5` proposed (marker `{OTHER}:3`)")),
+        "{got}"
+    );
     assert!(got.contains(&format!("proposed `{OTHER}:5`")), "{got}");
     assert!(got.contains("4 sites in 2 files"), "{got}");
 }
@@ -91,19 +126,21 @@ fn several_accepted_sites_choose_none() {
     let both = "# T\n\n## One\n\nStatus: Accepted\n\n**widget**: one.\n\n## Two\n\nDecided 2026-11-20\n\nThe widget is two.\n";
     let tree = worktree(both);
     let got = check(tree.path(), both, &[]).unwrap();
-    assert!(got.contains("None chosen: the term has several unlabelled definitions"), "{got}");
+    assert!(
+        got.contains("None chosen: several sites outside open questions have accepted markers"),
+        "{got}"
+    );
     assert!(!got.contains("Accepted: "), "{got}");
 }
 
 #[test]
-fn glossary_rows_headings_and_italic_leads_are_sites() {
+fn glossary_rows_and_italic_leads_are_sites_but_headings_only_set_scope() {
     let text = "# Glossary\n\nStatus: Draft\n\n| Term | Meaning |\n|---|---|\n| `widget` | a unit |\n\n### Widget\n\n_widget_ means a box.\n";
     let tree = worktree(text);
     let got = check(tree.path(), text, &[]).unwrap();
-    for needle in ["| `widget`", "### Widget", "_widget_ means"] {
-        assert!(got.contains(&format!("{DOC}:{}", line(text, needle))), "{needle}: {got}");
-    }
-    assert!(got.contains("draft "), "{got}");
+    assert!(got.contains("`docs/terms.md:7` draft"), "{got}");
+    assert!(got.contains("`docs/terms.md:11` no status marker"), "{got}");
+    assert!(!got.contains("`docs/terms.md:9`"), "{got}");
 }
 
 #[test]
@@ -127,13 +164,22 @@ fn disabled_switch_or_missing_request_admits_nothing() {
     settings.fact_term_definitions = true;
     assert!(admitted(&settings, Some("widget"), &returned));
     assert!(!admitted(&settings, None, &returned));
-    assert!(!admitted(&settings, Some("widget"), &[observed("src/lib.rs", "a\n", 1, 1)]));
+    assert!(!admitted(
+        &settings,
+        Some("widget"),
+        &[observed("src/lib.rs", "a\n", 1, 1)]
+    ));
 }
 
 #[test]
 fn unusable_evidence_falls_through_to_the_ordinary_path() {
     let tree = worktree(TERMS);
-    let stale = observed(DOC, "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\n", 3, 4);
+    let stale = observed(
+        DOC,
+        "a\nb\nc\nd\ne\nf\ng\nh\ni\nj\nk\nl\nm\nn\no\np\nq\n",
+        3,
+        4,
+    );
     let got = run(tree.path(), &[stale], &[], false);
     assert!(got.is_none());
     assert!(check(tree.path(), TERMS, &["docs/missing.md"]).is_none());
@@ -156,7 +202,9 @@ fn over_bound_documents_and_site_counts_deliver_nothing() {
     assert!(check(tree.path(), &many, &[]).is_none());
 
     let tree = worktree(TERMS);
-    let names: Vec<String> = (0..=MAX_EXTRA_DOCS).map(|n| format!("docs/x{n}.md")).collect();
+    let names: Vec<String> = (0..=MAX_EXTRA_DOCS)
+        .map(|n| format!("docs/x{n}.md"))
+        .collect();
     for name in &names {
         put(tree.path(), name, PROPOSAL);
     }
@@ -164,38 +212,92 @@ fn over_bound_documents_and_site_counts_deliver_nothing() {
     assert!(check(tree.path(), TERMS, &names).is_none());
 }
 
+fn result(path: &str) -> Value {
+    json!({ "path": path, "line": 1, "kind": "text", "role": "document", "live": "unchecked" })
+}
+
+fn search_reply(results: Vec<Value>) -> Value {
+    json!({
+        "schema": FIND_SCHEMA, "query": "widget", "kind": "text", "revision": COMMIT,
+        "outcome": if results.is_empty() { "nothing_found" } else { "found" },
+        "total": results.len(), "dropped": 0, "results": results
+    })
+}
+
 #[test]
 fn indexed_markdown_keeps_a_bounded_distinct_list_of_other_documents() {
-    let paths = ["docs/terms.md", "src/a.rs", "docs/a.md", "docs/a.md", "docs/c.markdown"];
-    let items: Vec<Value> = paths.iter().map(|p| json!({ "path": p })).collect();
-    let reply = json!({ "results": items, "total": 5, "dropped": 0 });
-    assert_eq!(indexed_markdown(&reply, "docs/terms.md").unwrap(), ["docs/a.md", "docs/c.markdown"]);
-    let many: Vec<Value> = (0..=MAX_EXTRA_DOCS).map(|n| json!({ "path": format!("docs/m{n}.md") })).collect();
-    let reply = json!({ "results": many, "total": many.len(), "dropped": 0 });
-    assert!(indexed_markdown(&reply, "x.md").is_none());
+    let paths = [
+        "docs/terms.md",
+        "src/a.rs",
+        "docs/a.md",
+        "docs/a.md",
+        "docs/c.markdown",
+    ];
+    let reply = search_reply(paths.into_iter().map(result).collect());
+    assert_eq!(
+        indexed_markdown(reply, DOC, "widget", 32).unwrap(),
+        ["docs/a.md", "docs/c.markdown"]
+    );
+    let reply = search_reply((0..7).map(|n| result(&format!("docs/m{n}.md"))).collect());
+    assert!(indexed_markdown(reply, DOC, "widget", 32).is_none());
+    assert_eq!(
+        indexed_markdown(search_reply(vec![]), DOC, "widget", 32),
+        Some(vec![])
+    );
 }
 
 #[test]
 fn a_capped_partial_or_unsafe_search_reply_gives_no_documents() {
-    let item = || vec![json!({ "path": "docs/a.md" })];
-    let ok = json!({ "results": item(), "total": 1, "dropped": 0 });
-    assert!(indexed_markdown(&ok, "x.md").is_some());
-    for reply in [
-        json!({ "results": item(), "total": 2, "dropped": 0 }),
-        json!({ "results": item(), "total": 1, "dropped": 1 }),
-        json!({ "results": item(), "total": 1, "dropped": 0, "limit_reached": "size" }),
-        json!({ "results": item(), "dropped": 0 }),
-        json!({ "results": [{ "path": "docs/a.md" }, { "path": "../b.md" }], "total": 2, "dropped": 0 }),
-        json!({ "results": [{ "path": "docs/ghp_CANARY0123.md" }], "total": 1, "dropped": 0 }),
+    let ok = search_reply(vec![result("docs/a.md")]);
+    assert!(indexed_markdown(ok.clone(), DOC, "widget", 32).is_some());
+    for (field, value) in [
+        ("total", json!(2)),
+        ("total", json!(0)),
+        ("dropped", json!(1)),
+        ("limit_reached", json!("size")),
+        ("limit_reached", json!("time")),
+        ("outcome", json!("not_indexed")),
+        ("query", json!("another")),
     ] {
-        assert!(indexed_markdown(&reply, "x.md").is_none(), "{reply}");
+        let mut reply = ok.clone();
+        reply[field] = value;
+        assert!(
+            indexed_markdown(reply, DOC, "widget", 32).is_none(),
+            "{field}"
+        );
+    }
+    let mut not_indexed = search_reply(vec![]);
+    not_indexed["outcome"] = json!("not_indexed");
+    assert!(indexed_markdown(not_indexed, DOC, "widget", 32).is_none());
+    let full_page = search_reply(vec![result("docs/a.md"); 32]);
+    assert!(indexed_markdown(full_page, DOC, "widget", 32).is_none());
+    let lower_limit = search_reply(vec![result("docs/a.md"); 16]);
+    assert!(indexed_markdown(lower_limit, DOC, "widget", 16).is_none());
+    let mut missing_total = ok;
+    missing_total.as_object_mut().unwrap().remove("total");
+    assert!(indexed_markdown(missing_total, DOC, "widget", 32).is_none());
+
+    let mut missing_path = result("docs/a.md");
+    missing_path.as_object_mut().unwrap().remove("path");
+    let mut number_path = result("docs/a.md");
+    number_path["path"] = json!(13);
+    for malformed in [
+        missing_path,
+        number_path,
+        result("../b.md"),
+        result("docs/ghp_CANARY0123.md"),
+    ] {
+        let reply = search_reply(vec![result("docs/a.md"), malformed]);
+        assert!(indexed_markdown(reply, DOC, "widget", 32).is_none());
     }
 }
 
 #[test]
 fn credential_looking_text_and_paths_never_appear() {
     let canary = "sk-live-CANARY0123456789";
-    let text = format!("# T\n\n## Now\n\nStatus: Accepted\n\n**widget**: {canary}\n\n## Old\n\nSuperseded by now.\n\nThe widget is {canary}.\n");
+    let text = format!(
+        "# T\n\n## Now\n\nStatus: Accepted\n\n**widget**: {canary}\n\n## Old\n\nSuperseded by now.\n\nThe widget is {canary}.\n"
+    );
     let tree = worktree(&text);
     let got = check(tree.path(), &text, &[]).unwrap();
     assert!(!got.contains("CANARY") && !got.contains("sk-"), "{got}");
@@ -218,14 +320,21 @@ fn a_status_marker_applies_only_within_its_own_section() {
     let tree = worktree(split);
     let got = check(tree.path(), split, &[]).unwrap();
     let (current, later) = (line(split, "a unit"), line(split, "a pair"));
-    assert!(got.contains(&format!("`{DOC}:{current}` accepted")), "{got}");
-    assert!(got.contains(&format!("`{DOC}:{later}` no status marker")), "{got}");
+    assert!(
+        got.contains(&format!("`{DOC}:{current}` accepted")),
+        "{got}"
+    );
+    assert!(
+        got.contains(&format!("`{DOC}:{later}` no status marker")),
+        "{got}"
+    );
 
     let elsewhere = "# T\n\n## Notes\n\nStatus: Accepted\n\n## A\n\n**widget**: one.\n\n## B\n\n**widget**: two.\n";
     let tree = worktree(elsewhere);
     assert!(check(tree.path(), elsewhere, &[]).is_none());
 
-    let mixed = "# T\n\nStatus: Accepted\n\nStatus: Draft\n\n**widget**: one.\n\n**widget** means two.\n";
+    let mixed =
+        "# T\n\nStatus: Accepted\n\nStatus: Draft\n\n**widget**: one.\n\n**widget** means two.\n";
     let tree = worktree(mixed);
     assert!(check(tree.path(), mixed, &[]).is_none());
 }
@@ -243,45 +352,227 @@ fn hidden_markdown_is_not_read() {
 }
 
 #[test]
-fn a_scan_stops_on_cancellation_or_too_many_sites() {
-    let many: String = (0..4).map(|n| format!("**widget**: {n}.\n")).collect();
+fn indented_or_quoted_examples_cannot_supply_an_accepted_definition() {
+    for inert in [
+        "    ## Widget\n    Status: Accepted\n    **widget**: example.\n",
+        "\t## Widget\n\tStatus: Accepted\n\t**widget**: example.\n",
+        "> ## Widget\n> Status: Accepted\n> **widget**: example.\n",
+        "> Excerpt from an older version\nStatus: Accepted\n**widget**: example.\n",
+        "- > ## Widget\n  > Status: Accepted\n  > **widget**: example.\n",
+        "````\n    ````\nStatus: Accepted\n**widget**: example.\n````\n",
+        "Preface <!--\nStatus: Accepted\n**widget**: example.\n-->\n",
+    ] {
+        let doc = format!("# T\n\n{inert}\n## Proposal\n\n{PROPOSAL}");
+        let tree = worktree(&doc);
+        assert!(check(tree.path(), &doc, &[]).is_none(), "{inert}");
+    }
+
+    for quote in ["> Status: Accepted", "`Status: Accepted`"] {
+        let doc = format!(
+            "# T\n\n## Example\n\n{quote}\n\n**widget**: one.\n\n## Proposal\n\nStatus: Proposed\n\n**widget**: two.\n"
+        );
+        let tree = worktree(&doc);
+        let got = check(tree.path(), &doc, &[]).unwrap();
+        assert!(
+            got.contains("no status marker") && got.contains("proposed"),
+            "{got}"
+        );
+        assert!(!got.contains("Accepted: "), "{got}");
+    }
+}
+
+#[test]
+fn hidden_html_or_uncertain_front_matter_prevents_a_choice() {
+    for prefix in [
+        "---\nStatus: Accepted\n**widget**: private metadata.\n---\n",
+        "\u{feff}+++\nStatus: Accepted\n**widget**: private metadata.\n+++\n",
+        "<div ARIA-HIDDEN=\"true\">\nStatus: Accepted\n**widget**: hidden.\n</div>\n",
+        "<div\n    aria-hidden='true'>\nStatus: Accepted\n**widget**: hidden.\n</div>\n",
+    ] {
+        let doc = format!("{prefix}\n{TERMS}");
+        let tree = worktree(&doc);
+        assert!(check(tree.path(), &doc, &[]).is_none(), "{prefix}");
+    }
+}
+
+#[test]
+fn an_incidental_heading_or_uncertain_date_cannot_establish_authority() {
+    let proposed = "## Proposal\n\nStatus: Proposed\n\n**widget**: two.\n";
+    for heading in [
+        "## Why widget is deprecated",
+        "## Widget",
+        "## Widget is deprecated",
+    ] {
+        let doc =
+            format!("# T\n\n{heading}\n\nDecided 2026-11-20\n\nUnrelated notes.\n\n{proposed}");
+        let tree = worktree(&doc);
+        assert!(check(tree.path(), &doc, &[]).is_none(), "{heading}");
+    }
+    for suspect in [
+        "Decided 20 Nov?",
+        "Decided 2026-99-99 — pending review",
+        "Decided 2026-11-20 — pending review",
+    ] {
+        let doc = format!("# T\n\n## Old notes\n\n{suspect}\n\n**widget**: one.\n\n{proposed}");
+        let tree = worktree(&doc);
+        assert!(check(tree.path(), &doc, &[]).is_none(), "{suspect}");
+    }
+}
+
+#[test]
+fn a_competing_site_with_conflicting_or_uncertain_markers_prevents_a_choice() {
+    for conflicting in [
+        "Status: Accepted\nStatus: Proposed",
+        "Status: Accepted?",
+        "Accepted?",
+        "Decided on 20 Nov?",
+    ] {
+        let tree = worktree(TERMS);
+        let other = format!(
+            "# Competing definition\n\n{conflicting}\n\n**widget**: another proposed scope.\n"
+        );
+        put(tree.path(), OTHER, &other);
+        assert!(
+            check(tree.path(), TERMS, &[OTHER]).is_none(),
+            "{conflicting}"
+        );
+    }
+}
+
+#[test]
+fn line_chunks_and_scoped_markers_spend_the_shared_budget() {
+    let wide = "|".repeat(1_000);
     let idle = AtomicBool::new(false);
     let live = StopToken::new(&idle, None);
-    assert!(scan_until(&many, "widget", live, 3).is_none());
-    assert!(scan_until(&many, "widget", live, 4).is_some());
-    let stopped = AtomicBool::new(true);
-    assert!(scan_until(&many, "widget", StopToken::new(&stopped, None), 4).is_none());
+    let small = ScanBudget::new(
+        live,
+        ScanLimits {
+            matches: 3,
+            bytes: 4096,
+        },
+    );
+    assert!(bounded_lines(&wide, &small).is_none());
+    let by_bytes = ScanBudget::new(
+        live,
+        ScanLimits {
+            matches: 100,
+            bytes: 999,
+        },
+    );
+    assert!(bounded_lines(&wide, &by_bytes).is_none());
+
+    let limits = ScanLimits {
+        matches: 100,
+        bytes: 10_000,
+    };
+    let budget = ScanBudget::new(live, limits);
+    let hostile = format!(
+        "# T\n\nStatus: Accepted\n\n|{}\n\n**widget**: one.\n",
+        "|".repeat(4096)
+    );
+    assert!(bounded_lines(&hostile, &budget).is_none());
+
+    let text = "# T\nStatus: Accepted\nStatus: Accepted\n**widget**: one.\n";
+    let setup = ScanBudget::new(live, limits);
+    let lines = bounded_lines(text, &setup).unwrap();
+    let scan = scan_until(&lines, "widget", &setup, 8).unwrap();
+    let small = ScanBudget::new(
+        live,
+        ScanLimits {
+            matches: 1,
+            bytes: 4096,
+        },
+    );
+    assert!(scan.scoped(4, &small).is_none());
+    assert_eq!(scan.scoped(4, &setup), Some(Some((3, Status::Accepted))));
+    idle.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(scan.scoped(4, &setup).is_none());
+    assert!(scan_until(&lines, "widget", &setup, 8).is_none());
+
+    let stop = AtomicBool::new(false);
+    let active = ScanBudget::new(StopToken::new(&stop, None), limits);
+    let lines = ["**widget**: one.", "**widget**: two."];
+    assert!(scan_until(&lines, "widget", &active, 1).is_none());
 }
 
 #[test]
 fn a_term_outside_the_prose_token_shape_delivers_nothing() {
     let tree = worktree(TERMS);
     let flag = AtomicBool::new(false);
-    let budget = ScanBudget::new(StopToken::new(&flag, None), ScanLimits { matches: 64, bytes: 1 << 20 });
-    let shown = Settings { style: CitationStyle::Code, prefix: false, limit: 4096 };
+    let budget = ScanBudget::new(
+        StopToken::new(&flag, None),
+        ScanLimits {
+            matches: 64,
+            bytes: 1 << 20,
+        },
+    );
+    let shown = Settings {
+        style: CitationStyle::Code,
+        prefix: false,
+        limit: 4096,
+    };
     for term in ["wid|get", "widget: x", "wid\u{202e}get"] {
-        assert!(prepare(tree.path(), &shown, term, &[whole(TERMS)], &[], &budget).is_none(), "{term}");
+        assert!(
+            prepare(tree.path(), &shown, term, &[whole(TERMS)], &[], &budget).is_none(),
+            "{term}"
+        );
     }
 }
 
 #[test]
 fn module_source_has_no_evaluation_repository_literals() {
     let source = include_str!("../definitions.rs");
-    for word in ["munarium", "MUNARIUM", "askthefiles", "ServiceWire", "artifact-damage"] {
+    for word in [
+        "munarium",
+        "MUNARIUM",
+        "askthefiles",
+        "ServiceWire",
+        "artifact-damage",
+    ] {
         assert!(!source.contains(word), "{word}");
     }
 }
 
 #[test]
 fn dated_decisions_and_status_words_are_a_closed_vocabulary() {
-    assert_eq!(marker("Decided 2026-11-20"), Some(Status::Decided));
-    assert_eq!(marker("Decided on 20 Nov 2026 by the maintainers"), Some(Status::Decided));
+    for marker_line in [
+        "Decided 2026-11-20",
+        "Decided on 20 Nov 2026.",
+        "Decided November 20, 2026",
+        "Decided 2024-02-29",
+    ] {
+        assert_eq!(
+            marker(marker_line),
+            Some(DeclaredStatus::Clear(Status::Decided)),
+            "{marker_line}"
+        );
+    }
+    for invalid in [
+        "Decided 20 Nov",
+        "Decided on 20 Nov 2026 by the maintainers",
+        "Decided 2026-02-29",
+        "Decided 2026-04-31",
+        "Decided 2026-01-01?",
+        "Decided 2026-01-01...",
+        "Decided later, see 2026-11-20",
+        "Status: maybe",
+        "Status: Accepted?",
+        "Status: accepted pending review",
+    ] {
+        assert_eq!(
+            marker(invalid),
+            Some(DeclaredStatus::Uncertain),
+            "{invalid}"
+        );
+    }
+    assert_eq!(
+        marker("Status: Deprecated"),
+        Some(DeclaredStatus::Clear(Status::Deprecated))
+    );
+    assert_eq!(
+        marker("**Superseded**"),
+        Some(DeclaredStatus::Clear(Status::Superseded))
+    );
     assert_eq!(marker("We decided to wait"), None);
-    assert_eq!(marker("Status: Deprecated"), Some(Status::Deprecated));
-    assert_eq!(marker("**Superseded**"), Some(Status::Superseded));
-    assert_eq!(marker("Status: maybe"), None);
-    assert_eq!(marker("Status: Accepted?"), None);
-    assert_eq!(marker("Status: accepted pending review"), None);
     assert_eq!(marker("Not decided on 2026-11-20"), None);
-    assert_eq!(marker("Decided later, see 2026-11-20"), None);
 }

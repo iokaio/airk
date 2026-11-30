@@ -1,50 +1,40 @@
 // SPDX-License-Identifier: Apache-2.0
 //! N19, decision A27: where a specification term is defined, and what each definition's status is.
 //!
-//! After an explicit `define_term` request and a completed read of a Markdown document, the sites
-//! that define that exact term are listed from the document that was read and at most six more
-//! Markdown files the index returns for the term. A site is one of four syntactic shapes: a
-//! heading containing the term, a bold or italic lead (`**term**:`, `**term** means`), a glossary
-//! table row whose first cell is the term, or a sentence "X is ...", "X means ..." or "X are ...
-//! only when". Each site gets the status marker of its own section, the lines between the nearest
-//! heading at or above the site and the next heading: a complete `Status: word` line, a bare
-//! `Accepted`, `Proposed`, `Superseded [by ...]`, `Deprecated` or `Draft` line, or a `Decided
-//! <date>` line. A marker in another section, or two different markers in one section, gives no
-//! status. Fenced code (by fence character and length) and HTML comments are skipped. A site inside
-//! an "Open questions" section is also labelled open.
+//! After a definition request and a completed Markdown read, compare exact-term sites in that file
+//! and at most six additional Markdown files from a complete index reply. Sites need a defining
+//! lead, glossary row or sentence. Headings establish scope. Each scoped marker must be
+//! unambiguous. Only citations and closed status words appear
+//! in the reply, and only a unique accepted site outside open questions is chosen.
 //!
-//! Output holds paths, lines and closed status words, never what a definition says. It names an
-//! accepted site only when exactly one site carries an accepted marker; otherwise it says that the
-//! term has several unlabelled definitions and chooses none. Fewer than two sites, no marker, an
-//! unreadable or stale file (the document read and every scanned file are rechecked), a search
-//! reply that is capped, partial or lists a credential-shaped or more than six other Markdown paths,
-//! or more than `MAX_SITES` sites delivers nothing. Files are read through the rooted reader of
-//! decision A21. Definitions that exist only in earlier revisions are out of scope: they need the
-//! revision-history reader.
+//! See A27 for the grammar, scan bounds and unsupported Markdown and historical definitions.
 
-use super::budget::{Resolution, ScanBudget, ScanLimits, StopToken};
+use super::budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits, StopToken};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::evidence::{Evidence, ReadLimits};
-use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
+use super::render::{
+    CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+};
 use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within, tool_reply};
 use airk_core::agent_assist::{
-    hook::Observation,
+    hook::{Observation, line_sha256},
     secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::FIND_SCHEMA,
+    tools::{FIND_SCHEMA, FindKind, FindReply, Outcome},
 };
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
 use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
-use std::time::Duration;
 use tokio::time::Instant;
 
 const MAX_EXTRA_DOCS: usize = 6;
 const MAX_SITES: usize = 8;
 const SEARCH_LIMIT: usize = 32;
+const MAX_LINE_BYTES: usize = 4096;
+const SCAN_MATCHES: usize = 32_768;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
@@ -84,26 +74,51 @@ impl Status {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum DeclaredStatus {
+    Clear(Status),
+    Uncertain,
+}
+
 #[derive(Default)]
 struct Scan {
     sites: Vec<u32>,
-    markers: Vec<(u32, Status)>,
+    markers: Vec<(u32, DeclaredStatus)>,
     /// Inclusive line ranges of "Open questions" sections.
     open: Vec<(u32, u32)>,
     headings: Vec<u32>,
 }
 
 impl Scan {
-    /// The marker of the site's own section, nearest above on a tie; none when that section holds
-    /// different statuses.
-    fn scoped(&self, line: u32) -> Option<(u32, Status)> {
-        let start = self.headings.iter().copied().rfind(|h| *h <= line).unwrap_or(0);
-        let end = self.headings.iter().copied().find(|h| *h > line).unwrap_or(u32::MAX);
-        let inside: Vec<(u32, Status)> =
-            self.markers.iter().copied().filter(|(at, _)| (start..end).contains(at)).collect();
-        let first = inside.first()?.1;
-        inside.iter().all(|(_, status)| *status == first).then_some(())?;
-        nearest(&inside, line)
+    /// The nearest marker in the site's section. Any uncertainty invalidates the comparison.
+    fn scoped(&self, line: u32, budget: &ScanBudget<'_>) -> Option<Option<(u32, Status)>> {
+        let next = self.headings.partition_point(|at| *at <= line);
+        let start = self.headings.get(..next)?.last().copied().unwrap_or(0);
+        let end = self.headings.get(next).copied().unwrap_or(u32::MAX);
+        let first = self.markers.partition_point(|(at, _)| *at < start);
+        let last = self.markers.partition_point(|(at, _)| *at < end);
+        let mut nearest: Option<(u32, Status)> = None;
+        for entry in budget.iter(&self.markers[first..last]) {
+            let &(at, DeclaredStatus::Clear(status)) = entry.ok()? else {
+                return None;
+            };
+            if let Some((previous, known)) = nearest {
+                if status != known {
+                    return None;
+                }
+                if at.abs_diff(line) >= previous.abs_diff(line) {
+                    continue;
+                }
+            }
+            nearest = Some((at, status));
+        }
+        Some(nearest)
+    }
+
+    fn open_at(&self, line: u32) -> Option<u32> {
+        let next = self.open.partition_point(|(start, _)| *start <= line);
+        let (start, end) = *self.open.get(next.checked_sub(1)?)?;
+        (line <= end).then_some(start)
     }
 }
 
@@ -118,7 +133,9 @@ pub(super) fn has_term(text: &str, term: &str) -> bool {
     let mut from = 0;
     while let Some(found) = lower[from..].find(term) {
         let (start, end) = (from + found, from + found + term.len());
-        if (start == 0 || !word_byte(bytes[start - 1])) && (end == bytes.len() || !word_byte(bytes[end])) {
+        if (start == 0 || !word_byte(bytes[start - 1]))
+            && (end == bytes.len() || !word_byte(bytes[end]))
+        {
             return true;
         }
         from = start + 1;
@@ -132,22 +149,27 @@ pub(super) fn heading(line: &str) -> Option<(usize, &str)> {
         .then(|| (level, line[level..].trim().trim_end_matches('#').trim()))
 }
 
+fn list_body(text: &str) -> Option<&str> {
+    if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|m| text.strip_prefix(m)) {
+        return Some(rest.trim_start());
+    }
+    let digits = text.bytes().take(4).take_while(u8::is_ascii_digit).count();
+    if !(1..=3).contains(&digits) {
+        return None;
+    }
+    text[digits..]
+        .strip_prefix(['.', ')'])?
+        .strip_prefix(' ')
+        .map(str::trim_start)
+}
+
 /// The text of a list item or quotation without its marker.
 pub(super) fn block_text(line: &str) -> &str {
     let mut text = line.trim();
-    loop {
-        if let Some(rest) = text.strip_prefix("> ") {
-            text = rest.trim_start();
-        } else if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|m| text.strip_prefix(m)) {
-            text = rest.trim_start();
-        } else {
-            let digits = text.bytes().take_while(u8::is_ascii_digit).count();
-            match text[digits..].strip_prefix(['.', ')']).and_then(|rest| rest.strip_prefix(' ')) {
-                Some(rest) if (1..=3).contains(&digits) => text = rest.trim_start(),
-                _ => return text,
-            }
-        }
+    while let Some(rest) = text.strip_prefix("> ").or_else(|| list_body(text)) {
+        text = rest.trim_start();
     }
+    text
 }
 
 fn plain(text: &str) -> &str {
@@ -157,104 +179,160 @@ fn plain(text: &str) -> &str {
         .trim()
 }
 
+fn meaning(text: &str) -> bool {
+    text.chars().any(char::is_alphanumeric)
+}
+
 fn table_site(line: &str, term: &str) -> bool {
-    let inner = line.trim().trim_start_matches('|');
-    let inner = inner.replace("\\|", "\u{1}");
-    let cells: Vec<&str> = inner.trim_end_matches('|').split('|').collect();
-    cells.len() >= 2 && plain(cells[0]).eq_ignore_ascii_case(term)
+    let Some((name, rest)) = line.trim_start_matches('|').split_once('|') else {
+        return false;
+    };
+    let value = rest.split('|').next().unwrap_or("");
+    plain(name).eq_ignore_ascii_case(term) && meaning(value)
 }
 
 fn lead_site(body: &str, term: &str) -> bool {
     ["**", "__", "*", "_"].iter().any(|delimiter| {
-        let Some(rest) = body.strip_prefix(delimiter) else {
+        let Some((inner, after)) = body
+            .strip_prefix(delimiter)
+            .and_then(|rest| rest.split_once(delimiter))
+        else {
             return false;
         };
-        let Some(end) = rest.find(delimiter) else {
+        if !plain(inner).eq_ignore_ascii_case(term) {
             return false;
-        };
-        let (inner, after) = (&rest[..end], rest[end + delimiter.len()..].trim_start());
+        }
+        let after = after.trim_start();
+        if inner.trim_end().ends_with(':') {
+            return meaning(after);
+        }
         let after = after.to_ascii_lowercase();
-        plain(inner).eq_ignore_ascii_case(term)
-            && (inner.trim_end().ends_with(':')
-                || after.starts_with(':')
-                || ["means ", "is ", "are "].iter().any(|verb| after.starts_with(verb)))
+        [":", "means ", "is ", "are "]
+            .iter()
+            .any(|verb| after.strip_prefix(verb).is_some_and(meaning))
     })
 }
 
 fn sentence_site(body: &str, term: &str) -> bool {
-    body.split(". ").any(|sentence| {
-        let normal: String = sentence
-            .chars()
-            .filter(|c| !"*`\"“”‘’".contains(*c))
-            .collect::<String>()
-            .to_ascii_lowercase();
-        let mut text = normal.trim();
-        for article in ["a ", "an ", "the "] {
-            if let Some(rest) = text.strip_prefix(article) {
-                text = rest;
-                break;
-            }
-        }
-        let Some(rest) = text.strip_prefix(term).filter(|r| r.starts_with(' ')) else {
-            return false;
-        };
-        let rest = rest.trim_start();
-        let content = |verb: &str| {
-            rest.strip_prefix(verb)
-                .is_some_and(|tail| tail.trim().trim_end_matches('.').chars().any(char::is_alphanumeric))
-        };
-        content("is ") || content("means ") || (content("are ") && text.contains(" only when"))
-    })
+    let lower = body.to_ascii_lowercase();
+    let text = ["a ", "an ", "the "]
+        .iter()
+        .find_map(|article| lower.strip_prefix(article))
+        .unwrap_or(&lower);
+    let Some(rest) = text
+        .strip_prefix(term)
+        .and_then(|rest| rest.strip_prefix(' '))
+    else {
+        return false;
+    };
+    let rest = rest.trim_start();
+    let content = |verb| rest.strip_prefix(verb).is_some_and(meaning);
+    content("is ") || content("means ") || (content("are ") && rest.contains(" only when"))
 }
 
-fn is_site(line: &str, heading: Option<(usize, &str)>, term: &str) -> bool {
-    if let Some((_, text)) = heading {
-        return has_term(text, term);
+fn is_site(body: &str, term: &str) -> bool {
+    if body.starts_with('|') {
+        return table_site(body, term);
     }
-    if line.starts_with('|') {
-        return table_site(line, term);
-    }
-    let body = block_text(line);
     lead_site(body, term) || sentence_site(body, term)
 }
 
-/// A date after "decided": `2026-11-20`, `20 Nov 2026` or `Nov 20, 2026`.
-fn dated(after: &str) -> bool {
-    const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-    let mut tokens = after
-        .split_whitespace()
-        .map(|t| t.trim_matches(|c: char| ",.;:()".contains(c)))
-        .skip_while(|t| *t == "on" || t.is_empty());
-    let (Some(first), second) = (tokens.next(), tokens.next().unwrap_or("")) else {
+/// A complete calendar date in ISO, day-month-year or month-day-year form.
+fn dated(text: &str) -> bool {
+    fn decimal<T: std::str::FromStr>(text: &str, min: usize, max: usize) -> Option<T> {
+        ((min..=max).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| text.parse().ok())
+            .flatten()
+    }
+
+    fn month(text: &str) -> Option<u8> {
+        const MONTHS: [&str; 12] = [
+            "january",
+            "february",
+            "march",
+            "april",
+            "may",
+            "june",
+            "july",
+            "august",
+            "september",
+            "october",
+            "november",
+            "december",
+        ];
+        MONTHS
+            .iter()
+            .position(|name| text == *name || text == &name[..3])
+            .map(|i| i as u8 + 1)
+    }
+
+    let text = text.strip_prefix("on ").unwrap_or(text);
+    let mut words = text.split_ascii_whitespace();
+    let date = match (words.next(), words.next(), words.next(), words.next()) {
+        (Some(iso), None, None, None) => {
+            let (year, rest) = iso.split_once('-').unwrap_or(("", ""));
+            let (month, day) = rest.split_once('-').unwrap_or(("", ""));
+            (
+                decimal(year, 4, 4),
+                decimal(month, 2, 2),
+                decimal(day, 2, 2),
+            )
+        }
+        (Some(first), Some(second), Some(year), None) => {
+            let (month, day) = match month(first) {
+                Some(month) => (
+                    Some(month),
+                    decimal(second.strip_suffix(',').unwrap_or(second), 1, 2),
+                ),
+                None => (month(second), decimal(first, 1, 2)),
+            };
+            (decimal(year, 4, 4), month, day)
+        }
+        _ => return false,
+    };
+    let (Some(year), Some(month), Some(day)) = date else {
         return false;
     };
-    let digits = |t: &str, max: usize| (1..=max).contains(&t.len()) && t.bytes().all(|b| b.is_ascii_digit());
-    let month = |t: &str| t.len() >= 3 && t.bytes().all(|b| b.is_ascii_lowercase()) && MONTHS.contains(&&t[..3]);
-    let iso = first.len() == 10
-        && first.bytes().enumerate().all(|(i, b)| if i == 4 || i == 7 { b == b'-' } else { b.is_ascii_digit() });
-    iso || (digits(first, 2) && month(second)) || (month(first) && digits(second, 4))
+    year > 0
+        && time::Month::try_from(month)
+            .is_ok_and(|month| time::Date::from_calendar_date(year, month, day).is_ok())
 }
 
-pub(super) fn marker(line: &str) -> Option<Status> {
-    let text = block_text(line).trim_start_matches('#');
-    let cleaned = text.to_ascii_lowercase().replace(['*', '_', '`'], "");
-    let cleaned = cleaned.trim();
-    // The whole line must be the status: a trailing question mark or qualifier is not a decision.
-    if let Some(rest) = cleaned.strip_prefix("status:") {
-        let rest = rest.trim().trim_end_matches('.').trim();
-        if rest.starts_with("superseded by ") {
-            return Some(Status::Superseded);
-        }
-        return Status::of(rest);
+fn marker(line: &str) -> Option<DeclaredStatus> {
+    let lower = line.to_ascii_lowercase();
+    let lower = lower.trim_end();
+    let text = lower.strip_suffix('.').unwrap_or(lower).trim_end();
+    let text = ["**", "__", "*", "_"]
+        .iter()
+        .filter_map(|edge| text.strip_prefix(edge)?.strip_suffix(edge))
+        .find(|inner| !inner.is_empty() && !inner.starts_with(['*', '_']))
+        .unwrap_or(text);
+    let explicit = text.strip_prefix("status:");
+    let word = explicit.map_or(text, str::trim);
+    if let Some(status) = Status::of(word) {
+        return Some(DeclaredStatus::Clear(status));
     }
-    if cleaned.starts_with("superseded by ") {
-        return Some(Status::Superseded);
+    if let Some(target) = word.strip_prefix("superseded by ") {
+        return Some(if meaning(target) && !target.contains('?') {
+            DeclaredStatus::Clear(Status::Superseded)
+        } else {
+            DeclaredStatus::Uncertain
+        });
     }
-    if let Some(status) = Status::of(cleaned.trim_end_matches(['.', ':']).trim()) {
-        return Some(status);
+    if let Some(after) = word
+        .strip_prefix("decided")
+        .filter(|s| s.starts_with(char::is_whitespace))
+    {
+        return Some(if dated(after.trim()) {
+            DeclaredStatus::Clear(Status::Decided)
+        } else {
+            DeclaredStatus::Uncertain
+        });
     }
-    let after = cleaned.strip_prefix("decided")?;
-    (after.starts_with(char::is_whitespace) && dated(after)).then_some(Status::Decided)
+    let queried = word
+        .strip_suffix('?')
+        .is_some_and(|word| Status::of(word.trim()).is_some());
+    (explicit.is_some() || queried).then_some(DeclaredStatus::Uncertain)
 }
 
 /// An opening or closing code fence: its character, run length and the text after the run.
@@ -265,47 +343,157 @@ fn fence_run(line: &str) -> Option<(char, usize, &str)> {
     (run >= 3).then(|| (ch, run, &text[run..]))
 }
 
-fn scan(text: &str, term: &str) -> Scan {
-    let idle = AtomicBool::new(false);
-    scan_until(text, term, StopToken::new(&idle, None), usize::MAX).unwrap_or_default()
+/// Split at most one bounded line at a time, checking the stop token before each chunk.
+fn bounded_lines<'a>(mut text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<&'a str>> {
+    const CHUNK: usize = 256;
+    budget.charge_bytes(text.len()).ok()?;
+    let mut lines = Vec::new();
+    while !text.is_empty() {
+        let bytes = &text.as_bytes()[..text.len().min(MAX_LINE_BYTES + 1)];
+        let mut end = None;
+        for (index, chunk) in budget.iter(bytes.chunks(CHUNK)).enumerate() {
+            if let Some(newline) = chunk.ok()?.iter().position(|&byte| byte == b'\n') {
+                end = Some(index * CHUNK + newline);
+                break;
+            }
+        }
+        if let Some(at) = end {
+            lines.push(&text[..at]);
+            text = &text[at + 1..];
+        } else {
+            if text.len() > MAX_LINE_BYTES {
+                return None;
+            }
+            lines.push(text);
+            break;
+        }
+    }
+    Some(lines)
 }
 
-/// A scan that stops, delivering nothing, on cancellation, the deadline or past `max_sites` sites.
-fn scan_until(text: &str, term: &str, token: StopToken<'_>, max_sites: usize) -> Option<Scan> {
-    let lines: Vec<&str> = text.lines().collect();
+/// Refuse uncertain or hidden metadata instead of interpreting it as Markdown prose.
+fn unsupported_markup(line: &str) -> bool {
+    let lower = line.to_ascii_lowercase();
+    lower.contains("aria-hidden")
+        || [
+            "<details",
+            "<script",
+            "<style",
+            "<pre",
+            "<textarea",
+            "<template",
+        ]
+        .iter()
+        .any(|tag| lower.contains(tag))
+}
+
+/// Exclude a physical line if any part of it lies in a comment.
+fn commented(mut line: &str, inside: &mut bool, budget: &ScanBudget<'_>) -> Option<bool> {
+    let mut found = *inside;
+    loop {
+        let delimiter = if *inside { "-->" } else { "<!--" };
+        let Some((_, rest)) = line.split_once(delimiter) else {
+            return Some(found);
+        };
+        budget.charge_matches(1).ok()?;
+        found = true;
+        *inside = !*inside;
+        line = rest;
+    }
+}
+
+fn scan(text: &str, term: &str) -> Scan {
+    let idle = AtomicBool::new(false);
+    let budget = ScanBudget::new(
+        StopToken::new(&idle, None),
+        ScanLimits {
+            matches: SCAN_MATCHES,
+            bytes: MAX_DOC_BYTES as usize,
+        },
+    );
+    bounded_lines(text, &budget)
+        .and_then(|lines| scan_until(&lines, term, &budget, MAX_SITES))
+        .unwrap_or_default()
+}
+
+/// Scan bounded lines and retain only definition sites and their scope boundaries.
+fn scan_until(
+    lines: &[&str],
+    term: &str,
+    budget: &ScanBudget<'_>,
+    max_sites: usize,
+) -> Option<Scan> {
     let mut found = Scan::default();
     let mut fenced: Option<(char, usize)> = None;
     let mut comment = false;
+    let mut quoted_paragraph = false;
+    let mut leading = true;
     let mut open: Option<(usize, u32)> = None;
-    for (index, raw) in lines.iter().enumerate() {
-        token.checkpoint().ok()?;
+    for entry in budget.iter(lines.iter().enumerate()) {
+        let (index, raw) = entry.ok()?;
         let number = index as u32 + 1;
         let line = raw.trim();
+        let indent = raw.len() - raw.trim_start_matches([' ', '\t']).len();
+        let indented = indent >= 4 || raw[..indent].contains('\t');
+        if leading && !line.is_empty() {
+            if matches!(line.trim_start_matches('\u{feff}'), "---" | "+++") {
+                return None;
+            }
+            leading = false;
+        }
         if let Some((ch, len)) = fenced {
-            if fence_run(raw).is_some_and(|(c, n, rest)| c == ch && n >= len && rest.trim().is_empty()) {
+            if !indented
+                && fence_run(raw)
+                    .is_some_and(|(c, n, rest)| c == ch && n >= len && rest.trim().is_empty())
+            {
                 fenced = None;
             }
             continue;
         }
         if comment {
-            comment = !line.contains("-->");
+            commented(line, &mut comment, budget)?;
             continue;
         }
-        if let Some(rest) = line.strip_prefix("<!--") {
-            comment = !rest.contains("-->");
+        if line.is_empty() {
+            quoted_paragraph = false;
             continue;
         }
-        if let Some((ch, len, rest)) = fence_run(raw)
+        if indented {
+            // A multiline tag can put its visibility attribute on an indented line.
+            if line.to_ascii_lowercase().starts_with("aria-hidden") {
+                return None;
+            }
+            continue;
+        }
+        let mut body = line;
+        while let Some(rest) = list_body(body) {
+            budget.charge_matches(1).ok()?;
+            body = rest;
+        }
+        if body.starts_with('>') {
+            quoted_paragraph = true;
+            continue;
+        }
+        // Without a separating blank line we cannot distinguish a lazy quotation continuation
+        // from new visible text. Refuse the comparison rather than silently omit a competitor.
+        if quoted_paragraph {
+            return None;
+        }
+        if let Some((ch, len, rest)) = fence_run(body)
             && !(ch == '`' && rest.contains('`'))
         {
             fenced = Some((ch, len));
             continue;
         }
-        let head = heading(line);
-        if head.is_some() {
-            found.headings.push(number);
+        if commented(body, &mut comment, budget)? {
+            continue;
         }
+        if unsupported_markup(body) {
+            return None;
+        }
+        let head = heading(line);
         if let Some((level, title)) = head {
+            found.headings.push(number);
             if let Some((open_level, start)) = open
                 && level <= open_level
             {
@@ -316,10 +504,12 @@ fn scan_until(text: &str, term: &str, token: StopToken<'_>, max_sites: usize) ->
                 open = Some((level, number));
             }
         }
-        if let Some(status) = marker(line) {
+        let content = head.map_or(body, |(_, title)| title);
+        if let Some(status) = marker(content) {
             found.markers.push((number, status));
         }
-        if is_site(line, head, term) {
+        budget.charge_matches(0).ok()?;
+        if head.is_none() && is_site(body, term) {
             found.sites.push(number);
             if found.sites.len() > max_sites {
                 return None;
@@ -330,6 +520,29 @@ fn scan_until(text: &str, term: &str, token: StopToken<'_>, max_sites: usize) ->
         found.open.push((start, lines.len() as u32));
     }
     Some(found)
+}
+
+/// Verify the read against the same bounded lines that will supply the definition sites.
+fn observations_match(
+    lines: &[&str],
+    observed: &[&Observation],
+    budget: &ScanBudget<'_>,
+) -> Option<()> {
+    for item in budget.iter(observed) {
+        let item = item.ok()?;
+        let (first, last) = (item.first_line?, item.last_line?);
+        let span = lines.get(first.checked_sub(1)? as usize..last as usize)?;
+        if span.is_empty() || span.len() != item.line_sha256.len() {
+            return None;
+        }
+        for pair in budget.iter(span.iter().zip(&item.line_sha256)) {
+            let (line, digest) = pair.ok()?;
+            if line_sha256(line) != *digest {
+                return None;
+            }
+        }
+    }
+    Some(())
 }
 
 /// The marker nearest to `line`; the one above it when two are equally near.
@@ -346,7 +559,15 @@ pub(super) type Markers = Vec<(u32, Status)>;
 
 pub(super) fn statuses(text: &str) -> (Markers, Vec<(u32, u32)>) {
     let found = scan(text, "\u{1}");
-    (found.markers, found.open)
+    let markers = found
+        .markers
+        .into_iter()
+        .filter_map(|(at, marker)| match marker {
+            DeclaredStatus::Clear(status) => Some((at, status)),
+            DeclaredStatus::Uncertain => None,
+        })
+        .collect();
+    (markers, found.open)
 }
 
 /// The definition-site lines of a lowercase `term` in a document, outside code fences. Sibling
@@ -399,16 +620,14 @@ fn prepare(
     if !clean(&doc_path) {
         return None;
     }
-    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc_path).cloned().collect();
+    let observed: Vec<&Observation> = returned.iter().filter(|o| o.path == doc_path).collect();
     let term = term.to_ascii_lowercase();
     let doc = files.load(&doc_path).ok()??;
-    budget.charge_bytes(doc.len()).ok()?;
-    generated::observed_lines(&doc, &observed)?;
-    let mut total = 0;
-    let mut scanned = Vec::new();
-    let first = scan_until(&doc, &term, token, MAX_SITES)?;
-    total += first.sites.len();
-    scanned.push((doc_path.clone(), first));
+    let lines = bounded_lines(&doc, budget)?;
+    observations_match(&lines, &observed, budget)?;
+    let first = scan_until(&lines, &term, budget, MAX_SITES)?;
+    let mut total = first.sites.len();
+    let mut scanned = vec![(doc_path.clone(), first)];
     let mut seen = BTreeSet::from([doc_path.clone()]);
     for path in budget.iter(extra) {
         let path = path.ok()?;
@@ -420,22 +639,21 @@ fn prepare(
         }
         // A listed file that cannot be read would leave the set of definitions incomplete.
         let text = files.load(path).ok()??;
-        budget.charge_bytes(text.len()).ok()?;
-        let found = scan_until(&text, &term, token, MAX_SITES)?;
+        let lines = bounded_lines(&text, budget)?;
+        let found = scan_until(&lines, &term, budget, MAX_SITES - total)?;
         total += found.sites.len();
-        if total > MAX_SITES {
-            return None;
-        }
         scanned.push((path.clone(), found));
     }
     let mut rows = Vec::new();
-    for (path, found) in &scanned {
-        for line in &found.sites {
+    for entry in budget.iter(&scanned) {
+        let (path, found) = entry.ok()?;
+        for site in budget.iter(&found.sites) {
+            let line = *site.ok()?;
             rows.push(Row {
                 path: path.clone(),
-                line: *line,
-                marker: found.scoped(*line),
-                open: found.open.iter().find(|(s, e)| (*s..=*e).contains(line)).map(|(s, _)| *s),
+                line,
+                marker: found.scoped(line, budget)?,
+                open: found.open_at(line),
             });
         }
     }
@@ -456,11 +674,19 @@ fn render(rows: &[Row], term: &str, shown: &Settings) -> Option<FactText> {
     let cite = |path: &str, line: u32| {
         render_citation(
             path,
-            Some(LineAnchor { first: u64::from(line), through: None, outside: false }),
+            Some(LineAnchor {
+                first: u64::from(line),
+                through: None,
+                outside: false,
+            }),
             shown.style,
         )
     };
-    let files = rows.iter().map(|row| row.path.as_str()).collect::<BTreeSet<_>>().len();
+    let files = rows
+        .iter()
+        .map(|row| row.path.as_str())
+        .collect::<BTreeSet<_>>()
+        .len();
     let mut text = FactText::new(shown.limit);
     text.literal("Definitions of `")?;
     // The term is one to three plain words; each is a guarded value, joined by fixed spaces.
@@ -520,7 +746,11 @@ fn render(rows: &[Row], term: &str, shown: &Settings) -> Option<FactText> {
     }
     let open: Vec<&Row> = rows.iter().filter(|row| row.open.is_some()).collect();
     if !open.is_empty() {
-        text.literal(if first { "\nLabelled: open " } else { "; open " })?;
+        text.literal(if first {
+            "\nLabelled: open "
+        } else {
+            "; open "
+        })?;
         first = false;
         for (index, row) in open.iter().enumerate() {
             if index > 0 {
@@ -542,35 +772,57 @@ fn render(rows: &[Row], term: &str, shown: &Settings) -> Option<FactText> {
             text.push(&cite(&only.path, only.line)?)?;
             text.literal(", the only site with an accepted marker.")?;
         }
-        _ => text.literal("\nNone chosen: the term has several unlabelled definitions.")?,
+        [] => {
+            text.literal("\nNone chosen: no site outside open questions has an accepted marker.")?
+        }
+        _ => text.literal(
+            "\nNone chosen: several sites outside open questions have accepted markers.",
+        )?,
     }
     Some(text)
 }
 
 /// The Markdown files, other than the one read, that a complete text search of the index returned;
 /// none when the reply is capped or partial, or names a path that may not be shown or read.
-fn indexed_markdown(reply: &Value, read: &str) -> Option<Vec<String>> {
-    let results = reply.get("results")?.as_array()?;
-    let number = |key: &str| reply.get(key)?.as_u64();
-    if number("total")? > results.len() as u64
-        || number("dropped")? != 0
-        || reply.get("limit_reached").is_some_and(|v| !v.is_null())
+fn indexed_markdown(value: Value, read: &str, term: &str, limit: usize) -> Option<Vec<String>> {
+    if value.get("results")?.as_array()?.len() >= limit {
+        return None;
+    }
+    let reply: FindReply = serde_json::from_value(value).ok()?;
+    let consistent = matches!(
+        (reply.outcome, reply.results.is_empty()),
+        (Outcome::Found, false) | (Outcome::NothingFound, true)
+    );
+    if reply.schema != FIND_SCHEMA
+        || reply.query != term
+        || reply.kind != Some(FindKind::Text)
+        || !consistent
+        || reply.dropped != 0
+        || reply.limit_reached.is_some()
+        || reply.total != reply.results.len()
     {
         return None;
     }
-    let mut found: Vec<String> = Vec::new();
-    for path in results.iter().filter_map(|item| item.get("path")?.as_str()) {
-        if path == read || !is_prose(path) {
-            continue;
-        }
-        if !clean(path) {
+    let mut found = Vec::new();
+    for item in reply.results {
+        let path = item.path;
+        if item.kind != FindKind::Text || item.line == 0 || !safe_path(&path) {
             return None;
         }
-        if !found.iter().any(|known| known == path) {
-            found.push(path.to_owned());
+        if path == read || !is_prose(&path) {
+            continue;
+        }
+        if !clean(&path) {
+            return None;
+        }
+        if !found.contains(&path) {
+            found.push(path);
+            if found.len() > MAX_EXTRA_DOCS {
+                return None;
+            }
         }
     }
-    (found.len() <= MAX_EXTRA_DOCS).then_some(found)
+    Some(found)
 }
 
 /// Whether this event may start a definition lookup: the switch, an open request and a prose read.
@@ -585,21 +837,30 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     returned: &[Observation],
     deadline: Instant,
 ) -> Option<anyhow::Result<HookReply>> {
+    let limit = SEARCH_LIMIT.min(usize::try_from(cx.s.find_text_hits).ok()?);
+    if limit == 0 {
+        return None;
+    }
     let ticket = cx.ticket.as_ref()?;
     let (term, slot_id) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        let slot = hooks.sessions.task_slot(cx.key, TaskKind::Definition, root)?;
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::Definition, root)?;
         let TaskPayload::Definition(term) = slot.payload else {
             return None;
         };
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, Some(term), returned) {
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket)
+            || !admitted(cx.s, Some(term), returned)
+        {
             return None;
         }
         (term.clone(), slot.id)
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE)
+    else {
         return nothing();
     };
     let cutoff = job.deadline();
@@ -610,7 +871,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let mut arguments = Map::new();
     arguments.insert("query".into(), json!(term));
     arguments.insert("kind".into(), json!("text"));
-    arguments.insert("limit".into(), json!(SEARCH_LIMIT));
+    arguments.insert("limit".into(), json!(limit));
     if let Some(profile) = &cx.profile {
         arguments.insert("assist_profile".into(), json!(profile));
     }
@@ -625,13 +886,17 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let Some(reply) = tool_reply(&response, FIND_SCHEMA) else {
         return nothing();
     };
-    let Some(extra) = indexed_markdown(&reply, &read) else {
+    let Some(extra) = indexed_markdown(reply, &read, &term, limit) else {
         return nothing();
     };
     let root_path = Path::new(root).to_owned();
     let returned = returned.to_vec();
     let shown = Settings {
-        style: if cx.wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code },
+        style: if cx.wording.wiki {
+            CitationStyle::Wiki
+        } else {
+            CitationStyle::Code
+        },
         prefix: cx.wording.prefix,
         limit: cx.wording.max_bytes,
     };
@@ -639,7 +904,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let Ok(Some(prepared)) = job
         .blocking(
             ScanLimits {
-                matches: MAX_EXTRA_DOCS + 1 + MAX_SITES,
+                matches: SCAN_MATCHES,
                 bytes: MAX_DOC_BYTES as usize * (MAX_EXTRA_DOCS + 1),
             },
             move |budget| prepare(&root_path, &shown, &name, &returned, &extra, budget),

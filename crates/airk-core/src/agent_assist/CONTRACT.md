@@ -1359,48 +1359,47 @@ is a transient, root-bound session slot that closes at the first edit.
 
 After the intent and a completed read of a Markdown file, the hook searches the
 file read plus at most 6 more Markdown files returned by the index's own text
-search for the term (never a repository scan; 256 KiB per file, bounded
-deadline inside the shared `afterTool` window). A definition site is one of
-four syntactic shapes outside code fences: a heading containing the term; a
-bold or italic lead (`**term**:`, `**term** means`); a glossary table row whose
-first cell is the term; or a sentence "X is ...", "X means ..." or "X are ...
-only when". The status marker of the site's own section (ties go to the one
-above) comes from a closed vocabulary: `Status: <word>` (the whole line, with no
-trailing question mark or qualifier); a line that is
-`Accepted`, `Proposed`, `Superseded [by ...]`, `Deprecated` or `Draft`; or a
-line that begins `Decided <date>`. The marker must lie in the site's own
-section, between the nearest heading at or above the site and the next
-heading; a marker in another section, or two different markers in one section,
-gives the site no status. Code fences are matched by character and length, and
-HTML comments are skipped. An "Open question(s)" heading opens a section that ends at
-the next heading of the same or higher level, and a site inside it is
-labelled open. Files are read through the rooted reader of A21; every path shown
-passes the credential guard. The search reply must be complete (not capped, with
-nothing dropped) and name at most 6 other Markdown files with no credential-shaped
-path, or nothing is delivered. The file read and every scanned file are rechecked before delivery, and the
-commit label is not shown.
+search for the term (never a repository scan). The reply must be a typed
+`FindReply` for the requested text query. A full result page, `NotIndexed`,
+any reported limit, a drop, a count mismatch, a malformed result or too many
+Markdown paths prevents delivery. The requested page is capped by the
+profile's text-hit limit and at 32 results. Files must be readable through the rooted A64 reader
+and are rechecked before delivery.
 
-Delivery is mechanical: each site as `path:line`, its marker as `path:line`
-and status word, one line naming superseded, proposed, draft, deprecated and
-open sites, and the accepted site only when exactly one site outside an open
-section carries an accepted or decided marker. Otherwise it states that the term
-has several unlabelled definitions and chooses none. It never summarizes or
-quotes a definition. Fewer than two sites, no marker, more than 8 sites, an
-unreadable, stale or over-bound file, or a failed search delivers nothing.
-It uses the turn ticket taken at admission, rechecked before delivery, a
-worktree-qualified fact ID and atomic admission under the session lock.
+A site requires an exact term in a defining bold or italic lead
+(`**term**:`, `**term** means`), the first cell of a glossary row with a value,
+or a sentence beginning "X is ...", "X means ..." or "X are ... only when".
+Headings establish scope. An "Open questions" section ends at the next heading
+of the same or higher level. Fenced and indented code, block quotations and
+HTML comments cannot provide evidence. The scan abstains on front matter,
+recognized hidden HTML markup and ambiguous quotation continuations.
 
-A64 migration. The request is a `TaskKind::Definition` slot installed by
-`finish_hook_prompt` (the per-case session field is gone). One `Resolution`
-covers the index search and the blocking read; files are read through
-`Evidence`, every scan line checks the stop token and charges bytes, and the
-reply is built only from `render_token`/`render_citation`/`FactText`. The term
-must have the restricted-prose token shape (letters, digits and ` -_,.'()#`,
-at most 12 words); any other term delivers nothing. Admission takes only the
-`VerifiedFact` and rechecks that the slot is the one the lookup began with.
-Recorded exception: a superseded definition that exists only in Git history,
-such as a parent-commit version, is out of scope; it needs the
-revision-history reader.
+The nearest marker in the same section gets cited, with ties going to the
+marker above. A marker uses a closed status word in a whole `Status:` line or
+on its own, `Superseded by ...`, or `Decided [on] <date>` with a complete
+calendar date and optional final period. Abbreviations and full month names
+are supported in day-month-year or month-day-year form alongside ISO dates.
+An invalid explicit marker or conflicting markers in a site's section
+prevents delivery. The reply lists paths and line numbers with closed status
+labels. It chooses a site only when exactly one outside open questions has an
+accepted or decided marker. It reports competing accepted sites and the lack
+of an accepted site as distinct outcomes. It never quotes the definitions.
+
+A64 migration. `finish_hook_prompt` installs a `TaskKind::Definition` slot.
+One `Resolution` covers the search and reads with a fallback reserve. Work is
+bounded to 256 KiB per file, 4 KiB per line, eight sites and 32,768 scan steps
+shared across the resolution, with cancellation and deadline checks at line
+chunks, matches and section marker comparisons. Fewer than two sites, no
+marker, or any failed or stopped evidence check delivers nothing. Rendering
+uses guarded citation and value tokens. Admission takes a `VerifiedFact` and
+rechecks the turn ticket and slot with a worktree-qualified fact ID.
+
+Recorded exceptions: definitions that exist only in Git history require the
+revision-history reader. The bounded grammar also leaves narrative amendments,
+date attributions with trailing prose and defining clauses whose subject is
+different from the requested term to the agent. In the verbatim public
+example the dated amendment and observation rule use this wider prose, so
+this narrow hook may remain silent. The public task and read are unchanged.
 
 ## Decision A28: which decisions a design proposal rests on (Bearing N6)
 
