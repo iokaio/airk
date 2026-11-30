@@ -2,6 +2,7 @@
 //! Bearing N32. Resolve a named committed range on a checked read of the handoff
 //! or its evidence, then reuse the shared turn and byte admission.
 
+mod readiness;
 mod recognizers;
 mod release_notes;
 mod store;
@@ -226,6 +227,53 @@ impl<'a> ReviewRange<'a> {
             && self.store.resolve(selectors.1).is_ok_and(|head| self.head == head)
             && self.store.tick().is_ok()
     }
+}
+
+pub(super) async fn readiness_after_read(
+    cx: &Context<'_>,
+    index: &str,
+    root: &str,
+    returned: &[Observation],
+    deadline: Instant,
+) -> Option<anyhow::Result<HookReply>> {
+    let ticket = cx.ticket.as_ref()?;
+    let (request, gate) = {
+        let hooks = cx.state.agent_hooks.lock().ok()?;
+        (
+            readiness::request_for(
+                cx.s.fact_release_readiness,
+                &hooks.sessions,
+                cx.key,
+                root,
+                ticket,
+            )?,
+            hooks.generated.clone(),
+        )
+    };
+    if !returned.iter().any(|item| readiness::eligible(&item.path)) {
+        return None;
+    }
+    let observed = returned.to_vec();
+    let cutoff = resolution_deadline(Instant::now(), deadline)?;
+    let root_path = PathBuf::from(root);
+    let resolve = request.clone();
+    let generated::Run::Done(Some(fact)) =
+        generated::run(&gate, format!("{:?}", cx.key), cutoff, move |cancel| {
+            readiness::prepare(&root_path, &resolve, &observed, cancel, cutoff).ok()
+        })
+        .await
+    else {
+        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    };
+    let id = fact.id(index, root);
+    let reply = admit_after_read(cx, &id, fact.text, cutoff, |sessions| {
+        request.still_requested(sessions, cx.key, root)
+    });
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

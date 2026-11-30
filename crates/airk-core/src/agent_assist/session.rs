@@ -112,6 +112,7 @@ pub struct Working {
     unit_fix: Option<(String, Vec<String>)>,
     review_change: Option<(String, PromptClues)>,
     review_closed: bool,
+    release_readiness: Option<(String, PromptClues)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -175,6 +176,8 @@ pub struct Sessions {
     records: BTreeMap<SessionKey, Record>,
     /// The next record generation (decision A16).
     next_generation: u64,
+    next_readiness_prompt: u64,
+    pending_readiness: BTreeMap<SessionKey, u64>,
 }
 
 impl Sessions {
@@ -632,6 +635,61 @@ impl Sessions {
         }
     }
 
+    /// A pending lookup cannot install a readiness request after its first edit.
+    pub fn reserve_readiness(&mut self, key: &SessionKey, capacity: usize) -> Option<u64> {
+        if capacity == 0 {
+            return None;
+        }
+        if self.pending_readiness.len() > capacity {
+            self.pending_readiness.clear();
+        } else if self.pending_readiness.len() == capacity {
+            let obsolete = self.pending_readiness.iter().min_by_key(|(_, stamp)| *stamp)?.0.clone();
+            self.pending_readiness.remove(&obsolete);
+        }
+        self.next_readiness_prompt = self.next_readiness_prompt.checked_add(1)?;
+        self.pending_readiness.insert(key.clone(), self.next_readiness_prompt);
+        Some(self.next_readiness_prompt)
+    }
+
+    pub fn take_readiness(&mut self, key: &SessionKey, permit: Option<u64>) -> bool {
+        if permit.is_none() || self.pending_readiness.get(key).copied() != permit {
+            return false;
+        }
+        self.pending_readiness.remove(key);
+        true
+    }
+
+    pub fn set_release_readiness(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if clues.release_readiness().is_some()
+            && let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
+        {
+            working.release_readiness = Some((root.to_owned(), clues.clone()));
+        }
+    }
+
+    pub fn release_readiness(&self, key: &SessionKey, root: &str) -> Option<(&str, Option<&str>)> {
+        let (bound, clues) = self.records.get(key)?.working.as_ref()?.release_readiness.as_ref()?;
+        (bound == root).then(|| clues.release_readiness()).flatten()
+    }
+
+    pub fn close_release_readiness(&mut self, key: &SessionKey) {
+        self.pending_readiness.remove(key);
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.release_readiness = None;
+        }
+    }
+
+    pub fn clear_release_readiness(&mut self, key: &SessionKey) {
+        let matches = |actor: &SessionKey| actor.client == key.client && actor.session == key.session
+            && (key.agent.is_none() || actor.agent == key.agent);
+        self.pending_readiness.retain(|actor, _| !matches(actor));
+        for (actor, record) in &mut self.records {
+            if matches(actor) && let Some(working) = &mut record.working {
+                working.release_readiness = None;
+            }
+        }
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
@@ -647,6 +705,7 @@ impl Sessions {
         self.close_change_handoff(key);
         self.close_release_notes(key);
         self.close_contention_scope(key);
+        self.close_release_readiness(key);
     }
 
     /// The turn and working folder a delivery is about to be worked out against.
@@ -847,6 +906,7 @@ impl Sessions {
 
     /// The client reported the session ended: its record and its sub-agents' records end now.
     pub fn end(&mut self, key: &SessionKey) {
+        self.clear_release_readiness(key);
         self.records.retain(|k, _| {
             !(k.client == key.client
                 && k.session == key.session
@@ -857,6 +917,9 @@ impl Sessions {
     /// Clear one session (all its sub-agents) or, with `None`, every session.
     pub fn clear(&mut self, which: Option<(&HookClient, &str)>) -> usize {
         let before = self.records.len();
+        self.pending_readiness.retain(|key, _| which.is_some_and(|(client, session)| {
+            &key.client != client || key.session != session
+        }));
         match which {
             Some((client, session)) => self
                 .records
@@ -906,6 +969,13 @@ impl Sessions {
                 })
                 .collect(),
         }
+    }
+
+    /// A first prompt can take a permit before the service loads its persisted facts.
+    pub fn install_restored(&mut self, mut restored: Self) {
+        restored.next_readiness_prompt = self.next_readiness_prompt;
+        restored.pending_readiness = std::mem::take(&mut self.pending_readiness);
+        *self = restored;
     }
 
     /// Restore the supplied-facts lists after a restart. Working state is never restored.

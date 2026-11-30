@@ -116,6 +116,7 @@ const INTENTS: &[&str] = &[
     EDIT_PROSE_INTENT,
     UNIT_FIX_INTENT,
     REVIEW_CHANGE_INTENT,
+    RELEASE_READINESS_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -124,6 +125,7 @@ const CHANGE_HANDOFF_INTENT: &str = "prepare_change_handoff";
 const RELEASE_NOTES_INTENT: &str = "draft_release_notes";
 const CONTENTION_INTENT: &str = "fix_contended_write";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
+const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -162,7 +164,7 @@ impl PromptClues {
             .iter()
             .filter(|_| !matches!(
                 self.intent.as_deref(),
-                Some(CHANGE_HANDOFF_INTENT | RELEASE_NOTES_INTENT | REVIEW_CHANGE_INTENT)
+                Some(CHANGE_HANDOFF_INTENT | RELEASE_NOTES_INTENT | REVIEW_CHANGE_INTENT | RELEASE_READINESS_INTENT)
             ))
             .chain(&self.errors)
             .chain(&self.symptoms)
@@ -310,6 +312,19 @@ impl PromptClues {
             .then_some((base.as_str(), head.as_str()))
     }
 
+    pub fn release_readiness(&self) -> Option<(&str, Option<&str>)> {
+        if self.intent.as_deref() != Some(RELEASE_READINESS_INTENT) {
+            return None;
+        }
+        match self.identifiers.as_slice() {
+            [candidate] if valid_readiness_selector(candidate) => Some((candidate, None)),
+            [candidate, rollback] if valid_readiness_selector(candidate) && valid_readiness_selector(rollback) => {
+                Some((candidate, Some(rollback)))
+            }
+            _ => None,
+        }
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -321,6 +336,9 @@ impl PromptClues {
         .all(|group| group.len() <= MAX_CLUES)
             && if self.intent.as_deref() == Some(CHANGE_HANDOFF_INTENT) {
                 self.change_handoff().is_some()
+                    && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
+            } else if self.intent.as_deref() == Some(RELEASE_READINESS_INTENT) {
+                self.release_readiness().is_some()
                     && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
             } else if self.intent.as_deref() == Some(RELEASE_NOTES_INTENT) {
                 self.release_notes().is_some()
@@ -564,6 +582,97 @@ fn version_tag(tag: &str) -> bool {
         && core.split('.').all(|part| {
             !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
         })
+}
+
+/// Accept a stable three-component version, optionally prefixed with v.
+pub fn readiness_version(value: &str) -> Option<&str> {
+    let value = value.strip_prefix(['v', 'V']).unwrap_or(value);
+    let mut parts = value.split('.');
+    for _ in 0..3 {
+        let part = parts.next()?;
+        if !(1..=6).contains(&part.len())
+            || !part.bytes().all(|byte| byte.is_ascii_digit())
+            || (part.len() > 1 && part.starts_with('0'))
+        {
+            return None;
+        }
+    }
+    parts.next().is_none().then_some(value)
+}
+
+fn valid_readiness_selector(selector: &str) -> bool {
+    if let Some(value) = selector.strip_prefix("version=") {
+        readiness_version(value) == Some(value)
+    } else {
+        selector.strip_prefix("tag=").is_some_and(valid_release_tag)
+    }
+}
+
+fn readiness_selector(input: &str) -> Option<String> {
+    let words: Vec<_> = input.trim().trim_end_matches(['.', '!', '?', ',']).split_whitespace().collect();
+    match words.as_slice() {
+        [tag, value] if tag.eq_ignore_ascii_case("tag") => {
+            let value = code_literal(value);
+            let value = value.strip_prefix("refs/tags/").unwrap_or(value);
+            valid_release_tag(value).then(|| format!("tag={value}"))
+        }
+        [kind, value] if kind.eq_ignore_ascii_case("version") || kind.eq_ignore_ascii_case("candidate") =>
+            Some(format!("version={}", readiness_version(code_literal(value))?)),
+        [value] => Some(format!("version={}", readiness_version(code_literal(value))?)),
+        _ => None,
+    }
+}
+
+fn readiness_request(prompt: &str) -> Option<Vec<String>> {
+    if prompt.contains(['"', '\'', '\u{2018}', '\u{2019}', '\u{201c}', '\u{201d}', '\n', '\r']) {
+        return None;
+    }
+    let prompt = prompt.trim();
+    let lower = prompt.to_ascii_lowercase();
+    let form = lower.strip_prefix("please ").unwrap_or(&lower);
+    // All request slices come from the ASCII-folded copy, with unchanged byte offsets.
+    let original = |part: &str| {
+        let start = part.as_ptr() as usize - lower.as_ptr() as usize;
+        &prompt[start..start + part.len()]
+    };
+    let (candidate, tail) = if let Some(declaration) = form.strip_prefix("we think ") {
+        let (product, question) = declaration.split_once(" is ready to ship. ")?;
+        let words: Vec<_> = product.split_whitespace().collect();
+        let (version, product) = words.split_last()?;
+        if product.len() > 8 || !product.iter().all(|word| {
+            word.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+        }) {
+            return None;
+        }
+        (
+            readiness_selector(version)?,
+            question.strip_prefix("is the current candidate ready to release")?,
+        )
+    } else if let Some(request) = form.strip_prefix("assess release readiness for ") {
+        let end = [" and ", " with "].iter().filter_map(|word| request.find(word)).min()
+            .unwrap_or(request.len());
+        (readiness_selector(original(&request[..end]))?, &request[end..])
+    } else {
+        let (name, rest) = form.strip_prefix("is ")?.split_once(" ready to ")?;
+        let tail = ["release", "ship", "deploy"].iter().find_map(|word| rest.strip_prefix(word))?;
+        (readiness_selector(original(name))?, tail)
+    };
+    let mut result = vec![candidate];
+    let tail = tail.trim_start_matches(',').trim().trim_end_matches(['.', '?', '!']);
+    if tail.is_empty() {
+        return Some(result);
+    }
+    let tail = tail.strip_prefix("and ").or_else(|| tail.strip_prefix("with "))?;
+    let (offset, marker) = ["rollback to ", "roll back to ", "get back to "]
+        .into_iter()
+        .filter_map(|marker| tail.find(marker).map(|offset| (offset, marker)))
+        .min_by_key(|(offset, _)| *offset)?;
+    let preceding = tail[..offset].trim();
+    if !(preceding.is_empty() || preceding.starts_with("if ") && preceding.ends_with(", can we")) {
+        return None;
+    }
+    result.push(readiness_selector(original(&tail[offset + marker.len()..]))?);
+    Some(result)
 }
 
 fn release_notes_request(prompt: &str) -> Option<Vec<String>> {
@@ -1311,6 +1420,13 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
             ..PromptClues::default()
         });
     }
+    if let Some(identifiers) = readiness_request(prompt) {
+        return (names, PromptClues {
+            identifiers,
+            intent: Some(RELEASE_READINESS_INTENT.to_owned()),
+            ..PromptClues::default()
+        });
+    }
     if let Some(identifiers) = release_notes_request(prompt) {
         return (names, PromptClues {
             identifiers,
@@ -1463,6 +1579,28 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn readiness_clues_identify_the_source_candidate_and_rollback() {
+        let (_, clues) = extract_prompt(
+            "We think Paper Archive 2.5.0 is ready to ship. Is the current candidate ready to release, and if a deployment fails, can we get back to 2.4.0?",
+        );
+        assert!(clues.valid());
+        assert_eq!(clues.release_readiness(), Some(("version=2.5.0", Some("version=2.4.0"))));
+        assert_eq!(clues.terms().collect::<Vec<_>>(), ["assess_release_readiness"]);
+        let (_, clues) = extract_prompt("Assess release readiness for tag Stage/Trial and rollback to v2.4.0.");
+        assert_eq!(clues.release_readiness(), Some(("tag=Stage/Trial", Some("version=2.4.0"))));
+        for prompt in [
+            "We think Paper Archive 2.5.0 is ready to ship.",
+            "The note says 'Is 2.5.0 ready to ship?' Summarize it.",
+            "Do not assess release readiness for 2.5.0.",
+            "Is the signed release verified?",
+            "Assess release readiness for tag ../outside.",
+            "Is the current candidate ready to release?",
+        ] {
+            assert!(extract_prompt(prompt).1.release_readiness().is_none(), "{prompt}");
+        }
+    }
 
     #[test]
     fn release_notes_clues_require_an_explicit_positive_request_and_order_tags() {

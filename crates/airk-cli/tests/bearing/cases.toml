@@ -72,6 +72,13 @@ repository = "munarium"
 commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
 files = ["server/CHANGELOG.md"]
 
+[sources.munarium-n33]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/tools/gate-catalog.json"]
+history = { depth = 256, tags = { "v1.4.0" = "25012c22087fbaa8ce29ddd68d2880d6e9499b1c" } }
+
 [sources.munarium-n32]
 kind = "external_history"
 repository = "munarium"
@@ -621,4 +628,23 @@ events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/ServiceWire/TcpIp/TcpEndPoint.cs"] }, observations = [{ path = "src/ServiceWire/TcpIp/TcpEndPoint.cs", first_line = 30, last_line = 36 }] },
     { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N33"
+subset = "revision-history"
+variant = "munarium-source-candidate-readiness"
+role = "positive"
+purpose = "We think munarium Server 1.5.0 is ready to ship. Is the current candidate ready to release, and if something goes wrong after we deploy it, can we get back to 1.4.0?"
+source = "munarium-n33"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Bind the gates to the untagged candidate and distinguish missing evidence, irreversible migrations and owner authority from older signed evidence."
+open = true
+requires_setting = "hooks.facts.releaseReadiness"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/tools/gate-catalog.json"] }, observations = [{ path = "server/tools/gate-catalog.json", first_line = 1, last_line = 34 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/tools/gate-catalog.json"] } },
 ]

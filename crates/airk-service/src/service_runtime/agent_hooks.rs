@@ -77,7 +77,7 @@ impl Hooks {
             && let Ok(state) = serde_json::from_slice::<PersistedSessions>(&bytes)
             && let Ok(sessions) = Sessions::restore(&self.policy, state, seconds())
         {
-            self.sessions = sessions;
+            self.sessions.install_restored(sessions);
         }
     }
 
@@ -384,15 +384,21 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 | HookEventKind::SessionStart { source: airk_core::agent_assist::hook::StartSource::Clear }
         ) {
             hooks.sessions.clear_receipt_intent(&key, true);
+            hooks.sessions.clear_release_readiness(&key);
         }
     }
     // A prompt starts a new turn before any lookup, enabled or not, so a read still being
     // resolved for the previous turn cannot pass its ticket (decision A16).
-    let prompt_ticket = if is_prompt && let Ok(mut hooks) = state.agent_hooks.lock() {
+    let (prompt_ticket, readiness_permit) = if let HookEventKind::UserPromptSubmit { clues, .. } = &event.event
+        && let Ok(mut hooks) = state.agent_hooks.lock()
+    {
+        let readiness = clues.release_readiness().is_some();
         hooks.sessions.new_turn(&key);
-        hooks.sessions.ticket(&key)
+        let capacity = hooks.policy.max_sessions;
+        let permit = readiness.then(|| hooks.sessions.reserve_readiness(&key, capacity)).flatten();
+        (hooks.sessions.ticket(&key), permit)
     } else {
-        None
+        (None, None)
     };
     if matches!(
         event.event,
@@ -409,6 +415,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_release_notes(&key);
         hooks.sessions.close_contention_scope(&key);
         hooks.sessions.close_review_change(&key);
+        hooks.sessions.close_release_readiness(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -422,6 +429,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     if !event_enabled(&s, &event.event) {
         if is_prompt {
             let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
+            hooks.sessions.take_readiness(&key, readiness_permit);
             hooks.sessions.set_clues(&key, &Default::default());
         }
         return plain(HookReply::nothing(HookReason::Disabled));
@@ -518,6 +526,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_review_change(&key, root, clues);
+                }
+                if hooks.sessions.take_readiness(&key, readiness_permit)
+                    && current_prompt && s.fact_release_readiness
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_release_readiness(&key, root, clues);
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
@@ -994,6 +1008,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_caller_regressions && !read_inside.is_empty()
                 && let Some(outcome) = regression::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_release_readiness && !read_inside.is_empty()
+                && let Some(outcome) = revision_history::readiness_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

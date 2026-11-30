@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 143 keys in 19 groups as of A31. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 144 keys in 19 groups as of A31. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1348,6 +1348,48 @@ checks precede worktree-qualified atomic admission against the turn ticket.
 The switch `hooks.facts.callerRegressions` defaults off. The A14 default
 digest with this field changes from `58e266d3e74f3f1e` to
 `0d46799a9e926262`.
+
+## Decision A30: candidate and rollback evidence for Bearing N33
+
+- **hooks.facts.releaseReadiness** defaults off and enters the A14 digest.
+  The ordered default digest changes from `0d46799a9e926262` to
+  `c5a8671168fb0221`. The closed **assess_release_readiness** intent takes
+  an explicit readiness request naming a candidate version or tag and
+  optionally a rollback target. Selectors occupy the existing identifiers
+  vector. The transient, worktree-bound slot closes on edits, later
+  prompts, compaction and session closure. These boundaries also invalidate
+  pending slot installation. Older peers fail open. Event, reply and
+  persisted shapes stay the same.
+- Start after a completed read of a supported JSON gate catalog, a
+  Markdown gate table or a release checklist or migration document.
+  Inspect up to four returned files under one deadline and Git read budget.
+  Line fingerprints must match the live file and its normalized contents
+  must match the candidate blob. Resolve a tag exactly or require a unique
+  tag matching the requested version. Untagged versions require a matching
+  literal version in a Cargo package or workspace manifest at HEAD. Count
+  the committed range from the closest earlier stable version tag by
+  ancestry. A named rollback tag gives an identity only.
+- Recognize a gate catalog by document structure. A JSON array, or one
+  such array in an object, holds at most 32 entries with unique IDs and
+  required or status fields. A Markdown table has corresponding ID and
+  Required or Status columns. The file name does not identify a catalog.
+  An optional receipt names an A23 selector. Compare up to four distinct
+  receipts. Report declared and required counts, same, different and
+  unknown receipt counts, and up to eight unknown IDs with any omitted
+  count. A read without a catalog supplies no gate count.
+- Compare candidate and earlier release trees under the anchored Cargo
+  component, or at the root for a tagged candidate without a manifest.
+  Skip identical trees and visit at most 128 differing directory pairs
+  with the A22 path and tree bounds. Count up to 32 added regular ordinal
+  SQL files in migration directories. Label an unpaired forward file
+  irreversible by file evidence. A same-directory down or revert with
+  the same stem gives naming evidence. SQL bodies remain unread.
+- Cite a sole declared release owner or sole global CODEOWNERS handle
+  from the candidate tree. Code ownership alone does not establish
+  release authority. Recheck the root, tags, applicable HEAD, observed
+  file and receipts before atomic admission. An older signed artifact
+  does not establish candidate readiness. The fact leaves the decision
+  and verified recovery eligibility to the owner.
 
 ## Decision A31: what a prose rewrite must not lose (Bearing N17)
 

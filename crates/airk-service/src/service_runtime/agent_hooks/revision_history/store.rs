@@ -26,6 +26,8 @@ const MAX_COMMITS: usize = 1024;
 const MAX_RANGE: usize = 256;
 const MAX_TAGS: usize = 128;
 const MAX_TAG_DEPTH: usize = 8;
+const MAX_MIGRATION_TREES: usize = 128;
+const MAX_MIGRATIONS: usize = 32;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Error {
@@ -129,6 +131,35 @@ enum Kind {
 struct Object {
     kind: Kind,
     body: Vec<u8>,
+}
+
+struct TreeEntry<'a> {
+    mode: &'a [u8],
+    name: &'a [u8],
+    id: Id,
+}
+
+pub(super) struct Migration {
+    pub(super) path: String,
+    pub(super) has_reverse: bool,
+}
+
+fn migration_name(name: &str) -> Option<(&str, bool)> {
+    let name = name.strip_suffix(".sql")?;
+    let (stem, reverse) = [".down", ".revert", "_down", "_revert"]
+        .into_iter()
+        .find_map(|suffix| name.strip_suffix(suffix))
+        .map_or((name.strip_suffix(".up").unwrap_or(name), false), |stem| {
+            (stem, true)
+        });
+    let (ordinal, label) = stem.split_once(['_', '-'])?;
+    ((3..=16).contains(&ordinal.len())
+        && ordinal.bytes().all(|byte| byte.is_ascii_digit())
+        && !label.is_empty()
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)))
+    .then_some((stem, reverse))
 }
 
 pub(super) struct Store<'a> {
@@ -295,16 +326,8 @@ impl<'a> Store<'a> {
             .transpose()
     }
 
-    /// Follow one authorized handoff path. Sibling trees are never opened.
-    pub(super) fn handoff_blob(&mut self, head: Id, path: &str) -> Result<Option<Vec<u8>>> {
-        if !airk_core::agent_assist::valid_history_path(path) {
-            return Err(Error::Unsupported);
-        }
-        let mut components = path.split('/').peekable();
-        if components.clone().count() > 8 {
-            return Err(Error::Limit);
-        }
-        let commit = self.object(head, &mut Vec::new())?;
+    fn commit_tree(&mut self, commit: Id) -> Result<Id> {
+        let commit = self.object(commit, &mut Vec::new())?;
         if commit.kind != Kind::Commit {
             return Err(Error::Corrupt);
         }
@@ -313,49 +336,93 @@ impl<'a> Store<'a> {
             .split(|byte| *byte == b'\n')
             .next()
             .ok_or(Error::Corrupt)?;
-        let mut id = oid(text(first.strip_prefix(b"tree ").ok_or(Error::Corrupt)?)?)?;
-        while let Some(component) = components.next() {
+        oid(text(first.strip_prefix(b"tree ").ok_or(Error::Corrupt)?)?)
+    }
+
+    fn tree_body(&mut self, id: Id) -> Result<Vec<u8>> {
+        let tree = self.object(id, &mut Vec::new())?;
+        if tree.kind != Kind::Tree {
+            return Err(Error::Corrupt);
+        }
+        Ok(tree.body)
+    }
+
+    fn tree_entries<'b>(&self, body: &'b [u8]) -> Result<Vec<TreeEntry<'b>>> {
+        let mut bytes = Cursor(body);
+        let mut entries = Vec::new();
+        while !bytes.0.is_empty() {
             self.tick()?;
-            let tree = self.object(id, &mut Vec::new())?;
-            if tree.kind != Kind::Tree {
-                return Err(Error::Corrupt);
+            if entries.len() >= 256 {
+                return Err(Error::Limit);
             }
-            let leaf = components.peek().is_none();
-            let mut bytes = Cursor(&tree.body);
-            let mut selected = None;
-            let mut entries = 0;
-            while !bytes.0.is_empty() {
-                self.tick()?;
-                entries += 1;
-                if entries > 256 {
-                    return Err(Error::Limit);
+            let end = bytes
+                .0
+                .iter()
+                .position(|byte| *byte == 0)
+                .ok_or(Error::Corrupt)?;
+            let entry = bytes.take(end + 1)?;
+            let split = entry
+                .iter()
+                .position(|byte| *byte == b' ')
+                .ok_or(Error::Corrupt)?;
+            entries.push(TreeEntry {
+                mode: &entry[..split],
+                name: entry.get(split + 1..end).ok_or(Error::Corrupt)?,
+                id: bytes.take(20)?.try_into().map_err(|_| Error::Corrupt)?,
+            });
+        }
+        Ok(entries)
+    }
+
+    fn tree_child(&mut self, tree: Id, component: &str, blob: bool) -> Result<Option<Id>> {
+        let body = self.tree_body(tree)?;
+        let mut selected = None;
+        for entry in self.tree_entries(&body)? {
+            if entry.name == component.as_bytes() {
+                if selected.is_some() {
+                    return Err(Error::Corrupt);
                 }
-                let end = bytes
-                    .0
-                    .iter()
-                    .position(|byte| *byte == 0)
-                    .ok_or(Error::Corrupt)?;
-                let entry = bytes.take(end + 1)?;
-                let split = entry
-                    .iter()
-                    .position(|byte| *byte == b' ')
-                    .ok_or(Error::Corrupt)?;
-                let mode = &entry[..split];
-                let name = entry.get(split + 1..end).ok_or(Error::Corrupt)?;
-                let object = bytes.take(20)?.try_into().map_err(|_| Error::Corrupt)?;
-                if name == component.as_bytes() {
-                    if selected.is_some() {
-                        return Err(Error::Corrupt);
-                    }
-                    match (leaf, mode) {
-                        (true, b"100644" | b"100755") | (false, b"40000") => {
-                            selected = Some(object)
-                        }
-                        _ => return Err(Error::Unsupported),
-                    }
+                match (blob, entry.mode) {
+                    (true, b"100644" | b"100755") | (false, b"40000") => selected = Some(entry.id),
+                    _ => return Err(Error::Unsupported),
                 }
             }
-            let Some(next) = selected else {
+        }
+        Ok(selected)
+    }
+
+    /// Follow one authorized handoff path. Sibling trees are never opened.
+    pub(super) fn handoff_blob(&mut self, head: Id, path: &str) -> Result<Option<Vec<u8>>> {
+        if !airk_core::agent_assist::valid_history_path(path) {
+            return Err(Error::Unsupported);
+        }
+        self.blob_at(head, path)
+    }
+
+    pub(super) fn observed_blob(&mut self, head: Id, path: &str) -> Result<Option<Vec<u8>>> {
+        if path.starts_with("refs/") || !airk_core::agent_assist::valid_history_ref(path) {
+            return Err(Error::Unsupported);
+        }
+        self.blob_at(head, path)
+    }
+
+    pub(super) fn codeowners_blob(&mut self, head: Id) -> Result<Option<(&'static str, Vec<u8>)>> {
+        for path in [".github/CODEOWNERS", "CODEOWNERS", "docs/CODEOWNERS"] {
+            if let Some(blob) = self.blob_at(head, path)? {
+                return Ok(Some((path, blob)));
+            }
+        }
+        Ok(None)
+    }
+
+    fn blob_at(&mut self, head: Id, path: &str) -> Result<Option<Vec<u8>>> {
+        let mut components = path.split('/').peekable();
+        if components.clone().count() > 8 {
+            return Err(Error::Limit);
+        }
+        let mut id = self.commit_tree(head)?;
+        while let Some(component) = components.next() {
+            let Some(next) = self.tree_child(id, component, components.peek().is_none())? else {
                 return Ok(None);
             };
             id = next;
@@ -365,6 +432,125 @@ impl<'a> Store<'a> {
             return Err(Error::Corrupt);
         }
         Ok(Some(blob.body))
+    }
+
+    fn scoped_tree(&mut self, commit: Id, scope: &str) -> Result<Option<Id>> {
+        let mut tree = self.commit_tree(commit)?;
+        if !scope.is_empty() {
+            if !airk_core::agent_assist::valid_history_ref(scope) || scope.split('/').count() >= 8 {
+                return Err(Error::Unsupported);
+            }
+            for component in scope.split('/') {
+                let Some(child) = self.tree_child(tree, component, false)? else {
+                    return Ok(None);
+                };
+                tree = child;
+            }
+        }
+        Ok(Some(tree))
+    }
+
+    /// Compare candidate trees against the release tree. No migration blob is read.
+    pub(super) fn added_migrations(
+        &mut self,
+        base: Id,
+        head: Id,
+        scope: &str,
+    ) -> Result<Vec<Migration>> {
+        let old = self.scoped_tree(base, scope)?;
+        let new = self
+            .scoped_tree(head, scope)?
+            .ok_or(Error::IncompleteHistory)?;
+        let mut pending = vec![(scope.to_owned(), old, new)];
+        let mut visited = 0;
+        let mut added = Vec::new();
+        while let Some((path, old, new)) = pending.pop() {
+            self.tick()?;
+            if old == Some(new) {
+                continue;
+            }
+            visited += 1;
+            if visited > MAX_MIGRATION_TREES || path.split('/').count() >= 8 {
+                return Err(Error::Limit);
+            }
+            let before = old
+                .map(|id| self.tree_body(id))
+                .transpose()?
+                .unwrap_or_default();
+            let after = self.tree_body(new)?;
+            let before = self.tree_entries(&before)?;
+            let after = self.tree_entries(&after)?;
+            let by_name: BTreeMap<_, _> = before.iter().map(|entry| (entry.name, entry)).collect();
+            if by_name.len() != before.len()
+                || after
+                    .iter()
+                    .map(|entry| entry.name)
+                    .collect::<BTreeSet<_>>()
+                    .len()
+                    != after.len()
+            {
+                return Err(Error::Corrupt);
+            }
+
+            let in_migrations = path.rsplit('/').next().is_some_and(|path| {
+                matches!(
+                    path,
+                    "migrations" | "schema-migrations" | "schema_migrations"
+                )
+            });
+            let mut reverse_files = BTreeSet::new();
+            if in_migrations {
+                for entry in &after {
+                    if matches!(entry.mode, b"100644" | b"100755")
+                        && let Some((stem, true)) = migration_name(text(entry.name)?)
+                    {
+                        reverse_files.insert(stem);
+                    }
+                }
+            }
+
+            for entry in &after {
+                self.tick()?;
+                let old = by_name.get(entry.name).copied();
+                if entry.mode == b"40000" {
+                    let old = old
+                        .filter(|entry| entry.mode == b"40000")
+                        .map(|entry| entry.id);
+                    if old != Some(entry.id) {
+                        let name = text(entry.name)?;
+                        if !airk_core::agent_assist::valid_history_ref(name) || name.contains('/') {
+                            return Err(Error::Unsupported);
+                        }
+                        let child = if path.is_empty() {
+                            name.to_owned()
+                        } else {
+                            format!("{path}/{name}")
+                        };
+                        if pending.len() >= MAX_MIGRATION_TREES {
+                            return Err(Error::Limit);
+                        }
+                        pending.push((child, old, entry.id));
+                    }
+                } else if in_migrations
+                    && matches!(entry.mode, b"100644" | b"100755")
+                    && old.is_none_or(|entry| !matches!(entry.mode, b"100644" | b"100755"))
+                    && let Some((stem, false)) = migration_name(text(entry.name)?)
+                {
+                    let path = format!("{path}/{}", text(entry.name)?);
+                    if !airk_core::agent_assist::valid_history_path(&path)
+                        || added.len() >= MAX_MIGRATIONS
+                    {
+                        return Err(Error::Limit);
+                    }
+                    added.push(Migration {
+                        path,
+                        has_reverse: reverse_files.contains(stem),
+                    });
+                }
+            }
+        }
+        added.sort_unstable_by(|a, b| a.path.cmp(&b.path));
+        Ok(added)
     }
 
     fn packed_refs(&mut self) -> Result<BTreeMap<String, Id>> {
@@ -544,8 +730,20 @@ impl<'a> Store<'a> {
         release: &Ref,
         tags: &BTreeMap<String, Id>,
     ) -> Result<Ref> {
+        self.previous_tag_matching(release, tags, |_| true)
+    }
+
+    pub(super) fn previous_tag_matching(
+        &mut self,
+        release: &Ref,
+        tags: &BTreeMap<String, Id>,
+        include: impl Fn(&str) -> bool,
+    ) -> Result<Ref> {
         let mut tagged = BTreeMap::new();
-        for tag in tags.keys().filter(|tag| tag.as_str() != release.tag_name()) {
+        for tag in tags
+            .keys()
+            .filter(|tag| tag.as_str() != release.tag_name() && include(tag))
+        {
             self.tick()?;
             let candidate = self.release_tag(tag, tags)?;
             if candidate.commit != release.commit {

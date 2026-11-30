@@ -21,7 +21,7 @@ pub(super) struct Request {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Comparison {
+pub(super) enum Comparison {
     Same,
     Different,
     Unknown,
@@ -182,7 +182,11 @@ fn pending_lines(text: &str, store: &store::Store<'_>) -> Option<Vec<usize>> {
     (!pending.is_empty()).then_some(pending)
 }
 
-fn read_receipt(store: &mut store::Store<'_>, name: &str, head: &str) -> ReceiptEvidence {
+pub(super) fn read_receipt(
+    store: &mut store::Store<'_>,
+    name: &str,
+    head: &str,
+) -> ReceiptEvidence {
     let result = (|| {
         let (path, line) = history_receipt_selector(name)?;
         let bytes = store.source(path).ok()??;
@@ -240,9 +244,9 @@ impl Verification {
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct ReceiptEvidence {
+pub(super) struct ReceiptEvidence {
     name: String,
-    comparison: Comparison,
+    pub(super) comparison: Comparison,
     observed: Option<[u8; 32]>,
 }
 
