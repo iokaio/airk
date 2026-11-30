@@ -1021,3 +1021,10 @@ The coordinator checked ledger line 18. Report: `artifacts/bearing/returns/N37-f
 
 - **N38-fixture-claude-1:** Claude worker, dispatch `ctx_4e42dac10895`. Stakeholder-brief fixture: a headline with its qualifications, a caveat lost in rendering, and an internal-only number.
 - **N42-fixture-copilot-1:** Copilot, dispatch `ctx_cd4b324cf526`. Demo fixture: a runnable example, its prerequisites, and an example invalid for the stated audience.
+
+**N42-fixture-copilot-1 returned → verified.** munarium `docs/lab/example` Halvard lab: Docker Compose plus Python, no keys needed, about 15 minutes.
+
+- **Invalid example:** the Azure document-intelligence escalation, plus the cluster-qualification workstation path as a secondary case.
+- **Trap:** the lab pins the 1.1.1 image while the pin is the unreleased 1.5.0 candidate.
+
+The coordinator checked the 1.1.1 pin in `docs/lab`. Report: `artifacts/bearing/returns/N42-fixture-copilot-1.report.md` (`E3B0C442…`).

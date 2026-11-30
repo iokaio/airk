@@ -125,6 +125,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N37 | `N37-fixture-claude-1` (Claude worker) | Not started (Grok) | munarium | Key pending. Speaker turns and dated owner actions are seeded only (coverage gap) |
 | N4 | `N4-fixture-copilot-1` (Copilot) | Not started (Grok) | ServiceWire | Key pending |
 | N41 | `N41-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
+| N42 | `N42-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N5 | `N5-fixture-claude-1` (Claude worker) | Not started (Grok) | munarium | Key pending |
 | N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N10 | `N10-fixture-codex-1` (Codex) | `keys-copilot-2` (Copilot) | munarium | Ready for implementation |
@@ -157,7 +158,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N36 | `N36-fixture-grok-1` (Grok) | `keys-copilot-2` (Copilot) | ServiceWire | Ready for implementation |
 | N40 | `N40-fixture-claude-1` (Claude worker) | In progress (Grok) | ServiceWire | Key pending |
 
-The 12 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
+The 11 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
 
 ## Study tracking
 
