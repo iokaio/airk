@@ -1649,3 +1649,13 @@ Under the user's standing guidance after repeated failed reviews, C6 is complete
 - **Next:** Codex is committing and rebasing it.
 
 **C5 dispatched** to Codex4 (`C5-impl-codex4-1`, `ctx_dbf61fe095ed`, decision A34, `hooks.facts.persistedFormats`, target `target-codex4`).
+
+**1A part 2c: live delivery confirmed.** Packet `2c-live-claude-1` (Claude worker, `ctx_334163a9021c`). Claude Code 2.1.330 ran headless against a private service built at `488e7184` (instance `1f1503ec96bf6c2badca5c50af7ac97b`), with evidence in `artifacts/bearing/target-claude/2c-evidence/`.
+
+- **Failing run:** Claude Code surfaces the `additionalContext` that a `PostToolUseFailure` hook returns. It appears as `hook_additional_context` in the transcript and in the next API request, and Sonnet's next turn quotes it.
+- **Passing run:** the receipt arrives once (one admission in the trace), labelled "Candidate revision unverified" and "Incomplete receipt (completion unverified)".
+- **Cleanup:** the service was stopped, `wt-2c` removed, and no process remains.
+
+**Follow-ups, owned by Codex (receipts):**
+1. `asks_about_test_execution` (`prompt.rs` near line 840) accepts only the bare question. "Did tests::passes_add run? Run it and check." is not recognized, so nothing is delivered (`receipts.rs` near line 470). Fold this into the shared request view in the cross-case hardening change.
+2. A failing run's receipt says "incomplete executable roster" although exit code 101 is known. This is conservative and not false. The wording should name the observed failure exit.
