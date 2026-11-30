@@ -337,6 +337,15 @@ fn incomplete_or_ambiguous_clock_evidence_cannot_order_two_streams() {
             "{note}"
         );
     }
+    let short = format!("a clock offset +{} min\nb clock offset +0 s\n", i64::MAX);
+    assert!(
+        timeline(&[
+            ("logs/a.log", "2026-03-02T10:00:00Z INFO job_id=job-7 started\n"),
+            ("logs/b.log", "2026-03-02T10:20:00Z INFO job_id=job-7 finished\n"),
+            ("notes/clocks.txt", short.as_str()),
+        ])
+        .is_none()
+    );
     let a = A_LOG
         .replace(" scheduling=", " host=east scheduling=")
         .replace(" job_id=", " host=east job_id=");
@@ -345,12 +354,11 @@ fn incomplete_or_ambiguous_clock_evidence_cannot_order_two_streams() {
         .replace(" job_id=", " host=east job_id=");
     assert!(timeline(&[(A, &a), (B, &b), (NOTE, same_stem_note)]).is_none());
 
-    for note in [
-        "```text\nbuilder-a clock offset +0 s\nbuilder-b clock offset +0 s\n```",
-        "---\nbuilder-a clock offset +0 s\nbuilder-b clock offset +0 s",
-    ] {
-        assert!(timeline(&[(A, A_LOG), (B, &late), (NOTE, note)]).is_none());
-    }
+    let fenced = "```text\nbuilder-a clock offset +0 s\nbuilder-b clock offset +0 s\n```";
+    let fenced = timeline(&[(A, A_LOG), (B, &late), (NOTE, fenced)]).unwrap();
+    assert!(!fenced.contains("Stated clock offsets"), "{fenced}");
+    let front = "---\nbuilder-a clock offset +0 s\nbuilder-b clock offset +0 s";
+    assert!(timeline(&[(A, A_LOG), (B, &late), (NOTE, front)]).is_none());
 
     let zoneless = A_LOG.replace("Z  INFO", "  INFO");
     assert!(timeline(&[(A, &zoneless), (B, B_LOG)]).is_none());

@@ -11,7 +11,8 @@ mod tests;
 
 use super::{
     Context, HookReason, HookReply, admit_after_read,
-    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits},
+    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits, checked_i64, checked_u64},
+    text::{TextFormat, live_spans},
     evidence::{Evidence, ReadLimits},
     generated,
     render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token},
@@ -106,10 +107,7 @@ fn timestamp(line: &str) -> Stamp {
         return Stamp::None;
     }
     let digits = |range: std::ops::Range<usize>| -> Option<i64> {
-        let part = line.get(range)?;
-        part.bytes()
-            .all(|c| c.is_ascii_digit())
-            .then(|| part.parse().ok())?
+        checked_i64(line.get(range)?)
     };
     let parse = || -> Option<(i64, Option<i64>)> {
         if b.len() < 19
@@ -138,7 +136,9 @@ fn timestamp(line: &str) -> Stamp {
             if end == start || end - start > 9 {
                 return None;
             }
-            micros = format!("{:0<6}", &line[start..end])[..6].parse().ok()?;
+            let fraction = &line[start..end];
+            let padded = format!("{fraction:0<6}");
+            micros = checked_i64(&padded[..6])?;
             at = end;
         }
         let zone = match b.get(at) {
@@ -154,7 +154,7 @@ fn timestamp(line: &str) -> Stamp {
                 if h > 23 || m > 59 {
                     return None;
                 }
-                let offset = h * 3600 + m * 60;
+                let offset = h.checked_mul(3_600)?.checked_add(m.checked_mul(60)?)?;
                 at += 6;
                 Some(if *sign == b'-' { -offset } else { offset })
             }
@@ -163,8 +163,12 @@ fn timestamp(line: &str) -> Stamp {
         if b.get(at).is_some_and(|c| !c.is_ascii_whitespace()) {
             return None;
         }
-        let seconds = days(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
-        Some((seconds * 1_000_000 + micros, zone))
+        let seconds = days(year, month, day)
+            .checked_mul(86_400)?
+            .checked_add(hour.checked_mul(3_600)?)?
+            .checked_add(minute.checked_mul(60)?)?
+            .checked_add(second)?;
+        Some((seconds.checked_mul(1_000_000)?.checked_add(micros)?, zone))
     };
     match parse() {
         Some((micros, zone)) => Stamp::Valid(micros, zone),
@@ -238,7 +242,7 @@ fn event(line: u32, text: &str, micros: i64, zone: Option<i64>) -> Option<Event>
             }
             *field = Some(value.to_owned());
         } else if let Some(counter) = COUNTERS.iter().find(|counter| **counter == key) {
-            let count = value.parse::<u64>().ok()?;
+            let count = checked_u64(value)?;
             if counters
                 .insert(*counter, count)
                 .is_some_and(|prior| prior != count)
@@ -291,6 +295,54 @@ struct Evidence24 {
 /// Verified returned lines, by file.
 type Observed = BTreeMap<String, BTreeMap<u32, String>>;
 
+/// Physical lines, ignoring a trailing newline the same way the live-span reader does.
+fn physical_line_count(text: &str) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
+    if text.ends_with('\n') {
+        newlines
+    } else {
+        newlines + 1
+    }
+}
+
+fn line_text(text: &str, number: u32) -> Option<&str> {
+    let index = usize::try_from(number).ok()?.checked_sub(1)?;
+    let mut rest = text;
+    for _ in 0..index {
+        let newline = rest.find('\n')?;
+        rest = &rest[newline + 1..];
+    }
+    if rest.is_empty() && text.ends_with('\n') {
+        return None;
+    }
+    Some(rest.split('\n').next().unwrap_or(""))
+}
+
+/// Line numbers whose entire original text is one live Markdown span.
+/// An error from the reader means this file's evidence is unavailable.
+fn live_lines(text: &str, budget: &ScanBudget<'_>) -> Option<BTreeSet<usize>> {
+    let lines = physical_line_count(text);
+    if lines == 0 {
+        return None;
+    }
+    let spans = live_spans(text.as_bytes(), 1..=lines, TextFormat::Markdown, budget).ok()?;
+    let mut parts: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    for span in &spans {
+        parts.entry(span.line).or_default().push(span.text);
+    }
+    let mut live = BTreeSet::new();
+    for (number, texts) in parts {
+        let original = line_text(text, u32::try_from(number).ok()?)?;
+        if texts.len() == 1 && texts[0] == original.trim_end_matches('\r') {
+            live.insert(number);
+        }
+    }
+    Some(live)
+}
+
 fn stem(path: &str) -> &str {
     let leaf = path.rsplit('/').next().unwrap_or(path);
     leaf.rsplit_once('.').map_or(leaf, |(stem, _)| stem)
@@ -314,27 +366,17 @@ fn gather(
             continue;
         }
         let text = evidence.load(path).ok()??;
-        budget.charge_bytes(text.len()).ok()?;
-        let all: Vec<&str> = text.split('\n').collect();
-        if text.contains("<!--")
-            || all.iter().any(|line| {
-                ["```", "~~~"]
-                    .iter()
-                    .any(|&prefix| line.trim_start().starts_with(prefix))
-            })
-            || all
-                .first()
-                .is_some_and(|line| line.trim_start_matches('\u{feff}').trim() == "---")
-        {
-            return None;
-        }
+        let live = live_lines(&text, budget)?;
         let is_log = path.ends_with(".log");
         let mut events = Vec::new();
         for item in budget.iter(lines) {
             let (&number, digest) = item.ok()?;
-            let line = *all.get((number as usize).checked_sub(1)?)?;
+            let line = line_text(&text, number)?;
             if line_sha256(line) != *digest || line.len() > MAX_LINE_BYTES {
                 return None;
+            }
+            if !live.contains(&usize::try_from(number).ok()?) {
+                continue;
             }
             match if is_log { timestamp(line) } else { Stamp::None } {
                 Stamp::Malformed => return None,
@@ -405,7 +447,7 @@ fn stated_offset(text: &str, label: &str) -> Option<i64> {
         "min" | "mins" | "minute" | "minutes" => 60,
         _ => return None,
     };
-    let seconds = magnitude.parse::<i64>().ok()?.checked_mul(scale)?;
+    let seconds = checked_i64(magnitude)?.checked_mul(scale)?;
     (fields.next().is_none() && seconds <= MAX_OFFSET_SECONDS).then_some(if sign == "-" {
         -seconds
     } else {
