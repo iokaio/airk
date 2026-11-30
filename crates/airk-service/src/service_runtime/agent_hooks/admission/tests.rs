@@ -34,7 +34,6 @@ fn legacy_admission_is_confined_to_unmigrated_modules() {
         "api_docs.rs",
         "behavior.rs",
         "claims.rs",
-        "definitions.rs",
         "diagnostic.rs",
         "expectations.rs",
         "persisted.rs",

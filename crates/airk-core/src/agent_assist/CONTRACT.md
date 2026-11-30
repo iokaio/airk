@@ -1316,12 +1316,21 @@ deadline inside the shared `afterTool` window). A definition site is one of
 four syntactic shapes outside code fences: a heading containing the term; a
 bold or italic lead (`**term**:`, `**term** means`); a glossary table row whose
 first cell is the term; or a sentence "X is ...", "X means ..." or "X are ...
-only when". The nearest status marker in the same file (ties go to the one
-above) comes from a closed vocabulary: `Status: <word>`; a line that is
-`Accepted`, `Proposed`, `Superseded [by ...]`, `Deprecated` or `Draft`; or
-`Decided <date>`. An "Open question(s)" heading opens a section that ends at
+only when". The status marker of the site's own section (ties go to the one
+above) comes from a closed vocabulary: `Status: <word>` (the whole line, with no
+trailing question mark or qualifier); a line that is
+`Accepted`, `Proposed`, `Superseded [by ...]`, `Deprecated` or `Draft`; or a
+line that begins `Decided <date>`. The marker must lie in the site's own
+section, between the nearest heading at or above the site and the next
+heading; a marker in another section, or two different markers in one section,
+gives the site no status. Code fences are matched by character and length, and
+HTML comments are skipped. An "Open question(s)" heading opens a section that ends at
 the next heading of the same or higher level, and a site inside it is
-labelled open.
+labelled open. Files are read through the rooted reader of A21; every path shown
+passes the credential guard. The search reply must be complete (not capped, with
+nothing dropped) and name at most 6 other Markdown files with no credential-shaped
+path, or nothing is delivered. The file read and every scanned file are rechecked before delivery, and the
+commit label is not shown.
 
 Delivery is mechanical: each site as `path:line`, its marker as `path:line`
 and status word, one line naming superseded, proposed, draft, deprecated and
@@ -1333,6 +1342,14 @@ unreadable, stale or over-bound file, or a failed search delivers nothing.
 It uses the turn ticket taken at admission, rechecked before delivery, a
 worktree-qualified fact ID and atomic admission under the session lock.
 
+A64 migration. The request is a `TaskKind::Definition` slot installed by
+`finish_hook_prompt` (the per-case session field is gone). One `Resolution`
+covers the index search and the blocking read; files are read through
+`Evidence`, every scan line checks the stop token and charges bytes, and the
+reply is built only from `render_token`/`render_citation`/`FactText`. The term
+must have the restricted-prose token shape (letters, digits and ` -_,.'()#`,
+at most 12 words); any other term delivers nothing. Admission takes only the
+`VerifiedFact` and rechecks that the slot is the one the lookup began with.
 Recorded exception: a superseded definition that exists only in Git history,
 such as a parent-commit version, is out of scope; it needs the
 revision-history reader.

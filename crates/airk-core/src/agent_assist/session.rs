@@ -94,8 +94,6 @@ pub struct Working {
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
     /// N8's explicit fact-check request and the working root it was made in, open until the first edit.
     claim_check: Option<String>,
-    /// N19's explicit definition request: the working root and the quoted term, open until the first edit.
-    definition_check: Option<(String, String)>,
     /// N6's explicit proposal-review request and the working root it was made in, open until the first edit.
     proposal_check: Option<String>,
     /// N17's explicit prose-edit request and the working root it was made in, open until the first edit.
@@ -187,6 +185,7 @@ pub enum TaskKind {
     ReportReconciliation,
     DataHandling,
     AcceptanceReview,
+    Definition,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -206,6 +205,7 @@ pub enum TaskPayload {
     /// N34's explicit requirement-audit request.
     RequirementAudit,
     Contention,
+    Definition(String),
     UpgradeGuide { from: String, to: String },
     ReviewChange { base: String, head: String },
     ReportReconciliation(Option<HeldReport>),
@@ -246,6 +246,7 @@ impl TaskPayload {
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
             Self::DataHandling(_) => TaskKind::DataHandling,
             Self::AcceptanceReview => TaskKind::AcceptanceReview,
+            Self::Definition(_) => TaskKind::Definition,
         }
     }
 }
@@ -702,7 +703,6 @@ impl Sessions {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.tasks.clear();
             working.claim_check = None;
-            working.definition_check = None;
             working.proposal_check = None;
             working.prose_check = None;
             working.expectation_check = None;
@@ -752,26 +752,6 @@ impl Sessions {
             .and_then(|record| record.working.as_ref())
             .and_then(|working| working.proposal_check.as_deref())
             == Some(root)
-    }
-
-    /// Retain an explicit definition request for the current worktree (decision A27).
-    pub fn set_definition_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.definition_check = clues
-                .define_term()
-                .map(|term| (root.to_owned(), term.to_owned()));
-        }
-    }
-
-    pub fn definition_check(&self, key: &SessionKey, root: &str) -> Option<&str> {
-        let (worktree, term) = self
-            .records
-            .get(key)?
-            .working
-            .as_ref()?
-            .definition_check
-            .as_ref()?;
-        (worktree == root).then_some(term.as_str())
     }
 
     /// Retain an explicit fact-check request for the current worktree (decision A20).

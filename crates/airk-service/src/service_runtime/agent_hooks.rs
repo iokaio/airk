@@ -569,6 +569,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 };
                 let mut install = Vec::new();
                 if let Some((_, root)) = &prompt_folder {
+                    if s.fact_term_definitions
+                        && let Some(term) = clues.define_term()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::Definition(term.to_owned()),
+                        });
+                    }
                     if s.fact_configuration_overrides
                         && let Some(launch) = clues.configuration_launch()
                     {
@@ -667,11 +675,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_profile_conditional_scope(&key, root, clues);
-                }
-                if current_prompt && s.fact_term_definitions
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_definition_check(&key, root, clues);
                 }
                 if current_prompt && s.fact_release_notes
                     && let Some((_, root)) = &prompt_folder
