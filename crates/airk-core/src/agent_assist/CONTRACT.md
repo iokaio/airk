@@ -2129,8 +2129,11 @@ default, in the A14 digest; with it the default digest is `48f723a42f6b7886`
 needs an empty ordinary intent. It accepts a direct clause that opens with
 `design`, `draft`, `build`, `create`, `write`, `prepare`, `plan`, `propose` or
 `outline` (after `please`, `can you` and similar) and names a `QA`, `test`,
-`testing`, `acceptance` or `coverage` `matrix` within six words; reported and
-quoted text cannot activate it. The request opens an A64 task slot for the turn
+`testing`, `acceptance` or `coverage` `matrix` within six words, where the
+matrix ends the object or is followed by `for`, `of`, `covering`, `that`,
+`which`, `to`, `so` or `and`, so the matrix itself is the deliverable ("Build a
+test matrix export endpoint" is an implementation request and stays silent);
+reported and quoted text cannot activate it. The request opens an A64 task slot for the turn
 and working root.
 
 After a completed read of a Markdown document with hash-verified returned lines
@@ -2175,6 +2178,22 @@ silence as the correct result rather than a matrix inferred from prose. Lists of
 values under a heading, `cfg` guards as positive evidence, equivalent-check
 detection and external oracles are not implemented; non-Rust tests are not
 inspected.
+
+Narrowing after review (Codex4, 0fea59d6). A table is visible only outside code
+fences, HTML comments (including a line that opens one) and indented code (four
+spaces or a tab). A row's cells are split after removing exactly one leading and
+one trailing pipe, so an empty cell keeps its column; a row whose cell count
+differs from the header's refuses the fact, and the separator must have exactly
+the header's cell count, each cell dashes with optional alignment colons. A
+header that repeats a dimension, or has more than 8 columns, refuses the fact.
+The distinct-value cap is enforced as each value is added, and each pair charges
+the A64 scan budget, which checks cancellation. Byte and C raw strings (`br`,
+`cr`) are blanked like raw strings; a test file containing `macro_rules` refuses
+the fact, since templates can carry unexpanded test-shaped items; an attribute
+left unclosed at the end of a file refuses the fact. The kernel caps text matches
+at `find.textHits` before counting `total`, so a reply whose results reach the
+smaller of that setting and the 20-result request is treated as a full page and
+refuses the fact. No review item was left as an exception.
 
 ## Decision A46: resolve the Cargo dependency API for the consuming target (Bearing C4)
 

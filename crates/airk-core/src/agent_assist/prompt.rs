@@ -1740,9 +1740,14 @@ fn test_matrix_request(keywords: &str) -> bool {
                 "design" | "draft" | "build" | "create" | "write" | "prepare" | "plan" | "propose"
                     | "outline"
             ) && object.iter().take(6).enumerate().any(|(at, word)| {
+                // The matrix ends the object or is followed by its subject, so a "test matrix
+                // export endpoint" is an implementation request, not a test design.
                 *word == "matrix"
                     && at > 0
                     && matches!(object[at - 1], "qa" | "test" | "testing" | "acceptance" | "coverage")
+                    && object.get(at + 1).is_none_or(|next| {
+                        matches!(*next, "for" | "of" | "covering" | "that" | "which" | "to" | "so" | "and")
+                    })
             })
         })
 }
@@ -3354,6 +3359,26 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_test_matrix_must_be_the_deliverable_not_part_of_an_implementation() {
+        let enabled = [super::PromptDetector::TestMatrix];
+        for prompt in [
+            "Build a test matrix export endpoint.",
+            "Create a QA matrix generator for the CI dashboard.",
+        ] {
+            let (_, clues) = super::extract_prompt_with_detectors(prompt, &enabled);
+            assert!(!clues.design_test_matrix(), "{prompt}");
+        }
+        for prompt in [
+            "Please design a QA matrix for LOGIN1. List which combinations we should test.",
+            "Design a test matrix.",
+            "Draft a coverage matrix that spans platform and database.",
+        ] {
+            let (_, clues) = super::extract_prompt_with_detectors(prompt, &enabled);
+            assert!(clues.design_test_matrix(), "{prompt}");
+        }
+    }
+
     #[test]
     fn upgrade_guide_intent_requires_an_explicit_upgrade_and_two_versions() {
         for (prompt, tags) in [

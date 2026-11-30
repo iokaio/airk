@@ -40,6 +40,7 @@ const MAX_LINE_BYTES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_ROWS: usize = 24;
 const MAX_VALUES: usize = 6;
+const MAX_COLUMNS: usize = 8;
 const MAX_VALUE_CHARS: usize = 40;
 const MAX_FILES: usize = 8;
 const MAX_TESTS: usize = 400;
@@ -120,17 +121,56 @@ fn fenced(lines: &[&str]) -> Vec<bool> {
         .collect()
 }
 
-fn separator(line: &str) -> bool {
-    let line = line.trim();
-    line.starts_with('|') && line.contains('-') && line.chars().all(|c| matches!(c, '|' | '-' | ':' | ' '))
+/// Lines a reader does not see as a table: fenced, inside an HTML comment, or indented code
+/// (four spaces or a tab).
+fn hidden(lines: &[&str]) -> Vec<bool> {
+    let fences = fenced(lines);
+    let mut comment = false;
+    lines
+        .iter()
+        .zip(fences)
+        .map(|(raw, fence)| {
+            let was = comment;
+            if !fence {
+                let mut rest = *raw;
+                loop {
+                    if comment {
+                        let Some((_, after)) = rest.split_once("-->") else { break };
+                        comment = false;
+                        rest = after;
+                    } else {
+                        let Some((_, after)) = rest.split_once("<!--") else { break };
+                        comment = true;
+                        rest = after;
+                    }
+                }
+            }
+            fence || was || comment || raw.contains("<!--") || raw.starts_with("    ") || raw.starts_with('\t')
+        })
+        .collect()
 }
 
-fn cells(row: &str) -> Vec<String> {
-    row.trim()
-        .trim_matches('|')
-        .split('|')
-        .map(|cell| cell.trim().trim_matches(['`', '*']).trim().to_owned())
-        .collect()
+/// The cells of a table row: exactly one leading and one trailing pipe are removed, so an empty
+/// cell keeps its column. `None` when the row is not delimited by pipes.
+fn cells(row: &str) -> Option<Vec<String>> {
+    let inner = row.trim().strip_prefix('|')?.strip_suffix('|')?;
+    Some(
+        inner
+            .split('|')
+            .map(|cell| cell.trim().trim_matches(['`', '*']).trim().to_owned())
+            .collect(),
+    )
+}
+
+/// A separator row with exactly `width` cells of dashes and optional alignment colons.
+fn separator(line: &str, width: usize) -> bool {
+    cells(line).is_some_and(|cells| {
+        cells.len() == width
+            && cells.iter().all(|cell| {
+                let core = cell.trim_start_matches(':').trim_end_matches(':');
+                !core.is_empty() && core.chars().all(|c| c == '-')
+            })
+    })
 }
 
 fn dimension(header: &str) -> Option<&'static str> {
@@ -147,21 +187,29 @@ fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option
     {
         return None;
     }
-    let fences = fenced(&lines);
-    let seen = |n: u32| numbers.contains(&n) && !fences[n as usize - 1];
+    let hidden = hidden(&lines);
+    let seen = |n: u32| numbers.contains(&n) && !hidden[n as usize - 1];
     let mut found: Option<Table> = None;
     for number in budget.iter(numbers) {
         let number = *number.ok()?;
         budget.charge_bytes(lines[number as usize - 1].len()).ok()?;
         let header = lines[number as usize - 1];
-        if !seen(number) || !header.trim_start().starts_with('|') || !seen(number + 1) || !separator(lines[number as usize]) {
+        if !seen(number) || !seen(number + 1) {
             continue;
         }
-        let heads = cells(header);
+        let Some(heads) = cells(header) else { continue };
+        if !separator(lines[number as usize], heads.len()) {
+            continue;
+        }
         let dims: Vec<(usize, &'static str)> =
             heads.iter().enumerate().filter_map(|(at, h)| dimension(h).map(|d| (at, d))).collect();
         if dims.len() < 2 {
             continue;
+        }
+        // A repeated dimension, or more columns than the pair bound allows, states no matrix.
+        let distinct: BTreeSet<&str> = dims.iter().map(|(_, name)| *name).collect();
+        if distinct.len() != dims.len() || heads.len() > MAX_COLUMNS {
+            return None;
         }
         if found.is_some() {
             // Two dimension tables in the lines read: which one applies is not established.
@@ -172,7 +220,7 @@ fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option
         let mut row = number + 2;
         let mut last = number + 1;
         while seen(row) && lines[row as usize - 1].trim_start().starts_with('|') {
-            let cells = cells(lines[row as usize - 1]);
+            let cells = cells(lines[row as usize - 1]).filter(|cells| cells.len() == heads.len())?;
             let mut stated: Vec<(&'static str, String)> = Vec::new();
             for &(at, name) in &dims {
                 let value = cells.get(at)?;
@@ -184,11 +232,15 @@ fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option
                 }
                 if !values.contains(value) {
                     values.push(value.clone());
+                    if values.len() > MAX_VALUES {
+                        return None;
+                    }
                 }
                 stated.push((name, value.clone()));
             }
             for i in 0..stated.len() {
                 for j in i + 1..stated.len() {
+                    budget.charge_matches(1).ok()?;
                     let combination = Combination { row, first: stated[i].clone(), second: stated[j].clone() };
                     if !combinations.iter().any(|c: &Combination| c.first == combination.first && c.second == combination.second) {
                         combinations.push(combination);
@@ -252,11 +304,16 @@ fn code_only(text: &str) -> String {
             }
             continue;
         }
-        if c[at] == 'r' && matches!(next, Some('"' | '#')) && !c.get(at.wrapping_sub(1)).is_some_and(|p| p.is_alphanumeric() || *p == '_') {
-            let hashes = c[at + 1..].iter().take_while(|ch| **ch == '#').count();
-            if c.get(at + 1 + hashes) == Some(&'"') {
+        // `r"…"`, `br"…"` and `cr"…"`, with any number of hashes.
+        let r_at = if matches!(c[at], 'b' | 'c') && next == Some('r') { at + 1 } else { at };
+        if c[r_at] == 'r'
+            && matches!(c.get(r_at + 1), Some('"' | '#'))
+            && !c.get(at.wrapping_sub(1)).is_some_and(|p| p.is_alphanumeric() || *p == '_')
+        {
+            let hashes = c[r_at + 1..].iter().take_while(|ch| **ch == '#').count();
+            if c.get(r_at + 1 + hashes) == Some(&'"') {
                 let close: Vec<char> = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
-                let mut end = at + 2 + hashes;
+                let mut end = r_at + 2 + hashes;
                 while end < c.len() && !c[end..].starts_with(&close) {
                     end += 1;
                 }
@@ -312,6 +369,13 @@ fn code_only(text: &str) -> String {
 /// established, so nothing is claimed for the file.
 fn rust_tests(path: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Test>> {
     let code = code_only(text);
+    // A `macro_rules!` template can carry test-shaped items that are never expanded.
+    if code
+        .match_indices("macro_rules")
+        .any(|(at, _)| !code[..at].ends_with(|ch: char| ch.is_alphanumeric() || ch == '_'))
+    {
+        return None;
+    }
     let mut tests = Vec::new();
     let mut pending: Vec<String> = Vec::new();
     let mut line: u32 = 1;
@@ -339,6 +403,9 @@ fn rust_tests(path: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Tes
                         _ => {}
                     }
                     end += 1;
+                }
+                if depth > 0 {
+                    return None;
                 }
                 let attr: String = c[start..end.saturating_sub(1)].iter().filter(|ch| !ch.is_whitespace()).collect();
                 if attr.starts_with("cfg") && attr != "cfg(test)" {
@@ -489,7 +556,7 @@ fn read_table(root: &Path, doc: &str, observed: &[Observation], budget: &ScanBud
 }
 
 /// The Rust test files of complete index searches; `None` on any failed, partial or capped search.
-fn test_files(replies: &[serde_json::Value]) -> Option<Vec<String>> {
+fn test_files(replies: &[serde_json::Value], cap: usize) -> Option<Vec<String>> {
     let mut paths: Vec<String> = Vec::new();
     for value in replies {
         let reply: FindReply = serde_json::from_value(value.clone()).ok()?;
@@ -497,7 +564,7 @@ fn test_files(replies: &[serde_json::Value]) -> Option<Vec<String>> {
             || reply.dropped != 0
             || reply.limit_reached.is_some()
             || reply.total != reply.results.len()
-            || reply.results.len() >= SEARCH_LIMIT
+            || reply.results.len() >= cap
         {
             return None;
         }
@@ -615,7 +682,8 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         };
         replies.push(reply);
     }
-    let Some(paths) = test_files(&replies) else {
+    let cap = SEARCH_LIMIT.min(usize::try_from(cx.s.find_text_hits).unwrap_or(SEARCH_LIMIT));
+    let Some(paths) = test_files(&replies, cap) else {
         return nothing();
     };
     let style = Style { wiki: cx.wording.wiki, prefix: cx.wording.prefix, max_bytes: cx.wording.max_bytes };

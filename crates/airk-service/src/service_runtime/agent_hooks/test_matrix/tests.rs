@@ -174,6 +174,10 @@ fn reply(results: Vec<FindResult>) -> FindReply {
     }
 }
 
+fn test_files_full(replies: &[serde_json::Value]) -> Option<Vec<String>> {
+    test_files(replies, SEARCH_LIMIT)
+}
+
 fn json(reply: &FindReply) -> serde_json::Value {
     serde_json::to_value(reply).unwrap()
 }
@@ -302,21 +306,21 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
 #[test]
 fn capped_partial_or_unindexed_searches_refuse_the_inventory() {
     let found = reply(vec![result(FLEET, FileRole::Test), result("server/src/lib.rs", FileRole::Source)]);
-    assert_eq!(test_files(&[json(&found)]), Some(vec![FLEET.to_owned()]));
+    assert_eq!(test_files_full(&[json(&found)]), Some(vec![FLEET.to_owned()]));
     let capped = FindReply { limit_reached: Some(LimitReached::Size), ..found.clone() };
-    assert_eq!(test_files(&[json(&found), json(&capped)]), None);
+    assert_eq!(test_files_full(&[json(&found), json(&capped)]), None);
     let dropped = FindReply { dropped: 2, ..found.clone() };
-    assert_eq!(test_files(&[json(&dropped)]), None);
+    assert_eq!(test_files_full(&[json(&dropped)]), None);
     let more = FindReply { total: 40, ..found.clone() };
-    assert_eq!(test_files(&[json(&more)]), None);
+    assert_eq!(test_files_full(&[json(&more)]), None);
     let full = reply((0..SEARCH_LIMIT).map(|n| result(&format!("t/t{n}.rs"), FileRole::Test)).collect());
-    assert_eq!(test_files(&[json(&full)]), None);
+    assert_eq!(test_files_full(&[json(&full)]), None);
     let unindexed = FindReply { outcome: Outcome::NotIndexed, ..reply(Vec::new()) };
-    assert_eq!(test_files(&[json(&unindexed)]), None);
+    assert_eq!(test_files_full(&[json(&unindexed)]), None);
     let many: Vec<serde_json::Value> = (0..=MAX_FILES)
         .map(|n| json(&reply(vec![result(&format!("t/f{n}.rs"), FileRole::Test)])))
         .collect();
-    assert_eq!(test_files(&many), None);
+    assert_eq!(test_files_full(&many), None);
 }
 
 #[test]
@@ -383,4 +387,66 @@ fn a_secret_shaped_value_or_path_never_appears_in_any_output() {
         &cancel,
     );
     assert!(out.as_deref().is_none_or(|text| !text.contains(canary)), "{out:?}");
+}
+
+fn table_of(doc: &str) -> Option<Table> {
+    let tree = worktree(&[(PLAN, doc)]);
+    read(tree.path(), PLAN, &[lines(PLAN, doc, 1, count(doc))], &AtomicBool::new(false))
+}
+
+#[test]
+fn commented_and_indented_tables_are_not_stated_configurations() {
+    let commented = "# Plan\n\n<!--\n| OS | Runtime |\n| --- | --- |\n| linux | native |\n-->\n";
+    assert_eq!(table_of(commented), None);
+    let inline = "<!-- | OS | Runtime | -->\n| --- | --- |\n| linux | native |\n";
+    assert_eq!(table_of(inline), None);
+    let indented = "Example:\n\n    | OS | Runtime |\n    | --- | --- |\n    | linux | native |\n";
+    assert_eq!(table_of(indented), None);
+}
+
+#[test]
+fn empty_cells_and_malformed_separators_keep_columns_or_refuse() {
+    // An empty OS cell must not shift `linux` into the runtime column.
+    let shifted = "| OS | Runtime | Notes |\n| --- | --- | --- |\n||linux|stable|\n";
+    assert_eq!(table_of(shifted), None);
+    let narrow = "| OS | Runtime |\n| --- |\n| linux | native |\n";
+    assert_eq!(table_of(narrow), None);
+    let ragged = "| OS | Runtime |\n| --- | --- |\n| linux |\n";
+    assert_eq!(table_of(ragged), None);
+}
+
+#[test]
+fn a_repeated_dimension_is_not_a_pair_of_dimensions() {
+    assert_eq!(table_of("| OS | OS |\n| --- | --- |\n| linux | windows |\n"), None);
+}
+
+#[test]
+fn wide_tables_and_many_values_refuse_before_building_pairs() {
+    let heads: String = (0..512).map(|_| "| OS ").collect::<String>() + "|\n";
+    let rule: String = (0..512).map(|_| "| - ").collect::<String>() + "|\n";
+    let row: String = (0..512).map(|n| format!("| v{n} ")).collect::<String>() + "|\n";
+    assert_eq!(table_of(&format!("{heads}{rule}{row}")), None);
+    let many = "| OS | Runtime |\n| --- | --- |\n| a1 | b1 |\n| a2 | b2 |\n| a3 | b3 |\n| a4 | b4 |\n";
+    assert_eq!(table_of(many), None);
+}
+
+#[test]
+fn macro_templates_raw_byte_strings_and_unclosed_attributes_are_not_tests() {
+    let cancel = AtomicBool::new(false);
+    let template = "macro_rules! cases {\n    () => {\n        #[test]\n        fn linux_native() {}\n    };\n}\n";
+    assert_eq!(rust_tests(FLEET, template, &budget(&cancel)), None);
+    let raw = "const SAMPLE: &[u8] = br#\"\"\n#[test]\nfn linux_native() {}\n\"#;\n#[test]\nfn real_check() {}\n";
+    let tests = rust_tests(FLEET, raw, &budget(&cancel)).unwrap();
+    assert_eq!(tests.iter().map(|t| t.name.as_str()).collect::<Vec<_>>(), ["real_check"]);
+    assert_eq!(rust_tests(FLEET, "#[test]\nfn a() {}\n#[", &budget(&cancel)), None);
+}
+
+#[test]
+fn a_reply_at_the_kernel_text_cap_is_a_full_page() {
+    let capped = reply((0..16).map(|n| result(&format!("t/t{n}.rs"), FileRole::Test)).collect());
+    assert_eq!(test_files(&[json(&capped)], 16), None);
+    let under = reply((0..15).map(|n| result(&format!("t/t{n}.rs"), FileRole::Test)).collect());
+    assert_eq!(test_files(&[json(&under)], 16), None, "more than MAX_FILES test files");
+    let few = reply(vec![result(FLEET, FileRole::Test)]);
+    assert_eq!(test_files(&[json(&few)], 16), Some(vec![FLEET.to_owned()]));
 }
