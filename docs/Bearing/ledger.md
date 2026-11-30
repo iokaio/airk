@@ -2004,3 +2004,9 @@ C2 and C3 are migrated.
 - N41 waits on C4's migration (Codex2, next). Codex4 is doing N18 first.
 - Known gap: N37's verbatim public prompt does not activate, because A14's secret guard drops the clues on "shared-credential" (recorded in A53; the guard is unchanged).
 - **Pattern follow-up (A14):** the verbatim public prompts for N37 and N42 do not activate. Each mentions a credential ("shared-credential", "API key"), and A14's secret guard then drops every clue from the prompt. The guard is unchanged. For the replay grading report: decide whether a mention of a credential, as opposed to a credential value, should drop only the matching span. That is a contract change to A14 and needs a recorded decision; it is not a per-case fix.
+
+**Migration batch 4 on feat/bearing:** N1 (`cef6fbc5`, train `31e82b16`; commit IDs only through `GitCommit(VerifiedCommitId)`) and N40 (`a50528e4`, train `8082211b`). The coordinator's check passed: Clippy, CLI Clippy, Nextest 434/434, UI 10/10, native 31/31 (1 skipped), 471 s in total (`target/coord-m6m8.log`).
+- New train inputs: N10 `52f19b74` (M22), N38 `b5838489` (M23), N12 `8e56f5ad` (M24), N42 `c5c3913c` (M25), N18 `305a2576` (M26, new decision A65) and N25 `6841a321` (M27).
+- Replacements from Claude2, on `4b392c0b`, native 31/31: M7 is now N19 `b0c6b2d1` + N8 `ff0ccdd3`, and M10 is now N6 `b5be68f0`.
+- M15 (N29) waits for the train's N3 (M11). Claude2 then adapts its `Role` calls.
+- The first cross-vendor re-review of a migrated case has started: Codex4 is reviewing Claude's N26 `a8c0a271`.
