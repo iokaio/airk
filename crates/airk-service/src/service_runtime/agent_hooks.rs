@@ -617,7 +617,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     {
                         install.push(TaskInstall {
                             root,
-                            payload: TaskPayload::ConfigurationLaunch(launch),
+                            payload: TaskPayload::ConfigurationLaunch(launch.to_owned()),
                         });
                     }
                     if s.fact_upgrade_path

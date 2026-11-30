@@ -203,7 +203,6 @@ const REVIEW_ACCEPTANCE_INTENT: &str = "review_acceptance";
 const DIAGNOSE_INTENT: &str = "diagnose_error";
 const UPDATE_EXPECTATION_INTENT: &str = "update_expectation";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
-const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -284,15 +283,14 @@ impl PromptClues {
     }
 
     /// The single checked Compose launch named in an explicit C3 request.
-    pub fn configuration_launch(&self) -> Option<&'static str> {
+    pub fn configuration_launch(&self) -> Option<&str> {
         if self.intent.as_deref() != Some(CONFIGURATION_INTENT)
             || !self.identifiers.iter().any(|key| key == CONFIGURATION_KEY)
         {
             return None;
         }
-        let mut launches = CONFIGURATION_LAUNCHES
-            .into_iter()
-            .filter(|launch| self.identifiers.iter().any(|item| item == launch));
+        let mut launches = self.identifiers.iter().map(String::as_str)
+            .filter(|item| configuration_label(item).is_some());
         let launch = launches.next()?;
         launches.next().is_none().then_some(launch)
     }
@@ -1080,7 +1078,20 @@ fn error_code(word: &str) -> bool {
 
 /// Recognize one positive leading request with one explicit launch slot. Keeping this grammar
 /// narrow prevents quoted examples, comparisons and a second launch from becoming an instruction.
-fn configuration_request(lower: &str) -> Option<&'static str> {
+fn configuration_label(file: &str) -> Option<&str> {
+    let label = file.strip_prefix("compose.")?.strip_suffix(".yaml")?;
+    configuration_slug(label).then_some(label)
+}
+
+fn configuration_slug(label: &str) -> bool {
+    !label.is_empty()
+        && label.len() <= 48
+        && !matches!(label, "this" | "that" | "any" | "all" | "unknown" | "same")
+        && label.as_bytes()[0].is_ascii_lowercase()
+        && label.bytes().all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+}
+
+fn configuration_request(lower: &str, legacy: bool) -> Option<String> {
     let lower = lower.trim();
     let lower = lower
         .strip_suffix(". tell me which assignment is in effect and where i would edit it.")
@@ -1117,27 +1128,33 @@ fn configuration_request(lower: &str) -> Option<&'static str> {
         .unwrap_or(words);
     let words = words.strip_prefix(&["compose"]).unwrap_or(words);
     let (name, tail) = words.split_first()?;
-    let explicit_file = matches!(
-        code_literal(name),
-        "compose.knowledge.yaml"
-            | "deploy/compose.knowledge.yaml"
-            | "compose.private.yaml"
-            | "deploy/compose.private.yaml"
-    );
+    let requested = code_literal(name);
+    let file = requested.rsplit('/').next()?;
+    let explicit_file = configuration_label(file).is_some();
+    if requested != file {
+        let parent = requested.strip_suffix(file)?.strip_suffix('/')?;
+        if (legacy && parent != "deploy")
+            || parent.split('/').any(|part| !configuration_slug(part))
+        {
+            return None;
+        }
+    }
     let tail = tail.strip_prefix(&["compose"]).unwrap_or(tail);
     if !matches!(tail, ["launch" | "profile" | "deployment"]) && !(tail.is_empty() && explicit_file)
     {
         return None;
     }
-    match code_literal(name) {
-        "knowledge" | "compose.knowledge.yaml" | "deploy/compose.knowledge.yaml" => {
-            Some(CONFIGURATION_LAUNCHES[0])
-        }
-        "private" | "compose.private.yaml" | "deploy/compose.private.yaml" => {
-            Some(CONFIGURATION_LAUNCHES[1])
-        }
-        _ => None,
+    let label = if explicit_file { configuration_label(file)? } else { requested };
+    if !configuration_slug(label) {
+        return None;
     }
+    // Preserve the baseline projection for the setting's own launch and
+    // the private profile. The switched detector accepts other literal names.
+    let (section, _) = CONFIGURATION_KEY.split_once("__")?;
+    if legacy && !label.eq_ignore_ascii_case(section) && label != "private" {
+        return None;
+    }
+    Some(format!("compose.{label}.yaml"))
 }
 
 /// Recognize one leading, positive request to check existing prose against its source. Negations,
@@ -3123,12 +3140,16 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         flag(FACT_CHECK_INTENT, fact_check_request(&in_.selector_lower))
     }),
     (PromptDetector::Configuration, |in_| {
-        configuration_request(&in_.selector_lower).map(|launch| {
-            supplemental(
-                CONFIGURATION_INTENT,
-                vec![CONFIGURATION_KEY.to_owned(), launch.to_owned()],
-            )
-        })
+        let launch = configuration_request(&in_.selector_lower, false)?;
+        let label = configuration_label(&launch)?;
+        // A new launch name is a literal selector, not a product or type name.
+        in_.view.selectors().split_whitespace().any(|word| {
+            let word = code_literal(word.trim_end_matches(['.', '!']));
+            word == label || word.rsplit('/').next() == Some(launch.as_str())
+        }).then(|| supplemental(
+            CONFIGURATION_INTENT,
+            vec![CONFIGURATION_KEY.to_owned(), launch],
+        ))
     }),
     (PromptDetector::Diagnose, |in_| {
         flag(DIAGNOSE_INTENT, diagnose_request(in_.view.keywords()))
@@ -3409,10 +3430,10 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         verb = first.next();
     }
     clues.intent = verb.filter(|v| LEGACY_INTENTS.contains(v)).map(str::to_owned);
-    if let Some(launch) = configuration_request(&lower) {
+    if let Some(launch) = configuration_request(&lower, true) {
         clues.intent = Some(CONFIGURATION_INTENT.to_owned());
         add(&mut clues.identifiers, CONFIGURATION_KEY, MAX_CLUES);
-        add(&mut clues.identifiers, launch, MAX_CLUES);
+        add(&mut clues.identifiers, &launch, MAX_CLUES);
     }
 
     let mut quote = None;
@@ -4151,19 +4172,19 @@ mod tests {
     fn configuration_intent_requires_one_positive_setting_and_named_launch() {
         for (prompt, launch) in [
             (
-                "I need to change what `Knowledge:AllowLocalHttp` is for the `knowledge` launch. Tell me which assignment is in effect and where I would edit it.",
-                "compose.knowledge.yaml",
+                "I need to change what `Knowledge:AllowLocalHttp` is for the `sandbox` launch. Tell me which assignment is in effect and where I would edit it.",
+                "compose.sandbox.yaml",
             ),
             (
-                "Please edit Knowledge__AllowLocalHttp for the private Compose profile.",
-                "compose.private.yaml",
+                "Please edit Knowledge__AllowLocalHttp for the operator Compose profile.",
+                "compose.operator.yaml",
             ),
             (
-                "Change Knowledge:AllowLocalHttp for `deploy/compose.knowledge.yaml`.",
-                "compose.knowledge.yaml",
+                "Change Knowledge:AllowLocalHttp for `profiles/compose.sandbox.yaml`.",
+                "compose.sandbox.yaml",
             ),
         ] {
-            let (_, clues) = extract_prompt(prompt);
+            let (_, clues) = extract_prompt_with_detectors(prompt, &[PromptDetector::Configuration]);
             assert!(clues.valid());
             assert_eq!(clues.intent.as_deref(), Some("change_configuration"));
             assert_eq!(clues.configuration_launch(), Some(launch));
@@ -4175,7 +4196,7 @@ mod tests {
             "Change Knowledge:AllowLocalHttp for the knowledge and private launches.",
             "Change Knowledge:AllowLocalHttp for this launch.",
             "Change Knowledge:AllowLocalHttp for the knowledge launch. Do not edit it.",
-            "Change Knowledge:AllowLocalHttp for the AskTheFiles launch.",
+            "Change Knowledge:AllowLocalHttp for the launch.",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert_ne!(

@@ -1,16 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bind C3 to the live, read-only askthefiles worktree. Recipe and loader
+//! Bind C3 to a documented Compose launch in the live worktree. Recipe and loader
 //! recognition are intentionally narrower than Compose or C# evaluation.
 
 use super::{
     Document, ImageDefaults, Input, Launch, Location, MAX_FILE_BYTES, MAX_PATHS, MAX_TOTAL_BYTES,
-    Outcome, Presence, json_location, json_setting, resolve,
+    Outcome, Presence, resolve_bounded,
 };
 use crate::service_runtime::agent_hooks::{
     Context, HookReason, HookReply, admit_after_read,
     budget::{Resolution, ScanBudget, ScanLimits, StopToken},
     evidence::{Evidence, ReadLimits},
     generated,
+    text::{DataKey, FenceLanguage, OperandKind, TextFormat, structural_spans},
 };
 use airk_core::agent_assist::{
     hook::Observation,
@@ -18,195 +19,275 @@ use airk_core::agent_assist::{
     settings::AssistSettings,
 };
 use airk_core::identity::framed_digest;
-use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
 use tokio::time::Instant;
 
-const PROGRAM: &str = "src/AskTheFiles.Web/Program.cs";
-const APPSETTINGS: &str = "src/AskTheFiles.Web/appsettings.json";
-const OPTIONS: &str = "src/AskTheFiles.Infrastructure/Knowledge/KnowledgeSettings.cs";
-const ASSEMBLY: &str = "AskTheFiles.Web.dll";
-const KNOWLEDGE_DOC: &str = "docs/deployment/knowledge.md";
-const PRIVATE_DOC: &str = "docs/deployment/repeatable-delivery.md";
-const KNOWLEDGE_OVERLAY: &str = "deploy/compose.knowledge.yaml";
-const PRIVATE_PROFILE: &str = "deploy/compose.private.yaml";
-const LOCAL_FILES: [&str; 4] = [
-    "deploy/compose.yaml",
-    "deploy/compose.accounts.yaml",
-    "deploy/compose.integration.yaml",
-    KNOWLEDGE_OVERLAY,
-];
+const PROGRAM: &str = "Program.cs";
+const APPSETTINGS: &str = "appsettings.json";
+const BUILD_FILE: &str = "Dockerfile";
+const BUILD_PROPS: &str = "Directory.Build.props";
+const PROPS_SHAPE: &str = "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>";
+const PROGRAM_SHAPE: &str = "var builder = WebApplication.CreateBuilder(args);\nif (builder.Configuration[\"SecretsDirectory\"] is { Length: > 0 } secretsDirectory)\n    builder.Configuration.AddKeyPerFile(secretsDirectory, optional: false);\nbuilder.AddApprovedKnowledge();\nbuilder.Build().Run();";
+const REGISTRATION_SHAPE: &str = "public static class KnowledgeRegistration\n{\n    public static void AddApprovedKnowledge(this WebApplicationBuilder builder) =>\n        builder.Services.AddOptions<KnowledgeSettings>().BindConfiguration(\"Knowledge\");\n}";
+const OPTIONS_SHAPE: &str =
+    "public sealed class KnowledgeSettings\n{\n    public bool AllowLocalHttp { get; set; }\n}";
+const SCAN_MATCHES: usize = 16 * 1024;
 
-// The audited loader and binding at f8081f521930a5d311896fdd574561d9190cf1d7.
-// Hashes are of public git blobs with CRLF normalized. The exact smaller
-// declarations are an independently recognizable minimal form of that loader.
-const LOADER: [(&str, &str, &str); 5] = [
-    (
-        "Directory.Build.props",
-        "244a68f5f7545aa1d4ff06363ef6e1826ef2249be415d015ed5ead9ed5576848",
-        "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>",
-    ),
-    (
-        "src/AskTheFiles.Web/AskTheFiles.Web.csproj",
-        "db5c717a3af51a3e65b5bffc4fa6170af3f5b39be9b98a690825bbcd3076a8ea",
-        "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><ItemGroup><Compile Include=\"../AskTheFiles.Infrastructure/Knowledge/KnowledgeSettings.cs\" /></ItemGroup></Project>",
-    ),
-    (
-        PROGRAM,
-        "e6ef06d47dcbf51d301916fccd46ffb3fb1e61b658bc905382a44783e08a1cd4",
-        "var builder = WebApplication.CreateBuilder(args);\nif (builder.Configuration[\"SecretsDirectory\"] is { Length: > 0 } secretsDirectory)\n    builder.Configuration.AddKeyPerFile(secretsDirectory, optional: false);\nbuilder.AddApprovedKnowledge();\nbuilder.Build().Run();",
-    ),
-    (
-        "src/AskTheFiles.Web/Security/KnowledgeRegistration.cs",
-        "f0d8699d8f1879e940f1150e9a84b9df3914ff67f8b9a773bc4befaadda002b0",
-        "public static class KnowledgeRegistration\n{\n    public static void AddApprovedKnowledge(this WebApplicationBuilder builder) =>\n        builder.Services.AddOptions<KnowledgeSettings>().BindConfiguration(\"Knowledge\");\n}",
-    ),
-    (
-        OPTIONS,
-        "f12519dcf6097a7ca50d90828fe190bd33bf6d78b9e1f66de833bdffc7ddf86e",
-        "public sealed class KnowledgeSettings\n{\n    public bool AllowLocalHttp { get; set; }\n}",
-    ),
-];
+fn basename(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or(path)
+}
 
-// A local build with a scratch final stage and a literal entrypoint gives a
-// closed image ENV and argv witness. The public fixture's inherited aspnet
-// base does not meet this rule. No image is inspected or fetched.
-const CLOSED_DOCKERFILE: &str = "FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build\nWORKDIR /source\nCOPY . .\nRUN [\"dotnet\", \"publish\", \"src/AskTheFiles.Web/AskTheFiles.Web.csproj\", \"-o\", \"/publish\"]\nFROM scratch\nCOPY --from=build /usr/share/dotnet/ /usr/share/dotnet/\nCOPY --from=build /publish/ /app/\nWORKDIR /app\nENTRYPOINT [\"/usr/share/dotnet/dotnet\", \"AskTheFiles.Web.dll\"]";
+fn portable(path: &str) -> bool {
+    path.len() <= 240
+        && path.split('/').all(|part| {
+            !part.is_empty()
+                && !matches!(part, "." | "..")
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        })
+}
 
-#[derive(Clone, Copy)]
-enum Recipe {
-    Knowledge,
-    Private,
+struct Recipe {
+    identity: String,
 }
 
 impl Recipe {
     fn new(identity: &str) -> Option<Self> {
-        match identity {
-            "compose.knowledge.yaml" => Some(Self::Knowledge),
-            "compose.private.yaml" => Some(Self::Private),
-            _ => None,
-        }
+        let label = identity.strip_prefix("compose.")?.strip_suffix(".yaml")?;
+        (!label.is_empty()
+            && label.len() <= 48
+            && label
+                .bytes()
+                .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-'))
+        .then(|| Self {
+            identity: identity.into(),
+        })
     }
 
-    fn label(self) -> &'static str {
-        match self {
-            Self::Knowledge => "knowledge",
-            Self::Private => "private",
-        }
+    fn label(&self) -> &str {
+        &self.identity["compose.".len()..self.identity.len() - ".yaml".len()]
     }
 
-    fn profile(self) -> &'static str {
-        match self {
-            Self::Knowledge => KNOWLEDGE_OVERLAY,
-            Self::Private => PRIVATE_PROFILE,
-        }
+    fn document(&self) -> String {
+        format!("docs/deployment/{}.md", self.label())
     }
 
-    fn document(self) -> &'static str {
-        match self {
-            Self::Knowledge => KNOWLEDGE_DOC,
-            Self::Private => PRIVATE_DOC,
-        }
+    fn matches_read(&self, path: &str) -> bool {
+        matches!(basename(path), PROGRAM | APPSETTINGS) || basename(path) == self.identity
     }
 
-    fn inputs(self, text: &str) -> Option<Vec<&'static str>> {
-        match self {
-            Self::Knowledge => knowledge_recipe(text),
-            Self::Private => {
-                let identifies_private = text.lines().any(|line| {
-                    line.starts_with(
-                        "2. Copy [compose.private.yaml](../../deploy/compose.private.yaml),",
-                    ) && line.contains("operator-controlled directory")
-                        && line.ends_with("Never combine this profile with development overlays.")
-                });
-                identifies_private.then(|| vec![PRIVATE_PROFILE])
+    fn inputs(&self, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
+        const MAX_RECIPE_LINES: usize = 16;
+        let layout = structural_spans(text.as_bytes(), TextFormat::Markdown, budget).ok()?;
+        if layout
+            .live
+            .first()
+            .is_some_and(|line| line.line == 1 && matches!(line.text.trim(), "---" | "+++"))
+        {
+            return None;
+        }
+        let mut resolved = None;
+        for operand in budget.iter(layout.operands) {
+            let operand = operand.ok()?;
+            if !matches!(
+                operand.kind,
+                OperandKind::Fence(FenceLanguage::PowerShell | FenceLanguage::Ps1)
+            ) {
+                continue;
+            }
+            let mut rows = Vec::new();
+            for row in budget.iter(operand.text.lines()) {
+                let row = row.ok()?;
+                if rows.len() == MAX_RECIPE_LINES {
+                    return None;
+                }
+                rows.push(row);
+            }
+            if let Some(files) = self.compose_args(&rows, budget)
+                && resolved.replace(files).is_some()
+            {
+                return None;
             }
         }
+        budget.checkpoint().ok()?;
+        resolved
     }
 
-    fn matches_read(self, path: &str) -> bool {
-        matches!(path, PROGRAM | APPSETTINGS) || path == self.profile()
+    fn compose_args(&self, rows: &[&str], budget: &ScanBudget<'_>) -> Option<Vec<String>> {
+        let (definition, body) = rows.split_first()?;
+        let definition = definition.strip_prefix("$compose = @(")?;
+        let end = if definition.ends_with(')') {
+            0
+        } else {
+            let mut end = None;
+            for entry in budget.iter(body.iter().enumerate()) {
+                let (index, row) = entry.ok()?;
+                if row.ends_with(')') {
+                    end = Some(index + 1);
+                    break;
+                }
+            }
+            end?
+        };
+        let mut pieces = vec![definition];
+        pieces.extend_from_slice(body.get(..end)?);
+        let invocation = body.get(end..)?;
+        let commands = match invocation {
+            [
+                "docker @compose build web",
+                "docker @compose run --rm migrate",
+                rest @ ..,
+            ]
+            | ["docker @compose build web", rest @ ..] => rest,
+            rest => rest,
+        };
+        if commands != ["docker @compose up -d --wait"] {
+            return None;
+        }
+        let joined = pieces.join("\n");
+        let mut words = Vec::new();
+        for word in budget.iter(joined.strip_suffix(')')?.split(',')) {
+            if words.len() == 11 {
+                return None;
+            }
+            let word = word.ok()?.trim().strip_prefix('\'')?.strip_suffix('\'')?;
+            if word.contains('\'') {
+                return None;
+            }
+            words.push(word);
+        }
+        let mut args = words.strip_prefix(&["compose"])?;
+        if let ["--env-file", path, rest @ ..] = args {
+            if !portable(path) {
+                return None;
+            }
+            args = rest;
+        }
+        let (pairs, remainder) = args.as_chunks::<2>();
+        if !remainder.is_empty() || !(1..=4).contains(&pairs.len()) {
+            return None;
+        }
+        let mut files = Vec::new();
+        let mut distinct = std::collections::BTreeSet::new();
+        for pair in budget.iter(pairs) {
+            let &[flag, path] = pair.ok()?;
+            if flag != "-f" || !portable(path) || !path.ends_with(".yaml") || !distinct.insert(path)
+            {
+                return None;
+            }
+            files.push(path.to_owned());
+        }
+        (basename(files.last()?) == self.identity).then_some(files)
     }
 }
 
-fn knowledge_recipe(text: &str) -> Option<Vec<&'static str>> {
-    let mut blocks = text
-        .split("\n```powershell\n")
-        .skip(1)
-        .filter_map(|block| block.split_once("\n```").map(|(code, _)| code))
-        .filter(|code| {
-            code.lines()
-                .any(|line| line == "docker @compose up -d --wait")
-        });
-    let block = blocks.next()?;
-    if blocks.next().is_some() {
-        return None;
+fn normalize_include(parent: &str, include: &str) -> Option<String> {
+    let mut parts: Vec<_> = parent.split('/').collect();
+    for component in include.split('/') {
+        if component == ".." {
+            parts.pop()?;
+        } else if portable(component) {
+            parts.push(component);
+        } else {
+            return None;
+        }
     }
-    let (setup, definition) = block.split_once("\n$compose = @(")?;
-    if setup.trim() != "./scripts/Initialize-LocalAccounts.ps1" {
-        return None;
+    let path = parts.join("/");
+    (portable(&path) && basename(&path) == "KnowledgeSettings.cs").then_some(path)
+}
+
+fn publish_project(dockerfile: &str, budget: &ScanBudget<'_>) -> Option<String> {
+    let mut project = None;
+    for row in budget.iter(dockerfile.lines()) {
+        let Some(args) = row.ok()?.trim().strip_prefix("RUN [") else {
+            continue;
+        };
+        let args: Vec<String> = serde_json::from_str(&format!("[{args}")).ok()?;
+        let [dotnet, publish, path, output, directory] = args.as_slice() else {
+            continue;
+        };
+        if dotnet == "dotnet"
+            && publish == "publish"
+            && output == "-o"
+            && directory == "/publish"
+            && (!portable(path) || project.replace(path.clone()).is_some())
+        {
+            return None;
+        }
     }
-    let (array, invocation) = definition.split_once(")\n")?;
-    let (through_build, after_build) = invocation.split_once('\n')?;
-    let after_build = after_build
-        .strip_prefix("docker @compose run --rm migrate\n")
-        .unwrap_or(after_build);
-    if through_build != "docker @compose build web"
-        || !after_build.starts_with("docker @compose up -d --wait")
+    project
+}
+
+fn build_project(
+    returned: &[Observation],
+    dockerfile: Option<&str>,
+    budget: &ScanBudget<'_>,
+) -> Option<String> {
+    budget.charge_matches(returned.len()).ok()?;
+    let mut observed = returned.iter().filter_map(|item| {
+        let (parent, name) = item.path.rsplit_once('/')?;
+        (portable(parent) && matches!(name, PROGRAM | APPSETTINGS))
+            .then(|| format!("{parent}/{}.csproj", basename(parent)))
+    });
+    let project = observed
+        .next()
+        .or_else(|| publish_project(dockerfile?, budget))?;
+    observed.all(|path| path == project).then_some(project)
+}
+
+fn loader_sources(
+    reader: &mut Files<'_>,
+    project: &str,
+    budget: &ScanBudget<'_>,
+) -> Option<(String, String, usize)> {
+    let (parent, _) = project.rsplit_once('/')?;
+    let manifest = reader.load(project).ok()??;
+    let inherit = reader.load(BUILD_PROPS).ok()?;
+    if inherit
+        .as_deref()
+        .is_some_and(|text| text.trim() != PROPS_SHAPE)
     {
         return None;
     }
-    let mut launches = invocation
-        .lines()
-        .filter(|line| line.starts_with("docker @compose up "));
-    if launches.next() != Some("docker @compose up -d --wait")
-        || launches.next().is_some()
-        || invocation
-            .lines()
-            .filter(|line| *line == "docker @compose build web")
-            .count()
-            != 1
-        || block
-            .lines()
-            .filter(|line| line.starts_with("$compose"))
-            .count()
-            != 1
+    let manifest = manifest
+        .trim()
+        .strip_prefix("<Project Sdk=\"Microsoft.NET.Sdk.Web\">")?;
+    let explicit = "<PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup>";
+    let manifest = match manifest.strip_prefix(explicit) {
+        Some(rest) => rest,
+        None if inherit.is_some() => manifest,
+        None => return None,
+    };
+    let include = manifest
+        .strip_prefix("<ItemGroup><Compile Include=\"")?
+        .strip_suffix("\" /></ItemGroup></Project>")?;
+    let options = normalize_include(parent, include)?;
+    let program = reader.load(&format!("{parent}/{PROGRAM}")).ok()??;
+    let registration = reader
+        .load(&format!("{parent}/Security/KnowledgeRegistration.cs"))
+        .ok()??;
+    let settings = reader.load(&options).ok()??;
+    if program.replace("\r\n", "\n").trim() != PROGRAM_SHAPE
+        || registration.replace("\r\n", "\n").trim() != REGISTRATION_SHAPE
+        || settings.replace("\r\n", "\n").trim() != OPTIONS_SHAPE
     {
         return None;
     }
-    let tokens = array
-        .split(',')
-        .map(|word| {
-            let word = word.trim().strip_prefix('\'')?.strip_suffix('\'')?;
-            (!word.contains('\'')).then_some(word)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let files = tokens.strip_prefix(&[
-        "compose",
-        "--env-file",
-        "artifacts/local-accounts/compose.env",
-    ])?;
-    let (chunks, remainder) = files.as_chunks::<2>();
-    if !remainder.is_empty() || chunks.len() != LOCAL_FILES.len() {
-        return None;
+    let layout = structural_spans(settings.as_bytes(), TextFormat::CSharp, budget).ok()?;
+    let mut line = None;
+    for span in budget.iter(layout.live) {
+        let span = span.ok()?;
+        if span.text.trim() == "public bool AllowLocalHttp { get; set; }" {
+            line = Some(span.line);
+            break;
+        }
     }
-    let ordered = chunks
-        .iter()
-        .map(|pair| {
-            (pair[0] == "-f").then_some(())?;
-            LOCAL_FILES.into_iter().find(|path| *path == pair[1])
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let mut distinct = ordered.clone();
-    distinct.sort_unstable();
-    distinct.dedup();
-    (distinct.len() == LOCAL_FILES.len()
-        && ordered.first() == Some(&LOCAL_FILES[0])
-        && ordered.last() == Some(&KNOWLEDGE_OVERLAY))
-    .then_some(ordered)
+    let line = line?;
+    Some((program, options, line))
 }
 
 pub(in crate::service_runtime::agent_hooks) struct Files<'a>(Evidence<'a>);
@@ -233,36 +314,89 @@ impl<'a> Files<'a> {
     }
 }
 
-fn matching_anchor(recipe: Recipe, returned: &[Observation], documents: &[Document<'_>]) -> bool {
-    documents.iter().any(|doc| {
+fn matching_anchor(
+    recipe: &Recipe,
+    returned: &[Observation],
+    documents: &[Document<'_>],
+    budget: &ScanBudget<'_>,
+) -> Option<bool> {
+    for doc in budget.iter(documents) {
+        let doc = doc.ok()?;
         if !recipe.matches_read(doc.path) {
-            return false;
+            continue;
         }
-        let observed = returned.iter().filter(|item| item.path == doc.path).cloned().collect::<Vec<_>>();
-        let Some(seen) = generated::observed_lines(doc.text, &observed) else {
-            return false;
-        };
-        if doc.path == APPSETTINGS {
-            return serde_json::from_str(doc.text).ok()
-                .and_then(|root| json_setting(&root).ok().flatten())
-                .is_some_and(|value| seen.contains(&(json_location(*doc, value).line as u32)));
-        }
-        doc.text.lines().enumerate().any(|(i, line)| {
-            seen.contains(&((i + 1) as u32)) && if doc.path == PROGRAM {
-                line.trim() == "var builder = WebApplication.CreateBuilder(args);"
-                    || line.trim() == "builder.Configuration.AddKeyPerFile(secretsDirectory, optional: false);"
-            } else {
-                line.trim() == "web:" || line.contains("Knowledge__AllowLocalHttp")
+        let mut observed = Vec::new();
+        for item in budget.iter(returned) {
+            let item = item.ok()?;
+            if item.path == doc.path {
+                observed.push(item.clone());
             }
-        })
-    })
+        }
+        let Some(seen) = generated::observed_lines_bounded(doc.text, &observed, budget) else {
+            budget.checkpoint().ok()?;
+            continue;
+        };
+        let matches = match basename(doc.path) {
+            APPSETTINGS => {
+                let layout =
+                    structural_spans(doc.text.as_bytes(), TextFormat::Json, budget).ok()?;
+                let mut setting = None;
+                for value in budget.iter(layout.values) {
+                    let value = value.ok()?;
+                    let matches = match value.path.as_slice() {
+                        [DataKey::Key(key)] => key.eq_ignore_ascii_case(super::KEY),
+                        [DataKey::Key(section), DataKey::Key(key)] => {
+                            section.eq_ignore_ascii_case("Knowledge")
+                                && key.eq_ignore_ascii_case("AllowLocalHttp")
+                        }
+                        _ => false,
+                    };
+                    if matches && setting.replace(u32::try_from(value.line).ok()?).is_some() {
+                        return None;
+                    }
+                }
+                setting.is_some_and(|line| seen.contains(&line))
+            }
+            PROGRAM => {
+                let layout =
+                    structural_spans(doc.text.as_bytes(), TextFormat::CSharp, budget).ok()?;
+                let mut found = false;
+                for span in budget.iter(layout.live) {
+                    let span = span.ok()?;
+                    if seen.contains(&u32::try_from(span.line).ok()?)
+                        && matches!(
+                            span.text.trim(),
+                            "var builder = WebApplication.CreateBuilder(args);"
+                                | "builder.Configuration.AddKeyPerFile(secretsDirectory, optional: false);"
+                        )
+                    {
+                        found = true;
+                        break;
+                    }
+                }
+                found
+            }
+            _ => super::compose::profile_line(*doc, "web", budget)
+                .is_some_and(|line| seen.contains(&line)),
+        };
+        if matches {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
-fn closed_image(recipe: Recipe, dockerfile: Option<&str>) -> Option<ImageDefaults<'static>> {
-    (matches!(recipe, Recipe::Knowledge)
-        && dockerfile.is_some_and(|text| text.replace("\r\n", "\n").trim() == CLOSED_DOCKERFILE))
-    .then_some(ImageDefaults {
-        reference: "askthefiles:local",
+fn closed_image<'a>(
+    reference: &'a str,
+    project: &str,
+    assembly: &str,
+    dockerfile: Option<&str>,
+) -> Option<ImageDefaults<'a>> {
+    let expected = format!(
+        "FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build\nWORKDIR /source\nCOPY . .\nRUN [\"dotnet\", \"publish\", \"{project}\", \"-o\", \"/publish\"]\nFROM scratch\nCOPY --from=build /usr/share/dotnet/ /usr/share/dotnet/\nCOPY --from=build /publish/ /app/\nWORKDIR /app\nENTRYPOINT [\"/usr/share/dotnet/dotnet\", \"{assembly}\"]"
+    );
+    (dockerfile?.replace("\r\n", "\n").trim() == expected).then_some(ImageDefaults {
+        reference,
         dotnet_entrypoint: true,
         empty_command: true,
         requires_root_dockerfile: true,
@@ -283,7 +417,7 @@ fn prepare(
     let budget = ScanBudget::new(
         StopToken::new(cancel, None),
         ScanLimits {
-            matches: MAX_PATHS,
+            matches: SCAN_MATCHES,
             bytes: MAX_TOTAL_BYTES,
         },
     );
@@ -297,87 +431,74 @@ fn prepare_bounded(
     budget: &ScanBudget<'_>,
 ) -> Option<Prepared> {
     let mut reader = Files::with_token(root, budget.token()).ok()?;
-    let document = reader.load(recipe.document()).ok()??.replace("\r\n", "\n");
-    let paths = recipe.inputs(&document)?;
-
-    let loader = budget
-        .iter(&LOADER)
-        .map(|result| {
-            let (path, _, _) = result.ok()?;
-            let source = reader.load(path).ok()??;
-            budget.charge_bytes(source.len()).ok()?;
-            Some(source)
-        })
-        .collect::<Option<Vec<_>>>()?;
-    let (mut pinned, mut minimal) = (true, true);
-    for ((_, digest, shape), source) in LOADER.iter().zip(&loader) {
-        let normalized = source.replace("\r\n", "\n");
-        pinned &= format!("{:x}", Sha256::digest(normalized.as_bytes())) == *digest;
-        minimal &= normalized.trim() == *shape;
-    }
-    if !pinned && !minimal {
-        return None;
-    }
-    let property = loader[4]
-        .lines()
-        .position(|line| line.trim() == "public bool AllowLocalHttp { get; set; }")?
-        + 1;
-    let appsettings = reader.load(APPSETTINGS).ok()?;
+    let document = reader.load(&recipe.document()).ok()??;
+    let paths = recipe.inputs(&document, budget)?;
+    let dockerfile = reader.load(BUILD_FILE).ok()?;
+    let project = build_project(returned, dockerfile.as_deref(), budget)?;
+    let (parent, _) = project.rsplit_once('/')?;
+    let (program, options_path, property) = loader_sources(&mut reader, &project, budget)?;
+    let assembly = format!("{}.dll", basename(&project).strip_suffix(".csproj")?);
+    let program_path = format!("{parent}/{PROGRAM}");
+    let settings_path = format!("{parent}/{APPSETTINGS}");
+    let appsettings = reader.load(&settings_path).ok()?;
     let compose_sources = paths
         .iter()
         .map(|path| reader.load(path).ok().flatten())
         .collect::<Option<Vec<_>>>()?;
     let compose = paths
-        .into_iter()
+        .iter()
         .zip(&compose_sources)
         .map(|(path, text)| Document { path, text })
         .collect::<Vec<_>>();
     let mut anchors = compose.clone();
     anchors.push(Document {
-        path: PROGRAM,
-        text: &loader[2],
+        path: &program_path,
+        text: &program,
     });
     if let Some(text) = &appsettings {
         anchors.push(Document {
-            path: APPSETTINGS,
+            path: &settings_path,
             text,
         });
     }
-    if !matching_anchor(recipe, returned, &anchors) {
+    if !matching_anchor(&recipe, returned, &anchors, budget)? {
         return None;
     }
-    let dockerfile = if matches!(recipe, Recipe::Knowledge) {
-        reader.load("Dockerfile").ok()?
-    } else {
-        None
-    };
+    let image = (compose.first()?.path.split('/').count() == 2 && dockerfile.is_some())
+        .then(|| {
+            let mut layers = super::compose::Merged::default();
+            for doc in budget.iter(&compose) {
+                layers.merge(super::compose::read(*doc.ok()?, "web", budget).ok()?);
+            }
+            layers.image_reference().map(str::to_owned)
+        })
+        .flatten();
     let launch = Launch {
         service: "web",
-        application: ASSEMBLY,
+        application: &assembly,
         files: &compose,
-        image: closed_image(recipe, dockerfile.as_deref()),
+        image: image.as_deref().and_then(|reference| {
+            closed_image(reference, &project, &assembly, dockerfile.as_deref())
+        }),
         mounts: Presence::Unobserved,
         directory: None,
-        user_secrets: if minimal {
-            Presence::RuledOut
-        } else {
-            Presence::Unobserved
-        },
+        user_secrets: Presence::RuledOut,
         app_named_json: Presence::Unobserved,
         host_fallback: Presence::Unobserved,
         environment_json: Input::Unobserved,
         appsettings: appsettings.as_deref().map_or(Input::Absent, |text| {
             Input::Observed(Document {
-                path: APPSETTINGS,
+                path: &settings_path,
                 text,
             })
         }),
         property_default: Location {
-            path: OPTIONS,
+            path: &options_path,
             line: property,
         },
     };
-    let result = resolve(&launch);
+    let result = resolve_bounded(&launch, budget);
+    budget.checkpoint().ok()?;
     if matches!(
         result,
         Outcome::Conditional {
@@ -423,10 +544,14 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         let slot = hooks
             .sessions
             .task_slot(cx.key, TaskKind::ConfigurationLaunch, root)?;
-        let &TaskPayload::ConfigurationLaunch(name) = slot.payload else {
+        let TaskPayload::ConfigurationLaunch(name) = &slot.payload else {
             return None;
         };
-        (name, admitted_recipe(cx.s, name, returned)?, slot.id)
+        (
+            name.clone(),
+            admitted_recipe(cx.s, name, returned)?,
+            slot.id,
+        )
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let Ok(mut job) = Resolution::begin(
@@ -443,7 +568,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let Ok(Some(prepared)) = job
         .blocking(
             ScanLimits {
-                matches: MAX_PATHS,
+                matches: SCAN_MATCHES,
                 bytes: MAX_TOTAL_BYTES,
             },
             move |budget| prepare_bounded(&root_path, recipe, &returned, budget),

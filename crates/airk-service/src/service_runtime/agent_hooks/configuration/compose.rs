@@ -3,7 +3,11 @@ use super::{
     Blocker, Document, Evidence, KEY, Launch, Layer, Location, Presence, Provider, SELECTOR,
     unknown_layer,
 };
-use std::collections::{BTreeMap, BTreeSet};
+use crate::service_runtime::agent_hooks::budget::{ScanBudget, ScanLimits, StopToken};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::atomic::AtomicBool,
+};
 
 #[derive(Clone, Copy)]
 struct Row<'a> {
@@ -21,11 +25,17 @@ struct Field<'a, 'r> {
 
 // Split only outside quotes. Inline comments require preceding whitespace.
 // A colon is a block mapping separator only before whitespace or end of line.
-fn separators(text: &str, delimiter: u8, first_only: bool) -> Result<Vec<usize>, Blocker> {
+fn separators(
+    text: &str,
+    delimiter: u8,
+    first_only: bool,
+    scan: &ScanBudget<'_>,
+) -> Result<Vec<usize>, Blocker> {
     let mut result = Vec::new();
     let mut bytes = text.bytes().enumerate().peekable();
     let mut quote = None;
     while let Some((i, b)) = bytes.next() {
+        scan.checkpoint().map_err(|_| Blocker::TotalLimit)?;
         if let Some(mark) = quote {
             if (mark == b'"' && b == b'\\')
                 || (mark == b'\'' && b == mark && bytes.peek().is_some_and(|&(_, n)| n == mark))
@@ -61,16 +71,22 @@ fn separators(text: &str, delimiter: u8, first_only: bool) -> Result<Vec<usize>,
     Ok(result)
 }
 
-fn rows(text: &str) -> Result<Vec<Row<'_>>, Blocker> {
+fn rows<'a>(text: &'a str, scan: &ScanBudget<'_>) -> Result<Vec<Row<'a>>, Blocker> {
     let mut rows = Vec::new();
     let mut indents = vec![0];
-    for (index, line) in text.lines().enumerate() {
+    for indexed in scan.iter(text.lines().enumerate()) {
+        let (index, line) = indexed.map_err(|_| Blocker::TotalLimit)?;
+        if line.len() > 1024 {
+            return Err(Blocker::FileLimit);
+        }
+        scan.charge_bytes(line.len())
+            .map_err(|_| Blocker::TotalLimit)?;
         if line.contains('\t') {
             return Err(Blocker::Indentation);
         }
         let text = line.trim_start_matches(' ');
         let indent = line.len() - text.len();
-        let comment = separators(text, b'#', true)?
+        let comment = separators(text, b'#', true, scan)?
             .first()
             .copied()
             .unwrap_or(text.len());
@@ -101,7 +117,8 @@ fn rows(text: &str) -> Result<Vec<Row<'_>>, Blocker> {
     Ok(rows)
 }
 
-fn scalar(text: &str) -> Result<String, Blocker> {
+fn scalar(text: &str, scan: &ScanBudget<'_>) -> Result<String, Blocker> {
+    scan.checkpoint().map_err(|_| Blocker::TotalLimit)?;
     let text = text.trim();
     let first = text.as_bytes().first().copied();
     match first {
@@ -117,6 +134,7 @@ fn scalar(text: &str) -> Result<String, Blocker> {
             let mut chunks = body.split('\'');
             let mut value = chunks.next().unwrap_or_default().to_owned();
             while let Some(gap) = chunks.next() {
+                scan.checkpoint().map_err(|_| Blocker::TotalLimit)?;
                 if !gap.is_empty() {
                     return Err(Blocker::ComposeStructure);
                 }
@@ -128,7 +146,7 @@ fn scalar(text: &str) -> Result<String, Blocker> {
         _ if text == "-"
             || text.starts_with("- ")
             || text.contains(['[', ']'])
-            || !separators(text, b':', true)?.is_empty() =>
+            || !separators(text, b':', true, scan)?.is_empty() =>
         {
             Err(Blocker::ComposeStructure)
         }
@@ -136,15 +154,18 @@ fn scalar(text: &str) -> Result<String, Blocker> {
     }
 }
 
-fn mapping<'a, 'r>(mut rows: &'r [Row<'a>]) -> Result<Vec<Field<'a, 'r>>, Blocker> {
+fn mapping<'a, 'r>(
+    mut rows: &'r [Row<'a>],
+    scan: &ScanBudget<'_>,
+) -> Result<Vec<Field<'a, 'r>>, Blocker> {
     let mut fields = Vec::new();
     let mut seen = BTreeSet::new();
     while let Some((&row, rest)) = rows.split_first() {
-        let at = separators(row.text, b':', true)?
+        let at = separators(row.text, b':', true, scan)?
             .first()
             .copied()
             .ok_or(Blocker::ComposeStructure)?;
-        let name = scalar(&row.text[..at])?;
+        let name = scalar(&row.text[..at], scan)?;
         if name == "<<" {
             return Err(Blocker::YamlExtension);
         }
@@ -175,12 +196,12 @@ fn mapping<'a, 'r>(mut rows: &'r [Row<'a>]) -> Result<Vec<Field<'a, 'r>>, Blocke
     Ok(fields)
 }
 
-fn block<'a, 'r>(field: &Field<'a, 'r>) -> Result<&'r [Row<'a>], Blocker> {
+fn block<'a, 'r>(field: &Field<'a, 'r>, scan: &ScanBudget<'_>) -> Result<&'r [Row<'a>], Blocker> {
     if field.value.is_empty() && !field.children.is_empty() {
         Ok(field.children)
     } else {
         if !field.value.is_empty() {
-            scalar(field.value)?;
+            scalar(field.value, scan)?;
         }
         Err(Blocker::ComposeStructure)
     }
@@ -196,7 +217,11 @@ struct Atom<'a> {
     at: Location<'a>,
 }
 
-fn argv<'a>(path: &'a str, field: &Field<'_, '_>) -> Result<Vec<Atom<'a>>, Blocker> {
+fn argv<'a>(
+    path: &'a str,
+    field: &Field<'_, '_>,
+    scan: &ScanBudget<'_>,
+) -> Result<Vec<Atom<'a>>, Blocker> {
     let mut atoms = Vec::new();
     if let Some(flow) = field.value.strip_prefix('[') {
         let body = flow
@@ -208,12 +233,12 @@ fn argv<'a>(path: &'a str, field: &Field<'_, '_>) -> Result<Vec<Atom<'a>>, Block
         }
         if !body.is_empty() {
             let mut start = 0;
-            for end in separators(body, b',', false)?
+            for end in separators(body, b',', false, scan)?
                 .into_iter()
                 .chain([body.len()])
             {
                 atoms.push(Atom {
-                    value: scalar(&body[start..end])?,
+                    value: scalar(&body[start..end], scan)?,
                     at: Location {
                         path,
                         line: field.row.line,
@@ -223,14 +248,14 @@ fn argv<'a>(path: &'a str, field: &Field<'_, '_>) -> Result<Vec<Atom<'a>>, Block
             }
         }
     } else {
-        let rows = block(field)?;
+        let rows = block(field, scan)?;
         let indent = rows[0].indent;
         for row in rows {
             if row.indent != indent {
                 return Err(Blocker::Indentation);
             }
             atoms.push(Atom {
-                value: scalar(list_item(row.text).ok_or(Blocker::Arguments)?)?,
+                value: scalar(list_item(row.text).ok_or(Blocker::Arguments)?, scan)?,
                 at: Location {
                     path,
                     line: row.line,
@@ -283,8 +308,9 @@ fn environment<'a>(
     path: &'a str,
     field: &Field<'_, '_>,
     is_relevant: impl Fn(&str) -> bool,
+    scan: &ScanBudget<'_>,
 ) -> Result<Variables<'a>, Blocker> {
-    let rows = block(field)?;
+    let rows = block(field, scan)?;
     let mut values = BTreeMap::new();
     let mut seen = BTreeSet::new();
     if let Some(first) = rows.first().filter(|row| list_item(row.text).is_some()) {
@@ -292,7 +318,7 @@ fn environment<'a>(
             if row.indent != first.indent {
                 return Err(Blocker::Indentation);
             }
-            let item = scalar(list_item(row.text).ok_or(Blocker::ComposeStructure)?)?;
+            let item = scalar(list_item(row.text).ok_or(Blocker::ComposeStructure)?, scan)?;
             let (key, value) = item
                 .split_once('=')
                 .map_or((item.as_str(), None), |(k, v)| (k, Some(v)));
@@ -311,13 +337,13 @@ fn environment<'a>(
             )?;
         }
     } else {
-        for field in mapping(rows)? {
+        for field in mapping(rows, scan)? {
             if !field.children.is_empty() {
                 return Err(Blocker::MultilineScalar);
             }
             let value = match field.value {
                 "" | "~" | "null" | "Null" | "NULL" => Err(Blocker::Interpolation),
-                value => scalar(value),
+                value => scalar(value, scan),
             };
             if !is_relevant(&field.name)
                 && let Err(blocker) = value
@@ -347,25 +373,42 @@ pub(in crate::service_runtime::agent_hooks) fn environment_locations(
     text: &str,
     setting: &str,
 ) -> Result<Vec<u32>, &'static str> {
-    fn inspect(path: &str, text: &str, setting: &str) -> Result<Vec<u32>, Blocker> {
-        let root = rows(text)?;
+    let cancel = AtomicBool::new(false);
+    let scan = ScanBudget::new(
+        StopToken::new(&cancel, None),
+        ScanLimits {
+            matches: 16 * 1024,
+            bytes: 128 * 1024,
+        },
+    );
+    fn inspect(
+        path: &str,
+        text: &str,
+        setting: &str,
+        scan: &ScanBudget<'_>,
+    ) -> Result<Vec<u32>, Blocker> {
+        let root = rows(text, scan)?;
         let mut locations = Vec::new();
-        for field in mapping(&root)? {
+        for field in mapping(&root, scan)? {
             if matches!(field.name.as_str(), "include" | "extends") {
                 return Err(Blocker::ExternalCompose);
             }
             if field.name != "services" {
                 continue;
             }
-            for service in mapping(block(&field)?)? {
-                for field in mapping(block(&service)?)? {
+            for service in mapping(block(&field, scan)?, scan)? {
+                for field in mapping(block(&service, scan)?, scan)? {
                     match field.name.as_str() {
                         "extends" | "include" => return Err(Blocker::ExternalCompose),
                         "env_file" => return Err(Blocker::EnvFile),
                         "environment" => {
-                            for variable in
-                                environment(path, &field, |key| key.eq_ignore_ascii_case(setting))?
-                                    .values()
+                            for variable in environment(
+                                path,
+                                &field,
+                                |key| key.eq_ignore_ascii_case(setting),
+                                scan,
+                            )?
+                            .values()
                             {
                                 locations.push(
                                     u32::try_from(variable.at.line)
@@ -380,7 +423,7 @@ pub(in crate::service_runtime::agent_hooks) fn environment_locations(
         }
         Ok(locations)
     }
-    inspect(path, text, setting).map_err(Blocker::name)
+    inspect(path, text, setting, &scan).map_err(Blocker::name)
 }
 
 #[derive(Default)]
@@ -395,18 +438,22 @@ pub(super) struct Merged<'a> {
     blockers: BTreeSet<Blocker>,
 }
 
-pub(super) fn read<'a>(doc: Document<'a>, service: &str) -> Result<Merged<'a>, Blocker> {
+pub(super) fn read<'a>(
+    doc: Document<'a>,
+    service: &str,
+    scan: &ScanBudget<'_>,
+) -> Result<Merged<'a>, Blocker> {
     let mut found = Merged::default();
-    for field in mapping(&rows(doc.text)?)? {
+    for field in mapping(&rows(doc.text, scan)?, scan)? {
         match field.name.as_str() {
             "include" | "extends" => {
                 found.blockers.insert(Blocker::ExternalCompose);
             }
             "services" => {
-                for field in mapping(block(&field)?)? {
+                for field in mapping(block(&field, scan)?, scan)? {
                     if field.name == service {
                         found.seen_service = true;
-                        read_service(doc.path, block(&field)?, &mut found)?;
+                        read_service(doc.path, block(&field, scan)?, &mut found, scan)?;
                     }
                 }
             }
@@ -424,21 +471,25 @@ fn read_service<'a>(
     path: &'a str,
     rows: &[Row<'_>],
     found: &mut Merged<'a>,
+    scan: &ScanBudget<'_>,
 ) -> Result<(), Blocker> {
-    for field in mapping(rows)? {
+    for field in mapping(rows, scan)? {
         let result = match field.name.as_str() {
-            "environment" => environment(path, &field, |key| relevant(&key.replace("__", ":")))
-                .map(|values| {
-                    found.blockers.extend(
-                        values
-                            .values()
-                            .filter_map(|var| var.value.as_ref().err().copied()),
-                    );
-                    found.environment = values;
-                }),
-            "command" => argv(path, &field).map(|args| found.command = Some(args)),
-            "entrypoint" => argv(path, &field).map(|args| found.entrypoint = Some(args)),
-            "image" | "platform" => scalar(field.value).and_then(|text| {
+            "environment" => {
+                environment(path, &field, |key| relevant(&key.replace("__", ":")), scan).map(
+                    |values| {
+                        found.blockers.extend(
+                            values
+                                .values()
+                                .filter_map(|var| var.value.as_ref().err().copied()),
+                        );
+                        found.environment = values;
+                    },
+                )
+            }
+            "command" => argv(path, &field, scan).map(|args| found.command = Some(args)),
+            "entrypoint" => argv(path, &field, scan).map(|args| found.entrypoint = Some(args)),
+            "image" | "platform" => scalar(field.value, scan).and_then(|text| {
                 if text.contains('$') {
                     return Err(Blocker::Interpolation);
                 }
@@ -454,7 +505,7 @@ fn read_service<'a>(
                 Ok(())
             }
             "build" => {
-                found.build = Some(root_dockerfile(&field).unwrap_or(false));
+                found.build = Some(root_dockerfile(&field, scan).unwrap_or(false));
                 Ok(())
             }
             "ports" | "expose" | "networks" | "depends_on" | "restart" | "read_only" | "user"
@@ -471,15 +522,15 @@ fn read_service<'a>(
 
 // Compose resolves build.context relative to the first file in deploy/.
 // Prove only a single literal build mapping selecting the repository Dockerfile.
-fn root_dockerfile(field: &Field<'_, '_>) -> Result<bool, Blocker> {
-    let fields = mapping(block(field)?)?;
+fn root_dockerfile(field: &Field<'_, '_>, scan: &ScanBudget<'_>) -> Result<bool, Blocker> {
+    let fields = mapping(block(field, scan)?, scan)?;
     let mut context = false;
     let mut dockerfile = false;
     for field in fields {
         if !field.children.is_empty() {
             return Ok(false);
         }
-        match (field.name.as_str(), scalar(field.value)?.as_str()) {
+        match (field.name.as_str(), scalar(field.value, scan)?.as_str()) {
             ("context", "..") => context = true,
             ("dockerfile", "Dockerfile") => dockerfile = true,
             _ => return Ok(false),
@@ -488,7 +539,20 @@ fn root_dockerfile(field: &Field<'_, '_>) -> Result<bool, Blocker> {
     Ok(context && dockerfile)
 }
 
+pub(super) fn profile_line(doc: Document<'_>, service: &str, scan: &ScanBudget<'_>) -> Option<u32> {
+    let layer = read(doc, service, scan).ok()?;
+    let (_, variable) = layer
+        .environment
+        .iter()
+        .find(|(key, _)| key.replace("__", ":").eq_ignore_ascii_case(KEY))?;
+    u32::try_from(variable.at.line).ok()
+}
+
 impl<'a> Merged<'a> {
+    pub(super) fn image_reference(&self) -> Option<&str> {
+        self.image.as_deref()
+    }
+
     pub(super) fn merge(&mut self, layer: Self) {
         self.seen_service |= layer.seen_service;
         self.environment.extend(layer.environment);

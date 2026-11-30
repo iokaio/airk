@@ -25,7 +25,7 @@ fn finish(
             ordinary_enabled: enabled,
             tasks: vec![TaskInstall {
                 root: "/root",
-                payload: TaskPayload::ConfigurationLaunch("sample"),
+                payload: TaskPayload::ConfigurationLaunch("sample".into()),
             }],
         },
     )

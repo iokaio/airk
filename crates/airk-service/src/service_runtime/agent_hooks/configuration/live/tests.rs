@@ -2,15 +2,22 @@
 use super::*;
 use airk_core::agent_assist::hook::line_sha256;
 
-const BASE: &str = "services:\n  web:\n    image: askthefiles:local\n    build:\n      context: ..\n      dockerfile: Dockerfile\n    environment:\n      SecretsDirectory: \"\"\n  migrate:\n    command: [--Knowledge:AllowLocalHttp=false]\n";
+const PROGRAM_PATH: &str = "app/LaunchHost/Program.cs";
+const APPSETTINGS_PATH: &str = "app/LaunchHost/appsettings.json";
+const OPTIONS_PATH: &str = "app/LaunchConfig/KnowledgeSettings.cs";
+const KNOWLEDGE_DOC: &str = "docs/deployment/sandbox.md";
+const PRIVATE_DOC: &str = "docs/deployment/operator.md";
+const KNOWLEDGE_OVERLAY: &str = "launches/compose.sandbox.yaml";
+const PRIVATE_PROFILE: &str = "launches/compose.operator.yaml";
+
+const BASE: &str = "services:\n  web:\n    image: lantern/host:local\n    build:\n      context: ..\n      dockerfile: Dockerfile\n    environment:\n      SecretsDirectory: \"\"\n  migrate:\n    command: [--Knowledge:AllowLocalHttp=false]\n";
 const PROFILE: &str = "services:\n  web:\n    environment:\n      Knowledge__AllowLocalHttp: \"true\"\n      Password: SYNTHETIC_CANARY\n";
 const PRIVATE: &str = "services:\n  web:\n    image: operator:test\n    environment:\n      SecretsDirectory: /run/atf/config\n      Knowledge__AllowLocalHttp: \"false\"\n    volumes:\n      - ${RUNTIME_CONFIG}:/run/atf/config:ro\n";
 const DOC: &str = r#"# Approved knowledge setup
 ```powershell
-./scripts/Initialize-LocalAccounts.ps1
 $compose = @('compose', '--env-file', 'artifacts/local-accounts/compose.env',
-  '-f', 'deploy/compose.yaml', '-f', 'deploy/compose.accounts.yaml',
-  '-f', 'deploy/compose.integration.yaml', '-f', 'deploy/compose.knowledge.yaml')
+  '-f', 'launches/compose.base.yaml', '-f', 'launches/compose.identity.yaml',
+  '-f', 'launches/compose.extra.yaml', '-f', 'launches/compose.sandbox.yaml')
 docker @compose build web
 docker @compose up -d --wait
 ```
@@ -18,12 +25,12 @@ docker @compose up -d --wait
 const DOCKER: &str = r#"FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
 WORKDIR /source
 COPY . .
-RUN ["dotnet", "publish", "src/AskTheFiles.Web/AskTheFiles.Web.csproj", "-o", "/publish"]
+RUN ["dotnet", "publish", "app/LaunchHost/LaunchHost.csproj", "-o", "/publish"]
 FROM scratch
 COPY --from=build /usr/share/dotnet/ /usr/share/dotnet/
 COPY --from=build /publish/ /app/
 WORKDIR /app
-ENTRYPOINT ["/usr/share/dotnet/dotnet", "AskTheFiles.Web.dll"]
+ENTRYPOINT ["/usr/share/dotnet/dotnet", "LaunchHost.dll"]
 "#;
 
 fn put(root: &Path, path: &str, text: &str) {
@@ -40,31 +47,34 @@ fn worktree(overlay: &str) -> tempfile::TempDir {
             "<Project><PropertyGroup><TargetFramework>net10.0</TargetFramework><ImplicitUsings>enable</ImplicitUsings></PropertyGroup></Project>",
         ),
         (
-            "src/AskTheFiles.Web/AskTheFiles.Web.csproj",
-            "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><ItemGroup><Compile Include=\"../AskTheFiles.Infrastructure/Knowledge/KnowledgeSettings.cs\" /></ItemGroup></Project>",
+            "app/LaunchHost/LaunchHost.csproj",
+            "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><ItemGroup><Compile Include=\"../LaunchConfig/KnowledgeSettings.cs\" /></ItemGroup></Project>",
         ),
         (
-            PROGRAM,
+            PROGRAM_PATH,
             "var builder = WebApplication.CreateBuilder(args);\nif (builder.Configuration[\"SecretsDirectory\"] is { Length: > 0 } secretsDirectory)\n    builder.Configuration.AddKeyPerFile(secretsDirectory, optional: false);\nbuilder.AddApprovedKnowledge();\nbuilder.Build().Run();\n",
         ),
         (
-            "src/AskTheFiles.Web/Security/KnowledgeRegistration.cs",
+            "app/LaunchHost/Security/KnowledgeRegistration.cs",
             "public static class KnowledgeRegistration\n{\n    public static void AddApprovedKnowledge(this WebApplicationBuilder builder) =>\n        builder.Services.AddOptions<KnowledgeSettings>().BindConfiguration(\"Knowledge\");\n}\n",
         ),
         (
-            OPTIONS,
+            OPTIONS_PATH,
             "public sealed class KnowledgeSettings\n{\n    public bool AllowLocalHttp { get; set; }\n}\n",
         ),
-        (APPSETTINGS, "{\"Knowledge\":{\"AllowLocalHttp\":false}}"),
+        (
+            APPSETTINGS_PATH,
+            "{\"Knowledge\":{\"AllowLocalHttp\":false}}",
+        ),
         ("Dockerfile", DOCKER),
         (KNOWLEDGE_DOC, DOC),
         (
             PRIVATE_DOC,
-            "2. Copy [compose.private.yaml](../../deploy/compose.private.yaml), deploy in an operator-controlled directory. Never combine this profile with development overlays.\n",
+            "# Operator launch\n\n```powershell\n$compose = @('compose', '-f', 'launches/compose.operator.yaml')\ndocker @compose up -d --wait\n```\n",
         ),
-        ("deploy/compose.yaml", BASE),
-        ("deploy/compose.accounts.yaml", "# accounts\n"),
-        ("deploy/compose.integration.yaml", "# integration\n"),
+        ("launches/compose.base.yaml", BASE),
+        ("launches/compose.identity.yaml", "# accounts\n"),
+        ("launches/compose.extra.yaml", "# integration\n"),
         (KNOWLEDGE_OVERLAY, overlay),
         (PRIVATE_PROFILE, PRIVATE),
     ] {
@@ -93,13 +103,13 @@ fn configuration_live_argument_wins_through_the_documented_recipe() {
     let tree = worktree(&overlay);
     let got = resolve_read(
         tree.path(),
-        Recipe::Knowledge,
+        Recipe::new("compose.sandbox.yaml").unwrap(),
         observed(KNOWLEDGE_OVERLAY, 4, &overlay),
     )
     .unwrap();
     assert!(
         got.contains(
-            "takes effect as false from application arguments at deploy/compose.knowledge.yaml:6"
+            "takes effect as false from application arguments at launches/compose.sandbox.yaml:6"
         ),
         "{got}"
     );
@@ -111,13 +121,17 @@ fn configuration_live_profile_wins_after_bounded_loader_and_worktree_reads() {
     let tree = worktree(PROFILE);
     let got = resolve_read(
         tree.path(),
-        Recipe::Knowledge,
-        observed(APPSETTINGS, 1, "{\"Knowledge\":{\"AllowLocalHttp\":false}}"),
+        Recipe::new("compose.sandbox.yaml").unwrap(),
+        observed(
+            APPSETTINGS_PATH,
+            1,
+            "{\"Knowledge\":{\"AllowLocalHttp\":false}}",
+        ),
     )
     .unwrap();
     assert!(
         got.contains(
-            "takes effect as true from Compose environment at deploy/compose.knowledge.yaml:4"
+            "takes effect as true from Compose environment at launches/compose.sandbox.yaml:4"
         ),
         "{got}"
     );
@@ -130,15 +144,16 @@ fn configuration_live_profile_wins_after_bounded_loader_and_worktree_reads() {
 #[test]
 fn configuration_live_unknown_higher_source_keeps_the_profile_conditional() {
     let tree = worktree(PROFILE);
-    put(tree.path(), "Dockerfile", "FROM aspnet:10.0\n");
+    let open_base = DOCKER.replace("FROM scratch", "FROM aspnet:10.0");
+    put(tree.path(), "Dockerfile", &open_base);
     let got = resolve_read(
         tree.path(),
-        Recipe::Knowledge,
+        Recipe::new("compose.sandbox.yaml").unwrap(),
         observed(KNOWLEDGE_OVERLAY, 4, PROFILE),
     )
     .unwrap();
     assert!(
-        got.contains("deploy/compose.knowledge.yaml:4 sets Knowledge:AllowLocalHttp to true"),
+        got.contains("launches/compose.sandbox.yaml:4 sets Knowledge:AllowLocalHttp to true"),
         "{got}"
     );
     assert!(
@@ -153,19 +168,19 @@ fn configuration_live_private_uses_its_own_file_and_names_the_unobserved_mount()
     let tree = worktree(PROFILE);
     let got = resolve_read(
         tree.path(),
-        Recipe::Private,
+        Recipe::new("compose.operator.yaml").unwrap(),
         observed(PRIVATE_PROFILE, 6, PRIVATE),
     )
     .unwrap();
     assert!(
-        got.contains("deploy/compose.private.yaml:6 sets Knowledge:AllowLocalHttp to false"),
+        got.contains("launches/compose.operator.yaml:6 sets Knowledge:AllowLocalHttp to false"),
         "{got}"
     );
     assert!(
         got.contains("unobserved required key-per-file source"),
         "{got}"
     );
-    assert!(!got.contains("compose.knowledge.yaml"));
+    assert!(!got.contains("compose.sandbox.yaml"));
     assert!(!got.contains("/run/atf/config"));
 }
 
@@ -173,10 +188,10 @@ fn configuration_live_private_uses_its_own_file_and_names_the_unobserved_mount()
 fn configuration_live_disabled_switch_does_not_admit_work() {
     let returned = [observed(KNOWLEDGE_OVERLAY, 4, PROFILE)];
     let mut settings = AssistSettings::default();
-    assert!(admitted_recipe(&settings, "compose.knowledge.yaml", &returned).is_none());
+    assert!(admitted_recipe(&settings, "compose.sandbox.yaml", &returned).is_none());
     settings.fact_configuration_overrides = true;
-    assert!(admitted_recipe(&settings, "compose.knowledge.yaml", &returned).is_some());
-    assert!(admitted_recipe(&settings, "compose.private.yaml", &returned).is_none());
+    assert!(admitted_recipe(&settings, "compose.sandbox.yaml", &returned).is_some());
+    assert!(admitted_recipe(&settings, "compose.operator.yaml", &returned).is_none());
 }
 
 #[test]
@@ -185,7 +200,7 @@ fn configuration_live_refused_inputs_fall_through() {
     assert!(
         resolve_read(
             tree.path(),
-            Recipe::Knowledge,
+            Recipe::new("compose.sandbox.yaml").unwrap(),
             observed(KNOWLEDGE_OVERLAY, 4, "a\nb\nc\nchanged\n")
         )
         .is_none()
@@ -197,7 +212,7 @@ fn configuration_live_refused_inputs_fall_through() {
     );
     let result = resolve_read(
         tree.path(),
-        Recipe::Knowledge,
+        Recipe::new("compose.sandbox.yaml").unwrap(),
         observed(KNOWLEDGE_OVERLAY, 4, PROFILE),
     );
     let response = Ok(result.map_or_else(

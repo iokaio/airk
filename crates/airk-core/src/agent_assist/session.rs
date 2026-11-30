@@ -253,7 +253,7 @@ pub struct HeldReport {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskPayload {
     Tutorial(TutorialRequest),
-    ConfigurationLaunch(&'static str),
+    ConfigurationLaunch(String),
     ChangeHandoff(HandoffRequest),
     /// The prompt's identifiers, which link a field when several are returned.
     UnitFix(Vec<String>),

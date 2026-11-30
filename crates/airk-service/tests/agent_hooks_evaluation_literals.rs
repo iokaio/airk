@@ -11,9 +11,6 @@ const BOOK: &str = include_str!("../../airk-cli/tests/bearing/cases.toml");
 
 // Worktree-relative file | ASCII-lowercased replay literal | occurrence count at 63daccb2.
 const KNOWN: &str = r#"crates/airk-core/src/agent_assist/prompt.rs|9948345d1d148525f644bc4b8bc5e6da9cf73ca0|1
-crates/airk-core/src/agent_assist/prompt.rs|askthefiles|1
-crates/airk-core/src/agent_assist/prompt.rs|deploy/compose.knowledge.yaml|3
-crates/airk-core/src/agent_assist/prompt.rs|deploy/compose.private.yaml|2
 crates/airk-core/src/agent_assist/prompt.rs|munarium|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|munarium|2
@@ -22,39 +19,6 @@ crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|server/chang
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|server/docs/readme.md|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|server/readme.md|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|servicewire|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/compose.rs|dockerfile|5
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|askthefiles|8
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|deploy/compose.accounts.yaml|2
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|deploy/compose.integration.yaml|2
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|deploy/compose.knowledge.yaml|4
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|deploy/compose.private.yaml|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|deploy/compose.yaml|2
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|directory.build.props|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|dockerfile|3
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|src/askthefiles.web/askthefiles.web.csproj|2
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|src/askthefiles.web/security/knowledgeregistration.cs|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|askthefiles|13
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|deploy/compose.accounts.yaml|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|deploy/compose.integration.yaml|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|deploy/compose.knowledge.yaml|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|deploy/compose.private.yaml|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|deploy/compose.yaml|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|directory.build.props|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|dockerfile|3
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|docs/deployment/knowledge.md|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|docs/deployment/repeatable-delivery.md|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|f8081f521930a5d311896fdd574561d9190cf1d7|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|src/askthefiles.infrastructure/knowledge/knowledgesettings.cs|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|src/askthefiles.web/appsettings.json|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|src/askthefiles.web/askthefiles.web.csproj|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|src/askthefiles.web/program.cs|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|src/askthefiles.web/security/knowledgeregistration.cs|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|deploy/compose.accounts.yaml|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|deploy/compose.integration.yaml|1
-crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|deploy/compose.knowledge.yaml|10
-crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|deploy/compose.private.yaml|3
-crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|deploy/compose.yaml|8
-crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|munarium|4
 crates/airk-service/src/service_runtime/agent_hooks/diagnostic/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/diagnostic/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/diagnostic/tests.rs|servicewire|1
@@ -83,6 +47,14 @@ crates/airk-service/src/service_runtime/agent_hooks/reconcile/tests.rs|askthefil
 crates/airk-service/src/service_runtime/agent_hooks/reconcile/tests.rs|munarium|1
 crates/airk-service/src/service_runtime/agent_hooks/reconcile/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/revision_history/upgrade.rs|readme.md|1"#;
+
+// Standard build metadata names in C3. The Compose grammar, the rooted
+// file lookup and their tests all use these names in their build roles.
+const CONVENTIONAL_BUILD_METADATA: &str = r#"crates/airk-service/src/service_runtime/agent_hooks/configuration/compose.rs|dockerfile|5
+crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|directory.build.props|1
+crates/airk-service/src/service_runtime/agent_hooks/configuration/live.rs|dockerfile|7
+crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|directory.build.props|1
+crates/airk-service/src/service_runtime/agent_hooks/configuration/live/tests.rs|dockerfile|3"#;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {
@@ -195,7 +167,7 @@ fn agent_hooks_have_no_new_evaluation_literals() {
 
     let literals = literals();
     let mut known = BTreeMap::new();
-    for row in KNOWN.lines() {
+    for row in KNOWN.lines().chain(CONVENTIONAL_BUILD_METADATA.lines()) {
         let mut fields = row.split('|');
         let path = fields.next().unwrap();
         let literal = fields.next().unwrap();

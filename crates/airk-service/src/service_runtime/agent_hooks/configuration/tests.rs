@@ -21,10 +21,10 @@ const ACCOUNTS: &str = r#"services:
 const INTEGRATION: &str = r#"services:
   web:
     environment:
-      Knowledge__MunariumOrigin: "http://munarium:8080"
-  munarium:
+      Knowledge__BackendUrl: "http://warehouse:8080"
+  warehouse:
     environment:
-      MUNARIUM_TOKEN_SECRET: "SYNTHETIC_TOKEN_CANARY"
+      ORCHARD_TOKEN_SECRET: "SYNTHETIC_TOKEN_CANARY"
 "#;
 const PROFILE: &str = r#"# Ordered after the base, accounts and integration files.
 services:
@@ -55,10 +55,10 @@ fn doc<'a>(path: &'a str, text: &'a str) -> Document<'a> {
 
 fn overlays(last: &str) -> [Document<'_>; 4] {
     [
-        doc("deploy/compose.yaml", BASE),
-        doc("deploy/compose.accounts.yaml", ACCOUNTS),
-        doc("deploy/compose.integration.yaml", INTEGRATION),
-        doc("deploy/compose.knowledge.yaml", last),
+        doc("launches/compose.base.yaml", BASE),
+        doc("launches/compose.identity.yaml", ACCOUNTS),
+        doc("launches/compose.extra.yaml", INTEGRATION),
+        doc("launches/compose.sandbox.yaml", last),
     ]
 }
 
@@ -112,7 +112,7 @@ fn application_argv_overrides_the_selected_compose_assignment() {
         resolve(&fixture(&files)),
         Outcome::VerifiedWinner(value(
             Provider::Arguments,
-            "deploy/compose.knowledge.yaml",
+            "launches/compose.sandbox.yaml",
             5,
             false
         ))
@@ -126,7 +126,7 @@ fn verified_profile_assignment_overrides_json_and_property_default() {
         resolve(&fixture(&files)),
         Outcome::VerifiedProfile(value(
             Provider::Environment,
-            "deploy/compose.knowledge.yaml",
+            "launches/compose.sandbox.yaml",
             5,
             true
         ))
@@ -135,14 +135,14 @@ fn verified_profile_assignment_overrides_json_and_property_default() {
 
 #[test]
 fn external_mount_preserves_private_configured_value_conditionally() {
-    let files = [doc("deploy/compose.private.yaml", PRIVATE)];
+    let files = [doc("launches/compose.operator.yaml", PRIVATE)];
     let result = resolve(&fixture(&files));
     assert_eq!(
         result,
         Outcome::Conditional {
             configured: Some(value(
                 Provider::Environment,
-                "deploy/compose.private.yaml",
+                "launches/compose.operator.yaml",
                 6,
                 false
             )),
@@ -155,8 +155,8 @@ fn external_mount_preserves_private_configured_value_conditionally() {
 #[test]
 fn sibling_launch_uses_its_own_assignment_and_merge_order() {
     let files = [
-        doc("deploy/compose.yaml", BASE),
-        doc("deploy/compose.knowledge.yaml", PROFILE),
+        doc("launches/compose.base.yaml", BASE),
+        doc("launches/compose.sandbox.yaml", PROFILE),
         doc(
             "deploy/compose.sibling.yaml",
             "services:\n  web:\n    environment:\n      Knowledge__AllowLocalHttp: false\n",
@@ -190,7 +190,7 @@ services: # the service boundary
         resolve(&fixture(&files)),
         Outcome::VerifiedWinner(value(
             Provider::Arguments,
-            "deploy/compose.knowledge.yaml",
+            "launches/compose.sandbox.yaml",
             8,
             false
         ))
@@ -218,7 +218,7 @@ fn reader_accepts_block_argv_and_environment_list() {
         result,
         Outcome::VerifiedWinner(value(
             Provider::Arguments,
-            "deploy/compose.knowledge.yaml",
+            "launches/compose.sandbox.yaml",
             10,
             false
         ))
@@ -231,7 +231,7 @@ fn reader_accepts_block_argv_and_environment_list() {
         resolve(&fixture(&files)),
         Outcome::VerifiedProfile(value(
             Provider::Environment,
-            "deploy/compose.knowledge.yaml",
+            "launches/compose.sandbox.yaml",
             5,
             true
         ))
@@ -240,7 +240,7 @@ fn reader_accepts_block_argv_and_environment_list() {
 
 #[test]
 fn missing_or_neighbor_services_do_not_supply_the_web_key() {
-    let files = [doc("deploy/compose.yaml", BASE)];
+    let files = [doc("launches/compose.base.yaml", BASE)];
     assert_eq!(
         resolve(&fixture(&files)),
         Outcome::VerifiedWinner(value(
@@ -331,7 +331,7 @@ fn refuses_unsupported_yaml_and_compose_inputs() {
     ];
     for (text, expected) in cases {
         let files = [
-            doc("deploy/compose.yaml", BASE),
+            doc("launches/compose.base.yaml", BASE),
             doc("deploy/override.yaml", text),
         ];
         has_blocker(&resolve(&fixture(&files)), expected);
@@ -353,7 +353,7 @@ fn duplicate_and_case_variant_keys_do_not_choose_a_winner() {
         has_blocker(&resolve(&fixture(&files)), Blocker::DuplicateKey);
     }
     let files = [
-        doc("deploy/compose.yaml", BASE),
+        doc("launches/compose.base.yaml", BASE),
         doc("deploy/profile.yaml", PROFILE),
         doc(
             "deploy/sibling.yaml",
@@ -365,7 +365,7 @@ fn duplicate_and_case_variant_keys_do_not_choose_a_winner() {
 
 #[test]
 fn rejects_over_budget_inputs_without_reporting_a_winner() {
-    let same = doc("deploy/compose.yaml", BASE);
+    let same = doc("launches/compose.base.yaml", BASE);
     let mut count = vec![same; MAX_PATHS + 1];
     count[1] = doc("deploy/profile.yaml", PROFILE);
     has_blocker(&resolve(&fixture(&count)), Blocker::PathLimit);
@@ -420,7 +420,7 @@ fn key_per_file_wins_over_argv_and_proved_absence_allows_argv() {
         resolve(&launch),
         Outcome::VerifiedWinner(value(
             Provider::Arguments,
-            "deploy/compose.knowledge.yaml",
+            "launches/compose.sandbox.yaml",
             3,
             false
         ))
@@ -429,7 +429,7 @@ fn key_per_file_wins_over_argv_and_proved_absence_allows_argv() {
 
 #[test]
 fn considers_json_order_and_smaller_framework_sources() {
-    let files = [doc("deploy/compose.yaml", BASE)];
+    let files = [doc("launches/compose.base.yaml", BASE)];
     let mut launch = fixture(&files);
     launch.environment_json = Input::Observed(doc(
         "src/Web/appsettings.Production.json",
@@ -493,12 +493,12 @@ fn looks_up_secrets_directory_before_accepting_a_lower_assignment() {
 #[test]
 fn incomplete_compose_inputs_keep_the_best_observed_profile_value() {
     let files = [
-        doc("deploy/compose.yaml", BASE),
+        doc("launches/compose.base.yaml", BASE),
         doc(
             "deploy/argv.yaml",
             "services:\n  web:\n    command: [\"${EXTRA_ARGS:?ARGS_REQUIRED_CANARY}\"]\n",
         ),
-        doc("deploy/compose.knowledge.yaml", PROFILE),
+        doc("launches/compose.sandbox.yaml", PROFILE),
     ];
     let result = resolve(&fixture(&files));
     assert_eq!(
@@ -506,7 +506,7 @@ fn incomplete_compose_inputs_keep_the_best_observed_profile_value() {
         Outcome::Conditional {
             configured: Some(value(
                 Provider::Environment,
-                "deploy/compose.knowledge.yaml",
+                "launches/compose.sandbox.yaml",
                 5,
                 true,
             )),
@@ -522,7 +522,7 @@ fn rendered_results_contain_only_allowed_values_and_locations() {
     let winner = resolve(&fixture(&files)).render("fixture");
     let files = overlays(PROFILE);
     let profile = resolve(&fixture(&files)).render("fixture");
-    let files = [doc("deploy/compose.private.yaml", PRIVATE)];
+    let files = [doc("launches/compose.operator.yaml", PRIVATE)];
     let conditional = resolve(&fixture(&files)).render("fixture");
     let files = overlays(
         "services:\n  web:\n    environment:\n      Knowledge__AllowLocalHttp: TARGET_SECRET_CANARY\n",

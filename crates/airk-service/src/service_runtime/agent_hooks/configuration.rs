@@ -170,7 +170,9 @@ enum Outcome<'a> {
 impl Outcome<'_> {
     #[cfg(test)]
     fn render(&self, launch: &str) -> String {
-        self.guarded_text(launch).map(super::render::FactText::preview).unwrap_or_default()
+        self.guarded_text(launch)
+            .map(super::render::FactText::preview)
+            .unwrap_or_default()
     }
 
     fn guarded_text(&self, launch: &str) -> Option<super::render::FactText> {
@@ -554,7 +556,21 @@ fn key_per_file<'a>(
     }
 }
 
+#[cfg(test)]
 fn resolve<'a>(launch: &Launch<'a>) -> Outcome<'a> {
+    use super::budget::{ScanBudget, ScanLimits, StopToken};
+    let cancel = std::sync::atomic::AtomicBool::new(false);
+    let scan = ScanBudget::new(
+        StopToken::new(&cancel, None),
+        ScanLimits {
+            matches: 16 * 1024,
+            bytes: MAX_TOTAL_BYTES,
+        },
+    );
+    resolve_bounded(launch, &scan)
+}
+
+fn resolve_bounded<'a>(launch: &Launch<'a>, scan: &super::budget::ScanBudget<'_>) -> Outcome<'a> {
     let mut budget = Budget::default();
     let mut blockers = BTreeSet::new();
     let mut composed = compose::Merged::default();
@@ -566,7 +582,7 @@ fn resolve<'a>(launch: &Launch<'a>) -> Outcome<'a> {
             }
             continue;
         }
-        match compose::read(*doc, launch.service) {
+        match compose::read(*doc, launch.service, scan) {
             Ok(layer) => composed.merge(layer),
             Err(blocker) => {
                 blockers.insert(blocker);
