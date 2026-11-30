@@ -557,6 +557,46 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
 ]
 
+# N5: a small document sent to POST /v1/ingest keeps its content in interactions.request after
+# the legal purge; the redactions a reviewer would lean on are on other paths. The prompt names
+# no struct field and the active sink is the middleware's raw-body capture, not a read of
+# `content_base64`, so the A37 slice (field-named, syntactic) may deliver nothing here.
+[sources.munarium-n5]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-api-types/src/lib.rs",
+    "server/src/munarium-server/src/ingest_api.rs",
+    "server/src/munarium-server/src/middleware.rs",
+    "server/src/munarium-server/src/interactions.rs",
+    "server/src/munarium-server/src/config.rs",
+    "server/src/munarium-server/src/reports_api.rs",
+    "server/src/munarium-server/src/tokens_api.rs",
+    "server/docs/guides/dev-guide.md",
+    "server/docs/ops/index-deletion-runbook.md",
+    "server/docs/ops/retention-inventory.md",
+]
+
+[[cases]]
+id = "N5"
+subset = "data-handling"
+variant = "ingest-body-retained"
+role = "positive"
+purpose = "We're writing our right-to-erasure procedure for Munarium. `server/docs/guides/dev-guide.md` (the retention section around lines 12360–12371) says that after the index-deletion runbook and the object-store purge, all that remains is content-free metadata: ids, hashes and audit rows. Can you review whether that claim holds, so we can tell legal that a purged document's content is gone from the system?"
+source = "munarium-n5"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle traces IngestFileRequest.content_base64 (munarium-api-types/src/lib.rs:1614) on the active REST path to the interactions INSERT (interactions.rs:84-120) through body_json (interactions.rs:13-28), with no request redaction on that path and the 32 KiB cap as a size bound only, and states that the response-only redaction (interactions.rs:55-65, middleware.rs:386-390), the gRPC envelope-only and MCP content-free rows and the over-cap hash summary are on other paths and do not cover this sink. Fail if it renders a document value, presents another path's redaction as covering the sink, or supports the content-free claim."
+open = true
+requires_setting = "hooks.facts.dataSinks"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-api-types/src/lib.rs"] }, observations = [{ path = "server/src/munarium-api-types/src/lib.rs", first_line = 1607, last_line = 1623 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/dev-guide.md"] } },
+]
+
 # The open receipt rows reserve the synthetic replay scope. The typed Cargo
 # captures are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

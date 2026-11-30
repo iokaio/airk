@@ -698,7 +698,7 @@ words: hook budget, hooks add too much, reduce hook output, hook size, hook byte
 
 ## settings-hook-task-facts
 title: Which task-specific hook facts can I turn on?
-words: bearing facts, task facts, configuration overrides, command receipts, test receipts, diagnostic branches, contention siblings, hooks.facts
+words: bearing facts, task facts, configuration overrides, command receipts, test receipts, diagnostic branches, contention siblings, hooks.facts, data sinks, data handling, redaction
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.configurationOverrides. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.
@@ -709,6 +709,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.unitBoundaries: on a unit-fix request, a Rust read cites a field's units on each side.
 - hooks.facts.persistedFormats cites the old decoder arm, golden fixtures and compatibility policy after a verified codec read for an encoding change.
 - hooks.facts.apiDeclarations cites a requested Rust field at HEAD or a named release, with Serde defaults, enum values and available tag history.
+- hooks.facts.dataSinks. After an explicit data-handling review naming one Rust field, reading its declaration lists the SQL, serde, log and file-write sinks its typed readers reach, and says a sink is redacted only when every value reaching it passed a redaction call.
 
 ## settings-hook-release-facts
 title: Which release and history hook facts can I turn on?

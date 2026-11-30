@@ -25,6 +25,8 @@ pub(in crate::service_runtime::agent_hooks) struct Token<'a> {
     pub(in crate::service_runtime::agent_hooks) parent: Option<usize>,
     pub(in crate::service_runtime::agent_hooks) close: usize,
     pub(in crate::service_runtime::agent_hooks) opaque: bool,
+    /// The token's source text, quotes included, for readers that need a string's contents.
+    pub(in crate::service_runtime::agent_hooks) raw: &'a str,
 }
 
 fn raw_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
@@ -185,6 +187,7 @@ pub(in crate::service_runtime::agent_hooks) fn lex<'a>(
             parent,
             close,
             opaque,
+            raw: &source[start..i],
         });
     }
     nesting.is_empty().then_some(tokens)

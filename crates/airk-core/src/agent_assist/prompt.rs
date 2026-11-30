@@ -135,6 +135,7 @@ const INTENTS: &[&str] = &[
     WRITE_TUTORIAL_INTENT,
     UPGRADE_GUIDE_INTENT,
     RECONCILE_REPORTS_INTENT,
+    DATA_HANDLING_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -145,6 +146,7 @@ const CONTENTION_INTENT: &str = "fix_contended_write";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const ENCODING_INTENT: &str = "change_encoding";
+const DATA_HANDLING_INTENT: &str = "review_data_handling";
 const DOCUMENT_API_INTENT: &str = "document_api";
 const WRITE_TUTORIAL_INTENT: &str = "write_tutorial";
 const UPGRADE_GUIDE_INTENT: &str = "write_upgrade_guide";
@@ -257,6 +259,18 @@ impl PromptClues {
     /// An explicit request to reconcile reported numbers (A38).
     pub fn reconcile_reports(&self) -> bool {
         self.intent.as_deref() == Some(RECONCILE_REPORTS_INTENT)
+    }
+
+    /// The one struct field named by an explicit data-handling review (A37). The detector puts
+    /// it first; a field that is not `Type.field` or a snake_case name selects nothing.
+    pub fn data_handling_field(&self) -> Option<&str> {
+        if self.intent.as_deref() != Some(DATA_HANDLING_INTENT) {
+            return None;
+        }
+        self.identifiers
+            .first()
+            .map(String::as_str)
+            .filter(|name| qualified_field(name) || field_name(name))
     }
 
     pub fn edit_prose(&self) -> bool {
@@ -1095,6 +1109,96 @@ fn reconcile_request(keywords: &str, leading: &str) -> bool {
         }
     }
     false
+}
+
+/// Recognize one leading, positive request to review how data is handled: a review verb, then a
+/// data-handling cue in the same opening sentence. Negations are not requests (A37).
+fn data_handling_request(lower: &str) -> bool {
+    let opening = lower
+        .trim()
+        .split(['?', '!', '\n'])
+        .next()
+        .unwrap_or("")
+        .split(". ")
+        .next()
+        .unwrap_or("");
+    let words: Vec<&str> = opening
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| ",;:()'\"".contains(c)))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
+        )
+    }) {
+        return false;
+    }
+    let mut rest: &[&str] = &words;
+    for polite in [
+        &["please"][..],
+        &["can", "you"],
+        &["could", "you"],
+        &["i", "need", "you", "to"],
+        &["i", "want", "you", "to"],
+        &["i", "need", "to"],
+        &["i", "want", "to"],
+    ] {
+        if let Some(tail) = rest.strip_prefix(polite) {
+            rest = tail;
+        }
+    }
+    let Some((verb, object)) = rest.split_first() else {
+        return false;
+    };
+    matches!(*verb, "review" | "check" | "verify" | "audit" | "trace" | "confirm" | "assess")
+        && object.iter().any(|w| {
+            matches!(
+                *w,
+                "redact" | "redacted" | "redaction" | "redactions" | "masked" | "masking"
+                    | "retention" | "retained" | "retains" | "erasure" | "erased" | "purge"
+                    | "purged" | "privacy" | "pii" | "logged" | "logging" | "leak" | "leaks"
+                    | "leaked" | "stored" | "persisted" | "sink" | "sinks" | "data-handling"
+                    | "handled" | "handling"
+            )
+        })
+}
+
+/// The one field a data-handling review names: the single `Type.field`, else the single bare
+/// snake_case field. None or two select nothing.
+fn data_handling_selector(identifiers: &[String]) -> Option<String> {
+    let qualified: Vec<&String> = identifiers.iter().filter(|name| qualified_field(name)).collect();
+    let bare: Vec<&String> = identifiers.iter().filter(|name| field_name(name)).collect();
+    match (qualified.as_slice(), bare.as_slice()) {
+        ([one], _) | ([], [one]) => Some((*one).clone()),
+        _ => None,
+    }
+}
+
+/// `Type.field`: a capitalized type name, one dot and a snake_case field.
+fn qualified_field(name: &str) -> bool {
+    name.split_once('.').is_some_and(|(ty, field)| {
+        ty.len() <= 64
+            && ty.starts_with(|c: char| c.is_ascii_uppercase())
+            && ty.bytes().all(|b| b.is_ascii_alphanumeric())
+            && field_word(field)
+            && !secret_marker(ty)
+    })
+}
+
+/// A snake_case field name with at least one underscore, so a plain word is not a field.
+fn field_name(name: &str) -> bool {
+    name.contains('_') && field_word(name)
+}
+
+fn field_word(name: &str) -> bool {
+    (1..=64).contains(&name.len())
+        && name.starts_with(|c: char| c.is_ascii_lowercase() || c == '_')
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
+        && !secret_marker(name)
 }
 
 fn prose_edit_request(lower: &str) -> bool {
@@ -2016,6 +2120,7 @@ pub enum PromptDetector {
     Expectation,
     Encoding,
     ReportReconciliation,
+    DataHandling,
 }
 
 impl PromptDetector {
@@ -2041,6 +2146,7 @@ impl PromptDetector {
         Self::Expectation,
         Self::Encoding,
         Self::ReportReconciliation,
+        Self::DataHandling,
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
@@ -2070,6 +2176,7 @@ impl PromptDetector {
             Self::Expectation => settings.fact_expectation_sources,
             Self::Encoding => settings.fact_persisted_formats,
             Self::ReportReconciliation => settings.fact_report_reconciliation,
+            Self::DataHandling => settings.fact_data_sinks,
         }
     }
 }
@@ -2225,6 +2332,13 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             ENCODING_INTENT,
             in_.ordinary.is_none() && encoding_request(in_.view.keywords()),
         )
+    }),
+    (PromptDetector::DataHandling, |in_| {
+        if !matches!(in_.ordinary, None | Some("trace")) || !data_handling_request(&in_.lower) {
+            return None;
+        }
+        data_handling_selector(in_.identifiers)
+            .map(|field| supplemental(DATA_HANDLING_INTENT, vec![field]))
     }),
 ];
 
@@ -2474,6 +2588,51 @@ mod tests {
         ] {
             assert!(!extract_prompt(request).1.changes_encoding(), "{request}");
         }
+    }
+
+    #[test]
+    fn review_data_handling_intent_requires_one_explicit_request_naming_a_field() {
+        for (prompt, field) in [
+            (
+                "Review whether `IngestFileRequest.content_base64` is redacted before it is stored.",
+                "IngestFileRequest.content_base64",
+            ),
+            ("Please check where `user_email` is logged and whether it is masked.", "user_email"),
+            (
+                "Can you trace the retention of Upload.raw_body through the audit sink?",
+                "Upload.raw_body",
+            ),
+            (
+                "Audit the redaction of `Visit.home_address` and `home_address` before storage.",
+                "Visit.home_address",
+            ),
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert_eq!(clues.intent.as_deref(), Some("review_data_handling"), "{prompt}");
+            assert_eq!(clues.data_handling_field(), Some(field), "{prompt}");
+        }
+        for prompt in [
+            "Don't review whether `Upload.raw_body` is redacted.",
+            "\"Review the redaction of `Upload.raw_body`\"",
+            "The note says 'review the redaction of Upload.raw_body'. Summarize it.",
+            "Why is `Upload.raw_body` redacted?",
+            "Review the parser in `store.rs`.",
+            "Fix the redaction of `Upload.raw_body`.",
+            "Review whether the purged content is retained.",
+            "Check whether `first_name` or `last_name` is logged.",
+            "Check whether `Login.password_hash` is logged.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert_eq!(clues.data_handling_field(), None, "{prompt}");
+            assert_ne!(clues.intent.as_deref(), Some("review_data_handling"), "{prompt}");
+        }
+        // With the detector off, the same request keeps the ordinary clues.
+        let (_, off) = extract_prompt_with_detectors(
+            "Review whether `IngestFileRequest.content_base64` is redacted before it is stored.",
+            &[],
+        );
+        assert_eq!(off.intent, None);
     }
 
     #[test]

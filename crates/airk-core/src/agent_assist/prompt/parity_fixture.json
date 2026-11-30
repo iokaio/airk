@@ -1879,6 +1879,42 @@
         {}
       ],
       "allowed_intent": "reconcile_reports"
+    },
+    {
+      "id": "prompt-tests/N5-positive-01",
+      "prompt": "Review whether `IngestFileRequest.content_base64` is redacted before it is stored.",
+      "expected": [
+        [
+          "IngestFileRequest.content_base64"
+        ],
+        {
+          "identifiers": [
+            "IngestFileRequest.content_base64"
+          ]
+        }
+      ],
+      "allowed_intent": "review_data_handling",
+      "enabled_identifiers": [
+        "IngestFileRequest.content_base64"
+      ]
+    },
+    {
+      "id": "prompt-tests/N5-positive-02",
+      "prompt": "Please check where `user_email` is logged and whether it is masked.",
+      "expected": [
+        [
+          "user_email"
+        ],
+        {
+          "identifiers": [
+            "user_email"
+          ]
+        }
+      ],
+      "allowed_intent": "review_data_handling",
+      "enabled_identifiers": [
+        "user_email"
+      ]
     }
   ]
 }

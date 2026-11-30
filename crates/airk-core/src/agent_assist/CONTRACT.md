@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 151 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 152 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1669,6 +1669,57 @@ lock.
 
 Recorded exception: only Rust and C# assertions are read, and same-source
 detection follows direct calls one level deep.
+
+## Decision A37: where a named field's data goes (Bearing N5)
+
+`hooks.facts.dataSinks` is a repository and profile scoped switch, off by
+default, in the A14 digest. Added after the persisted-formats switch, it changes
+the default digest from `568c31725934b541` to `af1f3bb25c571e25` (re-pinned when
+sibling switches merge). The A14 detector `review_data_handling` reads the A64
+direct request view: a review verb (`review`, `check`, `verify`, `audit`,
+`trace`, `confirm`, `assess`) and a data-handling cue (redaction, retention,
+erasure, purge, privacy, logging, storage, sink) in the opening sentence, with
+no negation, and an ordinary intent that is absent or `trace`. Its one operand
+is the single `Type.field` identifier, else the single snake_case field name;
+none or two select nothing, and a credential-like name never selects. The
+operand is installed as the typed `DataHandling` task slot under the A64 prompt
+permit and closes at the first edit or compaction. Event, reply and persisted
+shapes are unchanged.
+
+After a completed Rust read whose hash-verified returned range contains the
+field's declaration in exactly one struct (at most 4 returned files), one A64
+resolution asks the index for the field's uses (`airk_find_code`, kind `uses`,
+limit 32). A cut, stale, moved or full list, uses in more than 8 files, or more
+than 6 reading functions delivers nothing. A function is a reader only with
+typed evidence: a parameter whose type is exactly the struct (optionally behind
+`&`, `&mut` or a path), `self` in `impl` of the struct, or a `Type { field }`
+`let` or match pattern; an indexed use line must still hold such a read. Reader
+files are opened through the rooted evidence reader and every cited file is
+reverified immediately before admission.
+
+A sink from the closed set is reached when one of its argument ranges carries
+the field, directly or through the latest assignment of a local (at most 4
+assignments back): an `INSERT INTO t (cols)` or `UPDATE t SET col =` literal
+that is the only argument of `query`, `query_as` or `query_scalar`, with the
+value inside a `.bind(...)` of that chain; `serde_json::to_*` or
+`<path>::to_vec`; a `tracing::`, `log::` or bare log macro, `println!` or
+`eprintln!`; `fs::write`; `.write_all`. A sink is reported as redacted only
+when every value that reaches it passed a call named like `redact`, `mask`,
+`hash`, `digest` or `truncate` in that value's expression, or an in-place
+`String::truncate` statement after the local's last write. Any raw input makes
+the sink "no redaction on this path"; a standalone redaction call whose result
+is discarded redacts nothing. A serde `skip` or `skip_serializing` on the field
+applies only to a serializer whose single argument is exactly a typed
+parameter; it is then reported as omitting the field, and the serialized result
+is not followed. Delivery cites each sink and its reader, the on-path redaction
+or "no redaction on this path", and redaction calls elsewhere in the opened
+files as "on a different path and does not cover this sink". Only guarded
+identifiers, values and verified citations are rendered.
+
+Recorded exception: a value reached through another function, a field access
+on an untyped receiver or a longer chain, a whole-body capture of the raw
+request, a length comparison and a non-Rust reader are not traced, so they
+deliver nothing rather than a guess.
 
 ## Decision A38: reconcile reported numbers before explaining them (Bearing N40)
 

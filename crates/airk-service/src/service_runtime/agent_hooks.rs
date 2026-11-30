@@ -33,6 +33,7 @@ mod reconcile;
 mod regression;
 mod revision_history;
 mod units;
+mod data_sinks;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
@@ -624,6 +625,13 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::ReportReconciliation(None),
+                        });
+                    }
+                    // N5 (decision A37): one named field for an explicit data-handling review.
+                    if s.fact_data_sinks && let Some(field) = clues.data_handling_field() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::DataHandling(field.to_owned()),
                         });
                     }
                 }
@@ -1289,6 +1297,19 @@ async fn after_tool(
                 && let Some(outcome) = reconcile::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N5 (decision A37) claims the shared window only for an explicit data-handling review.
+            if tool == ToolKind::Read
+                && s.fact_data_sinks
+                && !read_inside.is_empty()
+                && let Some(outcome) =
+                    data_sinks::after_read(cx, &folder.index, &folder.root, &read_inside, deadline)
+                        .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
