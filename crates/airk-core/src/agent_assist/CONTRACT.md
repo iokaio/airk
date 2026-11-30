@@ -568,10 +568,12 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 128 keys in 19 groups, each with a description, kind
+**The catalog.** 131 keys in 22 groups as of A16, which added `hooks.facts.generatedOwner` (128 keys in 19 groups when this decision was recorded), each with a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
-limit; every default is the value built before this decision, so an absent
-file changes nothing (checked by the existing kernel and end-to-end tests).
+limit; every default was the value built before this decision, so an absent
+file changed nothing (checked by the existing kernel and end-to-end tests).
+`hooks.facts.generatedOwner` (A16) keeps that rule: it defaults off and is
+included in the digest like every other key.
 The defaults are pinned in `settings.rs` tests. Values that stay compiled:
 reply schemas, the security rules (maps from structure only, root isolation,
 read-only sources) and the hard limits themselves.
@@ -711,3 +713,94 @@ It amends A9 and A10.
   decisions are tested without the filesystem's timing.
 - Saved evidence is checked the same way. Exact current conditional reads
   (`not_modified` for an unchanged token) are kept; they are not history.
+
+## Decision A16: the maintained owner of a generated file (Bearing C2)
+
+Recorded 29 November 2026 for Bearing Phase 2 item 2A
+([coding playbook section 2](../../../../docs/Bearing/coding-playbook.md));
+revised twice the same day after independent review, the second time to a
+strict recognizer. It amends A4, A5 and A14 without changing the event, the
+reply or the state file's format. Owner:
+`airk-service/src/service_runtime/agent_hooks/generated.rs`, whose module
+documentation lists the supported shape and every refusal; the admission step
+is `Sessions::admit` in `session.rs`.
+
+- **What is said.** After a completed read of a generated file, one
+  conditional hint: the file is written by its generator (cited by the line of
+  the recognized output-map entry); a change to per-entry values belongs in the
+  generator's verified inputs (each cited by the line that reads it); a change
+  to how the file's code is written belongs in the generator; then rerun it.
+  No field owner is named in this slice: a requested field (for example
+  munarium's HTTP path) still gets the conditional hint. Paths are inline code
+  spans (or wiki links); the label says the facts were read from the working
+  folder, not the index.
+- **When.** A post-tool `read` whose observations carry returned line ranges
+  with fingerprints for a file inside the located working folder. The first
+  such file is resolved. Every returned line must match the current file, and
+  the header line must be one of them; otherwise nothing is added. Every stated
+  location is read from the live file at the event, so A15's freshness check
+  holds by construction.
+- **Recognized generator.** Python only, read by a complete tokenizer
+  (strings with every quote form, escapes, backslash-newline, prefixes and
+  f-string fields; comments; brackets; continuation lines). The header (first
+  8 comment lines) names `<path>.py`. A top-level `def` returns, at its body's
+  own indentation, a dict literal on one logical line, and exactly one direct
+  key of such literals is a plain string literal naming the read file, compared
+  through canonical paths. Assigned, printed, logged, nested, comprehension,
+  splat, f-string and non-path-keyed maps, duplicates and tokenizer errors give
+  nothing.
+- **Recognized inputs.** The literal path argument of `open(ROOT / "p", ...)`
+  without a write mode, or of `(ROOT / "p").read_text()`, `.read_bytes()` or
+  `.open()` in a read mode, where `ROOT` is bound exactly once, at top level,
+  to `Path(__file__)` steps that reach the repository root; the path has a data
+  extension (`json`, `yaml`, `yml`, `toml`, `proto`, `graphql`, `gql`, `xml`,
+  `csv`). No other path on the line counts; a current-folder or written path is
+  not an input. A generated input is followed to its own verified generator,
+  three generators deep. A missing, unreadable, outside or unverifiable input,
+  or more than four inputs, gives nothing.
+- **Contained, bounded work.** Each path is canonicalized and must lie under
+  the canonical working-folder root; a non-regular file is refused before it is
+  opened; the opened handle must be the same regular file (device and inode, or
+  creation time, write time and size on Windows). One resolution opens at most
+  24 files and reads at most 16 MiB, never past what remains; each generator is
+  tokenized once; the tokenizer and recognizer check a cancellation flag as they
+  go. At most one resolution runs per session and two across the service; more
+  add nothing. The flag is set when the hook's wait ends by the deadline, by
+  returning or by being dropped. The hint and the covering read that follows
+  share this event's after-tool window; a step does not start once the window
+  has ended. A hint too large for `hooks.addition.maxBytes`, a spent budget or
+  an already-given fact leaves the ordinary path to run.
+- **Facts and admission.** `generated:<index>:<worktree>:<file>`, where
+  `<worktree>` is the first 16 hex digits of the SHA-256 of the canonical
+  working-folder root, so linked worktrees never share suppression and the
+  state file holds no folder (A5). The service takes a ticket at the event's
+  admission, before any lookup: the record's generation (never reused in a
+  service lifetime, so a session that ended and began again refuses older
+  tickets), its prompt count and its working folder. Every prompt, including
+  one whose event is switched off, starts a new turn. After resolving, under
+  the session lock, the service rechecks the deadline and the ticket, then
+  decides, charges and records the fact with the repository-scoped budgets in
+  one step; a newer turn, an ended session or another folder drops the result
+  uncharged; a full fact list adds nothing. In shadow mode nothing is charged
+  or recorded.
+- **Settings.** `hooks.facts.generatedOwner` defaults off (the user's
+  decision of 29 November 2026); with it off the ordinary read path runs
+  unchanged. It accepts profile and repository sections. It is included in the
+  settings digest like every other key, so adding it changed the default
+  configuration's digest once, from `5ad3b26940cdb2e2` to `7f226c0918d33d2a`.
+- **Safety bounds.** Brackets and strings nested inside f-string fields are
+  followed at most 64 deep; deeper input is refused, with no unbounded
+  recursion. A read is capped at its limit plus one byte into a buffer sized
+  from the limit, never from a length the file reports; more is refused. Every
+  prompt, enabled or not, starts a new turn before any lookup. A poisoned lock,
+  a failed or panicked resolution, or any C2 error leaves the ordinary path
+  (covering, related locations, the existing reply) to run.
+- **Recorded exceptions.** A parent directory swapped for a link between the
+  canonical check and the open (local only; the switch ships off); blocking
+  disk calls that cannot be interrupted while holding a slot; the state file
+  written synchronously under the session lock.
+- **Not claimed.** Field-level ownership; generators in other languages or
+  other shapes; checked-in (Git) status; freshness of the output against its
+  generator (the generator is never run); reachability of the returning
+  function; a path swapped between the canonical check and the open, beyond the
+  handle identity check.

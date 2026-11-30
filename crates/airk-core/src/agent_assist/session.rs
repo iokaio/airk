@@ -104,6 +104,31 @@ pub struct Record {
     pub request_bytes: usize,
     /// The working state expired (or did not survive a restart) since the session began.
     pub expired: bool,
+    /// Prompts seen by this record, in memory only: a result worked out before a newer prompt is
+    /// dropped (decision A16).
+    pub turn: u64,
+    /// Which creation of this record this is, never reused in a service lifetime: a result worked
+    /// out before the session ended and began again is dropped (decision A16).
+    pub generation: u64,
+}
+
+/// What a delivery worked out outside the session lock was started against (decision A16).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Ticket {
+    pub generation: u64,
+    pub turn: u64,
+    pub cwd: String,
+}
+
+/// The result of [`Sessions::admit`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Admission {
+    /// Charged and recorded (or, for a shadow delivery, neither).
+    Admitted,
+    AlreadySupplied,
+    BudgetSpent,
+    /// A newer prompt, the session's end or another working folder since the ticket.
+    Stale,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -116,6 +141,8 @@ pub enum Decision {
 #[derive(Clone, Debug, Default)]
 pub struct Sessions {
     records: BTreeMap<SessionKey, Record>,
+    /// The next record generation (decision A16).
+    next_generation: u64,
 }
 
 impl Sessions {
@@ -138,6 +165,10 @@ impl Sessions {
         {
             self.records.remove(&oldest);
         }
+        let generation = self.next_generation;
+        if !self.records.contains_key(key) {
+            self.next_generation += 1;
+        }
         let record = self.records.entry(key.clone()).or_insert_with(|| Record {
             cwd: cwd.to_owned(),
             last_event: now,
@@ -147,6 +178,8 @@ impl Sessions {
             session_additions: 0,
             request_bytes: 0,
             expired: false,
+            turn: 0,
+            generation,
         });
         record.last_event = record.last_event.max(now);
         record.cwd = cwd.to_owned();
@@ -159,6 +192,7 @@ impl Sessions {
         if let Some(record) = self.records.get_mut(key) {
             record.request_additions = 0;
             record.request_bytes = 0;
+            record.turn = record.turn.wrapping_add(1);
             if let Some(working) = record.working.as_mut() {
                 working.clues = PromptClues::default();
             }
@@ -287,6 +321,66 @@ impl Sessions {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.clues.clone_from(clues);
         }
+    }
+
+    /// A prompt that is not otherwise handled still starts a new turn (decision A16).
+    pub fn new_turn(&mut self, key: &SessionKey) {
+        if let Some(record) = self.records.get_mut(key) {
+            record.turn = record.turn.wrapping_add(1);
+        }
+    }
+
+    /// The turn and working folder a delivery is about to be worked out against.
+    pub fn ticket(&self, key: &SessionKey) -> Option<Ticket> {
+        self.records.get(key).map(|record| Ticket {
+            generation: record.generation,
+            turn: record.turn,
+            cwd: record.cwd.clone(),
+        })
+    }
+
+    /// Decide, charge and record one fact in a single step under the caller's lock: refused when
+    /// the session moved on since `ticket`, when the fact was already given, when a budget, the
+    /// bytes allowed before the next prompt or the fact list's capacity would be exceeded. With
+    /// `record` false (shadow mode) the checks run and nothing is charged or recorded.
+    #[allow(clippy::too_many_arguments)]
+    pub fn admit(
+        &mut self,
+        policy: &Policy,
+        key: &SessionKey,
+        ticket: &Ticket,
+        fact: &str,
+        bytes: usize,
+        max_prompt_bytes: usize,
+        now: u64,
+        record: bool,
+    ) -> Admission {
+        let Some(current) = self.records.get(key) else {
+            return Admission::Stale;
+        };
+        if current.generation != ticket.generation
+            || current.turn != ticket.turn
+            || current.cwd != ticket.cwd
+            || current.working.is_none()
+        {
+            return Admission::Stale;
+        }
+        match self.decide(policy, key, fact) {
+            Decision::AlreadySupplied => return Admission::AlreadySupplied,
+            Decision::BudgetSpent => return Admission::BudgetSpent,
+            Decision::Supply => {}
+        }
+        let known = current.supplied.iter().any(|s| s.fact == fact);
+        if current.request_bytes.saturating_add(bytes) > max_prompt_bytes
+            || (!known && current.supplied.len() >= policy.max_facts)
+        {
+            return Admission::BudgetSpent;
+        }
+        if record {
+            self.supplied(policy, key, fact, now);
+            self.add_bytes(key, bytes);
+        }
+        Admission::Admitted
     }
 
     /// Keep names from a prompt in the working state, within the path cap.
@@ -461,7 +555,10 @@ impl Sessions {
             "agent session state schema must be {STATE_SCHEMA}"
         );
         let mut sessions = Self::default();
-        for session in state.sessions.into_iter().take(policy.max_sessions) {
+        for (generation, session) in
+            (0u64..).zip(state.sessions.into_iter().take(policy.max_sessions))
+        {
+            sessions.next_generation = generation + 1;
             let mut supplied = session.supplied;
             supplied.truncate(policy.max_facts);
             sessions.records.insert(
@@ -475,6 +572,8 @@ impl Sessions {
                     session_additions: 0,
                     request_bytes: 0,
                     expired: true,
+                    turn: 0,
+                    generation,
                 },
             );
         }
@@ -520,4 +619,301 @@ pub struct SessionSummary {
     pub last_event: u64,
     pub working_state: bool,
     pub supplied: Vec<String>,
+}
+
+#[cfg(test)]
+mod admission_tests {
+    //! Decision A16: a delivery worked out outside the lock is admitted only against the turn and
+    //! working folder it started in, once, within every budget, and recorded only when delivered.
+    use super::*;
+
+    fn key(session: &str) -> SessionKey {
+        SessionKey {
+            client: HookClient::ClaudeCode,
+            session: session.into(),
+            agent: None,
+        }
+    }
+
+    fn started(policy: &Policy, sessions: &mut Sessions, key: &SessionKey) -> Ticket {
+        sessions.observe(policy, key, "/work", 100);
+        sessions.prompt(key);
+        sessions.ticket(key).unwrap()
+    }
+
+    #[test]
+    fn simultaneous_reads_deliver_a_fact_once() {
+        let policy = Policy::default();
+        let mut sessions = Sessions::default();
+        let k = key("same-turn");
+        let first = started(&policy, &mut sessions, &k);
+        let second = sessions.ticket(&k).unwrap();
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &first,
+                "generated:i:a.cs",
+                100,
+                8_000,
+                101,
+                true
+            ),
+            Admission::Admitted
+        );
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &second,
+                "generated:i:a.cs",
+                100,
+                8_000,
+                101,
+                true
+            ),
+            Admission::AlreadySupplied
+        );
+        let record = sessions.get(&k).unwrap();
+        assert_eq!((record.request_additions, record.request_bytes), (1, 100));
+        assert_eq!(
+            record
+                .supplied
+                .iter()
+                .filter(|s| s.fact == "generated:i:a.cs")
+                .count(),
+            1
+        );
+    }
+
+    #[test]
+    fn a_new_prompt_a_session_end_or_another_folder_drops_the_result_uncharged() {
+        let policy = Policy::default();
+        let mut sessions = Sessions::default();
+        let k = key("turns");
+        let ticket = started(&policy, &mut sessions, &k);
+        sessions.prompt(&k);
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:a.cs",
+                10,
+                8_000,
+                101,
+                true
+            ),
+            Admission::Stale
+        );
+        assert_eq!(sessions.get(&k).unwrap().request_additions, 0);
+        assert!(!sessions.was_supplied(&k, "generated:i:a.cs"));
+        let ticket = sessions.ticket(&k).unwrap();
+        sessions.observe(&policy, &k, "/elsewhere", 102);
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:a.cs",
+                10,
+                8_000,
+                102,
+                true
+            ),
+            Admission::Stale
+        );
+        let ticket = sessions.ticket(&k).unwrap();
+        sessions.end(&k);
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:a.cs",
+                10,
+                8_000,
+                103,
+                true
+            ),
+            Admission::Stale
+        );
+    }
+
+    #[test]
+    fn budgets_bytes_and_a_full_fact_list_refuse_without_recording() {
+        let policy = Policy {
+            request_budget: 1,
+            max_facts: 8,
+            ..Policy::default()
+        };
+        let mut sessions = Sessions::default();
+        let k = key("budgets");
+        let ticket = started(&policy, &mut sessions, &k);
+        // The bytes still allowed before the next prompt.
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:a.cs",
+                900,
+                800,
+                101,
+                true
+            ),
+            Admission::BudgetSpent
+        );
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:a.cs",
+                100,
+                800,
+                101,
+                true
+            ),
+            Admission::Admitted
+        );
+        // The per-prompt budget of one addition is now spent.
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:b.cs",
+                100,
+                800,
+                101,
+                true
+            ),
+            Admission::BudgetSpent
+        );
+        // A full fact list cannot record a new fact, so nothing is added.
+        let full = key("full");
+        started(&policy, &mut sessions, &full);
+        for n in 0..8 {
+            sessions.supplied(&policy, &full, &format!("old:{n}"), 100);
+        }
+        sessions.prompt(&full);
+        let ticket = sessions.ticket(&full).unwrap();
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &full,
+                &ticket,
+                "generated:i:a.cs",
+                10,
+                8_000,
+                101,
+                true
+            ),
+            Admission::BudgetSpent
+        );
+        assert!(!sessions.was_supplied(&full, "generated:i:a.cs"));
+    }
+
+    #[test]
+    fn shadow_admission_charges_and_records_nothing() {
+        let policy = Policy::default();
+        let mut sessions = Sessions::default();
+        let k = key("shadow");
+        let ticket = started(&policy, &mut sessions, &k);
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:a.cs",
+                10,
+                8_000,
+                101,
+                false
+            ),
+            Admission::Admitted
+        );
+        let record = sessions.get(&k).unwrap();
+        assert_eq!((record.request_additions, record.request_bytes), (0, 0));
+        assert!(!sessions.was_supplied(&k, "generated:i:a.cs"));
+        // So a later real delivery is still possible.
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:a.cs",
+                10,
+                8_000,
+                101,
+                true
+            ),
+            Admission::Admitted
+        );
+    }
+
+    #[test]
+    fn a_session_that_ended_and_began_again_refuses_older_tickets() {
+        let policy = Policy::default();
+        let mut sessions = Sessions::default();
+        let k = key("again");
+        let old = started(&policy, &mut sessions, &k);
+        sessions.end(&k);
+        // The same client session begins again in the same folder and reaches the same turn.
+        let fresh = started(&policy, &mut sessions, &k);
+        assert_eq!(
+            (old.turn, old.cwd.as_str()),
+            (fresh.turn, fresh.cwd.as_str())
+        );
+        assert_ne!(old.generation, fresh.generation);
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &old,
+                "generated:i:r:a.cs",
+                10,
+                8_000,
+                101,
+                true
+            ),
+            Admission::Stale
+        );
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &fresh,
+                "generated:i:r:a.cs",
+                10,
+                8_000,
+                101,
+                true
+            ),
+            Admission::Admitted
+        );
+    }
+
+    #[test]
+    fn a_prompt_handled_only_as_a_new_turn_still_refuses_older_tickets() {
+        let policy = Policy::default();
+        let mut sessions = Sessions::default();
+        let k = key("disabled-prompt");
+        let ticket = started(&policy, &mut sessions, &k);
+        sessions.new_turn(&k);
+        assert_eq!(
+            sessions.admit(
+                &policy,
+                &k,
+                &ticket,
+                "generated:i:r:a.cs",
+                10,
+                8_000,
+                101,
+                true
+            ),
+            Admission::Stale
+        );
+    }
 }

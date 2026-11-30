@@ -691,7 +691,7 @@ words: hook budget, hooks add too much, reduce hook output, hook size, hook byte
 
 - hooks.budget.perPrompt (6) and hooks.budget.perSession (60): additions between two prompts and in one session.
 - hooks.addition.maxBytes (1,600) and hooks.addition.maxBytesPerPrompt (8,000): size of one addition and of all additions between prompts, the map excluded.
-- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests and hooks.facts.related: turn one kind of addition off. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.
+- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests, hooks.facts.related and hooks.facts.generatedOwner: turn one kind of addition off. hooks.facts.generatedOwner (default off; included in the settings digest) names the maintained source of a generated file the agent just read, only when its generator's output map is verified in the working folder. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.
 - hooks.covering.maxTests (4) and hooks.related.min (2) and max (4).
 - hooks.wording.style: terse (one line per fact) or full (a sentence saying why).
 - hooks.wording.factsPrefix: the label saying the text is facts, not instructions.

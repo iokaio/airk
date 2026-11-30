@@ -12,6 +12,7 @@
 //! "nothing", which the adapter turns into an empty hook output.
 mod covering;
 #[cfg(test)] mod configuration; // Unwired until the C3 contract decision.
+mod generated;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
@@ -41,6 +42,8 @@ pub(super) struct Hooks {
     loaded: bool,
     /// `hooks.prefetch`: reads started at a before-tool event, by session, tool and arguments.
     prefetched: std::collections::BTreeMap<String, tokio::task::JoinHandle<airk_core::service::ControlResponse>>,
+    /// Generated-file ownership work (decision A16): one resolution per session, a few at once.
+    generated: Arc<generated::Gate>,
 }
 
 fn seconds() -> u64 {
@@ -349,6 +352,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     let now = seconds();
     let profile = event.profile.as_deref();
     let is_prompt = matches!(&event.event, HookEventKind::UserPromptSubmit { .. });
+    // A prompt starts a new turn before any lookup, enabled or not, so a read still being
+    // resolved for the previous turn cannot pass its ticket (decision A16).
+    if is_prompt && let Ok(mut hooks) = state.agent_hooks.lock() {
+        hooks.sessions.new_turn(&key);
+    }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
     } else {
@@ -365,6 +373,8 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         }
         return plain(HookReply::nothing(HookReason::Disabled));
     }
+    // The turn a read's generated-file hint belongs to, taken before any lookup (decision A16).
+    let mut ticket = None;
     // Session bookkeeping that needs no index: prompts, compaction and the end of a session.
     {
         let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
@@ -414,8 +424,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     hooks.sessions.forget_observations(&key);
                 }
             }
-            HookEventKind::SubagentStart { .. } | HookEventKind::PostToolUse { .. } => {
+            HookEventKind::SubagentStart { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
+            }
+            HookEventKind::PostToolUse { .. } => {
+                hooks.sessions.observe(&policy, &key, &event.cwd, now);
+                ticket = hooks.sessions.ticket(&key);
             }
         }
     }
@@ -438,6 +452,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         wording: Wording::of(&s),
         model: model_allowed(state, &s),
         ranking: std::sync::Mutex::new(Vec::new()),
+        ticket,
     };
     let reply = match &event.event {
         // Session start and sub-agent start: the session map, once a record (decision A8).
@@ -520,6 +535,8 @@ struct Context<'a> {
     /// Whether a hook may use the local model now (`model.hook`, `model.hooksOnCpu`, `model.hooksYield`).
     model: bool,
     ranking: std::sync::Mutex<Vec<Value>>,
+    /// The session turn at this event's admission, for a post-tool event (decision A16).
+    ticket: Option<airk_core::agent_assist::session::Ticket>,
 }
 
 /// `model.hook`, then the Arbiter's own gate: busy or CPU-only stages are skipped as the settings say.
@@ -692,12 +709,43 @@ async fn after_tool(
                 } else {
                     s.deadline_after_tool_ms
                 });
+            // A completed read of a generated file: its maintained owner, before the first edit
+            // (decision A16). It shares this event's after-tool window with what follows; only an
+            // addition or the end of the window stops the ordinary path.
+            let mut window_shared = false;
+            let read_inside: Vec<Observation> = returned
+                .iter()
+                .filter(|o| inside.contains(&o.path))
+                .cloned()
+                .collect();
+            if tool == ToolKind::Read && s.fact_generated_owner && !read_inside.is_empty() {
+                window_shared = true;
+                let outcome =
+                    generated::after_read(cx, &folder.index, &folder.root, &read_inside, deadline)
+                        .await;
+                // Any C2 failure falls through to the ordinary path.
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
             if s.fact_covering
                 && s.covering_on_read
                 && !returned.is_empty()
                 && !(expired && s.expired_stricter)
             {
-                let reply = covering_after_tool(cx, folder, inside, Some(returned)).await?;
+                let reply = if window_shared {
+                    match generated::within(
+                        deadline,
+                        covering_after_tool(cx, folder, inside, Some(returned)),
+                    )
+                    .await
+                    {
+                        Some(reply) => reply?,
+                        None => return Ok(HookReply::nothing(HookReason::Late)),
+                    }
+                } else {
+                    covering_after_tool(cx, folder, inside, Some(returned)).await?
+                };
                 if matches!(reply.reason, HookReason::Added | HookReason::BudgetSpent) {
                     return Ok(reply);
                 }
