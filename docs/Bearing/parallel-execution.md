@@ -44,7 +44,7 @@ These are assignments to four subscriptions. A different name in a prompt is ins
 
 Codex owns 27 IDs, Copilot 11, Grok 7 and Claude 7. Claude holds audience and disclosure because a wrong hint there exposes internal-only material, measurements because N38 needs both kinds of evidence under one owner, and N39 because its witness needs a seat that can build and run.
 
-**Copilot seats exhausted (30 November 2026).** Both Copilot seats reached their monthly quota and were stopped. Their remaining cases moved to seats that did not seal those cases' keys: N8, N19 and N6 rebases, then N35, to the second Claude worker; N30 to the third Claude worker; N18 to the fourth Codex seat; N31 to the second Codex seat. Copilot commits already made stay in the integration train. Copilot takes no new work until its quota resets and the user restarts the seat.
+**Copilot seats exhausted (30 November 2026).** Both Copilot seats reached their monthly quota and were stopped. Their remaining cases moved to seats that did not seal those cases' keys: N8, N19 and N6 rebases, then N35, to the second Claude worker; N30 to the third Claude worker; N18 to the fourth Codex seat; N31 to the second Codex seat. Copilot commits already made stay in the integration train. **User decision, 30 November 2026: Copilot is retired from the Bearing campaign.** It takes no further Bearing work, even after its quota resets, so the user can reserve Copilot credits for testing AIRK with Copilot later. Grok, Codex and Claude seats cover the remaining work.
 
 ## Parallel work and integration order
 
