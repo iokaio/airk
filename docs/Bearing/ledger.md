@@ -1837,3 +1837,26 @@ All of these passed coordinator review: generic recognizers with no fixture lite
 5. Then plan replay grading against the sealed keys.
 
 Push, PR and paid studies stay unstarted until the code wave and grading are done.
+
+**Review adequacy correction** (prompted by the user asking "Maybe your reviews are inadequate?").
+
+**Finding.** Codex's independent deep reviews found 7–11 release blockers in each of the Claude-built cases C6, N25, N26, N38, N39 and N5. The coordinator's reviews of the Codex-, Copilot- and Grok-built cases passed nearly all of them; only N20 and N33 went back, for fixture literals. The coordinator checked fixture literals, generic design, additive hunks and producer test results. It did **not** check rooted re-validation, bounds, cancellation, false-positive inputs, leaks through rendered paths, or test independence. The reports that said "passed coordinator review" overstated it.
+
+**Correction:**
+1. The coverage register now labels every integrated case "Integrated, screened only — independent review pending" (relabelled rows). Only Codex-reviewed cases count as reviewed. C6 and C9 are complete with exceptions: C6 after three Codex reviews, while C9 was only screened, so C9 also needs a deep review.
+2. One deep-review checklist, `artifacts/bearing/packets/_deep-review-v1.md`, is the standard. Reviews cross vendors: the Claude workers review Codex-built cases, and Codex reviews Claude-, Copilot- and Grok-built cases.
+3. The integration train keeps merging behind default-off switches. A case counts as **reviewed** only after its deep review, and as **done** only after grading against its sealed key.
+4. New case implementation is held (C1, N2, N4, N7, N15 and N28 are not started) until the review backlog shrinks. Free seats take reviews first.
+
+**Deep-review queue:**
+
+| Batch | Cases | Reviewer |
+| --- | --- | --- |
+| Merged first | N8 (`ed43ec55`) and N19 (`ff3d9fb4`) | Codex2, dispatched |
+| Merged | N20, N32, N12 | Claude3, after N42 |
+| Merged | C7 | Codex |
+| Merged | N6, N17, N34 | Codex4, after N41 |
+| Merged | C9, N1, N33, C5, the 1A receipt path, C3 | Copilot and Grok as they free up |
+| Train contents | every case | after the merged batch |
+
+**N5:** revise (Codex2, `artifacts/bearing/target-codex2/n5-review-6377f6f0.md`). It can certify mixed raw and redacted input, carry a redaction across local writes, or attach it to the wrong field or path. Attempt 2 is queued with Claude2.
