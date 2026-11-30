@@ -102,6 +102,51 @@ impl<'a> Evidence<'a> {
         &self.original
     }
 
+    pub(super) fn root_identity(&self) -> io::Result<ObjectIdentity> {
+        self.root.identity()
+    }
+
+    fn open_directory_from(&self, root: &OpenedDirectory, relative: &Path) -> Option<OpenedDirectory> {
+        let mut dir = root.clone();
+        for (index, part) in relative.components().enumerate() {
+            self.token.checkpoint().ok()?;
+            let std::path::Component::Normal(name) = part else {
+                return None;
+            };
+            if index == 64 {
+                return None;
+            }
+            dir = dir.open_child(name).ok()?;
+        }
+        Some(dir)
+    }
+
+    pub(super) fn directory_identity(&self, relative: &Path) -> Option<ObjectIdentity> {
+        self.open_directory_from(&self.root, relative)?.identity().ok()
+    }
+
+    /// A21 cites invocation labels. It verifies directory identity and makes no file claims.
+    pub(super) fn verify_invocation_root(
+        &self,
+        root: &Path,
+        directory: &Path,
+        expected: &ObjectIdentity,
+    ) -> Option<VerifiedEvidence> {
+        self.token.checkpoint().ok()?;
+        let relative = directory.strip_prefix(&self.original).ok()?;
+        let fresh = OpenedDirectory::open(root).ok()?;
+        if fresh.identity().ok()? != self.root.identity().ok()?
+            || &self.open_directory_from(&fresh, relative)?.identity().ok()? != expected
+        {
+            return None;
+        }
+        self.token.checkpoint().ok()?;
+        Some(VerifiedEvidence {
+            root: self.original.clone(),
+            files: BTreeSet::new(),
+        })
+    }
+
     pub(super) fn token(&self) -> StopToken<'a> {
         self.token
     }

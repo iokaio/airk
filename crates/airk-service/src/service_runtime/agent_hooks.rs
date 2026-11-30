@@ -66,7 +66,7 @@ use airk_core::agent_assist::{
     },
     settings::{self, AssistSettings},
 };
-use admission::{admit_after_read, admit_legacy_after_read, admit_receipt_after_read};
+use admission::{admit_after_read, admit_legacy_after_read};
 use covering::covering_after_tool;
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
@@ -91,7 +91,6 @@ pub(super) struct Hooks {
     /// After-read resolution gate (decisions A16 and A17), shared by C2 and C3.
     generated: Arc<generated::Gate>,
     receipts: receipts::Cache,
-    receipt_scope: Arc<generated::Gate>,
 }
 
 fn seconds() -> u64 {
@@ -459,7 +458,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             HookEventKind::SessionEnd
                 | HookEventKind::SessionStart { source: airk_core::agent_assist::hook::StartSource::Clear }
         ) {
-            hooks.sessions.clear_receipt_intent(&key, true);
             let boundary = if matches!(event.event, HookEventKind::SessionEnd) {
                 TaskBoundary::End
             } else {
@@ -572,6 +570,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 };
                 let mut install = Vec::new();
                 if let Some((_, root)) = &prompt_folder {
+                    if s.fact_command_receipts && let Some(name) = clues.receipt_test() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::TestReceipt(name.to_owned()),
+                        });
+                    }
                     if s.fact_claim_sources && clues.fact_check() {
                         install.push(TaskInstall {
                             root,
@@ -864,10 +868,9 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 if !current_prompt || !s.fact_command_receipts {
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
-                let Some(name) = clues.receipt_test() else {
+                if clues.receipt_test().is_none() {
                     return plain(HookReply::nothing(HookReason::Observed));
-                };
-                hooks.sessions.set_receipt_test(&key, name);
+                }
                 ticket = hooks.sessions.ticket(&key);
             }
             HookEventKind::PreToolUse { .. } => {
@@ -1027,7 +1030,7 @@ fn clear_receipts_at_ticket(
         && hooks.sessions.ticket(key).as_ref() == Some(ticket)
     {
         hooks.receipts.clear_actor(key, false);
-        hooks.sessions.clear_receipt_intent(key, false);
+        hooks.sessions.close_test_receipt(key);
     }
 }
 

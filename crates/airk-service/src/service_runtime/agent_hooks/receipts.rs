@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A21 invocation-only Cargo receipts. The adapter owns parsing raw output.
-use super::{Context, admit_receipt_after_read, case_insensitive, generated};
+use super::{
+    Context, State,
+    admission::admit_receipt_after_read,
+    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits},
+    case_insensitive,
+    evidence::{Evidence, ReadLimits, valid_relative_path},
+    render::{FactText, TokenKind, VerifiedFact, render_token},
+};
 use airk_core::{
     agent_assist::{
         hook::{HookClient, HookEventKind, HookReply, StartSource, ToolKind},
@@ -9,15 +16,15 @@ use airk_core::{
             CaptureState, CargoTargetSelector, CommandResultExtension, CommandResultObservation, Completion, Coverage,
             ExecutionDirectory, Selection, TargetRow, TestOutcome,
         },
-        session::SessionKey,
+        session::{SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
     },
     identity::Sha256Digest,
 };
 use airk_process::directory::{ObjectIdentity, OpenedDirectory};
 use std::{
     collections::VecDeque,
-    fmt::Write as _,
     path::{Path, PathBuf},
+    sync::Arc,
     time::Duration,
 };
 use tokio::time::Instant;
@@ -25,6 +32,15 @@ use tokio::time::Instant;
 const TTL: Duration = Duration::from_secs(30 * 60);
 const MAX_ACTOR: usize = 16;
 const MAX_ALL: usize = 256;
+const READ_LIMITS: ReadLimits = ReadLimits {
+    files: 0,
+    file_bytes: 0,
+    total_bytes: 0,
+};
+const SCAN_LIMITS: ScanLimits = ScanLimits {
+    matches: MAX_ALL + 64,
+    bytes: 64 * 1024,
+};
 
 #[derive(Clone, PartialEq, Eq)]
 pub(super) struct Scope {
@@ -48,6 +64,7 @@ struct Receipt {
     generation: u64,
     scope: Scope,
     directory: PathBuf,
+    directory_identity: ObjectIdentity,
     invocation: Box<CommandResultObservation>,
 }
 
@@ -77,6 +94,8 @@ pub(super) struct DeliveryToken {
     serial: u64,
     edited: bool,
     follow_up_name: Option<String>,
+    directory: PathBuf,
+    directory_identity: ObjectIdentity,
 }
 
 impl Cache {
@@ -151,6 +170,7 @@ impl Cache {
         }) {
             if entry.receipt.invocation != receipt.invocation
                 || entry.receipt.directory != receipt.directory
+                || entry.receipt.directory_identity != receipt.directory_identity
             {
                 entry.conflict = true;
             }
@@ -215,6 +235,8 @@ impl Cache {
                 serial: entry.serial,
                 edited: entry.edited,
                 follow_up_name: current.is_none().then(|| name.to_owned()),
+                directory: entry.receipt.directory.clone(),
+                directory_identity: entry.receipt.directory_identity,
             },
             entry.receipt.invocation.clone(),
         ))
@@ -408,56 +430,109 @@ fn repro_row(result: &CommandResultObservation, row: &TargetRow, test: &ReproTes
         .then_some(outcome)
 }
 
-fn render(result: &CommandResultObservation, name: &str, edited: bool) -> String {
-    let mut text = format!(
-        "Cargo test receipt (AIRK, observed invocation): {name}\nCandidate revision unverified."
-    );
+fn word(text: &mut FactText, kind: TokenKind, value: &str) -> Option<()> {
+    text.push(&render_token(kind, value)?)
+}
+
+fn executable_label(text: &mut FactText, label: &str, scan: &ScanBudget<'_>) -> Option<()> {
+    if !valid_relative_path(label) {
+        return None;
+    }
+    // Guard the opaque runs within each component. A label is not a file citation.
+    for part in scan.iter(label.split('/').enumerate()) {
+        let (index, component) = part.ok()?;
+        if index != 0 {
+            text.literal("/")?;
+        }
+        word(text, TokenKind::Value, component)?;
+    }
+    Some(())
+}
+
+fn render(
+    result: &CommandResultObservation,
+    name: &str,
+    edited: bool,
+    limit: usize,
+    scan: &ScanBudget<'_>,
+) -> Option<FactText> {
+    let mut text = FactText::new(limit);
+    text.literal("Cargo test receipt (AIRK, observed invocation): ")?;
+    word(&mut text, TokenKind::Identifier, name)?;
+    text.literal("\nCandidate revision unverified.")?;
     if edited {
-        text.push_str(" An edit was observed after this receipt. The summary is historical.");
+        text.literal(" An edit was observed after this receipt. The summary is historical.")?;
     }
     if let Some(cause) = incomplete_cause(result) {
-        let _ = write!(text, "\nIncomplete receipt ({cause}).");
-        // A reconciled failed row can identify that test even with an
-        // incomplete roster. No incomplete receipt can report a pass or zero.
-        if result.completion == Completion::FinishedTests
+        text.literal("\nIncomplete receipt (")?;
+        text.literal(cause)?;
+        text.literal(").")?;
+        // An incomplete roster can identify a reconciled failure, never a pass or zero.
+        let failure = if result.completion == Completion::FinishedTests
             && result.target_coverage == Coverage::Partial
-            && let Some(row) = result.targets.iter().find(|row| {
-                row.coverage == Coverage::Complete
-                    && exact_in(row, name) == Some(TestOutcome::Failed)
-            })
         {
-            let _ = write!(
-                text,
-                "\n{} ({}): {name} failed in this invocation.",
-                row.identity.target, row.identity.executable
-            );
+            let mut failed = None;
+            for row in scan.iter(&result.targets) {
+                let row = row.ok()?;
+                if row.coverage == Coverage::Complete
+                    && exact_in(row, name) == Some(TestOutcome::Failed)
+                {
+                    failed = Some(row);
+                    break;
+                }
+            }
+            failed
         } else {
-            let _ = write!(text, " Execution of {name} is unverified.");
+            None
+        };
+        if let Some(row) = failure {
+            text.literal("\n")?;
+            word(&mut text, TokenKind::Value, &row.identity.target)?;
+            if result.is_pinned_cargo_libtest() {
+                text.literal(" (")?;
+                executable_label(&mut text, &row.identity.executable, scan)?;
+                text.literal(")")?;
+            }
+            // The live hook capture's executable label contains an internal
+            // correlation digest. Its single reconciled row names the target.
+            text.literal(": ")?;
+            word(&mut text, TokenKind::Identifier, name)?;
+            text.literal(" failed in this invocation.")?;
+        } else {
+            text.literal(" Execution of ")?;
+            word(&mut text, TokenKind::Identifier, name)?;
+            text.literal(" is unverified.")?;
         }
-        return text;
+        return Some(text);
     }
-    let Some((selected, executed, ignored)) =
-        result
-            .targets
-            .iter()
-            .try_fold((0u64, 0u64, 0u64), |totals, row| {
-                Some((
-                    totals.0 + u64::from(row.selected?),
-                    totals.1 + u64::from(row.executed?),
-                    totals.2 + u64::from(row.ignored?),
-                ))
-            })
-    else {
-        text.push_str("\nIncomplete receipt (missing counts).");
-        return text;
-    };
-    let _ = write!(
-        text,
-        "\nAcross {} executables: {selected} selected, {executed} executed, {ignored} ignored.",
-        result.targets.len()
-    );
+    let (mut selected, mut executed, mut ignored) = (0u64, 0u64, 0u64);
+    for row in scan.iter(&result.targets) {
+        let row = row.ok()?;
+        let (Some(s), Some(e), Some(i)) = (row.selected, row.executed, row.ignored) else {
+            text.literal("\nIncomplete receipt (missing counts).")?;
+            return Some(text);
+        };
+        selected += u64::from(s);
+        executed += u64::from(e);
+        ignored += u64::from(i);
+    }
+    text.literal("\nAcross ")?;
+    word(
+        &mut text,
+        TokenKind::Value,
+        &result.targets.len().to_string(),
+    )?;
+    text.literal(" executables: ")?;
+    word(&mut text, TokenKind::Value, &selected.to_string())?;
+    text.literal(" selected, ")?;
+    word(&mut text, TokenKind::Value, &executed.to_string())?;
+    text.literal(" executed, ")?;
+    word(&mut text, TokenKind::Value, &ignored.to_string())?;
+    text.literal(" ignored.")?;
+
     let mut named = false;
-    for row in &result.targets {
+    for row in scan.iter(&result.targets) {
+        let row = row.ok()?;
         let disposition = match exact_in(row, name) {
             Some(TestOutcome::Passed) if !edited => "executed (passed in this invocation)",
             Some(TestOutcome::Passed) => "executed",
@@ -466,20 +541,127 @@ fn render(result: &CommandResultObservation, name: &str, edited: bool) -> String
             None => continue,
         };
         named = true;
-        let _ = write!(
-            text,
-            "\n{}/{} ({}): {name} {disposition}.",
-            row.identity.package, row.identity.target, row.identity.executable
-        );
+        text.literal("\n")?;
+        word(&mut text, TokenKind::Value, &row.identity.package)?;
+        text.literal("/")?;
+        word(&mut text, TokenKind::Value, &row.identity.target)?;
+        text.literal(" (")?;
+        // This is the adapter's executable label. No file read is claimed.
+        executable_label(&mut text, &row.identity.executable, scan)?;
+        text.literal("): ")?;
+        word(&mut text, TokenKind::Identifier, name)?;
+        text.literal(" ")?;
+        text.literal(disposition)?;
+        text.literal(".")?;
     }
     if !named {
-        let _ = write!(text, "\nExecution of {name} is unverified.");
+        text.literal("\nExecution of ")?;
+        word(&mut text, TokenKind::Identifier, name)?;
+        text.literal(" is unverified.")?;
     }
-    text
+    Some(text)
 }
 
-/// One typed result or a follow-up prompt, within the existing after-tool budget.
-pub(super) async fn after_event(
+fn request<'a>(
+    sessions: &'a Sessions,
+    actor: &SessionKey,
+    root: &str,
+) -> Option<(TaskId, &'a str)> {
+    let slot = sessions.task_slot(actor, TaskKind::TestReceipt, root)?;
+    let TaskPayload::TestReceipt(name) = slot.payload else {
+        return None;
+    };
+    Some((slot.id, name))
+}
+
+struct ReceiptEvent {
+    state: Arc<State>,
+    actor: SessionKey,
+    ticket: Ticket,
+    folder: Located,
+    observation: Option<Box<CommandResultObservation>>,
+    edits_at_start: u64,
+    max_bytes: usize,
+}
+
+impl ReceiptEvent {
+    fn prepare(self, scan: &ScanBudget<'_>) -> Option<(TaskId, DeliveryToken, VerifiedFact)> {
+        let root = Path::new(&self.folder.root);
+        let cwd = Path::new(&self.ticket.cwd);
+        let directory = self
+            .observation
+            .as_ref()
+            .map(|result| &result.execution_dir);
+        let resolved = resolve_scope(self.folder.index.clone(), root, cwd, directory);
+        scan.token().checkpoint().ok()?;
+        let Some((scope, directory)) = resolved else {
+            if let Ok(mut hooks) = self.state.agent_hooks.lock()
+                && scan.token().checkpoint().is_ok()
+                && hooks.sessions.ticket(&self.actor).as_ref() == Some(&self.ticket)
+            {
+                hooks.receipts.clear_actor(&self.actor, false);
+                hooks.sessions.close_test_receipt(&self.actor);
+            }
+            return None;
+        };
+        let evidence = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
+        if evidence.root_identity().ok()? != scope.identity {
+            return None;
+        }
+        let directory_identity =
+            evidence.directory_identity(directory.strip_prefix(evidence.root()).ok()?)?;
+        let (slot, name, token, observation) = {
+            let mut hooks = self.state.agent_hooks.lock().ok()?;
+            scan.token().checkpoint().ok()?;
+            let now = Instant::now();
+            if hooks.sessions.ticket(&self.actor).as_ref() != Some(&self.ticket) {
+                return None;
+            }
+            hooks.receipts.prune(now);
+            hooks
+                .receipts
+                .retain_scope(&self.actor, self.ticket.generation, &scope);
+            let current = self.observation.as_ref().map(|result| result.invocation_id);
+            if let Some(invocation) = self.observation {
+                hooks.receipts.insert(
+                    Receipt {
+                        actor: self.actor.clone(),
+                        generation: self.ticket.generation,
+                        scope: scope.clone(),
+                        directory,
+                        directory_identity,
+                        invocation,
+                    },
+                    now,
+                    self.edits_at_start,
+                );
+            }
+            let (slot, name) = request(&hooks.sessions, &self.actor, &self.folder.root)?;
+            scan.charge_matches(hooks.receipts.entries.len()).ok()?;
+            let (token, result) = hooks.receipts.select(&self.actor, &scope, name, current)?;
+            (slot, name.to_owned(), token, result)
+        };
+        let text = render(&observation, &name, token.edited, self.max_bytes, scan)?;
+        let verified =
+            evidence.verify_invocation_root(root, &token.directory, &token.directory_identity)?;
+        let fact = text.finish(verified)?;
+        scan.charge_bytes(fact.text().len()).ok()?;
+        Some((slot, token, fact))
+    }
+}
+
+/// Keep the receipt resolution future out of the shared Windows dispatcher frame.
+#[inline(never)]
+pub(super) fn after_event<'a>(
+    cx: &'a Context<'_>,
+    folder: &'a Located,
+    extension: Option<&'a CommandResultExtension>,
+    deadline: Instant,
+) -> impl std::future::Future<Output = Option<HookReply>> + 'a {
+    Box::pin(resolve_after_event(cx, folder, extension, deadline))
+}
+
+async fn resolve_after_event(
     cx: &Context<'_>,
     folder: &Located,
     extension: Option<&CommandResultExtension>,
@@ -490,83 +672,42 @@ pub(super) async fn after_event(
         return None;
     }
     let observation = match extension {
-        Some(extension) => Some(observed(extension)?),
+        Some(extension) => Some(Box::new(observed(extension)?.clone())),
         None => None,
     };
     let (gate, edits_at_start) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
         if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket)
             || (observation.is_none()
-                && (hooks.sessions.receipt_test(cx.key).is_none()
+                && (request(&hooks.sessions, cx.key, &folder.root).is_none()
                     || !hooks
                         .receipts
                         .has_actor(cx.key, ticket.generation, Instant::now())))
         {
             return None;
         }
-        (hooks.receipt_scope.clone(), hooks.receipts.edits)
+        (hooks.generated.clone(), hooks.receipts.edits)
     };
-    if Instant::now() >= deadline {
-        return None;
-    }
-    let cwd = PathBuf::from(&ticket.cwd);
-    let scope_root = PathBuf::from(&folder.root);
-    let index = folder.index.clone();
-    let directory = observation.map(|result| result.execution_dir.clone());
-    let scope = generated::run(&gate, format!("{:?}", cx.key), deadline, move |_| {
-        resolve_scope(index, &scope_root, &cwd, directory.as_ref())
-    })
-    .await;
-    let (scope, directory) = match scope {
-        generated::Run::Done(Some(scope)) => scope,
-        generated::Run::Done(None) => {
-            if let Ok(mut hooks) = cx.state.agent_hooks.lock()
-                && hooks.sessions.ticket(cx.key).as_ref() == Some(ticket)
-            {
-                hooks.receipts.clear_actor(cx.key, false);
-                hooks.sessions.clear_receipt_intent(cx.key, false);
-            }
-            return None;
-        }
-        _ => return None,
+    let mut work =
+        Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE).ok()?;
+    let cutoff = work.deadline();
+    let event = ReceiptEvent {
+        state: cx.state.clone(),
+        actor: cx.key.clone(),
+        ticket: ticket.clone(),
+        folder: folder.clone(),
+        observation,
+        edits_at_start,
+        max_bytes: cx.wording.max_bytes,
     };
-    let (name, token, observation) = {
-        let mut hooks = cx.state.agent_hooks.lock().ok()?;
-        let now = Instant::now();
-        if now >= deadline || hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) {
-            return None;
-        }
-        hooks.receipts.prune(now);
-        hooks
-            .receipts
-            .retain_scope(cx.key, ticket.generation, &scope);
-        if let Some(result) = observation {
-            hooks.receipts.insert(
-                Receipt {
-                    actor: cx.key.clone(),
-                    generation: ticket.generation,
-                    scope: scope.clone(),
-                    directory,
-                    invocation: Box::new(result.clone()),
-                },
-                now,
-                edits_at_start,
-            );
-        }
-        let name = hooks.sessions.receipt_test(cx.key)?.to_owned();
-        let current = observation.map(|result| result.invocation_id);
-        let (token, result) = hooks.receipts.select(cx.key, &scope, &name, current)?;
-        (name, token, result)
-    };
-
-    let text = render(&observation, &name, token.edited);
-    Some(admit_receipt_after_read(
-        cx,
-        &token,
-        text,
-        deadline,
-        |sessions| sessions.receipt_test(cx.key) == Some(name.as_str()),
-    ))
+    let (slot, token, fact) = work
+        .blocking(SCAN_LIMITS, move |scan| event.prepare(scan))
+        .await
+        .ok()??;
+    let reply = admit_receipt_after_read(cx, &token, fact, cutoff, |sessions| {
+        request(sessions, cx.key, &folder.root).is_some_and(|(id, _)| id == slot)
+    });
+    (reply.reason != super::HookReason::Late).then_some(reply)
 }
 
 #[cfg(test)]

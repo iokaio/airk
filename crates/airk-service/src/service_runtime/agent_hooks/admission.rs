@@ -78,18 +78,18 @@ pub(super) fn admit_legacy_after_read(
     )
 }
 
-/// The receipt's invocation token is its proof, independent of rooted file evidence.
+/// Receipts require both the guarded, directory-verified fact and its live cache token.
 pub(super) fn admit_receipt_after_read(
     cx: &Context<'_>,
     receipt: &receipts::DeliveryToken,
-    text: String,
+    evidence: VerifiedFact,
     deadline: tokio::time::Instant,
     still_relevant: impl FnOnce(&Sessions) -> bool,
 ) -> HookReply {
-    apply_after_read(
+    admit_after_read_fact(
         cx,
         AfterReadFact::Receipt(receipt),
-        text,
+        evidence,
         deadline,
         still_relevant,
     )

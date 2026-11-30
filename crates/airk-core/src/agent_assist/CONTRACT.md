@@ -1082,6 +1082,13 @@ the ordinary hook deadline and addition budgets, and atomic admission
 under the hook state lock. Receipt delivery charges the usual in-memory
 budgets and supplies the receipt once during its cache lifetime. It adds
 no persistent fact identifier. Shadow mode does not charge or consume it.
+A64 binds the request to a typed prompt slot in the physical worktree.
+The shared resolution reopens the root and recorded command directory before
+guarded admission. The fact claims directory identity and invocation data
+only. Executable labels pass through the value guard without citing files.
+The reconciled live failure names its target and keeps the executable
+correlation digest internal.
+Admission rechecks the prompt slot, ticket and live cache token together.
 
 Keep at most 16 entries per actor and 256 globally for up to 30 minutes
 from admission. Duplicate events do not refresh age. Conflicting

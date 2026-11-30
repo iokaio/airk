@@ -71,6 +71,17 @@ fn result(input: CommandResultInput<'_>) -> Box<CommandResultObservation> {
         .into()
 }
 
+fn with_scan<T>(run: impl FnOnce(&ScanBudget<'_>) -> T) -> T {
+    use super::super::budget::StopToken;
+    let cancelled = std::sync::atomic::AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&cancelled, None), SCAN_LIMITS);
+    run(&scan)
+}
+
+fn summary(result: &CommandResultObservation, name: &str, edited: bool) -> String {
+    with_scan(|scan| render(result, name, edited, 4096, scan).unwrap().preview())
+}
+
 fn actor() -> SessionKey {
     SessionKey {
         client: HookClient::ClaudeCode,
@@ -104,6 +115,7 @@ fn receipt(
         generation: 1,
         scope: scope.clone(),
         directory: scope.root.clone().into(),
+        directory_identity: scope.identity,
         invocation,
     }
 }
@@ -111,7 +123,7 @@ fn receipt(
 #[test]
 fn receipt_r1_zero_r2_second_executable_and_r5_near_match() {
     let f = Fixture::new();
-    let zero = render(&result(f.input("zero", ZERO)), NAME, false);
+    let zero = summary(&result(f.input("zero", ZERO)), NAME, false);
     assert!(zero.contains("0 selected, 0 executed, 0 ignored"));
     assert!(zero.contains("Execution of tests::reopens is unverified."));
     assert!(zero.contains("Candidate revision unverified."));
@@ -121,7 +133,7 @@ fn receipt_r1_zero_r2_second_executable_and_r5_near_match() {
     let mut input = f.input("second-executable", &combined);
     input.stderr = TWO;
     input.expected_targets = Some(&f.roster);
-    let second = render(&result(input), NAME, false);
+    let second = summary(&result(input), NAME, false);
     assert!(second.contains("Across 2 executables: 1 selected, 1 executed, 0 ignored."));
     assert!(
         second.contains(
@@ -134,7 +146,7 @@ fn receipt_r1_zero_r2_second_executable_and_r5_near_match() {
     input.argv = BROAD;
     let observation = result(input);
     assert!(relates_to(&observation, NAME));
-    let near = render(&observation, NAME, false);
+    let near = summary(&observation, NAME, false);
     assert!(near.contains("1 selected, 1 executed"));
     assert!(near.contains("Execution of tests::reopens is unverified."));
     assert!(!near.contains("passed"));
@@ -170,7 +182,7 @@ fn receipt_r3_edit_and_r4_sibling_actor_keep_candidate_unverified() {
     );
     assert!(cache.pending(&before, clock).is_none());
     let (historical, observation) = cache.select(&actor, &scope, NAME, None).unwrap();
-    let text = render(&observation, NAME, historical.edited);
+    let text = summary(&observation, NAME, historical.edited);
     assert!(text.contains("The summary is historical."));
     assert!(text.contains("Candidate revision unverified."));
     assert!(!text.contains("passed"));
@@ -179,7 +191,7 @@ fn receipt_r3_edit_and_r4_sibling_actor_keep_candidate_unverified() {
 #[test]
 fn receipt_keeps_ignored_and_incomplete_results_out_of_pass_claims() {
     let f = Fixture::new();
-    let ignored = render(&result(f.input("ignored", IGNORED)), NAME, false);
+    let ignored = summary(&result(f.input("ignored", IGNORED)), NAME, false);
     assert!(ignored.contains("1 selected, 0 executed, 1 ignored"));
     assert!(ignored.contains("ignored. Execution is unverified"));
     let large = " ".repeat(64 * 1024 + 1);
@@ -206,7 +218,7 @@ fn receipt_keeps_ignored_and_incomplete_results_out_of_pass_claims() {
         let mut input = f.input(cause, stdout);
         input.capture = capture;
         input.termination = termination;
-        let text = render(&result(input), NAME, false);
+        let text = summary(&result(input), NAME, false);
         assert!(text.contains(&format!("Incomplete receipt ({cause}).")));
         assert!(!text.contains("0 executed") && !text.contains("passed"));
     }
@@ -233,11 +245,13 @@ fn receipt_reports_the_named_hook_failure_with_an_incomplete_roster() {
     })
     .into();
     let result = observed(&extension).unwrap();
-    let text = render(result, NAME, false);
+    let text = summary(result, NAME, false);
     assert!(text.contains("Incomplete receipt (incomplete executable roster)."));
-    assert!(text.contains("tests::reopens failed in this invocation."));
+    assert!(text.contains("fixture: tests::reopens failed in this invocation."));
     assert!(text.contains("Candidate revision unverified."));
-    assert!(!text.contains("passed") && !text.contains("fake-output"));
+    assert!(
+        !text.contains("passed") && !text.contains("fake-output") && !text.contains("reported/")
+    );
 }
 
 #[test]
@@ -353,6 +367,85 @@ fn receipt_conflict_actor_limits_and_lifetime_clearing() {
     assert!(cache.entries.is_empty());
 }
 
+#[test]
+fn receipt_guards_adapter_labels_and_refuses_truncated_rendering() {
+    let fixture = Fixture::new();
+    let original = result(fixture.input("labels", GOOD));
+    let credential = "ghp_ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcd";
+    let hex = "eaf16373c98ed3165f80cda5ea680c612d40d642";
+    with_scan(|scan| {
+        assert!(
+            render(
+                &original,
+                &format!("tests::{credential}"),
+                false,
+                4096,
+                scan
+            )
+            .is_none()
+        );
+        assert!(render(&original, NAME, false, 48, scan).is_none());
+        for variant in 0..3 {
+            let mut observation = original.clone();
+            let identity = &mut observation.targets[0].identity;
+            match variant {
+                0 => identity.package = credential.into(),
+                1 => identity.target = credential.into(),
+                _ => identity.executable = format!("target/debug/deps/{hex}.exe"),
+            }
+            assert!(render(&observation, NAME, false, 4096, scan).is_none());
+        }
+    });
+}
+
+#[test]
+fn receipt_reopens_the_cached_execution_directory_before_admission() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let command = root.join("command");
+    let replacement = root.join("replacement");
+    std::fs::create_dir(&command).unwrap();
+    std::fs::create_dir(&replacement).unwrap();
+    with_scan(|scan| {
+        let evidence = Evidence::open(&root, scan.token(), READ_LIMITS).unwrap();
+        let recorded = evidence.directory_identity(Path::new("command")).unwrap();
+        let verified = evidence
+            .verify_invocation_root(&root, &command, &recorded)
+            .unwrap();
+        assert_eq!(verified.root(), root);
+        assert!(!verified.contains_file("command"));
+        assert!(
+            evidence
+                .verify_invocation_root(&root, &replacement, &recorded)
+                .is_none()
+        );
+        assert!(
+            evidence
+                .verify_invocation_root(&replacement, &command, &recorded)
+                .is_none()
+        );
+        std::fs::rename(&command, root.join("old-command")).unwrap();
+        std::fs::rename(&replacement, &command).unwrap();
+        assert!(
+            evidence
+                .verify_invocation_root(&root, &command, &recorded)
+                .is_none()
+        );
+    });
+}
+
+#[test]
+fn receipt_keeps_its_hook_future_off_the_shared_stack_frame() {
+    fn inline_bytes<F: std::future::Future>(
+        _: impl FnOnce(&'static Context<'static>, &'static Located) -> F,
+    ) -> usize {
+        std::mem::size_of::<F>()
+    }
+    assert_eq!(
+        inline_bytes(|cx, folder| after_event(cx, folder, None, Instant::now())),
+        std::mem::size_of::<usize>()
+    );
+}
 
 #[test]
 fn repro_receipt_lookup_requires_a_current_named_execution_and_never_consumes_it() {

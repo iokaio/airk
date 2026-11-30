@@ -129,7 +129,6 @@ pub struct Working {
     /// Bounded clues from the current prompt, kept in working memory only.
     pub clues: PromptClues,
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
-    receipt_test: Option<String>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
 }
@@ -215,6 +214,8 @@ pub enum TaskKind {
     ReleaseReadiness,
     ReviewChange,
     ReportReconciliation,
+    /// A21: an exact test requested for an invocation receipt.
+    TestReceipt,
     OptionEvidence,
     DataHandling,
     AcceptanceReview,
@@ -279,6 +280,7 @@ pub enum TaskPayload {
     ReleaseReadiness(ReadinessRequest),
     ReviewChange { base: String, head: String },
     ReportReconciliation(Option<HeldReport>),
+    TestReceipt(String),
     OptionEvidence(Vec<String>),
     /// N5's one named field (`Type.field` or a snake_case name), decision A37.
     DataHandling(String),
@@ -372,6 +374,7 @@ impl TaskPayload {
             Self::ReleaseReadiness(_) => TaskKind::ReleaseReadiness,
             Self::ReviewChange { .. } => TaskKind::ReviewChange,
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
+            Self::TestReceipt(_) => TaskKind::TestReceipt,
             Self::OptionEvidence(_) => TaskKind::OptionEvidence,
             Self::DataHandling(_) => TaskKind::DataHandling,
             Self::AcceptanceReview => TaskKind::AcceptanceReview,
@@ -704,7 +707,7 @@ impl Sessions {
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = record.working.as_mut() {
                 working.clues = PromptClues::default();
-                working.receipt_test = None;
+                working.tasks.remove(&TaskKind::TestReceipt);
                 working.research_reads = ResearchReads::default();
             }
         }
@@ -984,27 +987,11 @@ impl Sessions {
         }
     }
 
-    pub fn set_receipt_test(&mut self, key: &SessionKey, name: &str) {
+    /// Close the receipt request on observed scope loss, without affecting other tasks.
+    pub fn close_test_receipt(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.receipt_test = Some(name.to_owned());
+            working.tasks.remove(&TaskKind::TestReceipt);
         }
-    }
-
-    /// Clear an actor's receipt purpose, including its subagents on a logical session reset.
-    pub fn clear_receipt_intent(&mut self, key: &SessionKey, include_children: bool) {
-        for (actor, record) in &mut self.records {
-            if actor.client == key.client
-                && actor.session == key.session
-                && (actor.agent == key.agent || (include_children && key.agent.is_none()))
-                && let Some(working) = &mut record.working
-            {
-                working.receipt_test = None;
-            }
-        }
-    }
-
-    pub fn receipt_test(&self, key: &SessionKey) -> Option<&str> {
-        self.records.get(key)?.working.as_ref()?.receipt_test.as_deref()
     }
 
     /// Remember that this prompt asked to diagnose a failure in `root`.
@@ -1033,7 +1020,7 @@ impl Sessions {
         if let Some(record) = self.records.get_mut(key) {
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = &mut record.working {
-                working.receipt_test = None;
+                working.tasks.remove(&TaskKind::TestReceipt);
             }
         }
         self.close_configuration_launch(key);
@@ -1409,9 +1396,23 @@ mod admission_tests {
         let policy = Policy { request_budget: 1, ..Policy::default() };
         let mut sessions = Sessions::default();
         let k = key("receipt");
-        let ticket = started(&policy, &mut sessions, &k);
-        sessions.set_receipt_test(&k, "tests::example");
-        assert_eq!(sessions.receipt_test(&k), Some("tests::example"));
+        let start_task = |sessions: &mut Sessions, actor: &SessionKey| {
+            let permit = sessions.begin_hook_prompt(actor, "/work", &policy, 100).unwrap();
+            assert_eq!(
+                sessions.finish_hook_prompt(actor, permit, PromptUpdate {
+                    policy: &policy, now: 100, ordinary_enabled: true,
+                    tasks: vec![TaskInstall {
+                        root: "/work", payload: TaskPayload::TestReceipt("tests::example".into()),
+                    }],
+                }),
+                PromptFinish::Tasks
+            );
+        };
+        start_task(&mut sessions, &k);
+        let slot = sessions.task_slot(&k, TaskKind::TestReceipt, "/work").unwrap();
+        assert!(matches!(slot.payload, TaskPayload::TestReceipt(name) if name == "tests::example"));
+        assert!(sessions.task_slot(&k, TaskKind::TestReceipt, "/other").is_none());
+        let ticket = sessions.ticket(&k).unwrap();
         let saved = sessions.persisted();
         assert_eq!(
             sessions.admit_transient(&policy, &k, &ticket, 100, 500, false),
@@ -1429,14 +1430,13 @@ mod admission_tests {
             Admission::BudgetSpent
         );
         let child = SessionKey { agent: Some("child".into()), ..k.clone() };
-        sessions.observe(&policy, &child, "/work", 100);
-        sessions.set_receipt_test(&child, "tests::child");
-        sessions.clear_receipt_intent(&k, true);
-        assert!(sessions.receipt_test(&k).is_none());
-        assert!(sessions.receipt_test(&child).is_none());
-        sessions.set_receipt_test(&k, "tests::example");
+        start_task(&mut sessions, &child);
+        sessions.task_boundary(&k, TaskBoundary::Clear);
+        assert!(sessions.task_slot(&k, TaskKind::TestReceipt, "/work").is_none());
+        assert!(sessions.task_slot(&child, TaskKind::TestReceipt, "/work").is_none());
+        start_task(&mut sessions, &k);
         sessions.new_turn(&k);
-        assert!(sessions.receipt_test(&k).is_none());
+        assert!(sessions.task_slot(&k, TaskKind::TestReceipt, "/work").is_none());
         assert_eq!(
             sessions.admit_transient(&policy, &k, &ticket, 1, 500, true),
             Admission::Stale
