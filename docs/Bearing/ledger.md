@@ -2147,3 +2147,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   - the installed-journey runbook must warm the service, or account for the cold first prompt, before judging delivery;
   - a product decision for 6D/6E on whether to pre-warm the catalog at service start or allow a longer first-probe budget (A64-W change; user decision).
 - **text.rs operand spans, scope extended** (single owner Codex2): live fenced bodies with language, Rust literals, Markdown inline-code operands, C# string literals, and comment-free YAML, TOML and JSON values. Used by C3, C6, C9, N20, C8 and N23. Codex3 waits for it rather than editing text.rs in parallel. C8 and N23 before the live-text rule: native 32/32, C8 10/10, N23 2/2.
+- **6C review** (Codex4): Grok2's N11 `3839991b` needs revision (a quadratic, uncancellable token scan; an over-refusal on an unrelated Serde string). Grok2's 6C stack (N1, N10, N11) is held pending follow-ups.
