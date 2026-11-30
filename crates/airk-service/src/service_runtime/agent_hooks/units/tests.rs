@@ -153,8 +153,7 @@ fn job(root: &Path, read: Observation, identifiers: &[&str], follow: Vec<String>
         observed: vec![read],
         identifiers: identifiers.iter().map(|s| (*s).to_owned()).collect(),
         search: Box::new(move |_, _| Some(follow)),
-        wiki: false,
-        prefix: true,
+        wording: Wording { full: false, prefix: true, wiki: false, max_bytes: 4096 },
         deadline: std::time::Instant::now() + Duration::from_secs(60),
         cancel_in: None,
         between: None,
@@ -162,7 +161,7 @@ fn job(root: &Path, read: Observation, identifiers: &[&str], follow: Vec<String>
 }
 
 fn run(root: &Path, read: Observation, identifiers: &[&str], follow: Vec<String>) -> Option<String> {
-    resolve(job(root, read, identifiers, follow), &AtomicBool::new(false)).map(|p| p.text)
+    resolve(job(root, read, identifiers, follow), &AtomicBool::new(false)).map(|p| p.fact.into_text())
 }
 
 fn positive() -> String {
@@ -547,6 +546,42 @@ fn two_unit_fields_without_a_prompt_link_deliver_nothing() {
     let tree = worktree();
     assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &[], follow()).is_none());
     assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &["ACME_WORKER_QUEUE_MIB"], follow()).is_none());
+}
+
+// A64: the request is a typed task slot. An edit during the prompt's folder lookup, an edit
+// after installation and a newer prompt without the request each leave nothing to resolve.
+#[test]
+fn the_unit_fix_slot_is_fenced_by_edits_and_newer_prompts() {
+    use airk_core::agent_assist::{
+        hook::HookClient,
+        session::{Policy, PromptFinish, PromptUpdate, SessionKey, Sessions, TaskBoundary, TaskInstall},
+    };
+    let key = SessionKey { client: HookClient::ClaudeCode, session: "units".into(), agent: None };
+    let policy = Policy::default();
+    let install = |sessions: &mut Sessions, now: u64, request: bool, edit_during_lookup: bool| {
+        let permit = sessions.begin_hook_prompt(&key, "/work", &policy, now).unwrap();
+        if edit_during_lookup {
+            sessions.task_boundary(&key, TaskBoundary::Edit);
+        }
+        let tasks = if request {
+            vec![TaskInstall { root: "/work", payload: TaskPayload::UnitFix(vec![ENV.to_owned()]) }]
+        } else {
+            Vec::new()
+        };
+        sessions.finish_hook_prompt(&key, permit, PromptUpdate { policy: &policy, now, ordinary_enabled: true, tasks })
+    };
+    let mut sessions = Sessions::default();
+    assert_eq!(install(&mut sessions, 1, true, true), PromptFinish::Ordinary);
+    assert!(sessions.task_slot(&key, TaskKind::UnitFix, "/work").is_none());
+    assert_eq!(install(&mut sessions, 2, true, false), PromptFinish::Tasks);
+    let slot = sessions.task_slot(&key, TaskKind::UnitFix, "/work").unwrap();
+    assert_eq!(slot.payload, &TaskPayload::UnitFix(vec![ENV.to_owned()]));
+    assert!(sessions.task_slot(&key, TaskKind::UnitFix, "/other").is_none());
+    sessions.task_boundary(&key, TaskBoundary::Edit);
+    assert!(sessions.task_slot(&key, TaskKind::UnitFix, "/work").is_none());
+    assert_eq!(install(&mut sessions, 3, true, false), PromptFinish::Tasks);
+    assert_eq!(install(&mut sessions, 4, false, false), PromptFinish::Tasks);
+    assert!(sessions.task_slot(&key, TaskKind::UnitFix, "/work").is_none());
 }
 
 #[test]

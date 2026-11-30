@@ -1672,10 +1672,12 @@ selected detector can contribute operands. An enabled A30 diagnosis may emit
 its closed intent label for a credential-bearing prompt. No operands or
 other clues from that prompt are copied.
 
-C2 and C3 use verified admission. The legacy admission caller allowlist
-covers the unmigrated resolvers. Each migration removes its caller, and
-the last migration removes the legacy adapter. Command receipts keep
-their existing invocation-token proof.
+C2, C3 and C6 (A25) use verified admission. C6's explicit request is a typed
+`UnitFix` task slot that the first edit or compaction clears. Its whole
+resolution, including the index search, runs under one resolution admission.
+The legacy admission caller allowlist covers the unmigrated resolvers. Each
+migration removes its caller, and the last migration removes the legacy
+adapter. Command receipts keep their existing invocation-token proof.
 
 Recorded exceptions. Pending prompt pressure can evict the oldest permit,
 which makes a still-running lookup stale. An edit fences only the actor that

@@ -25,14 +25,20 @@
 //!   helper it calls returns exactly `parameter * CONSTANT` with the expected factor.
 //! - **Known values.** A constant default, and test assertions cited only as values they pin.
 //!
-//! Reads use C3's rooted, identity-checked reader with one aggregate byte budget. The whole
-//! resolution (selection, index search and analysis) holds one background-gate admission, and
-//! every loop checks cancellation and the absolute deadline. Rendered identifiers pass the
-//! credential-segment guard; string values and source excerpts never appear.
+//! Reads use the shared rooted evidence reader (A64) with one aggregate byte budget, and every
+//! cited file is reverified immediately before admission. The whole resolution (selection, index
+//! search and analysis) holds one `Resolution` admission, and every loop checks cancellation and
+//! the absolute deadline. Every rendered piece is a fixed literal or a guarded token or
+//! citation; string values and source excerpts never appear.
 
 use super::behavior::syntax::{self, Kind, Token};
-use super::configuration::Files;
-use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated, open_call, open_reads};
+use super::budget::{Resolution, ScanBudget, ScanLimits};
+#[cfg(test)]
+use super::budget::StopToken;
+use super::evidence::{Evidence, ReadLimits};
+use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
+use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, open_call, open_reads};
+use airk_core::agent_assist::session::{TaskKind, TaskPayload};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
@@ -48,6 +54,14 @@ const MAX_CANDIDATES: usize = 8;
 const MAX_SITES: usize = 2;
 const MAX_TESTS: usize = 2;
 const MAX_ENDPOINTS: usize = 16;
+/// Largest single file and the aggregate bytes read across one resolution.
+const MAX_FILE_BYTES: u64 = 128 * 1024;
+const MAX_TOTAL_BYTES: u64 = 512 * 1024;
+/// The opened file and its follow-ups.
+const READ_LIMITS: ReadLimits =
+    ReadLimits { files: 1 + MAX_FOLLOW_UPS, file_bytes: MAX_FILE_BYTES, total_bytes: MAX_TOTAL_BYTES };
+/// Follow-up candidates and bytes charged to the resolution's scan budget.
+const SCAN_LIMITS: ScanLimits = ScanLimits { matches: MAX_FOLLOW_UPS, bytes: MAX_TOTAL_BYTES as usize };
 /// Scan steps between two cancellation and deadline checks.
 const CHECK_EVERY: usize = 256;
 const SEARCH_LIMIT: u64 = 16;
@@ -1279,13 +1293,30 @@ fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option
     (!clock.stopped()).then_some((u, facts))
 }
 
-fn render(field: &Field, u: Unit, facts: &Facts, wiki: bool, prefix: bool) -> Option<String> {
-    let p = |at: &At| if wiki { format!("[[{}]]:{}", at.path, at.line) } else { format!("`{}`:{}", at.path, at.line) };
+/// A guarded identifier, flag or value inside a code span.
+fn code(text: &mut FactText, kind: TokenKind, value: &str) -> Option<()> {
+    text.literal("`")?;
+    text.push(&render_token(kind, value)?)?;
+    text.literal("`")
+}
+
+fn number(text: &mut FactText, value: u64) -> Option<()> {
+    let value = value.to_string();
+    text.push(&render_token(TokenKind::Value, &value)?)
+}
+
+fn render(field: &Field, u: Unit, facts: &Facts, wording: &Wording) -> Option<FactText> {
+    let style = if wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+    let cite = |text: &mut FactText, at: &At| -> Option<()> {
+        let anchor = LineAnchor { first: u64::from(at.line), through: None, outside: true };
+        text.push(&render_citation(&at.path, Some(anchor), style)?)
+    };
     let producer = facts.producer.as_ref().filter(|p| p.unit.time() == u.time())?;
     let (written_at, flag_name, flag_unit, written_as, writer_ops) = facts.written.as_ref()?;
     let parsed = facts.parsed.as_ref()?;
     let known = facts.constant.is_some() || !facts.tests.is_empty();
-    // Every identifier that can be rendered passes the credential-segment guard.
+    // Every identifier that can be rendered passes the credential-segment guard as well as the
+    // shared token guard below.
     let mut names = vec![field.name.as_str(), producer.source.as_str(), flag_name.as_str()];
     names.extend(producer.helper.as_deref());
     names.extend(producer.wrapper.iter().map(|(_, op)| op.name.as_str()));
@@ -1294,71 +1325,130 @@ fn render(field: &Field, u: Unit, facts: &Facts, wiki: bool, prefix: bool) -> Op
     if !known || facts.consumers.is_empty() || !names.into_iter().all(safe_name) {
         return None;
     }
-    let label = if prefix { " (AIRK, read from the working folder)" } else { "" };
-    let mut text = format!("Unit path{label} for `{}` ({}):", field.name, u.name());
-    let via = producer.helper.as_ref().map_or(String::new(), |h| format!(" through `{h}`"));
-    text.push_str(&format!("\n- producer: {} sets it from `{}` ({}){via}.", p(&producer.at), producer.source, producer.unit.name()));
-    if let Some((at, op)) = &producer.wrapper {
-        text.push_str(&format!("\n- conversion: {} multiplies by `{}` ({}).", p(at), op.name, op.value));
+    let mut t = FactText::new(wording.max_bytes);
+    t.literal("Unit path")?;
+    if wording.prefix {
+        t.literal(" (AIRK, read from the working folder)")?;
     }
-    text.push_str(&format!(
-        "\n- boundary: command-line argument `{flag_name}` ({}), written at {}, parsed at {}.",
-        flag_unit.name(),
-        p(written_at),
-        p(parsed)
-    ));
-    let list: Vec<String> = facts.consumers.iter().map(|at| format!("{} ({})", p(at), u.name())).collect();
-    text.push_str(&format!("\n- consumer: {}.", list.join("; ")));
-    let mut known: Vec<String> = Vec::new();
+    t.literal(" for ")?;
+    code(&mut t, TokenKind::Identifier, &field.name)?;
+    t.literal(" (")?;
+    t.literal(u.name())?;
+    t.literal("):\n- producer: ")?;
+    cite(&mut t, &producer.at)?;
+    t.literal(" sets it from ")?;
+    code(&mut t, TokenKind::Identifier, &producer.source)?;
+    t.literal(" (")?;
+    t.literal(producer.unit.name())?;
+    t.literal(")")?;
+    if let Some(helper) = &producer.helper {
+        t.literal(" through ")?;
+        code(&mut t, TokenKind::Identifier, helper)?;
+    }
+    t.literal(".")?;
+    if let Some((at, op)) = &producer.wrapper {
+        t.literal("\n- conversion: ")?;
+        cite(&mut t, at)?;
+        t.literal(" multiplies by ")?;
+        code(&mut t, TokenKind::Identifier, &op.name)?;
+        t.literal(" (")?;
+        number(&mut t, op.value)?;
+        t.literal(").")?;
+    }
+    t.literal("\n- boundary: command-line argument ")?;
+    code(&mut t, TokenKind::Value, flag_name)?;
+    t.literal(" (")?;
+    t.literal(flag_unit.name())?;
+    t.literal("), written at ")?;
+    cite(&mut t, written_at)?;
+    t.literal(", parsed at ")?;
+    cite(&mut t, parsed)?;
+    t.literal(".\n- consumer: ")?;
+    for (index, at) in facts.consumers.iter().enumerate() {
+        if index > 0 {
+            t.literal("; ")?;
+        }
+        cite(&mut t, at)?;
+        t.literal(" (")?;
+        t.literal(u.name())?;
+        t.literal(")")?;
+    }
+    t.literal(".\n- known value: ")?;
+    let mut first = true;
     if let Some((at, value)) = &facts.constant {
-        known.push(format!("{} = {value} {}", p(at), u.name()));
+        cite(&mut t, at)?;
+        t.literal(" = ")?;
+        number(&mut t, *value)?;
+        t.literal(" ")?;
+        t.literal(u.name())?;
+        first = false;
     }
     for (at, value) in &facts.tests {
-        known.push(format!("a test pins {value} at {}", p(at)));
+        if !first {
+            t.literal("; ")?;
+        }
+        first = false;
+        t.literal("a test pins ")?;
+        number(&mut t, *value)?;
+        t.literal(" at ")?;
+        cite(&mut t, at)?;
     }
-    text.push_str(&format!("\n- known value: {}.", known.join("; ")));
+    t.literal(".")?;
     if written_as != flag_unit {
+        t.literal("\n- mismatch: ")?;
+        cite(&mut t, written_at)?;
         match writer_ops.as_slice() {
             [op] => {
-                let verb = if op.multiplies { "multiplies" } else { "divides" };
-                text.push_str(&format!(
-                    "\n- mismatch: {} {verb} `{}` ({}) by `{}` although `{flag_name}` is in {}.",
-                    p(written_at),
-                    field.name,
-                    u.name(),
-                    op.name,
-                    flag_unit.name()
-                ));
+                t.literal(if op.multiplies { " multiplies " } else { " divides " })?;
+                code(&mut t, TokenKind::Identifier, &field.name)?;
+                t.literal(" (")?;
+                t.literal(u.name())?;
+                t.literal(") by ")?;
+                code(&mut t, TokenKind::Identifier, &op.name)?;
             }
-            _ => text.push_str(&format!(
-                "\n- mismatch: {} writes `{}` as {} although `{flag_name}` is in {}.",
-                p(written_at),
-                field.name,
-                written_as.name(),
-                flag_unit.name()
-            )),
+            _ => {
+                t.literal(" writes ")?;
+                code(&mut t, TokenKind::Identifier, &field.name)?;
+                t.literal(" as ")?;
+                t.literal(written_as.name())?;
+            }
         }
+        t.literal(" although ")?;
+        code(&mut t, TokenKind::Value, flag_name)?;
+        t.literal(" is in ")?;
+        t.literal(flag_unit.name())?;
+        t.literal(".")?;
     }
     for (at, read_as, actual) in facts.durations.iter().take(MAX_SITES) {
-        text.push_str(&format!("\n- mismatch: {} reads `{}` ({}) as {}.", p(at), field.name, actual.name(), read_as.name()));
+        t.literal("\n- mismatch: ")?;
+        cite(&mut t, at)?;
+        t.literal(" reads ")?;
+        code(&mut t, TokenKind::Identifier, &field.name)?;
+        t.literal(" (")?;
+        t.literal(actual.name())?;
+        t.literal(") as ")?;
+        t.literal(read_as.name())?;
+        t.literal(".")?;
     }
     if let Some((at, _)) = &producer.wrapper {
         if !producer.direct.is_empty() {
-            text.push_str(&format!(
-                "\n- mismatch: {} converts again after `{}` already converted at {}.",
-                p(&producer.at),
-                producer.helper.as_deref().unwrap_or_default(),
-                p(at)
-            ));
+            t.literal("\n- mismatch: ")?;
+            cite(&mut t, &producer.at)?;
+            t.literal(" converts again after ")?;
+            code(&mut t, TokenKind::Identifier, producer.helper.as_deref()?)?;
+            t.literal(" already converted at ")?;
+            cite(&mut t, at)?;
+            t.literal(".")?;
         }
-        text.push_str(&format!("\n- already converted at {}; a second conversion would apply it twice.", p(at)));
+        t.literal("\n- already converted at ")?;
+        cite(&mut t, at)?;
+        t.literal("; a second conversion would apply it twice.")?;
     }
-    Some(text)
+    Some(t)
 }
 
 struct Prepared {
-    worktree: PathBuf,
-    text: String,
+    fact: VerifiedFact,
 }
 
 /// The index search for the follow-up files, run inside the resolution's one gate admission.
@@ -1371,8 +1461,7 @@ struct Job {
     observed: Vec<Observation>,
     identifiers: Vec<String>,
     search: Search,
-    wiki: bool,
-    prefix: bool,
+    wording: Wording,
     deadline: std::time::Instant,
     /// Test seam: cancel on the first step of this stage.
     cancel_in: Option<&'static str>,
@@ -1380,12 +1469,21 @@ struct Job {
     between: Option<fn(&Path)>,
 }
 
-/// The whole resolution under one admission: selection, index search and analysis.
+/// One resolution outside a `Resolution` admission: tests and the compatibility runner.
+#[cfg(test)]
 fn resolve(job: Job, cancel: &AtomicBool) -> Option<Prepared> {
+    resolve_within(job, &ScanBudget::new(StopToken::new(cancel, None), SCAN_LIMITS))
+}
+
+/// The whole resolution under one admission: selection, index search and analysis. Every file
+/// read and follow-up candidate is charged to `scan`; an exhausted budget delivers nothing.
+fn resolve_within(job: Job, scan: &ScanBudget<'_>) -> Option<Prepared> {
+    let cancel = scan.token().flag();
     let clock = Clock::new(cancel, job.deadline, job.cancel_in);
     clock.enter("select").then_some(())?;
-    let mut files = Files::open(&job.root, cancel).ok()?;
-    let opened = files.load(&job.read).ok()??;
+    let mut evidence = Evidence::open(&job.root, scan.token(), READ_LIMITS).ok()?;
+    let opened = evidence.load(&job.read).ok()??;
+    scan.charge_bytes(opened.len()).ok()?;
     let seen = generated::observed_lines(&opened, &job.observed)?;
     let field = {
         let rust = Rust::parse(&job.read, &opened, &clock)?;
@@ -1397,12 +1495,14 @@ fn resolve(job: Job, cancel: &AtomicBool) -> Option<Prepared> {
     let follow = (job.search)(&field.name, cancel)?;
     clock.enter("load").then_some(())?;
     let mut texts = vec![(job.read.clone(), opened)];
-    for path in follow.iter().filter(|p| **p != job.read).take(MAX_FOLLOW_UPS) {
+    for path in scan.iter(follow.iter().filter(|p| **p != job.read).take(MAX_FOLLOW_UPS)) {
+        let path = path.ok()?;
         if !clock.go() {
             return None;
         }
         // Any refused, over-budget or changed read fails the whole resolution.
-        if let Some(text) = files.load(path).ok()? {
+        if let Some(text) = evidence.load(path).ok()? {
+            scan.charge_bytes(text.len()).ok()?;
             texts.push((path.clone(), text));
         }
     }
@@ -1416,12 +1516,12 @@ fn resolve(job: Job, cancel: &AtomicBool) -> Option<Prepared> {
     }
     let world = World { files: parsed, clock: &clock };
     let (u, facts) = analyze(&world, &seen, &field)?;
-    let text = render(&field, u, &facts, job.wiki, job.prefix)?;
+    let text = render(&field, u, &facts, &job.wording)?;
     if clock.stopped() {
         return None;
     }
-    let worktree = files.verified_worktree(&job.root)?;
-    Some(Prepared { worktree, text })
+    let fact = text.finish(evidence.verify_cited(&job.root)?)?;
+    Some(Prepared { fact })
 }
 
 /// Rust paths the index's lexical hits name, in hit order.
@@ -1478,21 +1578,28 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     deadline: Instant,
 ) -> Option<anyhow::Result<HookReply>> {
     let ticket = cx.ticket.as_ref()?;
-    let identifiers = {
+    let (identifiers, slot_id) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        let identifiers = hooks.sessions.unit_fix(cx.key, root);
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, identifiers.is_some(), returned) {
+        let slot = hooks.sessions.task_slot(cx.key, TaskKind::UnitFix, root);
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, slot.is_some(), returned) {
             return None;
         }
-        identifiers?.to_vec()
+        let slot = slot?;
+        let TaskPayload::UnitFix(identifiers) = slot.payload else {
+            return None;
+        };
+        (identifiers.clone(), slot.id)
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    if Instant::now() >= deadline {
-        return Some(Ok(HookReply::nothing(HookReason::Late)));
-    }
     let read = returned.iter().find(|o| is_rust(&o.path) && safe_path(&o.path))?.path.clone();
     let observed: Vec<Observation> = returned.iter().filter(|o| o.path == read).cloned().collect();
-    // The lexical search runs on this runtime from inside the one blocking admission.
+    let Ok(mut resolution) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, super::budget::FALLBACK_RESERVE)
+    else {
+        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    };
+    let cutoff = resolution.deadline();
+    // The lexical search runs on this runtime from inside the one blocking admission, bounded by
+    // the resolution's cutoff.
     let (state, index_name, runtime, search_read) = (cx.state.clone(), index.to_owned(), tokio::runtime::Handle::current(), read.clone());
     let search: Search = Box::new(move |name: &str, cancel: &AtomicBool| {
         let mut arguments = Map::new();
@@ -1502,7 +1609,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         arguments.insert("max_bytes".into(), json!(8192));
         arguments.insert("verification".into(), json!("off"));
         let call = open_call(&index_name, "airk_search", arguments);
-        let response = runtime.block_on(tokio::time::timeout_at(deadline, open_reads::response(&state, call))).ok()?;
+        let response = runtime.block_on(tokio::time::timeout_at(cutoff, open_reads::response(&state, call))).ok()?;
         (!cancel.load(Ordering::Relaxed)).then(|| search_paths(&response, &search_read))
     });
     let job = Job {
@@ -1511,23 +1618,23 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         observed,
         identifiers,
         search,
-        wiki: cx.wording.wiki,
-        prefix: cx.wording.prefix,
-        deadline: deadline.into_std(),
+        wording: cx.wording,
+        deadline: cutoff.into_std(),
         cancel_in: None,
         between: None,
     };
-    let prepared = match generated::run(&gate, format!("{:?}", cx.key), deadline, move |cancel| resolve(job, cancel)).await {
-        generated::Run::Done(Some(prepared)) => prepared,
-        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
-        _ => return Some(Ok(HookReply::nothing(HookReason::NothingToAdd))),
+    let Ok(Some(prepared)) = resolution.blocking(SCAN_LIMITS, move |scan| resolve_within(job, scan)).await else {
+        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let digest = framed_digest(
         b"unit-boundary/1",
-        &[index.as_bytes(), prepared.worktree.as_os_str().as_encoded_bytes(), prepared.text.as_bytes()],
+        &[index.as_bytes(), prepared.fact.root().as_os_str().as_encoded_bytes(), prepared.fact.text().as_bytes()],
     );
     let fact = format!("units:{digest}");
-    Some(Ok(admit_legacy_after_read(cx, &fact, prepared.text, deadline, |sessions| sessions.unit_fix(cx.key, root).is_some())))
+    let reply = admit_after_read(cx, &fact, prepared.fact, cutoff, |sessions| {
+        sessions.task_slot(cx.key, TaskKind::UnitFix, root).is_some_and(|slot| slot.id == slot_id)
+    });
+    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
 }
 
 #[cfg(test)]

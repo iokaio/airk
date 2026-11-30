@@ -44,7 +44,6 @@ fn legacy_admission_is_confined_to_unmigrated_modules() {
         "prose.rs",
         "regression.rs",
         "revision_history.rs",
-        "units.rs",
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/service_runtime/agent_hooks");
     let owner = root.join("admission.rs");

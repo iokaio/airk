@@ -438,7 +438,9 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         let slot = hooks
             .sessions
             .task_slot(cx.key, TaskKind::ConfigurationLaunch, root)?;
-        let &TaskPayload::ConfigurationLaunch(name) = slot.payload;
+        let &TaskPayload::ConfigurationLaunch(name) = slot.payload else {
+            return None;
+        };
         (name, admitted_recipe(cx.s, name, returned)?, slot.id)
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;

@@ -566,16 +566,23 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 let Some(permit) = prompt_permit else {
                     return plain(HookReply::nothing(HookReason::Observed));
                 };
-                let install = prompt_folder.as_ref().and_then(|(_, root)| {
-                    if !s.fact_configuration_overrides {
-                        return None;
+                let mut install = Vec::new();
+                if let Some((_, root)) = &prompt_folder {
+                    if s.fact_configuration_overrides
+                        && let Some(launch) = clues.configuration_launch()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ConfigurationLaunch(launch),
+                        });
                     }
-                    let launch = clues.configuration_launch()?;
-                    Some(TaskInstall {
-                        root,
-                        payload: TaskPayload::ConfigurationLaunch(launch),
-                    })
-                });
+                    if s.fact_unit_boundaries && clues.unit_fix() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::UnitFix(clues.identifiers.clone()),
+                        });
+                    }
+                }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
                     permit,
@@ -583,7 +590,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                         policy: &policy,
                         now: seconds(),
                         ordinary_enabled: true,
-                        tasks: install.into_iter().collect(),
+                        tasks: install,
                     },
                 );
                 if finish == PromptFinish::Stale {
@@ -615,11 +622,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_release_notes(&key, root, clues);
-                }
-                if current_prompt && s.fact_unit_boundaries
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_unit_fix(&key, root, clues);
                 }
                 if current_prompt && s.fact_proposal_decisions
                     && let Some((_, root)) = &prompt_folder
