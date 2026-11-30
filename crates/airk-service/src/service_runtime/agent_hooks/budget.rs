@@ -95,13 +95,35 @@ impl<'a> ScanBudget<'a> {
         Ok(())
     }
 
-    fn checkpoint(&self) -> Result<(), Stop> {
+    pub(super) fn checkpoint(&self) -> Result<(), Stop> {
         if let Some(error) = self.stopped.get() {
             return Err(error);
         }
         self.token
             .checkpoint()
             .inspect_err(|&error| self.stopped.set(Some(error)))
+    }
+
+    /// Check and charge every chunk of up to 1 KiB, with a caller-supplied hard bound.
+    #[cfg_attr(
+        not(test),
+        allow(dead_code, reason = "Phase 6C installs the consumers")
+    )]
+    pub(super) fn byte_chunks<'b, 's>(
+        &'b self,
+        bytes: &'s [u8],
+        bound: usize,
+    ) -> Result<ByteChunks<'b, 'a, 's>, Stop> {
+        self.checkpoint()?;
+        if bytes.len() > bound {
+            self.stopped.set(Some(Stop::Limit));
+            return Err(Stop::Limit);
+        }
+        Ok(ByteChunks {
+            budget: self,
+            chunks: bytes.chunks(1024),
+            done: false,
+        })
     }
 
     pub(super) fn iter<I: IntoIterator>(&self, items: I) -> Checked<'_, 'a, I::IntoIter> {
@@ -143,6 +165,83 @@ impl<I: Iterator> Iterator for Checked<'_, '_, I> {
             }
         }
     }
+}
+
+#[must_use = "a bounded byte scan only runs when iterated"]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) struct ByteChunks<'b, 'a, 's> {
+    budget: &'b ScanBudget<'a>,
+    chunks: std::slice::Chunks<'s, u8>,
+    done: bool,
+}
+
+impl<'s> Iterator for ByteChunks<'_, '_, 's> {
+    type Item = Result<&'s [u8], Stop>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if self.done {
+            return None;
+        }
+        let chunk = self.chunks.next();
+        let result = match chunk {
+            Some(bytes) => self.budget.charge_bytes(bytes.len()).map(|()| Some(bytes)),
+            None => self.budget.checkpoint().map(|()| None),
+        };
+        match result {
+            Ok(Some(bytes)) => Some(Ok(bytes)),
+            Ok(None) => {
+                self.done = true;
+                None
+            }
+            Err(stop) => {
+                self.done = true;
+                Some(Err(stop))
+            }
+        }
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) fn checked_u64(text: &str) -> Option<u64> {
+    decimal(text, false)
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) fn checked_usize(text: &str) -> Option<usize> {
+    decimal(text, false)
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) fn checked_i64(text: &str) -> Option<i64> {
+    decimal(text, true)
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+fn decimal<T: std::str::FromStr>(text: &str, signed: bool) -> Option<T> {
+    let digits = if signed {
+        text.strip_prefix('-').unwrap_or(text)
+    } else {
+        text
+    };
+    if !(1..=20).contains(&digits.len()) || !digits.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
 }
 
 pub(super) struct Gate {

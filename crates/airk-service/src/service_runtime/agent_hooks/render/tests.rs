@@ -165,6 +165,149 @@ fn code_spans_keep_significant_outer_spaces() {
 }
 
 #[test]
+fn restricted_claims_render_only_by_the_typed_path() {
+    use super::super::search::{SearchCompleteness, classify};
+    use airk_core::agent_assist::tools::FindReply;
+    let search: FindReply = serde_json::from_str(
+        r#"{"schema":"airk.agent.find/1","query":"sample","revision":"current","outcome":"nothing_found","results":[],"total":0,"dropped":0}"#,
+    ).unwrap();
+    let SearchCompleteness::Complete(search) = classify(&search, 4) else {
+        panic!("uncapped empty search");
+    };
+
+    for (wording, expected) in [
+        (AbsenceClaim::NotFound, "not found in the completed search"),
+        (
+            AbsenceClaim::NoResults,
+            "no matching result found in the completed search",
+        ),
+        (
+            AbsenceClaim::Unmeasured,
+            "unmeasured in the checked evidence",
+        ),
+        (
+            AbsenceClaim::NoIndependentSource,
+            "no independent source found in the completed search",
+        ),
+    ] {
+        let mut text = ClaimText::new(128);
+        text.absence(wording, &search).unwrap();
+        assert_eq!(text.finish(verified_fixture().1).unwrap().text(), expected);
+    }
+
+    let values = [
+        (ProtectionProof::redacted("raw", "[redacted]"), "redacted"),
+        (ProtectionProof::masked("raw", "***"), "masked"),
+        (
+            ProtectionProof::skipped(TokenKind::Value, "contains spaces"),
+            "skipped by the token guard",
+        ),
+    ];
+    for (proof, expected) in values {
+        let mut text = ClaimText::new(128);
+        text.protection(&proof.unwrap()).unwrap();
+        assert_eq!(text.finish(verified_fixture().1).unwrap().text(), expected);
+    }
+    assert!(ProtectionProof::redacted("raw", "raw").is_none());
+    assert!(ProtectionProof::masked("***", "***").is_none());
+    assert!(ProtectionProof::skipped(TokenKind::Value, "safe").is_none());
+}
+
+#[test]
+fn protected_requires_an_owner_private_file_handle() {
+    let temporary = tempfile::tempdir().unwrap();
+    let root = temporary.path().join("private");
+    airk_ipc::endpoint::prepare_root(&root).unwrap();
+    airk_ipc::private_record::write_private(&root, "sample", b"sample", 16, false).unwrap();
+    let file = File::open(root.join("sample")).unwrap();
+    let proof = ProtectionProof::owner_private(&file).unwrap();
+    let mut text = ClaimText::new(128);
+    text.protection(&proof).unwrap();
+    assert_eq!(
+        text.finish(verified_fixture().1).unwrap().text(),
+        "protected by owner-private file permissions"
+    );
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        file.set_permissions(std::fs::Permissions::from_mode(0o644))
+            .unwrap();
+        assert!(ProtectionProof::owner_private(&file).is_none());
+        let mut text = ClaimText::new(128);
+        assert!(text.protection(&proof).is_none());
+        assert!(text.finish(verified_fixture().1).is_none());
+    }
+}
+
+#[test]
+fn equivalent_context_requires_two_matching_guarded_operands() {
+    let left = render_token(TokenKind::Value, "ms").unwrap();
+    let right = render_token(TokenKind::Value, "ms").unwrap();
+    let other = render_token(TokenKind::Value, "s").unwrap();
+    for (dimension, expected) in [
+        (EquivalenceDimension::Period, "same period"),
+        (EquivalenceDimension::Unit, "same unit"),
+        (EquivalenceDimension::Scope, "same scope"),
+        (EquivalenceDimension::Precision, "same precision"),
+    ] {
+        assert!(EquivalenceProof::compare(dimension, &left, &other).is_none());
+        let proof = EquivalenceProof::compare(dimension, &left, &right).unwrap();
+        let mut text = ClaimText::new(64);
+        text.equivalence(&proof).unwrap();
+        assert_eq!(text.finish(verified_fixture().1).unwrap().text(), expected);
+    }
+}
+
+#[test]
+fn unproved_vocabulary_is_refused_across_literals_guarded_tokens_and_proof_boundaries() {
+    for phrase in [
+        "redacted",
+        "masked",
+        "protected",
+        "skipped",
+        "unmeasured",
+        "not found",
+        "no separate source was found",
+        "no results",
+        "no matching result",
+        "no independent source",
+        "same period",
+        "same unit",
+        "same scope",
+        "same precision",
+    ] {
+        let mut text = ClaimText::new(128);
+        text.literal(phrase).unwrap();
+        assert!(text.finish(verified_fixture().1).is_none(), "{phrase}");
+    }
+
+    let mut text = ClaimText::new(128);
+    text.literal("the same ").unwrap();
+    text.push(&render_token(TokenKind::Value, "period").unwrap())
+        .unwrap();
+    assert!(text.finish(verified_fixture().1).is_none());
+
+    let value = render_token(TokenKind::Value, "ms").unwrap();
+    let unit = EquivalenceProof::compare(EquivalenceDimension::Unit, &value, &value).unwrap();
+    let mut text = ClaimText::new(128);
+    text.literal("no ").unwrap();
+    text.equivalence(&unit).unwrap();
+    text.literal(" found").unwrap();
+    assert!(text.finish(verified_fixture().1).is_none());
+
+    let mut text = ClaimText::new(128);
+    text.literal("See ").unwrap();
+    text.push(&render_citation("visible.md", None, CitationStyle::Code).unwrap())
+        .unwrap();
+    assert_eq!(text.remaining_bytes(), 112);
+    assert_eq!(
+        text.finish(verified_fixture().1).unwrap().text(),
+        "See `visible.md`"
+    );
+}
+
+#[test]
 fn output_bound_rejects_the_whole_piece() {
     let mut text = FactText::new(8);
     text.literal("ID ").unwrap();

@@ -1,0 +1,377 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bounded structural spans from the read's original physical lines.
+
+mod html;
+mod source;
+
+use super::budget::{ByteChunks, ScanBudget, Stop};
+use std::{ops::RangeInclusive, str};
+
+const MAX_FILE_BYTES: usize = 256 * 1024;
+const MAX_LINE_BYTES: usize = 1024;
+const MAX_DEPTH: usize = 64;
+
+#[derive(Clone, Copy)]
+pub(super) enum TextFormat {
+    Markdown,
+    YamlFrontMatter,
+    TomlFrontMatter,
+    Rust,
+    CFamily,
+    Html,
+    Svg,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct LiveSpan<'s> {
+    pub(super) line: usize,
+    pub(super) text: &'s str,
+}
+
+#[must_use = "an incomplete structural scan cannot supply live evidence"]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum TextError {
+    Stop(Stop),
+    Limit,
+    Encoding,
+    Unsupported,
+    InvalidRange,
+}
+
+impl From<Stop> for TextError {
+    fn from(stop: Stop) -> Self {
+        Self::Stop(stop)
+    }
+}
+
+type Result<T> = std::result::Result<T, TextError>;
+
+/// Scan from line one to establish context. Return original spans within the inclusive,
+/// one-based range only, or an error for an incomplete scan.
+pub(super) fn live_spans<'s>(
+    bytes: &'s [u8],
+    range: RangeInclusive<usize>,
+    format: TextFormat,
+    budget: &ScanBudget<'_>,
+) -> Result<Vec<LiveSpan<'s>>> {
+    if *range.start() == 0 || range.is_empty() {
+        return Err(TextError::InvalidRange);
+    }
+    let mut reader = Reader {
+        bytes,
+        range,
+        chunks: budget.byte_chunks(bytes, MAX_FILE_BYTES)?,
+        budget,
+        at: 0,
+        checked_to: 0,
+        line: 1,
+        line_start: 0,
+        run: None,
+        spans: Vec::new(),
+        forbid_splices: matches!(format, TextFormat::CFamily),
+    };
+    match format {
+        TextFormat::Markdown => reader.markdown(None)?,
+        TextFormat::YamlFrontMatter => reader.markdown(Some("---"))?,
+        TextFormat::TomlFrontMatter => reader.markdown(Some("+++"))?,
+        TextFormat::Rust => reader.source(true)?,
+        TextFormat::CFamily => reader.source(false)?,
+        TextFormat::Html => reader.html(false)?,
+        TextFormat::Svg => reader.html(true)?,
+    }
+    reader.end_line()?;
+    let lines = reader.line - usize::from(reader.at == reader.line_start && reader.line > 1);
+    if *reader.range.end() > lines {
+        return Err(TextError::InvalidRange);
+    }
+    reader.budget.checkpoint()?;
+    Ok(reader.spans)
+}
+
+struct Reader<'s, 'b, 'a> {
+    bytes: &'s [u8],
+    range: RangeInclusive<usize>,
+    budget: &'b ScanBudget<'a>,
+    chunks: ByteChunks<'b, 'a, 's>,
+    at: usize,
+    checked_to: usize,
+    line: usize,
+    line_start: usize,
+    run: Option<usize>,
+    spans: Vec<LiveSpan<'s>>,
+    forbid_splices: bool,
+}
+
+impl<'s> Reader<'s, '_, '_> {
+    fn rest(&self) -> &'s [u8] {
+        &self.bytes[self.at..]
+    }
+
+    fn see(&self, prefix: &[u8]) -> bool {
+        self.rest().starts_with(prefix)
+    }
+
+    fn take(&mut self, count: usize, live: bool) -> Result<()> {
+        if count > self.rest().len() {
+            return Err(TextError::Unsupported);
+        }
+        if !live {
+            self.flush_span()?;
+        }
+        for _ in 0..count {
+            if self.at == self.checked_to {
+                let chunk = self.chunks.next().ok_or(TextError::Unsupported)??;
+                self.checked_to += chunk.len();
+            }
+            let byte = self.bytes[self.at];
+            if self.forbid_splices
+                && [b"\\\n".as_slice(), b"\\\r\n", b"??/", b"\\u"]
+                    .iter()
+                    .any(|prefix| self.see(prefix))
+            {
+                return Err(TextError::Unsupported);
+            }
+            if byte == b'\n' {
+                self.end_line()?;
+                self.line += 1;
+                self.line_start = self.at + 1;
+            } else {
+                if byte == 0 {
+                    return Err(TextError::Encoding);
+                }
+                if self.at - self.line_start >= MAX_LINE_BYTES {
+                    return Err(TextError::Limit);
+                }
+                if live && self.range.contains(&self.line) {
+                    self.run.get_or_insert(self.at);
+                }
+            }
+            self.at += 1;
+        }
+        Ok(())
+    }
+
+    fn skip(&mut self, count: usize) -> Result<()> {
+        self.take(count, false)
+    }
+
+    fn end_line(&mut self) -> Result<()> {
+        self.budget.checkpoint()?;
+        str::from_utf8(&self.bytes[self.line_start..self.at]).map_err(|_| TextError::Encoding)?;
+        self.flush_span()
+    }
+
+    fn flush_span(&mut self) -> Result<()> {
+        if let Some(start) = self.run.take() {
+            self.budget.charge_matches(1)?;
+            let text = str::from_utf8(&self.bytes[start..self.at])
+                .map_err(|_| TextError::Encoding)?
+                .trim_end_matches('\r');
+            if !text.trim().is_empty() {
+                self.spans.push(LiveSpan {
+                    line: self.line,
+                    text,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn skip_through(&mut self, delimiter: &[u8]) -> Result<()> {
+        while !self.rest().is_empty() {
+            if self.see(delimiter) {
+                return self.skip(delimiter.len());
+            }
+            self.skip(1)?;
+        }
+        Err(TextError::Unsupported)
+    }
+
+    /// Lookahead for Markdown block delimiters. It cannot look past one bounded physical line.
+    fn physical_line(&self) -> Result<(&'s str, usize)> {
+        self.budget.checkpoint()?;
+        let prefix = &self.rest()[..self.rest().len().min(MAX_LINE_BYTES)];
+        let mut end = prefix.iter().position(|&byte| byte == b'\n');
+        if end.is_none()
+            && let Some(&byte) = self.rest().get(prefix.len())
+        {
+            self.budget.checkpoint()?;
+            if byte != b'\n' {
+                return Err(TextError::Limit);
+            }
+            end = Some(prefix.len());
+        }
+        let len = end.unwrap_or(prefix.len());
+        let text = str::from_utf8(&prefix[..len]).map_err(|_| TextError::Encoding)?;
+        Ok((
+            text.trim_end_matches('\r'),
+            len + usize::from(end.is_some()),
+        ))
+    }
+
+    fn front_matter(&mut self, required: Option<&str>) -> Result<()> {
+        let (first, width) = self.physical_line()?;
+        let opener = first
+            .trim_start_matches('\u{feff}')
+            .trim_end_matches([' ', '\t']);
+        if required.is_some_and(|expected| expected != opener) {
+            return Err(TextError::Unsupported);
+        }
+        if !matches!(opener, "---" | "+++") {
+            return Ok(());
+        }
+        self.skip(width)?;
+        while !self.rest().is_empty() {
+            let (line, width) = self.physical_line()?;
+            self.skip(width)?;
+            let close = line.trim_end_matches([' ', '\t']);
+            if close == opener || (opener == "---" && close == "...") {
+                return Ok(());
+            }
+        }
+        Err(TextError::Unsupported)
+    }
+
+    fn markdown(&mut self, front_matter: Option<&str>) -> Result<()> {
+        self.front_matter(front_matter)?;
+        let mut markup = html::Markup::default();
+        let mut fence = None;
+        let mut inline = 0;
+        let mut quoted = false;
+        while let Some(&byte) = self.rest().first() {
+            if inline == 0 && !markup.hidden() && self.at == self.line_start {
+                let (raw, width) = self.physical_line()?;
+                let block = raw.trim_start_matches([' ', '\t']);
+                let prefix = &raw[..raw.len() - block.len()];
+                let indented = prefix.len() > 3 || prefix.contains('\t');
+                if let Some((ch, len, indent)) = fence {
+                    if (indent..=indent + 3).contains(&prefix.len())
+                        && !prefix.contains('\t')
+                        && fence_run(block).is_some_and(|(c, n, suffix)| {
+                            c == ch && n >= len && suffix.trim_end_matches([' ', '\t']).is_empty()
+                        })
+                    {
+                        fence = None;
+                    }
+                    self.skip(width)?;
+                    continue;
+                }
+                let body = list_content(block, self.budget)?;
+                if body.starts_with('>') {
+                    quoted = !body.trim_start_matches('>').trim().is_empty();
+                    self.skip(width)?;
+                    continue;
+                }
+                if quoted && !block.trim().is_empty() {
+                    return Err(TextError::Unsupported);
+                }
+                quoted = false;
+                if indented || block.trim().is_empty() {
+                    self.skip(width)?;
+                    continue;
+                }
+                if let Some((ch, len, suffix)) = fence_run(body)
+                    && (ch != b'`' || !suffix.contains('`'))
+                {
+                    let indent = if body.len() == block.len() {
+                        0
+                    } else {
+                        raw.len() - body.len()
+                    };
+                    fence = Some((ch, len, indent));
+                    self.skip(width)?;
+                    continue;
+                }
+            }
+            if inline == 0 && markup.step(self)? {
+                continue;
+            }
+            if byte == b'`' {
+                let run = self.run_length(byte)?;
+                self.skip(run)?;
+                if inline == 0 {
+                    inline = run;
+                } else if inline == run {
+                    inline = 0;
+                }
+            } else if inline == 0
+                && byte == b'\\'
+                && self.rest().get(1).is_some_and(u8::is_ascii_punctuation)
+            {
+                self.take(2, true)?;
+            } else {
+                self.take(1, inline == 0)?;
+            }
+        }
+        if inline != 0 {
+            return Err(TextError::Unsupported);
+        }
+        markup.finish()
+    }
+
+    fn run_length(&self, byte: u8) -> Result<usize> {
+        self.budget.checkpoint()?;
+        let len = self
+            .rest()
+            .iter()
+            .take(MAX_LINE_BYTES)
+            .take_while(|&&at| at == byte)
+            .count();
+        if len == MAX_LINE_BYTES && self.rest().get(len) == Some(&byte) {
+            self.budget.checkpoint()?;
+            Err(TextError::Limit)
+        } else {
+            Ok(len)
+        }
+    }
+
+    fn html(&mut self, xml: bool) -> Result<()> {
+        let mut markup = html::Markup::new(xml);
+        while !self.rest().is_empty() {
+            if !markup.step(self)? {
+                self.take(1, true)?;
+            }
+        }
+        markup.finish()
+    }
+}
+
+fn fence_run(line: &str) -> Option<(u8, usize, &str)> {
+    let first = *line.as_bytes().first()?;
+    if !matches!(first, b'`' | b'~') {
+        return None;
+    }
+    let len = line.bytes().take_while(|&byte| byte == first).count();
+    (len >= 3).then(|| (first, len, &line[len..]))
+}
+
+fn list_content<'s>(mut line: &'s str, budget: &ScanBudget<'_>) -> Result<&'s str> {
+    for _ in 0..MAX_DEPTH {
+        let Some(body) = list_body(line) else {
+            return Ok(line);
+        };
+        budget.charge_matches(1)?;
+        line = body;
+    }
+    Err(TextError::Limit)
+}
+
+fn list_body(line: &str) -> Option<&str> {
+    if let Some(body) = ["- ", "* ", "+ "]
+        .iter()
+        .find_map(|prefix| line.strip_prefix(prefix))
+    {
+        return Some(body.trim_start_matches(' '));
+    }
+    let digits = line.bytes().take(4).take_while(u8::is_ascii_digit).count();
+    if !(1..=3).contains(&digits) {
+        return None;
+    }
+    line[digits..]
+        .strip_prefix(['.', ')'])
+        .and_then(|rest| rest.strip_prefix(' '))
+        .map(|body| body.trim_start_matches(' '))
+}
+
+#[cfg(test)]
+mod tests;

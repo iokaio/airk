@@ -2660,3 +2660,52 @@ unsupported heading syntax, ambiguous markup, redirect metadata and
 unobservable destinations leave ordinary handling available. A single A64
 resolution checks file and scan budgets, reopens its evidence and admits
 only a guarded, worktree-qualified fact for the same turn and task slot.
+
+## Decision A68: evidence and claim guards for the Bearing harvest
+
+New and migrated cases use the shared search, text, rendering and scan
+primitives with A64 verification and admission. Phase 6B makes them available.
+Phase 6C moves each existing case to these APIs.
+
+A `CompleteSearch` certifies one typed find reply for the limit used in the
+request. A reply is incomplete if it is not indexed, drops any result, reports
+a limit, reports a total different from its result count, or fills the
+requested page. The proof covers only this reply. The case establishes the
+query scope and checks which results satisfy its predicate before rendering
+an absence claim. `ClaimText::absence` requires the proof and uses fixed,
+scoped wording for not found, no matches, unmeasured and no independent source.
+
+The structural reader takes the file bytes, format and inclusive one-based
+read range. It reads from line one to establish context and returns the
+original visible slices and their physical line numbers within the range.
+The Markdown reader excludes leading YAML or TOML front matter, fenced and
+indented code, inline code and HTML comments. A fence closes with the same
+character, at least the opener's length and only whitespace following it.
+Inline code closes with a backtick run of exactly the opener's length.
+The source reader excludes Rust and C-family comments, doc comments and
+supported quoted, raw and verbatim literals. The markup reader excludes
+inert elements and descendants hidden by `hidden`, `aria-hidden`, `display` or
+`visibility` attributes and inline styles. Attribute and CSS checks cover
+ASCII case and spacing variations. The markup reader uses explicitly balanced
+tags, recognizes HTML void elements and accepts SVG self-closing tags.
+It abstains on ambiguous syntax, including encoded or complex visibility
+declarations, unclosed comments, unmatched inline delimiters and unsupported
+source interpolation. It also abstains on
+invalid encoding, ranges or exhausted scan bounds. The reader does not
+resolve stylesheet rules or external resources.
+
+`ClaimText` reserves the absence, protective and equivalence vocabulary.
+Unproved phrases fail verification even when split across literal or guarded
+fragments. Protective proofs cover a verified redaction or mask replacement,
+a guard-rejected token and a checked owner-private file handle. The handle
+check proves file permissions for that handle. A64 still binds the file to
+the evidence. An equivalence proof requires two guarded values with the same
+normalized period, unit, scope or precision. The case owns the extraction
+and normalization of the two operands. Colloquial or inferred equivalence
+cannot support a claim.
+
+The byte scanner checks cancellation and charges the shared budget before
+each chunk of up to 1 KiB. The structural reader caps a file at 256 KiB, a
+physical line or markup tag at 1 KiB and nesting at 64. Decimal helpers
+accept bounded ASCII integers and refuse overflow. A stopped scan cannot
+supply a partial fact.

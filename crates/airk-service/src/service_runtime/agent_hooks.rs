@@ -16,6 +16,10 @@ mod budget;
 mod demo;
 mod evidence;
 mod render;
+#[cfg_attr(not(test), allow(dead_code, reason = "Phase 6C installs the consumers"))]
+mod search;
+#[cfg_attr(not(test), allow(dead_code, reason = "Phase 6C installs the consumers"))]
+mod text;
 mod api_docs;
 mod dependency_api;
 mod behavior;

@@ -21,6 +21,53 @@ fn iterator_stops_inside_a_scan_after_cancellation() {
 }
 
 #[test]
+fn long_line_checks_cancellation_between_chunks_and_latches_limits() {
+    let cancelled = AtomicBool::new(false);
+    let limits = ScanLimits {
+        matches: 1,
+        bytes: 4096,
+    };
+    let budget = ScanBudget::new(StopToken::new(&cancelled, None), limits);
+    let line = [b'x'; 4096];
+    let mut chunks = budget.byte_chunks(&line, 4096).unwrap();
+    assert_eq!(chunks.next(), Some(Ok(&line[..1024])));
+    cancelled.store(true, Ordering::Relaxed);
+    assert_eq!(chunks.next(), Some(Err(Stop::Cancelled)));
+    assert_eq!(chunks.next(), None);
+
+    cancelled.store(false, Ordering::Relaxed);
+    let budget = ScanBudget::new(StopToken::new(&cancelled, None), limits);
+    assert!(matches!(budget.byte_chunks(&line, 4095), Err(Stop::Limit)));
+    assert_eq!(budget.charge_bytes(1), Err(Stop::Limit));
+
+    let budget = ScanBudget::new(
+        StopToken::new(&cancelled, None),
+        ScanLimits {
+            bytes: 1024,
+            ..limits
+        },
+    );
+    let mut chunks = budget.byte_chunks(&line, 4096).unwrap();
+    assert_eq!(chunks.next(), Some(Ok(&line[..1024])));
+    assert_eq!(chunks.next(), Some(Err(Stop::Limit)));
+    assert_eq!(chunks.next(), None);
+}
+
+#[test]
+fn checked_decimal_parsing_refuses_out_of_range_and_ambiguous_tokens() {
+    assert_eq!(checked_u64("18446744073709551615"), Some(u64::MAX));
+    assert_eq!(checked_u64("18446744073709551616"), None);
+    assert_eq!(checked_i64("-9223372036854775808"), Some(i64::MIN));
+    assert_eq!(checked_i64("-9223372036854775809"), None);
+    assert_eq!(checked_i64("9223372036854775808"), None);
+    assert_eq!(checked_usize("2048"), Some(2048));
+    assert_eq!(checked_usize("18446744073709551616"), None);
+    for invalid in ["", "-1", "+1", " 1", "1e2", "1.0", "１２", "1_000"] {
+        assert_eq!(checked_u64(invalid), None, "{invalid}");
+    }
+}
+
+#[test]
 fn bounds_and_expiry_have_distinct_outcomes() {
     let flag = AtomicBool::new(false);
     let budget = ScanBudget::new(

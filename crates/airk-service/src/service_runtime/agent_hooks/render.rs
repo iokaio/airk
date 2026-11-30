@@ -4,10 +4,13 @@
 use super::{
     evidence::{VerifiedEvidence, valid_relative_path},
     revision_history::VerifiedCommitId,
+    search::CompleteSearch,
 };
 use airk_core::agent_assist::secret_marker;
 use std::{
     collections::BTreeSet,
+    fs::File,
+    ops::Range,
     path::{Path, PathBuf},
 };
 
@@ -78,7 +81,8 @@ fn token_shape(kind: TokenKind, text: &str) -> bool {
                 && !opaque_value(text)
         }
         TokenKind::Role(allowed) => {
-            text.split_ascii_whitespace().count() <= 4 && token_shape(TokenKind::Prose(allowed), text)
+            text.split_ascii_whitespace().count() <= 4
+                && token_shape(TokenKind::Prose(allowed), text)
         }
         TokenKind::Prose(allowed) => {
             allowed.contains(&text)
@@ -259,6 +263,255 @@ impl FactText {
         self.text.push_str(text);
         Some(())
     }
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) enum AbsenceClaim {
+    NotFound,
+    NoResults,
+    Unmeasured,
+    NoIndependentSource,
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+enum ProtectionKind<'f> {
+    Redacted,
+    Masked,
+    Protected(&'f File),
+    Skipped,
+}
+
+/// Proof of a specific suppression or an owner-private file handle.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) struct ProtectionProof<'f>(ProtectionKind<'f>);
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+impl ProtectionProof<'static> {
+    pub(super) fn redacted(original: &str, rendered: &str) -> Option<Self> {
+        (!original.is_empty() && original != rendered && rendered == "[redacted]")
+            .then_some(Self(ProtectionKind::Redacted))
+    }
+
+    pub(super) fn masked(original: &str, rendered: &str) -> Option<Self> {
+        (!original.is_empty() && original != rendered && rendered == "***")
+            .then_some(Self(ProtectionKind::Masked))
+    }
+
+    pub(super) fn skipped(kind: TokenKind, original: &str) -> Option<Self> {
+        render_token(kind, original)
+            .is_none()
+            .then_some(Self(ProtectionKind::Skipped))
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+impl<'f> ProtectionProof<'f> {
+    pub(super) fn owner_private(file: &'f File) -> Option<Self> {
+        airk_ipc::endpoint::require_private_metadata_handle(file).ok()?;
+        Some(Self(ProtectionKind::Protected(file)))
+    }
+}
+
+#[derive(Clone, Copy)]
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) enum EquivalenceDimension {
+    Period,
+    Unit,
+    Scope,
+    Precision,
+}
+
+/// An exact match between two guarded, normalized operands in the specified dimension.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) struct EquivalenceProof(EquivalenceDimension);
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+impl EquivalenceProof {
+    pub(super) fn compare<L: AsRef<str>, R: AsRef<str>>(
+        dimension: EquivalenceDimension,
+        left: &Guarded<L>,
+        right: &Guarded<R>,
+    ) -> Option<Self> {
+        (left.text() == right.text()).then_some(Self(dimension))
+    }
+}
+
+/// Proof-gated output for new and migrated cases. Only a finished fact can leave the builder.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+pub(super) struct ClaimText {
+    inner: FactText,
+    proved: Vec<Range<usize>>,
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+impl ClaimText {
+    pub(super) fn new(limit: usize) -> Self {
+        Self {
+            inner: FactText::new(limit),
+            proved: Vec::new(),
+        }
+    }
+
+    pub(super) fn remaining_bytes(&self) -> usize {
+        self.inner.remaining_bytes()
+    }
+
+    pub(super) fn literal(&mut self, text: &'static str) -> Option<()> {
+        self.inner.literal(text)
+    }
+
+    pub(super) fn push<T: AsRef<str>>(&mut self, token: &Guarded<T>) -> Option<()> {
+        self.inner.push(token)
+    }
+
+    pub(super) fn absence(
+        &mut self,
+        claim: AbsenceClaim,
+        _proof: &CompleteSearch<'_>,
+    ) -> Option<()> {
+        // The case owns the predicate and uses its scoped reply as the proof.
+        self.claim(match claim {
+            AbsenceClaim::NotFound => "not found in the completed search",
+            AbsenceClaim::NoResults => "no matching result found in the completed search",
+            AbsenceClaim::Unmeasured => "unmeasured in the checked evidence",
+            AbsenceClaim::NoIndependentSource => {
+                "no independent source found in the completed search"
+            }
+        })
+    }
+
+    pub(super) fn protection(&mut self, proof: &ProtectionProof<'_>) -> Option<()> {
+        self.claim(match proof.0 {
+            ProtectionKind::Redacted => "redacted",
+            ProtectionKind::Masked => "masked",
+            ProtectionKind::Protected(file) => {
+                if airk_ipc::endpoint::require_private_metadata_handle(file).is_err() {
+                    self.inner.failed = true;
+                    return None;
+                }
+                "protected by owner-private file permissions"
+            }
+            ProtectionKind::Skipped => "skipped by the token guard",
+        })
+    }
+
+    pub(super) fn equivalence(&mut self, proof: &EquivalenceProof) -> Option<()> {
+        self.claim(match proof.0 {
+            EquivalenceDimension::Period => "same period",
+            EquivalenceDimension::Unit => "same unit",
+            EquivalenceDimension::Scope => "same scope",
+            EquivalenceDimension::Precision => "same precision",
+        })
+    }
+
+    pub(super) fn finish(self, evidence: VerifiedEvidence) -> Option<VerifiedFact> {
+        if has_unproved_claim(&self.inner.text, &self.proved) {
+            return None;
+        }
+        self.inner.finish(evidence)
+    }
+
+    fn claim(&mut self, text: &'static str) -> Option<()> {
+        let start = self.inner.text.len();
+        self.inner.literal(text)?;
+        self.proved.push(start..self.inner.text.len());
+        Some(())
+    }
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Phase 6C installs the consumers")
+)]
+fn has_unproved_claim(text: &str, proved: &[Range<usize>]) -> bool {
+    let mut previous: (&str, usize) = ("", 0);
+    let mut earlier: (&str, usize) = ("", 0);
+    let mut last_no = None;
+    for word in text
+        .split(|ch: char| !ch.is_alphanumeric())
+        .filter(|word| !word.is_empty())
+    {
+        let start = word.as_ptr().addr() - text.as_ptr().addr();
+        let end = start + word.len();
+        let is = |expected: &str| word.eq_ignore_ascii_case(expected);
+        let single = ["redacted", "masked", "protected", "skipped", "unmeasured"]
+            .into_iter()
+            .any(is);
+        let equivalence = previous.0.eq_ignore_ascii_case("same")
+            && [
+                "period",
+                "periods",
+                "unit",
+                "units",
+                "scope",
+                "scopes",
+                "precision",
+            ]
+            .into_iter()
+            .any(is);
+        let independent = earlier.0.eq_ignore_ascii_case("no")
+            && previous.0.eq_ignore_ascii_case("independent")
+            && (is("source") || is("sources"));
+        let not_found = is("found") && previous.0.eq_ignore_ascii_case("not");
+        let no_result = previous.0.eq_ignore_ascii_case("no")
+            && ["result", "results", "match", "matches"]
+                .into_iter()
+                .any(is);
+        let no_matching_result = earlier.0.eq_ignore_ascii_case("no")
+            && previous.0.eq_ignore_ascii_case("matching")
+            && (is("result") || is("results"));
+        let candidate_starts = [
+            single.then_some(start),
+            (equivalence || not_found || no_result).then_some(previous.1),
+            (independent || no_matching_result).then_some(earlier.1),
+            last_no.filter(|_| is("found")),
+        ];
+        if candidate_starts.into_iter().flatten().any(|begin| {
+            let next = proved.partition_point(|span| span.start <= begin);
+            next == 0 || proved[next - 1].end < end
+        }) {
+            return true;
+        }
+        if is("found") {
+            last_no = None;
+        } else if is("no") {
+            last_no = Some(start);
+        }
+        earlier = previous;
+        previous = (word, start);
+    }
+    false
 }
 
 #[cfg(test)]
