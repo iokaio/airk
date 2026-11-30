@@ -32,7 +32,7 @@ const MAX_FILE_BYTES: u64 = 128 * 1024;
 /// Anchor base, anchor head, and each unchanged caller are read again as live spans.
 const LIVE_PARSES: usize = 2 + MAX_FILES - 3;
 const SCAN_LIMITS: ScanLimits = ScanLimits {
-    matches: (2 * MAX_FILES + LIVE_PARSES) * 32_768,
+    matches: (2 * MAX_FILES + 2 * LIVE_PARSES) * 32_768,
     bytes: (3 * MAX_FILES + LIVE_PARSES) * MAX_FILE_BYTES as usize + MAX_REFERENCE_REPLY,
 };
 

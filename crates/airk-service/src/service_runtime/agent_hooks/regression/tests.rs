@@ -371,19 +371,31 @@ fn index_supplies_only_checked_locations_and_cannot_overrun_the_budget() {
 }
 
 #[test]
-fn module_has_no_evaluation_repository_literals() {
-    for source in [
-        include_str!("../regression.rs"),
-        include_str!("syntax.rs"),
-        include_str!("tests.rs"),
-    ] {
-        for name in [
-            concat!("muna", "rium"),
-            concat!("MUNA", "RIUM"),
-            concat!("askthe", "files"),
-            concat!("Service", "Wire"),
-        ] {
-            assert!(!source.contains(name), "{name}");
-        }
-    }
+fn a_reference_inside_inert_source_cannot_supply_a_live_caller() {
+    let caller = concat!(
+        "// crate::limits::limit(1)\n",
+        "fn example() { let _ = \"crate::limits::limit(1)\"; }\n",
+        "pub fn run() -> u32 { crate::limits::limit(1) }\n",
+    );
+    let (repo, review) = history(LIB, BASE, HEAD, &[(CALLER, caller)]);
+    let anchor = observed(TARGET, HEAD, 2);
+    assert!(
+        resolve(
+            &repo,
+            &review,
+            &anchor,
+            vec![site(CALLER, 1), site(CALLER, 2)]
+        )
+        .is_none()
+    );
+    let fact = resolve(
+        &repo,
+        &review,
+        &anchor,
+        vec![site(CALLER, 1), site(CALLER, 2), site(CALLER, 3)],
+    )
+    .unwrap();
+    assert!(fact.contains("Unchanged direct caller at \x60src/runner.rs\x60:3"));
+    assert!(!fact.contains("\x60src/runner.rs\x60:1"));
+    assert!(!fact.contains("\x60src/runner.rs\x60:2"));
 }

@@ -2834,9 +2834,6 @@ fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
 }
 
 fn change_review_request(prompt: &str) -> Option<Vec<String>> {
-    if !cue::has_request_cue(prompt, &["review"], &["change", "changes"]) {
-        return None;
-    }
     let mut words = prompt.split_whitespace();
     let mut verb = words.next()?;
     if verb.eq_ignore_ascii_case("please") {
@@ -2849,9 +2846,14 @@ fn change_review_request(prompt: &str) -> Option<Vec<String>> {
     if scope.eq_ignore_ascii_case("the") {
         scope = words.next()?;
     }
+    let from = words.next()?;
     if !matches!(scope.to_ascii_lowercase().as_str(), "change" | "changes")
-        || !words.next()?.eq_ignore_ascii_case("from")
+        || !from.eq_ignore_ascii_case("from")
     {
+        return None;
+    }
+    let directive = &prompt[..from.as_ptr().addr() - prompt.as_ptr().addr()];
+    if !cue::has_request_cue(directive, &["review"], &["change", "changes"]) {
         return None;
     }
     let base = code_literal(words.next()?);
@@ -4014,6 +4016,13 @@ mod tests {
         assert!(clues.valid());
         clues.intent = Some("review_acceptances".into());
         assert!(!clues.valid());
+    }
+
+    #[test]
+    fn caller_review_treats_revision_names_as_operands() {
+        let selectors = super::change_review_request("Review the change from no to HEAD.");
+        assert_eq!(selectors, Some(vec!["no".into(), "HEAD".into()]));
+        assert!(super::change_review_request("Do not review the change from v1 to HEAD.").is_none());
     }
 
     #[test]

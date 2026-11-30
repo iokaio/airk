@@ -1497,8 +1497,10 @@ follows at most eight paths, including the observed file, the manifest and
 the crate root, with no tree enumeration. A22's existing commit, object and
 aggregate byte limits apply. A64 evidence must match the head bytes and is
 reopened before delivery. Syntax is bounded to 128 KiB per file, 32,768
-tokens and 64 functions. One admission to the shared work gate covers the
-reference query and scans. A saturated 24-hit response supplies no hint.
+tokens and 64 functions. A68 matches ordered Rust tokens against live source
+spans in one charged pass. The shared request cue checks the directive before
+selector operands. One admission to the shared work gate covers the reference
+query and scans. A saturated 24-hit response supplies no hint.
 The report cites at most six unchanged direct calls and labels its coverage
 as a sample.
 
