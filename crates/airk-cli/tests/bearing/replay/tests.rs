@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+use serde_json::json;
+use std::fs;
+
+const BOOK: &str = r#"
+schema = "airk.bearing.replay-cases/1"
+
+[sources.private-source-canary]
+kind = "synthetic"
+fixture = "cover_ranking"
+
+[[cases]]
+id = "N2"
+subset = "private-subset-canary"
+variant = "private-variant-canary"
+role = "positive"
+purpose = "private purpose canary"
+source = "private-source-canary"
+client = "claude-code"
+grade_from = "private-read-canary"
+deadline = "next"
+grading_rule = "private rule canary"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "private-read-canary", event = { kind = "post_tool_use", tool = "read", paths = ["private-path-canary.rs"] }, observations = [{ path = "private-path-canary.rs", first_line = 1, last_line = 7 }] },
+    { name = "next", event = { kind = "pre_tool_use", tool = "edit", paths = [] } },
+]
+[cases.expectation]
+result = { kind = "cites", facts = ["private label canary"] }
+"#;
+
+struct Inputs {
+    _dir: tempfile::TempDir,
+    checkout: PathBuf,
+    book: PathBuf,
+    labels: PathBuf,
+}
+
+impl Inputs {
+    fn write(contents: &str) -> Result<Self> {
+        let dir = fixture::directory()?;
+        let checkout = dir.path().join("checkout");
+        fs::create_dir(&checkout)?;
+        let book = dir.path().join("book.toml");
+        fs::write(&book, contents)?;
+        let labels = dir.path().join("labels.json");
+        Ok(Self {
+            _dir: dir,
+            checkout,
+            book,
+            labels,
+        })
+    }
+
+    fn write_labels(&self, keys: &[&str]) -> Result<()> {
+        let labels = keys
+            .iter()
+            .map(|key| {
+                (
+                    *key,
+                    json!({
+                        "previously_passing": true,
+                        "result": {"kind":"cites", "facts":["external label canary"]}
+                    }),
+                )
+            })
+            .collect::<BTreeMap<_, _>>();
+        fs::write(
+            &self.labels,
+            serde_json::to_vec(&json!({
+                "schema": EXPECTATION_SCHEMA,
+                "expectations": labels
+            }))?,
+        )?;
+        Ok(())
+    }
+
+    fn merge(&self, book: &mut CaseBook) -> Result<()> {
+        heldout::merge(book, Some(&self.book), &self.checkout)
+    }
+}
+
+#[test]
+fn merges_both_books_and_selects_and_grades_held_out_aliases() -> Result<()> {
+    let inputs = Inputs::write(BOOK)?;
+    let mut book = public_book()?;
+    let public_cases = book.cases.len();
+    let public_sources = book.sources.len();
+    inputs.merge(&mut book)?;
+    assert_eq!(book.cases.len(), public_cases + 1);
+    assert_eq!(book.sources.len(), public_sources + 1);
+    assert!(
+        book.cases[..public_cases]
+            .iter()
+            .all(|case| case.held_out_key.is_none())
+    );
+
+    let case = &book.cases[public_cases];
+    let key = case.key();
+    let alias = case.held_out_key.as_deref().context("missing opaque key")?;
+    let mut roster: BTreeMap<_, Vec<_>> = ids().map(|id| (id, Vec::new())).collect();
+    for scenario in &book.cases {
+        roster.get_mut(&scenario.id).unwrap().push(scenario);
+    }
+    for selector in [&key, alias] {
+        let chosen = selected(&roster, Some(selector))?;
+        assert_eq!(chosen.len(), 1);
+        assert_eq!(chosen[0].1.len(), 1);
+        assert_eq!(chosen[0].1[0].key(), key);
+        inputs.write_labels(&[selector, "N2.covering-test-link.first-edit"])?;
+        let labels = Expectations::load(&book, Some(&inputs.labels), &inputs.checkout)?;
+        assert!(labels.get(case).is_some());
+        let public = book
+            .cases
+            .iter()
+            .find(|case| case.key() == "N2.covering-test-link.first-edit")
+            .unwrap();
+        assert!(labels.get(public).is_some());
+    }
+
+    inputs.write_labels(&[&key, alias])?;
+    assert!(matches!(
+        Expectations::load(&book, Some(&inputs.labels), &inputs.checkout),
+        Err(error) if error.to_string() == "duplicate external case expectation"
+    ));
+    Ok(())
+}
+
+#[test]
+fn refuses_case_source_and_checkout_collisions_without_private_details() -> Result<()> {
+    for (contents, message) in [
+        (
+            BOOK.replace("private-variant-canary", "first-edit"),
+            "held-out case ID/variant collision",
+        ),
+        (
+            BOOK.replace("private-source-canary", "cover-ranking"),
+            "held-out source name collision",
+        ),
+        (
+            BOOK.replace("private-path-canary.rs", "../private-path-canary.rs"),
+            "invalid held-out case book",
+        ),
+        (
+            format!("{BOOK}\nmalformed-private-label-canary"),
+            "invalid held-out case book",
+        ),
+    ] {
+        let inputs = Inputs::write(&contents)?;
+        let mut book = public_book()?;
+        assert!(matches!(inputs.merge(&mut book), Err(error) if format!("{error:?}") == message));
+    }
+    let inputs = Inputs::write(BOOK)?;
+    let mut book = public_book()?;
+    let inside = inputs.checkout.join("private-name-canary.toml");
+    fs::copy(&inputs.book, &inside)?;
+    assert!(matches!(
+        heldout::merge(&mut book, Some(&inside), &inputs.checkout),
+        Err(error) if error.to_string() == "held-out case book must be outside the checkout"
+    ));
+    assert!(matches!(
+        Expectations::load(&book, Some(&inside), &inputs.checkout),
+        Err(error) if error.to_string() == "expectation file must be outside the checkout"
+    ));
+
+    #[cfg(unix)]
+    {
+        let alias = inputs.book.with_extension("symlink");
+        std::os::unix::fs::symlink(&inside, &alias)?;
+        assert!(matches!(
+            heldout::merge(&mut book, Some(&alias), &inputs.checkout),
+            Err(error) if error.to_string() == "held-out case book must be outside the checkout"
+        ));
+    }
+    Ok(())
+}
+
+#[test]
+fn absent_book_keeps_the_public_run() -> Result<()> {
+    let mut book = public_book()?;
+    let cases: Vec<_> = book.cases.iter().map(Case::key).collect();
+    let sources: Vec<_> = book.sources.keys().cloned().collect();
+    heldout::merge(&mut book, None, &checkout())?;
+    assert_eq!(book.cases.iter().map(Case::key).collect::<Vec<_>>(), cases);
+    assert_eq!(book.sources.keys().cloned().collect::<Vec<_>>(), sources);
+    assert!(book.cases.iter().all(|case| case.held_out_key.is_none()));
+    assert!(matches!(
+        Expectations::load(&book, None, &checkout())?,
+        Expectations::Public
+    ));
+    Ok(())
+}
+
+#[test]
+fn report_uses_only_the_opaque_key_and_status_for_private_rows() -> Result<()> {
+    const TEST_CHECKOUT: &str = "AIRK_BEARING_TEST_CHECKOUT";
+    if let Some(checkout) = env::var_os(TEST_CHECKOUT) {
+        return run_in(Path::new(&checkout));
+    }
+
+    let inputs = Inputs::write(BOOK)?;
+    let mut book = public_book()?;
+    inputs.merge(&mut book)?;
+    let case = book.cases.last().context("missing private case")?;
+    let alias = case.held_out_key.as_deref().context("missing opaque key")?;
+
+    // A subsequent change to its purpose, path or label must not change the key.
+    let revised = Inputs::write(
+        &BOOK
+            .replace("canary", "canary-revised")
+            .replace("private-subset-canary-revised", "private-subset-canary")
+            .replace("private-variant-canary-revised", "private-variant-canary"),
+    )?;
+    let mut revised_book = public_book()?;
+    revised.merge(&mut revised_book)?;
+    assert_eq!(
+        revised_book.cases.last().unwrap().held_out_key.as_deref(),
+        Some(alias)
+    );
+
+    inputs.write_labels(&[alias, "N2.covering-test-link.first-edit"])?;
+    for external in [false, true] {
+        let mut command = replay_command()?;
+        command
+            .args(["--exact", "bearing::replay::tests::report_uses_only_the_opaque_key_and_status_for_private_rows", "--nocapture"])
+            .env_remove(PRIVATE_REPLAY)
+            .env_remove(EXPECTATIONS_ENV)
+            .env(TEST_CHECKOUT, &inputs.checkout)
+            .env(CASES_ENV, &inputs.book)
+            .env("AIRK_BEARING_SELECT", format!("{alias},N2.covering-test-link.first-edit"));
+        if external {
+            command.env(EXPECTATIONS_ENV, &inputs.labels);
+        }
+        let report = command.output()?;
+        assert!(report.status.success());
+        let output = String::from_utf8(report.stdout)?;
+        assert!(
+            output
+                .lines()
+                .any(|line| line == format!("N2 {alias} unavailable"))
+        );
+        assert!(!output.contains("canary"));
+        assert!(report.stderr.is_empty());
+        let public_line = if external {
+            "N2 N2.covering-test-link.first-edit unavailable"
+        } else {
+            "N2.covering-test-link.first-edit unavailable (reviewed fixture requires embedded inference)"
+        };
+        assert!(output.lines().any(|line| line == public_line));
+    }
+    Ok(())
+}
+
+#[test]
+fn private_supervision_discards_both_streams_and_panic_payloads() -> Result<()> {
+    const PROBE: &str = "AIRK_BEARING_TEST_DIAGNOSTICS";
+    const NAME: &str =
+        "bearing::replay::tests::private_supervision_discards_both_streams_and_panic_payloads";
+    let command = || -> io::Result<Command> {
+        let mut command = replay_command()?;
+        command.args(["--exact", NAME, "--nocapture"]);
+        Ok(command)
+    };
+    match env::var(PROBE).as_deref() {
+        Ok("diagnostics") => {
+            println!("rendered addition canary");
+            eprintln!("observation canary");
+            panic!("private path and label canary");
+        }
+        Ok("supervisor") => {
+            let mut command = command()?;
+            command.env(PROBE, "diagnostics");
+            assert_eq!(supervise_private(command, &[]), Status::Fail);
+            println!("private diagnostic probe completed");
+        }
+        _ => {
+            let report = command()?.env(PROBE, "supervisor").output()?;
+            assert!(report.status.success());
+            let output = String::from_utf8(report.stdout)?;
+            assert!(output.contains("private diagnostic probe completed"));
+            assert!(!output.contains("canary"));
+            assert!(report.stderr.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn private_worker_returns_only_the_grade_status() -> Result<()> {
+    let inputs = Inputs::write(BOOK)?;
+    let mut book = public_book()?;
+    inputs.merge(&mut book)?;
+    let case = book.cases.last().context("missing private case")?;
+    let alias = case.held_out_key.as_deref().context("missing opaque key")?;
+    let label = case.expectation.as_ref().context("missing private label")?;
+    let source = format::Source::External {
+        repository: format::Repository::Munarium,
+        commit: "0".repeat(40),
+        files: vec!["private-path-canary.rs".into()],
+    };
+    assert_eq!(
+        private_replay(case, &source, label, alias),
+        Status::Unavailable
+    );
+    Ok(())
+}

@@ -3,6 +3,7 @@ use super::fixture::{self, Tree};
 use super::format::{
     self, Case, CaseBook, EXPECTATION_SCHEMA, Expectation, ExpectationBook, Outcome, ids,
 };
+use super::heldout::{self, CASES_ENV, EXPECTATIONS_ENV};
 use crate::common;
 use airk_core::{
     agent_assist::{
@@ -15,17 +16,18 @@ use anyhow::{Context, Result, ensure};
 use std::{
     collections::BTreeMap,
     env,
-    fs::{File, metadata},
-    io::Read,
+    io::{self, Read, Write},
     path::{Path, PathBuf},
+    process::{Command, Stdio},
     sync::Arc,
     time::{Duration, Instant},
 };
 
 const COLLECTION: &str = "default";
-const MAX_EXPECTATION_BYTES: u64 = 1024 * 1024;
+const PRIVATE_REPLAY: &str = "AIRK_BEARING_INTERNAL_PRIVATE_REPLAY";
+const MAX_PRIVATE_REQUEST_BYTES: usize = 16 * 1024 * 1024;
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Status {
     Pass,
     Open,
@@ -42,67 +44,72 @@ impl Status {
             Self::Fail => "fail",
         }
     }
+
+    fn private_exit(self) -> i32 {
+        match self {
+            Self::Pass => 21,
+            Self::Open => 22,
+            Self::Unavailable => 23,
+            Self::Fail => 24,
+        }
+    }
+
+    fn from_private_exit(code: Option<i32>) -> Self {
+        match code {
+            Some(21) => Self::Pass,
+            Some(22) => Self::Open,
+            Some(23) => Self::Unavailable,
+            _ => Self::Fail,
+        }
+    }
 }
 
 enum Expectations {
     Public,
-    External(ExpectationBook),
+    External(BTreeMap<String, Expectation>),
 }
 
 impl Expectations {
-    fn load(book: &CaseBook, path: Option<&Path>) -> Result<Self> {
+    fn load(book: &CaseBook, path: Option<&Path>, checkout: &Path) -> Result<Self> {
         let Some(path) = path else {
             return Ok(Self::Public);
         };
-        let path = path
-            .canonicalize()
-            .map_err(|_| anyhow::anyhow!("could not read the expectation file"))?;
-        let checkout = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../..")
-            .canonicalize()?;
-        ensure!(
-            !path.starts_with(checkout),
-            "expectation file must be outside the checkout"
-        );
-        let info =
-            metadata(&path).map_err(|_| anyhow::anyhow!("could not read the expectation file"))?;
-        ensure!(info.is_file(), "expectations must be a regular file");
-        let file =
-            File::open(path).map_err(|_| anyhow::anyhow!("could not read the expectation file"))?;
-        ensure!(
-            file.metadata().is_ok_and(|metadata| metadata.is_file()),
-            "expectations must be a regular file"
-        );
-        let mut bytes = Vec::new();
-        file.take(MAX_EXPECTATION_BYTES + 1)
-            .read_to_end(&mut bytes)
-            .map_err(|_| anyhow::anyhow!("could not read the expectation file"))?;
-        ensure!(
-            bytes.len() as u64 <= MAX_EXPECTATION_BYTES,
-            "expectation file exceeds the size limit"
-        );
+        let bytes = heldout::read_outside_checkout(path, checkout, "expectation file")?;
         let external: ExpectationBook = serde_json::from_slice(&bytes)
             .map_err(|_| anyhow::anyhow!("invalid expectation file"))?;
         ensure!(
             external.schema == EXPECTATION_SCHEMA,
             "unsupported expectation schema"
         );
-        for (key, expectation) in &external.expectations {
-            let case = book.cases.iter().find(|case| case.key() == *key);
+        let mut expectations = BTreeMap::new();
+        for (key, expectation) in external.expectations {
+            let case = book
+                .cases
+                .iter()
+                .find(|case| matches_key(case, &key))
+                .context("invalid external case expectation")?;
             ensure!(
-                case.is_some_and(|case| expectation.validate(case).is_ok()),
+                expectation.validate(case).is_ok(),
                 "invalid external case expectation"
             );
+            ensure!(
+                expectations.insert(case.key(), expectation).is_none(),
+                "duplicate external case expectation"
+            );
         }
-        Ok(Self::External(external))
+        Ok(Self::External(expectations))
     }
 
     fn get<'a>(&'a self, case: &'a Case) -> Option<&'a Expectation> {
         match self {
             Self::Public => case.expectation.as_ref(),
-            Self::External(book) => book.expectations.get(&case.key()),
+            Self::External(expectations) => expectations.get(&case.key()),
         }
     }
+}
+
+fn matches_key(case: &Case, key: &str) -> bool {
+    case.held_out_key.as_deref() == Some(key) || case.key() == key
 }
 
 fn selected<'a>(
@@ -112,7 +119,7 @@ fn selected<'a>(
     let selectors: Vec<_> =
         selector.map_or_else(Vec::new, |text| text.split(',').map(str::trim).collect());
     let matches = |selector: &str, id: &str, case: &Case| {
-        selector == id || selector == format!("{id}.{}", case.subset) || selector == case.key()
+        selector == id || selector == format!("{id}.{}", case.subset) || matches_key(case, selector)
     };
     let mut selected = Vec::new();
     for id in ids() {
@@ -149,9 +156,17 @@ fn selected<'a>(
 }
 
 pub(crate) fn run() -> Result<()> {
-    let book: CaseBook =
-        toml::from_str(include_str!("cases.toml")).context("invalid Bearing case book")?;
-    book.validate()?;
+    if env::var_os(PRIVATE_REPLAY).as_deref() == Some(std::ffi::OsStr::new("1")) {
+        let result = private_child();
+        std::process::exit(result.private_exit());
+    }
+    run_in(&checkout())
+}
+
+fn run_in(checkout: &Path) -> Result<()> {
+    let mut book = public_book()?;
+    let held_out_path = env::var_os(CASES_ENV).map(PathBuf::from);
+    heldout::merge(&mut book, held_out_path.as_deref(), checkout)?;
     let mut roster: BTreeMap<_, Vec<_>> = ids().map(|id| (id, Vec::new())).collect();
     for case in &book.cases {
         roster
@@ -167,8 +182,9 @@ pub(crate) fn run() -> Result<()> {
         })
         .transpose()?;
     let selected = selected(&roster, selector.as_deref())?;
-    let expectation_path = env::var_os("AIRK_BEARING_EXPECTATIONS").map(PathBuf::from);
-    let expectations = Expectations::load(&book, expectation_path.as_deref())?;
+    let expectation_path = env::var_os(EXPECTATIONS_ENV).map(PathBuf::from);
+    let expectations = Expectations::load(&book, expectation_path.as_deref(), checkout)?;
+    let external_grading = matches!(expectations, Expectations::External(_));
     let repository_root = env::var_os("AIRK_BEARING_REPOSITORIES").map(PathBuf::from);
     let mut fixtures = BTreeMap::new();
     let mut failing = 0;
@@ -183,12 +199,25 @@ pub(crate) fn run() -> Result<()> {
         for case in cases {
             let key = case.key();
             let expectation = expectations.get(case);
-            let status = if case.open
+            let pending = case.open
                 || case
                     .requires_setting
                     .as_deref()
-                    .is_some_and(|key| !supports(key))
-            {
+                    .is_some_and(|key| !supports(key));
+            let status = if case.held_out_key.is_some() || external_grading {
+                let status = if pending {
+                    Status::Open
+                } else if let Some(expectation) =
+                    expectation.filter(|_| cfg!(feature = "local-inference"))
+                {
+                    let session = case.held_out_key.as_deref().unwrap_or(&key);
+                    private_replay(case, &book.sources[&case.source], expectation, session)
+                } else {
+                    Status::Unavailable
+                };
+                println!("{}", private_report(case, status));
+                status
+            } else if pending {
                 println!("{key} open (resolver pending)");
                 Status::Open
             } else if expectation.is_some() && !cfg!(feature = "local-inference") {
@@ -230,6 +259,112 @@ pub(crate) fn run() -> Result<()> {
     Ok(())
 }
 
+fn checkout() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+fn public_book() -> Result<CaseBook> {
+    let book: CaseBook =
+        toml::from_str(include_str!("cases.toml")).context("invalid Bearing case book")?;
+    book.validate()?;
+    Ok(book)
+}
+
+fn private_report(case: &Case, status: Status) -> String {
+    let key = case.held_out_key.clone().unwrap_or_else(|| case.key());
+    format!("{} {key} {}", case.id, status.name())
+}
+
+fn replay_command() -> io::Result<Command> {
+    let mut command = Command::new(env::current_exe()?);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    Ok(command)
+}
+
+fn private_replay(
+    case: &Case,
+    source: &format::Source,
+    expectation: &Expectation,
+    session: &str,
+) -> Status {
+    let Ok(input) = serde_json::to_vec(&(case, source, expectation, session)) else {
+        return Status::Fail;
+    };
+    if input.len() > MAX_PRIVATE_REQUEST_BYTES {
+        return Status::Fail;
+    }
+    let Ok(mut command) = replay_command() else {
+        return Status::Fail;
+    };
+    command
+        .args([
+            "--exact",
+            "bearing_replay",
+            "--nocapture",
+            "--test-threads=1",
+        ])
+        .env(PRIVATE_REPLAY, "1")
+        .env_remove(CASES_ENV)
+        .env_remove(EXPECTATIONS_ENV)
+        .env_remove("AIRK_BEARING_SELECT");
+    supervise_private(command, &input)
+}
+
+fn supervise_private(mut command: Command, input: &[u8]) -> Status {
+    // Fixture startup and transport helpers can print panic payloads or runtime
+    // diagnostics directly. Isolate both streams so they cannot reach the report.
+    let Ok(mut child) = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+    else {
+        return Status::Fail;
+    };
+    let sent = child
+        .stdin
+        .take()
+        .is_some_and(|mut pipe| pipe.write_all(input).is_ok());
+    let code = child.wait().ok().and_then(|status| status.code());
+    if sent {
+        Status::from_private_exit(code)
+    } else {
+        Status::Fail
+    }
+}
+
+fn private_child() -> Status {
+    let mut input = Vec::new();
+    if io::stdin()
+        .take((MAX_PRIVATE_REQUEST_BYTES + 1) as u64)
+        .read_to_end(&mut input)
+        .is_err()
+        || input.len() > MAX_PRIVATE_REQUEST_BYTES
+    {
+        return Status::Fail;
+    }
+
+    let Ok((case, source, expectation, session)) =
+        serde_json::from_slice::<(Case, format::Source, Expectation, String)>(&input)
+    else {
+        return Status::Fail;
+    };
+    let repositories = env::var_os("AIRK_BEARING_REPOSITORIES").map(PathBuf::from);
+    match Fixture::open(&source, repositories.as_deref()) {
+        Ok(Some(fixture)) => match fixture.run(&case, &expectation, &session) {
+            Ok(Some(())) => Status::Pass,
+            Ok(None) => Status::Unavailable,
+            Err(_) => Status::Fail,
+        },
+        Ok(None) => Status::Unavailable,
+        Err(_) => Status::Fail,
+    }
+}
+
 fn supports(key: &str) -> bool {
     // A14's compiled settings catalog gives pending cases a feature check before
     // provisioning an external fixture or consulting a label.
@@ -243,7 +378,7 @@ fn fixture_status(
 ) -> Status {
     let key = case.key();
     match result {
-        Ok(Some(fixture)) => match fixture.run(case, expectation) {
+        Ok(Some(fixture)) => match fixture.run(case, expectation, &key) {
             Ok(Some(())) => {
                 println!("{key} pass");
                 Status::Pass
@@ -310,8 +445,7 @@ impl Fixture {
         }))
     }
 
-    fn run(&self, case: &Case, expectation: &Expectation) -> Result<Option<()>> {
-        let key = case.key();
+    fn run(&self, case: &Case, expectation: &Expectation, session: &str) -> Result<Option<()>> {
         let mut events = Vec::with_capacity(case.events.len());
         for step in &case.events {
             let Some(observations) = step
@@ -334,7 +468,7 @@ impl Fixture {
             let event = HookEvent {
                 schema: HOOK_SCHEMA.into(),
                 client: case.client,
-                session: key.clone(),
+                session: session.into(),
                 agent: None,
                 cwd: self.cwd.clone(),
                 event,
@@ -399,14 +533,14 @@ fn grade(case: &Case, expectation: &Expectation, replies: &[HookReply]) -> Resul
 #[test]
 fn a_named_missing_expectation_file_fails_the_run() -> Result<()> {
     let book: CaseBook = toml::from_str(include_str!("cases.toml"))?;
-    let directory = tempfile::tempdir()?;
+    let directory = fixture::directory()?;
     let path = directory.path().join("missing-expectations.json");
-    let Err(error) = Expectations::load(&book, Some(&path)) else {
+    let Err(error) = Expectations::load(&book, Some(&path), &checkout()) else {
         anyhow::bail!("accepted a missing expectation file");
     };
     assert_eq!(error.to_string(), "could not read the expectation file");
     assert!(matches!(
-        Expectations::load(&book, None)?,
+        Expectations::load(&book, None, &checkout())?,
         Expectations::Public
     ));
     Ok(())
@@ -459,3 +593,6 @@ fn meets(rule: &Outcome, replies: &[HookReply]) -> bool {
                 && qualification.is_none_or(|condition| text.contains(condition))
         })
 }
+
+#[cfg(all(test, not(feature = "local-inference")))]
+mod tests;

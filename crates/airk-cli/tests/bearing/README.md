@@ -121,6 +121,24 @@ evaluation repositories.
 cargo nextest run --profile ci -p airk-cli --no-default-features --locked --timings --test bearing_replay -E 'test(bearing::)'
 ```
 
+## Evaluator-only case books
+
+Set `AIRK_BEARING_HELDOUT_CASES` to a TOML file using the same case-book
+schema as `cases.toml`. Keep the file outside the checkout. The runner
+checks the resolved path and refuses a source name or case ID/variant
+pair already present in the public book. The held-out book can reference
+a public source without redeclaring it.
+
+Selection and grading cover both books. Use the original scenario key
+in a selector or expectation, or use the stable `ID.heldout.<digest>`
+alias printed by the runner. The alias stays the same when the scenario's
+purpose, observations or labels change. Held-out rows report only the ID,
+alias and status. The runner suppresses private runtime diagnostics,
+including panic text, purpose, observations, paths, additions and labels.
+Keep the case book and label files under evaluator control.
+Use a Cargo target outside the checkout for evaluator runs so temporary
+fixture files also stay outside the checkout.
+
 ## Grade replies
 
 Public expectations belong beside the case and support local development.
@@ -129,9 +147,10 @@ outside the checkout. Use schema
 `airk.bearing.replay-expectations/1` with an `expectations` object keyed by
 scenario. An evaluator run grades only those labels. Missing or unreadable
 expectation files fail the run. A missing label on an eligible scenario is
-reported as unavailable. File contents, labels, and
-rendered additions are kept out of the report. Limit access to held-out
-labels to the evaluator.
+reported as unavailable. With an external expectation file, all scenario
+reports use the same ID, key and status format, including public rows.
+Failure diagnostics and regression markers stay out of this output.
+Limit access to external labels to the evaluator.
 
 An expectation has a `result`, optional `prerequisite` rules keyed by
 earlier event name, and an optional `previously_passing` baseline marker.

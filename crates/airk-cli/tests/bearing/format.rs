@@ -3,7 +3,7 @@ use airk_core::agent_assist::hook::{
     HookClient, HookEventKind, HookReason, MAX_EVENT_PATHS, MAX_OBSERVED_LINES, ToolKind,
 };
 use anyhow::{Context, Result, ensure};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub(super) const CASE_SCHEMA: &str = "airk.bearing.replay-cases/1";
@@ -17,7 +17,7 @@ pub(super) struct CaseBook {
     pub cases: Vec<Case>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Source {
     Synthetic {
@@ -40,7 +40,7 @@ const MAX_HISTORY_COMMITS: usize = 1_024;
 const MAX_HISTORY_OBJECTS: usize = 16_384;
 const MAX_HISTORY_BYTES: usize = 256 * 1024 * 1024;
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct History {
     pub depth: usize,
@@ -105,13 +105,13 @@ fn object_id(id: &str) -> bool {
     id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Synthetic {
     CoverRanking,
 }
 
-#[derive(Clone, Copy, Deserialize)]
+#[derive(Clone, Copy, Deserialize, Serialize)]
 pub(super) enum Repository {
     #[serde(rename = "munarium")]
     Munarium,
@@ -120,9 +120,11 @@ pub(super) enum Repository {
     ServiceWire,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Case {
+    #[serde(skip)]
+    pub held_out_key: Option<String>,
     pub id: String,
     pub subset: String,
     pub variant: String,
@@ -140,7 +142,7 @@ pub(super) struct Case {
     pub expectation: Option<Expectation>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum Role {
     Positive,
@@ -148,7 +150,7 @@ pub(super) enum Role {
     SilenceControl,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Step {
     pub name: String,
@@ -157,7 +159,7 @@ pub(super) struct Step {
     pub observations: Vec<ObservedRange>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct ObservedRange {
     pub path: String,
@@ -172,7 +174,7 @@ pub(super) struct ExpectationBook {
     pub expectations: BTreeMap<String, Expectation>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Expectation {
     #[serde(default)]
@@ -182,7 +184,7 @@ pub(super) struct Expectation {
     pub result: Outcome,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub(super) enum Outcome {
     Cites {
