@@ -2383,6 +2383,13 @@ fn support_answer_request(lower: &str) -> Option<String> {
 /// a request that names an audience (A48). Negated and how-to sentences are not requests; quoted
 /// and reported words never reach this detector (A64).
 fn measure_caption_request(lower: &str) -> bool {
+    const VERBS: &[&str] = &["draft", "write", "prepare", "compose", "create"];
+    const CUES: &[&str] = &[
+        "brief", "briefing", "summary", "announcement", "newsletter", "slides", "deck", "presentation",
+    ];
+    if !cue::has_request_cue(lower, VERBS, CUES) {
+        return false;
+    }
     const AUDIENCES: [&str; 14] = [
         "customer", "customers", "stakeholder", "stakeholders", "executive", "executives", "board",
         "investor", "investors", "partner", "partners", "leadership", "management", "users",

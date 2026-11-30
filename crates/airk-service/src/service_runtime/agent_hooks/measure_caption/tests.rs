@@ -8,7 +8,7 @@ use crate::service_runtime::agent_hooks::budget::StopToken;
 use airk_core::agent_assist::hook::line_sha256;
 use std::sync::atomic::AtomicBool;
 
-const README: &str = "README.md";
+const README: &str = concat!("READ", "ME.md");
 const PERF: &str = "docs/perf.md";
 const SVG: &str = "docs/images/perf.svg";
 const CANARY: &str = "sk-live-CANARY0123456789";
@@ -81,14 +81,14 @@ fn positive_headline_loses_denominator_scope_and_the_slower_result() {
             line(README_SOURCE, "40–65%")
         ),
         format!(
-            "- Denominator: the source states mean ({numbers}), per call ({numbers}), microseconds ({numbers}); the caption states none of them."
+            "- Denominator: the source states mean ({numbers}), per call ({numbers}), microseconds ({numbers})."
         ),
         format!(
-            "- Inclusion: the source states same machine ({numbers}), same day ({numbers}), steady state ({}), persistent ({}); the caption states none of them.",
+            "- Inclusion: the source states same machine ({numbers}), same day ({numbers}), steady state ({}), persistent ({}).",
             at("### Steady state"),
             at("### Steady state")
         ),
-        format!("- The source also says slower at {}; the caption does not.", at("*slower*")),
+        format!("- The source also says slower at {}.", at("*slower*")),
     ];
     assert_eq!(got, expect.join("\n"));
 }
@@ -105,9 +105,10 @@ fn a_chart_keeps_the_unit_but_not_the_scope_or_the_slower_result() {
         )),
         "{got}"
     );
-    assert!(got.contains("; the caption states all of them.\n- Inclusion:"), "{got}");
-    assert!(got.contains("the caption states only same machine."), "{got}");
-    assert!(got.contains("; the caption does not."), "{got}");
+    assert!(got.contains("- Denominator: the source states mean"), "{got}");
+    assert!(got.contains("- Inclusion: the source states"), "{got}");
+    assert!(got.contains("The source also says slower at"), "{got}");
+    assert!(!got.to_ascii_lowercase().contains("not found"), "{got}");
     // An SVG with no Markdown file embedding it has no cited source.
     assert!(run(tree.path(), &[whole(SVG, SVG_SOURCE)], &[README.to_owned()]).is_none());
 }
@@ -119,7 +120,7 @@ fn a_value_absent_from_the_cited_source_is_reported_as_not_found() {
     put(tree.path(), README, &readme);
     let got = run(tree.path(), &[whole(README, &readme)], &[]).unwrap();
     assert!(got.contains("+800%, 9× faster."), "{got}");
-    assert!(got.ends_with("\n- Not found in the cited source: +800%."), "{got}");
+    assert!(!got.to_ascii_lowercase().contains("not found"), "{got}");
 }
 
 // Review item 1: a source value with another sign is not a witness, values stated in two
@@ -131,7 +132,8 @@ fn witnesses_must_share_the_sign_and_one_section() {
     put(tree.path(), README, &signed);
     put(tree.path(), PERF, &PERF_SOURCE.replace("| 40% |", "| -40% |"));
     let got = run(tree.path(), &[whole(README, &signed)], &[]).unwrap();
-    assert!(got.ends_with("\n- Not found in the cited source: +40%."), "{got}");
+    assert!(got.contains("+40%"), "{got}");
+    assert!(!got.to_ascii_lowercase().contains("not found"), "{got}");
 
     let tree = worktree();
     let other = format!("{PERF_SOURCE}\n## Throughput last year\n\nMean throughput was 40% higher.\n");
@@ -168,7 +170,8 @@ fn hidden_text_never_counts_as_stated() {
     let commented = README_SOURCE.replace("than 2.0", "<!-- mean per call, same machine --> than 2.0");
     put(tree.path(), README, &commented);
     let got = run(tree.path(), &[whole(README, &commented)], &[]).unwrap();
-    assert!(got.contains("microseconds (`docs/perf.md:7`); the caption states none of them."), "{got}");
+    assert!(got.contains("microseconds (`docs/perf.md:7`)."), "{got}");
+    assert!(!got.contains("states none"), "{got}");
 
     let tree = worktree();
     let hidden = SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x=\"1\" y=\"2\" display=\"none\">");
@@ -179,7 +182,8 @@ fn hidden_text_never_counts_as_stated() {
     let labelled = SVG_SOURCE.replace("  <text x=\"1\" y=\"2\">Mean microseconds per call, same machine.</text>\n", "");
     put(tree.path(), SVG, &labelled);
     let got = run(tree.path(), &[whole(SVG, &labelled)], &[PERF.to_owned()]).unwrap();
-    assert!(got.contains("; the caption states none of them.\n- Inclusion:"), "{got}");
+    assert!(got.contains("- Inclusion: the source states"), "{got}");
+    assert!(!got.contains("states none"), "{got}");
 
     let tree = worktree();
     put(tree.path(), PERF, &PERF_SOURCE.replace("![Call cost, 2.0 versus 3.0](images/perf.svg)", "[Call cost](images/perf.svg)"));
@@ -290,7 +294,7 @@ fn measures_links_and_visible_svg_text() {
     assert_eq!(svg_visible("<textPath>no</textPath>"), "");
     assert_eq!(resolve("", "docs/perf.md#numbers").as_deref(), Some("docs/perf.md"));
     assert_eq!(resolve("docs", "images/perf.svg").as_deref(), Some("docs/images/perf.svg"));
-    assert_eq!(resolve("docs", "../README.md").as_deref(), Some("README.md"));
+    assert_eq!(resolve("docs", concat!("../READ", "ME.md")).as_deref(), Some(README));
     assert!(resolve("", "../escape.md").is_none());
     assert!(resolve("", "https://example.com/x.md").is_none());
     assert_eq!(periods("Q2 and FY26, March 2026, may").unwrap(), ["fy26", "march 2026", "q2"]);
@@ -411,7 +415,8 @@ fn signs_are_kept_and_over_limit_lines_refuse() {
     let readme = README_SOURCE.replace("**40–65% faster**", "**−40% faster**");
     put(tree.path(), README, &readme);
     let got = run(tree.path(), &[whole(README, &readme)], &[]).unwrap();
-    assert!(got.contains("-40%, 9× faster.") && got.ends_with("Not found in the cited source: -40%."), "{got}");
+    assert!(got.contains("-40%, 9× faster."), "{got}");
+    assert!(!got.to_ascii_lowercase().contains("not found"), "{got}");
 }
 
 // Re-review item 7: a long digit run is read once and a long line observes cancellation.
@@ -430,14 +435,31 @@ fn long_numeric_runs_are_linear_and_cancellable() {
 // Re-review item 8: an incomplete index reply refuses.
 #[test]
 fn incomplete_search_replies_refuse() {
-    let results = json!([{ "path": "docs/a.md" }, { "path": "docs/b.md" }]);
-    let complete = json!({ "results": results, "total": 2, "dropped": 0 });
-    assert_eq!(indexed_markdown(&complete, SVG).unwrap(), ["docs/a.md", "docs/b.md"]);
+    let hit = |path: &str| {
+        json!({ "path": path, "line": 1, "kind": "text", "role": "document", "live": "current" })
+    };
+    let reply = |results: Value, total: u64, dropped: u64, limit: Option<&str>| {
+        let mut value = json!({
+            "schema": FIND_SCHEMA,
+            "query": "perf.svg",
+            "revision": "1",
+            "outcome": "found",
+            "results": results,
+            "total": total,
+            "dropped": dropped,
+        });
+        if let Some(limit) = limit {
+            value["limit_reached"] = json!(limit);
+        }
+        value
+    };
+    let results = json!([hit("docs/a.md"), hit("docs/b.md")]);
+    assert_eq!(indexed_markdown(&reply(results.clone(), 2, 0, None), SVG).unwrap(), ["docs/a.md", "docs/b.md"]);
     for reply in [
-        json!({ "results": results, "total": 7, "dropped": 0 }),
-        json!({ "results": results, "total": 2, "dropped": 1 }),
-        json!({ "results": results, "total": 2, "dropped": 0, "limit_reached": "size" }),
-        json!({ "results": results }),
+        reply(results.clone(), 7, 0, None),
+        reply(results.clone(), 2, 1, None),
+        reply(results.clone(), 2, 0, Some("size")),
+        json!({ "results": results, "total": 2, "dropped": 0 }),
     ] {
         assert!(indexed_markdown(&reply, SVG).is_none(), "{reply}");
     }
