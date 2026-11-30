@@ -95,6 +95,19 @@ pub struct BehaviorScope {
     pub identifiers: Vec<String>,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct ResearchReads {
+    paths: BTreeMap<(String, String), BTreeMap<u32, String>>,
+    line_count: usize,
+    generation: u64,
+    incomplete: bool,
+}
+
+pub struct ResearchReadSnapshot {
+    pub lines: BTreeMap<String, BTreeMap<u32, String>>,
+    pub generation: u64,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ObservedLine {
     digest: String,
@@ -110,8 +123,7 @@ pub struct Working {
     observation_lines: usize,
     /// Last turn in which the observation cap prevented recording a path or line.
     observation_limit_turn: Option<u64>,
-    /// The latest turn in which a returned line's digest replaced a different one (A50).
-    observation_changes: BTreeMap<(String, String), u64>,
+    research_reads: ResearchReads,
     /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
     pub names: BTreeSet<String>,
     /// Bounded clues from the current prompt, kept in working memory only.
@@ -690,6 +702,7 @@ impl Sessions {
             if let Some(working) = record.working.as_mut() {
                 working.clues = PromptClues::default();
                 working.receipt_test = None;
+                working.research_reads = ResearchReads::default();
             }
         }
     }
@@ -737,15 +750,12 @@ impl Sessions {
             working.observation_limit_turn = Some(turn);
             return;
         }
-        let lines = working.observations.entry(id.clone()).or_default();
+        let lines = working.observations.entry(id).or_default();
         if let Some(first) = new.first_line {
             for (offset, digest) in new.line_sha256.into_iter().enumerate() {
                 let line = first + offset as u32;
                 let observed = ObservedLine { digest, turn };
                 if let Some(old) = lines.get_mut(&line) {
-                    if old.digest != observed.digest {
-                        working.observation_changes.insert(id.clone(), turn);
-                    }
                     *old = observed;
                 } else if working.observation_lines < policy.max_paths {
                     lines.insert(line, observed);
@@ -866,22 +876,72 @@ impl Sessions {
         )
     }
 
-    /// Whether a matching file returned different content for a line in turn `since` or later (A50).
-    pub fn observation_changed_since(
+    /// Keep fingerprints returned by actual reads in this request. A conflict or truncated
+    /// observation makes the synthesis ineligible.
+    pub fn note_research_read(&mut self, policy: &Policy, key: &SessionKey, root: &str, new: &Observation) {
+        let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) else { return };
+        let reads = &mut working.research_reads;
+        reads.generation = reads.generation.wrapping_add(1);
+        if reads.incomplete {
+            return;
+        }
+        let Some(first) = new.first_line.filter(|_| new.valid() && !new.line_sha256.is_empty()) else {
+            reads.incomplete = true;
+            return;
+        };
+        let id = (root.to_owned(), new.path.clone());
+        if reads.paths.len() >= policy.max_paths && !reads.paths.contains_key(&id) {
+            reads.incomplete = true;
+            return;
+        }
+        let lines = reads.paths.entry(id).or_default();
+        for (offset, digest) in new.line_sha256.iter().enumerate() {
+            let line = first + offset as u32;
+            if let Some(old) = lines.get(&line) {
+                if old != digest {
+                    reads.incomplete = true;
+                    return;
+                }
+            } else if reads.line_count < policy.max_paths {
+                lines.insert(line, digest.clone());
+                reads.line_count += 1;
+            } else {
+                reads.incomplete = true;
+                return;
+            }
+        }
+    }
+
+    /// Current-turn read fingerprints only. The caller requests a bounded overflow witness.
+    pub fn research_reads(
         &self,
         key: &SessionKey,
         root: &str,
-        since: u64,
+        turn: u64,
         matches: impl Fn(&str) -> bool,
-    ) -> bool {
-        self.records
-            .get(key)
+        max_paths: usize,
+        max_lines: usize,
+    ) -> Option<ResearchReadSnapshot> {
+        let record = self.records.get(key).filter(|record| record.turn == turn)?;
+        let reads = &record.working.as_ref()?.research_reads;
+        if reads.incomplete {
+            return None;
+        }
+        let lines = reads.paths.iter()
+            .filter(|((folder, path), _)| folder == root && matches(path))
+            .take(max_paths)
+            .map(|((_, path), lines)| {
+                (path.clone(), lines.iter().take(max_lines).map(|(line, hash)| (*line, hash.clone())).collect())
+            })
+            .collect();
+        Some(ResearchReadSnapshot { lines, generation: reads.generation })
+    }
+
+    pub fn research_reads_current(&self, key: &SessionKey, turn: u64, generation: u64) -> bool {
+        self.records.get(key).filter(|record| record.turn == turn)
             .and_then(|record| record.working.as_ref())
             .is_some_and(|working| {
-                working
-                    .observation_changes
-                    .iter()
-                    .any(|((folder, path), turn)| folder == root && *turn >= since && matches(path))
+                !working.research_reads.incomplete && working.research_reads.generation == generation
             })
     }
 
@@ -890,7 +950,7 @@ impl Sessions {
             working.observations.clear();
             working.observation_lines = 0;
             working.observation_limit_turn = None;
-            working.observation_changes.clear();
+            working.research_reads = ResearchReads::default();
         }
     }
 

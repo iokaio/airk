@@ -2411,7 +2411,7 @@
         "settings-hook-research-facts"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# Which research hook facts can I turn on?\n\nEach of these switches defaults off and enters the settings digest.\n- hooks.facts.researchSources. After a research-synthesis request, two to six Markdown or text sources read in that turn are grouped by an identical DOI, arXiv ID, run ID or linked result file; each group counts once, with differing dates and populations near each citation."
+      "body": "# Which research hook facts can I turn on?\n\nEach of these switches defaults off and enters the settings digest.\n- hooks.facts.researchSources. After a synthesis request, cite matching current-turn links to one verified single-run table. Count that result artifact once."
     },
     {
       "id": "engine.settings-hook-acceptance-facts",
@@ -18320,7 +18320,7 @@
       },
       {
         "id": "settings-hook-research-facts",
-        "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.researchSources. After a research-synthesis request, two to six Markdown or text sources read in that turn are grouped by an identical DOI, arXiv ID, run ID or linked result file; each group counts once, with differing dates and populations near each citation.",
+        "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.researchSources. After a synthesis request, cite matching current-turn links to one verified single-run table. Count that result artifact once.",
         "title": "Which research hook facts can I turn on?"
       },
       {

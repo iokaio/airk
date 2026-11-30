@@ -2340,49 +2340,30 @@ the common Markdown form, so a renderer with another anchor scheme refuses.
 ## Decision A50: count summaries of one experiment once (Bearing N35)
 
 `hooks.facts.researchSources` defaults off and enters the settings digest.
-An explicit request to synthesize or weigh research adds the closed
-`synthesize_research` intent: in one sentence with no negation, a synthesis
-verb followed within six words by a research noun, or `how strong` followed
-within four words by an evidence noun. A quoted opening is not a request. The
-intent installs an A64 typed task slot stamped with the current session turn.
-Older receivers reject the intent and follow ordinary hook handling. The
-verbatim public N35 prompt fires the intent.
+A direct, unnegated synthesis request or an evidence-strength question opens
+the A64 task slot. The resolver uses only rooted, verified lines returned by
+read tools in that turn. Read fingerprints are recorded independently of
+search and earlier turns. A conflicting fingerprint, truncated observation
+store or a new read during resolution leaves the fact ineligible.
 
-After a completed read, the resolver considers only Markdown or text files
-returned in the request's turn, two to six of them. If any such file returned
-different content for a line within that turn, the readings disagree and
-nothing is delivered. Every returned line is verified against the live file.
+A line can nominate a result artifact with a standalone Markdown link,
+optionally prefixed by Results. Only relative, fragmentless links to CSV and
+TSV are recognized. The supported unquoted tables must have one run_id or
+experiment_id column, with the identical nonempty ID on every row and a
+numeric measurement on each row. The same verified file must be cited by at
+least two current-turn documents. The fact counts only this result artifact
+once and cites the linking lines. It does not group the documents' other claims.
+The read and render budgets, file identity verification, task slot and atomic
+admission continue to follow A64. Hidden and uncertain containers are refused.
+Fences are matched by character and length. Long lines and excessive work refuse.
 
-Experiment keys are narrow. A DOI is lowercased, an arXiv ID drops its
-version, a run ID needs a named field (`run_id`, `benchmark_id`,
-`experiment_id`, `trial_id`) and keeps the field and its case, and a result
-artifact is a Markdown link or code-span path to a data file or to a report
-whose name says perf, bench, result, report, eval, experiment or measure. A
-link keeps its section, so two runs in one report stay apart. Each artifact is
-read through the rooted evidence reader and rechecked before delivery; a
-missing file is no key. A source that is itself such a report holds its own
-path. Plain URLs and unscoped run numbers are not keys, because a shared
-methods page or a reused number does not identify one experiment.
-
-Sources holding an identical key are listed with their citing lines, and the
-fact says that they count as one. Keys cited by one source are listed.
-Dates, sample sizes, counted populations, `on <platform>` and
-`with <name> <version>` tokens are compared only within two lines of each
-citation, and only where both sides state a token with the same label. The
-fact never judges a claim, quotes prose, or calls a run independent or
-reproduced. A partial key (a cut DOI, an unusable run value or section), an
-over-long line, more than six sources, a key or mark bound, a guard failure
-or a stale, cancelled or over-budget read delivers nothing. A64 provides one
-resolution with work charges, guarded rendering, live-file verification and
-verified admission; admission also rechecks the task slot.
-
-Recorded exceptions: restatements that share no key, paraphrased or converted
-figures, and claims outside the returned lines are not detected; the fact
-binds a claim to a path:line and nearby tokens, not to a verified passage,
-population or unit. The public ServiceWire row groups the README, the
-transports guide and the performance page by their link to the performance
-page. Its separately measured figures and counterevidence are outside this
-fact.
+**Known exceptions.** A DOI or arXiv ID identifies a publication, and a bare
+run ID may be reused. Markdown reports can describe several experiments.
+None establishes a unique experiment in this slice. The public ServiceWire
+row remains unchanged and can stay silent because its links target a prose
+report. Dates, versions and populations are not compared because nearby
+tokens alone do not bind them to the same claim or measurement. Quoted tables,
+unproven artifact formats, and paraphrased or unlinked claims are left open.
 
 ## Decision A51 (Bearing N16). Cite contributor setup evidence
 

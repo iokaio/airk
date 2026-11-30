@@ -61,7 +61,7 @@ use airk_core::agent_assist::{
     map::{MAP_SCHEMA, MapFocus},
     session::{
         Decision, PersistedSessions, Policy, PromptFinish, PromptUpdate, SessionKey,
-        SessionSummary, Sessions, TaskBoundary, TaskInstall, TaskPayload, TutorialRequest,
+        SessionSummary, Sessions, TaskBoundary, TaskInstall, TaskKind, TaskPayload, TutorialRequest,
     },
     settings::{self, AssistSettings},
 };
@@ -976,6 +976,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                         }
                         if *tool == ToolKind::Read && !item.line_sha256.is_empty() {
                             returned.push(item.clone());
+                            if s.fact_research_sources
+                                && hooks.sessions.ticket(&key).as_ref() == cx.ticket.as_ref()
+                                && hooks.sessions.task_slot(&key, TaskKind::Research, &working_root).is_some()
+                            {
+                                hooks.sessions.note_research_read(&policy, &key, &working_root, &item);
+                            }
                         }
                         hooks
                             .sessions

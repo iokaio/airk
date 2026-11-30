@@ -783,7 +783,7 @@ title: Which research hook facts can I turn on?
 words: research facts, research synthesis, experiment evidence, research sources, hooks.facts.researchSources
 
 Each of these switches defaults off and enters the settings digest.
-- hooks.facts.researchSources. After a research-synthesis request, two to six Markdown or text sources read in that turn are grouped by an identical DOI, arXiv ID, run ID or linked result file; each group counts once, with differing dates and populations near each citation.
+- hooks.facts.researchSources. After a synthesis request, cite matching current-turn links to one verified single-run table. Count that result artifact once.
 
 ## settings-hook-acceptance-facts
 title: Which acceptance review hook fact can I turn on?

@@ -1770,40 +1770,35 @@ fn test_matrix_request(keywords: &str) -> bool {
 /// negation, a synthesis verb followed within six words by a research noun, or `how strong`
 /// followed within four words by an evidence noun. A quoted opening is not a request.
 fn research_request(lower: &str) -> bool {
-    let lower = lower.trim();
-    if lower.starts_with(['"', '\'', '`', '\u{201c}', '\u{2018}']) {
-        return false;
-    }
-    let noun = |w: &str| {
+    let noun = |w: &&str| {
         matches!(
-            w,
+            *w,
             "research" | "evidence" | "sources" | "studies" | "literature" | "findings" | "papers"
         )
     };
-    let verb = |w: &str| {
-        matches!(
-            w,
-            "synthesize" | "synthesise" | "summarize" | "summarise" | "reconcile" | "compare"
-                | "evaluate" | "assess" | "weigh"
-        )
-    };
-    lower.split(['.', '?', '!', '\n']).any(|sentence| {
-        let words: Vec<&str> = sentence
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c: char| ",;:()`\"'".contains(c)))
-            .filter(|w| !w.is_empty())
-            .collect();
-        if words.iter().any(|w| {
-            matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "instead" | "no")
-        }) {
+    lower.split(['.', '?', '!', ';', '\n']).any(|clause| {
+        if clause.contains("n't") || clause.contains("n\u{2019}t") {
             return false;
         }
-        words.iter().enumerate().any(|(at, word)| {
-            (verb(word) && words.iter().skip(at + 1).take(6).any(|w| noun(w)))
-                || (*word == "how"
-                    && words.get(at + 1) == Some(&"strong")
-                    && words.iter().skip(at + 2).take(4).any(|w| noun(w)))
-        })
+        let words: Vec<&str> = clause
+            .split_whitespace()
+            .map(|word| word.trim_end_matches([',', ':']))
+            .collect();
+        if words.iter().any(|word| matches!(*word, "not" | "dont" | "never" | "without" | "instead" | "no")) {
+            return false;
+        }
+        let mut words = words.as_slice();
+        for prefix in [&["can", "you"][..], &["could", "you"], &["please"]] {
+            if let Some(tail) = words.strip_prefix(prefix) {
+                words = tail;
+            }
+        }
+        match words {
+            ["how", "strong", rest @ ..] => rest.iter().take(4).any(noun),
+            ["synthesize" | "synthesise" | "summarize" | "summarise" | "reconcile" | "compare"
+                | "evaluate" | "assess" | "weigh", rest @ ..] => rest.iter().take(6).any(noun),
+            _ => false,
+        }
     })
 }
 
@@ -3674,6 +3669,8 @@ mod tests {
             "Compare the two functions.",
             "How strong is the lock?",
             "Is the research folder in the repository?",
+            "I can\u{2019}t compare the evidence myself. Give me the release date.",
+            "Compare; the research was already published.",
             "Fix the parser in research.rs.",
         ] {
             let (_, clues) = extract_prompt(prompt);
