@@ -60,7 +60,7 @@ const MAX_CLAIM_LINES: usize = 4;
 /// Measures one line may hold; more refuses rather than silently dropping one.
 const MAX_MEASURES: usize = 8;
 const MAX_WORDS: usize = 6;
-const SEARCH_LIMIT: usize = 32;
+pub(super) const SEARCH_LIMIT: usize = 32;
 const MAX_LINE_BYTES: usize = 1024;
 const MAX_LINKS: usize = 16;
 const MAX_PERIODS: usize = 16;
@@ -513,7 +513,30 @@ pub(super) fn links<'a>(line: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<Inli
                 let Some(body) = line[index + 1..].strip_prefix('(') else {
                     continue;
                 };
-                let (target, _) = body.split_once(')')?;
+                let (operand, _) = body.split_once(')')?;
+                let target = if let Some((target, title)) = operand.split_once(char::is_whitespace)
+                {
+                    let title = title.trim();
+                    let Some(quote) = title
+                        .chars()
+                        .next()
+                        .filter(|quote| matches!(quote, '\'' | '"'))
+                    else {
+                        continue;
+                    };
+                    let Some(middle) = title
+                        .strip_prefix(quote)
+                        .and_then(|rest| rest.strip_suffix(quote))
+                    else {
+                        continue;
+                    };
+                    if middle.contains([quote, '\\', '(']) {
+                        continue;
+                    }
+                    target
+                } else {
+                    operand
+                };
                 if target.is_empty()
                     || target.contains(|c: char| {
                         c.is_whitespace() || matches!(c, '(' | '<' | '>' | '\\' | '&')
@@ -529,7 +552,7 @@ pub(super) fn links<'a>(line: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<Inli
                     label: &line[start + 1..index],
                     image,
                 });
-                from = index + 3 + target.len();
+                from = index + 3 + operand.len();
             }
             _ => {}
         }
@@ -541,7 +564,7 @@ pub(super) fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-fn source_spans<'a>(
+pub(super) fn source_spans<'a>(
     text: &'a str,
     format: TextFormat,
     scan: &ScanBudget<'_>,
@@ -1125,23 +1148,12 @@ fn render(
     Some(t)
 }
 
-/// Whether a find reply listed every match: nothing dropped, no limit reached, and the total
-/// equal to the results returned. N39 still calls this raw check; N38 uses the typed search.
-pub(super) fn complete_reply(reply: &Value) -> bool {
-    let results = reply
-        .get("results")
-        .and_then(Value::as_array)
-        .map_or(0, Vec::len);
-    reply.get("dropped").and_then(Value::as_u64) == Some(0)
-        && reply.get("limit_reached").is_none_or(Value::is_null)
-        && reply.get("total").and_then(Value::as_u64) == Some(results as u64)
-}
-
-/// Current Markdown paths from a complete index reply. Both image-related cases use this gate.
-pub(super) fn indexed_markdown(
+/// Current embedding-page candidates from a complete, scoped index reply.
+pub(super) fn indexed_pages(
     reply: Value,
     read: &str,
     limit: usize,
+    accepts_page: impl Fn(&str) -> bool,
     scan: &ScanBudget<'_>,
 ) -> Option<Vec<String>> {
     let typed = search::decode_reply(reply)?;
@@ -1155,7 +1167,7 @@ pub(super) fn indexed_markdown(
     for item in scan.iter(&found.reply().results) {
         let item = item.ok()?;
         let path = item.path.as_str();
-        if path != read && is_prose(path) && safe_path(path) {
+        if path != read && accepts_page(path) && safe_path(path) {
             if item.live != Live::Current
                 || found_paths.len() == limit && !found_paths.contains(path)
             {
@@ -1303,7 +1315,7 @@ async fn resolve_after_read(
     let Ok(Some(fact)) = job
         .blocking(SCAN, move |scan| {
             let embedding = match embedding {
-                Some(reply) => indexed_markdown(reply, &read, MAX_SOURCES, scan)?,
+                Some(reply) => indexed_pages(reply, &read, MAX_SOURCES, is_prose, scan)?,
                 None => Vec::new(),
             };
             let inputs = Inputs {

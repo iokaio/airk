@@ -2671,8 +2671,10 @@ N38's link resolver.
   `check_accessibility`, held as a typed `Accessibility` task slot for the
   prompt's working root and cleared by the first edit, compaction or a newer
   prompt.
-- **Markup.** HTML comments, and in Markdown fenced code and inline code
-  spans, are not markup. Tags are parsed with quoted attribute values and may
+- **Markup.** The shared structural reader returns live Markdown and typed
+  HTML or SVG tags separately. Front matter must establish public eligibility
+  when present. HTML comments, code spans and fences supply no markup.
+  Tags are parsed with quoted attribute values and may
   span lines; an unterminated tag refuses. On the returned lines of a page
   read, the hook recognizes inline Markdown images with alt text and a source,
   and HTML `<img>` tags. Every inline `<svg>` root counts. More than one inline
@@ -2680,14 +2682,13 @@ N38's link resolver.
   SVG root's `role`, `aria-label` and `aria-labelledby` come from its own
   tag, and its `<title>` and `<desc>` only from direct children before its
   end tag; a root that cannot be parsed to its end refuses.
-- **Name source.** An `<img>` that also has `aria-label`,
-  `aria-labelledby`, `title` or `role`, and an inlined SVG with
-  `aria-labelledby`, refuse. Otherwise an embedded image's accessible name
-  comes from its alt, and an embedded SVG's own `aria-label` is reported as
-  not exposed; an inlined SVG's `aria-label` is its accessible name.
-- **SVG read.** The Markdown or HTML pages a text search of the index returns
-  for its file name, at most six (more refuse rather than truncate), that
-  embed exactly that file.
+- **Name evidence.** An `<img>` with a competing name attribute and an
+  inlined SVG with `aria-labelledby` refuse. The fact records the embedding's
+  alt text presence and length and the SVG root's own attributes separately.
+  Accessible-name computation requires a rendered check.
+- **SVG read.** At most six current Markdown or HTML candidates from a
+  complete index search for the filename. Each candidate must contain an exact
+  local embedding of the SVG before it supplies evidence.
 - **Delivery.** Guarded `path:line` citations, attribute names, presence and
   character counts, and a closing statement that a rendered check is needed.
   An image file other than an SVG is not read and its path is not rendered.

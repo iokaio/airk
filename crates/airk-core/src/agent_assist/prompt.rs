@@ -2429,32 +2429,37 @@ fn measure_caption_request(lower: &str) -> bool {
 /// that names accessibility (A54). Negated and how-to sentences are not requests; quoted and
 /// reported words never reach this detector (A64).
 fn accessibility_request(lower: &str) -> bool {
-    // Typographic apostrophes read as straight ones, so "don’t" is a negation.
-    let lower = lower.replace(['’', '‘'], "'");
-    let named = |sentence: &str| {
-        ["accessibility", "accessible", "screen-reader", "screen reader", "a11y", "alt text", "aria-label"]
-            .iter()
-            .any(|term| sentence.contains(term))
-    };
-    // The cue belongs to the same sentence as the review request.
-    lower.split(['.', '?', '!', ';', '\n']).any(|sentence| {
-            if !named(sentence) {
-                return false;
-            }
-            let words: Vec<&str> = sentence
-                .split_whitespace()
-                .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '\''))
-                .filter(|w| !w.is_empty())
-                .collect();
-            if words.iter().any(|w| matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "explain"))
-                || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1], "to" | "do" | "would" | "should"))
-            {
-                return false;
-            }
-            words
-                .iter()
-                .any(|w| matches!(*w, "review" | "check" | "audit" | "verify" | "assess" | "evaluate" | "test"))
+    const VERBS: &[&str] = &["review", "check", "audit", "verify", "assess", "evaluate", "test"];
+    const CUES: &[&str] = &[
+        "accessibility", "accessible", "screen-reader", "screen reader", "a11y", "alt text", "aria-label",
+    ];
+    const PAGE: &[&str] = &["page", "chart", "figure", "guide", "docs", "documentation", "image"];
+    let names_accessibility = |object: &str| {
+        CUES.iter().any(|cue| {
+            object.trim_start().strip_prefix(cue).is_some_and(|rest| {
+                !rest.starts_with(|ch: char| ch.is_alphanumeric() || matches!(ch, '_' | '-'))
+            })
         })
+    };
+    if cue::has_request_cue(lower, VERBS, CUES) {
+        return true;
+    }
+    lower.split(';').flat_map(sentences).any(|clause| {
+        if !cue::has_request_cue(clause, VERBS, PAGE) {
+            return false;
+        }
+        // Bind an explicit purpose or a coordinated question to the page review itself.
+        if let Some((request, purpose)) = clause.split_once(" for ")
+            && !request.contains(',')
+            && names_accessibility(purpose)
+        {
+            return true;
+        }
+        let Some((_, question)) = clause.split_once(", and tell ") else { return false };
+        ["us whether ", "me whether ", "us how ", "me how "]
+            .iter()
+            .any(|prefix| question.strip_prefix(prefix).is_some_and(names_accessibility))
+    })
 }
 
 fn unit_fix_request(lower: &str) -> bool {
@@ -4088,6 +4093,9 @@ mod tests {
             "The note says 'audit the page for accessibility'. Summarize it.",
             "The chart is accessible.",
             "Accessibility is already covered. Can you review the migration checklist?",
+            "Review the parser, and tell us whether screen-reader users need another tool.",
+            "Review the chart, then update the accessibility guide.",
+            "Please audit this page for a11y-looking output.",
             "Please don’t check the chart’s accessibility.",
         ] {
             let (_, clues) = extract_prompt(prompt);

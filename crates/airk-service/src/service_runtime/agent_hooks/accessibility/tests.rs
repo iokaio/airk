@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Synthetic N39 fixtures in the shape of the public fixture (a documentation page embeds a chart
-//! SVG through Markdown, so its accessible name is the short alt, while the SVG's own descriptive
-//! `aria-label` reaches users only when the SVG is inlined), with names of their own. Expected
-//! facts are written from that shape and the A54 rules, not from the implementation.
+//! Synthetic page and SVG fixtures for A54. Test the source operands rather than a
+//! computed accessible name.
 use super::*;
 use crate::service_runtime::agent_hooks::budget::StopToken;
 use airk_core::agent_assist::hook::line_sha256;
@@ -22,11 +20,18 @@ fn svg_source(label: &str) -> String {
 }
 
 fn page_source(alt: &str) -> String {
-    format!("# Performance\n\n![{alt}](images/chart.svg)\n\n## The numbers\n\nMeans are microseconds per call.\n")
+    format!(
+        "# Performance\n\n![{alt}](images/chart.svg)\n\n## The numbers\n\nMeans are microseconds per call.\n"
+    )
 }
 
 fn wording() -> Wording {
-    Wording { full: false, prefix: true, wiki: false, max_bytes: 4096 }
+    Wording {
+        full: false,
+        prefix: true,
+        wiki: false,
+        max_bytes: 4096,
+    }
 }
 
 fn put(root: &Path, path: &str, text: &str) {
@@ -57,8 +62,17 @@ fn whole(path: &str, text: &str) -> Observation {
     observed(path, text, 1, text.lines().count() as u32)
 }
 
-fn prepare_with(root: &Path, returned: &[Observation], pages: &[String], cancel: &AtomicBool) -> Option<String> {
-    let request = Request { returned, pages, wording: wording() };
+fn prepare_with(
+    root: &Path,
+    returned: &[Observation],
+    pages: &[String],
+    cancel: &AtomicBool,
+) -> Option<String> {
+    let request = Request {
+        returned,
+        pages,
+        wording: wording(),
+    };
     let scan = ScanBudget::new(StopToken::new(cancel, None), SCAN);
     prepare(root, &request, &scan).map(VerifiedFact::into_text)
 }
@@ -75,7 +89,7 @@ fn run(root: &Path, returned: &[Observation], pages: &[String]) -> Option<String
 fn root_of(svg: &str) -> Option<Root> {
     let cancel = AtomicBool::new(false);
     let scan = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
-    svg_root(&mask(svg, false)?, 1, &scan)
+    svg_root(svg, &scan)
 }
 
 fn embedded_expectation() -> String {
@@ -84,9 +98,6 @@ fn embedded_expectation() -> String {
         format!(
             "- `{PAGE}:3` embeds `{SVG}` as an image (Markdown ![alt](src)); alt text present, {} characters.",
             ALT.chars().count()
-        ),
-        format!(
-            "- Embedded as <img>: the accessible name comes from alt at `{PAGE}:3`; the SVG's aria-label at `{SVG}:1` is not exposed when embedded as an image."
         ),
         format!(
             "- For reference, the SVG root at `{SVG}:1` has role img, aria-label at `{SVG}:1` ({} characters), no <title>, no <desc>.",
@@ -98,27 +109,45 @@ fn embedded_expectation() -> String {
 }
 
 #[test]
-fn positive_page_read_names_alt_as_the_accessible_name() {
+fn positive_page_reports_embedding_and_root_metadata() {
     let tree = worktree();
     let page = page_source(ALT);
-    assert_eq!(run(tree.path(), &[observed(PAGE, &page, 1, 5)], &[]).unwrap(), embedded_expectation());
+    assert_eq!(
+        run(tree.path(), &[observed(PAGE, &page, 1, 5)], &[]).unwrap(),
+        embedded_expectation()
+    );
 }
 
 #[test]
 fn positive_svg_read_finds_the_embedding_page() {
     let tree = worktree();
     let svg = svg_source(LABEL);
-    assert_eq!(run(tree.path(), &[whole(SVG, &svg)], &[PAGE.to_owned()]).unwrap(), embedded_expectation());
+    assert_eq!(
+        run(tree.path(), &[whole(SVG, &svg)], &[PAGE.to_owned()]).unwrap(),
+        embedded_expectation()
+    );
 }
 
 #[test]
-fn an_inlined_svg_takes_its_name_from_aria_label() {
+fn an_inlined_svg_reports_its_aria_label_source() {
     let tree = worktree();
-    let html = format!("<html><body>\n<h1>Performance</h1>\n{}</body></html>\n", svg_source(LABEL));
+    let html = format!(
+        "<html><body>\n<h1>Performance</h1>\n{}</body></html>\n",
+        svg_source(LABEL)
+    );
     put(tree.path(), INLINE, &html);
     let got = run(tree.path(), &[whole(INLINE, &html)], &[]).unwrap();
-    assert!(got.contains(&format!("- Inlined SVG: aria-label at `{INLINE}:3` is the accessible name.")), "{got}");
-    assert!(got.ends_with("- A rendered check is needed to confirm."), "{got}");
+    assert!(
+        got.contains(&format!(
+            "- Inlined SVG: the SVG root at `{INLINE}:3` has role img, aria-label at `{INLINE}:3`"
+        )),
+        "{got}"
+    );
+    assert!(!got.contains("is the accessible name"), "{got}");
+    assert!(
+        got.ends_with("- A rendered check is needed to confirm."),
+        "{got}"
+    );
 }
 
 #[test]
@@ -128,7 +157,6 @@ fn absent_alt_and_html_img_forms_are_reported() {
     put(tree.path(), PAGE, &page);
     let got = run(tree.path(), &[observed(PAGE, &page, 1, 5)], &[]).unwrap();
     assert!(got.contains("alt text absent."), "{got}");
-    assert!(got.contains(&format!("alt at `{PAGE}:3` is absent, so it has no accessible name from alt")), "{got}");
 
     let html = "<p>\n<img src=\"images/chart.svg\" alt=\"Short\">\n</p>\n";
     put(tree.path(), "docs/page.html", html);
@@ -138,7 +166,10 @@ fn absent_alt_and_html_img_forms_are_reported() {
     let split = "<p>\n<img\n  src=\"images/chart.svg\"\n  alt=\"Short\">\n</p>\n";
     put(tree.path(), "docs/page.html", split);
     let got = run(tree.path(), &[whole("docs/page.html", split)], &[]).unwrap();
-    assert!(got.contains("`docs/page.html:2` embeds `docs/images/chart.svg` as an image (<img>)"), "{got}");
+    assert!(
+        got.contains("`docs/page.html:2` embeds `docs/images/chart.svg` as an image (<img>)"),
+        "{got}"
+    );
 }
 
 // Review item 1: when the markup can take the name from elsewhere, nothing is attributed.
@@ -152,7 +183,10 @@ fn another_name_source_refuses_the_attribution() {
     ] {
         let html = format!("<h2 id=\"heading\">Cost</h2>\n{tag}\n");
         put(tree.path(), "docs/page.html", &html);
-        assert!(run(tree.path(), &[whole("docs/page.html", &html)], &[]).is_none(), "{tag}");
+        assert!(
+            run(tree.path(), &[whole("docs/page.html", &html)], &[]).is_none(),
+            "{tag}"
+        );
     }
     let labelled = svg_source(LABEL).replace("role=\"img\"", "role=\"img\" aria-labelledby=\"t\"");
     let html = format!("<html><body>\n{labelled}</body></html>\n");
@@ -168,11 +202,18 @@ fn code_and_comments_are_not_markup() {
     put(tree.path(), PAGE, fenced);
     assert!(run(tree.path(), &[whole(PAGE, fenced)], &[]).is_none());
 
-    let commented = format!("<html><body>\n<!-- {} -->\n</body></html>\n", svg_source(LABEL));
+    let commented = format!(
+        "<html><body>\n<!-- {} -->\n</body></html>\n",
+        svg_source(LABEL)
+    );
     put(tree.path(), INLINE, &commented);
     assert!(run(tree.path(), &[whole(INLINE, &commented)], &[]).is_none());
 
-    let two = format!("<html><body>\n{}{}</body></html>\n", svg_source(LABEL), svg_source("Second"));
+    let two = format!(
+        "<html><body>\n{}{}</body></html>\n",
+        svg_source(LABEL),
+        svg_source("Second")
+    );
     put(tree.path(), INLINE, &two);
     assert!(run(tree.path(), &[whole(INLINE, &two)], &[]).is_none());
 }
@@ -181,7 +222,7 @@ fn code_and_comments_are_not_markup() {
 // count as its title and description.
 #[test]
 fn roots_attributes_and_children_are_parsed_structurally() {
-    let svg = "<svg\n  role=\"img\"\n  data-note=\"aria-label='decoy' > not the end\"\n  aria-labelledby=\"t\"\n  aria-label='Short'>\n  <g><title>Nested</title></g>\n  <title id=\"t\">T</title>\n  <desc>D</desc>\n</svg>\n<svg aria-label=\"sibling\"><title>Other</title></svg>\n";
+    let svg = "<svg\n  role=\"img\"\n  data-note=\"aria-label='decoy' > not the end\"\n  aria-labelledby=\"t\"\n  aria-label='Short'>\n  <g><title>Nested</title></g>\n  <title id=\"t\">T</title>\n  <desc>D</desc>\n</svg>\n";
     let root = root_of(svg).unwrap();
     assert_eq!(root.line, 1);
     assert_eq!(root.role.as_deref(), Some("img"));
@@ -192,11 +233,24 @@ fn roots_attributes_and_children_are_parsed_structurally() {
     assert_eq!((bare.label, bare.title), (None, None));
     assert!(root_of("<svg role=\"img\" aria-label=\"never closed\n").is_none());
     assert!(root_of("<svg role=\"img\">\n<title>T</title>\n").is_none());
-    let found = embeds("See ![a b](x.svg \"title\") and <img alt=\"\" src=\"y.png\">.", &budget()).unwrap();
+    let found = read_page(
+        "See ![a b](x.svg \"title\") and <img alt=\"\" src=\"y.png\">.",
+        PAGE,
+        &budget(),
+    )
+    .unwrap()
+    .images;
     assert_eq!(found.len(), 2);
-    assert_eq!((found[0].markdown, found[0].alt, found[0].src.as_str()), (true, Some(3), "x.svg"));
-    assert_eq!((found[1].markdown, found[1].alt, found[1].src.as_str()), (false, None, "y.png"));
-    assert!(embeds("<img src=\"x.svg\" alt=\"unterminated", &budget()).is_err());
+    assert_eq!(
+        (found[0].markdown, found[0].alt, found[0].src.as_str()),
+        (true, Some(3), "x.svg")
+    );
+    assert_eq!(
+        (found[1].markdown, found[1].alt, found[1].src.as_str()),
+        (false, None, "y.png")
+    );
+    assert!(read_page("<img src=\"x.svg\" alt=\"unterminated", PAGE, &budget()).is_none());
+    assert!(root_of("<svg></svg><svg aria-label=\"sibling\"></svg>").is_none());
 }
 
 #[test]
@@ -220,7 +274,11 @@ fn disabled_switch_or_missing_request_admits_nothing() {
     assert!(admitted(&settings, true, &returned));
     assert!(!admitted(&settings, false, &returned));
     assert!(admitted(&settings, true, &[whole(SVG, &svg_source(LABEL))]));
-    assert!(!admitted(&settings, true, &[observed("src/lib.rs", "fn x() {}\n", 1, 1)]));
+    assert!(!admitted(
+        &settings,
+        true,
+        &[observed("src/lib.rs", "fn x() {}\n", 1, 1)]
+    ));
 }
 
 #[test]
@@ -232,13 +290,23 @@ fn unusable_evidence_fails_open() {
     let page = page_source(ALT);
     assert!(run(tree.path(), &[observed(PAGE, &page, 1, 5)], &[]).is_none());
     let tree = worktree();
-    assert!(prepare_with(tree.path(), &[observed(PAGE, &page, 1, 5)], &[], &AtomicBool::new(true)).is_none());
+    assert!(
+        prepare_with(
+            tree.path(),
+            &[observed(PAGE, &page, 1, 5)],
+            &[],
+            &AtomicBool::new(true)
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn over_bound_images_pages_and_files_deliver_nothing() {
     let tree = worktree();
-    let many: String = (0..5).map(|n| format!("![chart {n}](images/chart.svg)\n")).collect();
+    let many: String = (0..5)
+        .map(|n| format!("![chart {n}](images/chart.svg)\n"))
+        .collect();
     put(tree.path(), PAGE, &many);
     assert!(run(tree.path(), &[whole(PAGE, &many)], &[]).is_none());
 
@@ -250,7 +318,11 @@ fn over_bound_images_pages_and_files_deliver_nothing() {
     assert!(run(tree.path(), &[whole(SVG, &svg_source(LABEL))], &pages).is_none());
 
     let tree = worktree();
-    let huge = format!("{}<!--{}-->\n", svg_source(LABEL), "x".repeat(MAX_DOC_BYTES as usize));
+    let huge = format!(
+        "{}<!--{}-->\n",
+        svg_source(LABEL),
+        "x".repeat(MAX_DOC_BYTES as usize)
+    );
     put(tree.path(), SVG, &huge);
     let page = page_source(ALT);
     assert!(run(tree.path(), &[observed(PAGE, &page, 1, 5)], &[]).is_none());
@@ -264,7 +336,16 @@ fn label_alt_role_path_and_secret_text_never_appear() {
     let page = page_source(&format!("Chart {CANARY}"));
     put(tree.path(), PAGE, &page);
     let got = run(tree.path(), &[observed(PAGE, &page, 1, 5)], &[]).unwrap();
-    for hidden in [CANARY, "CANARY", "sk-", "Chart ", "Bar chart", "Call cost", "faster", "Lower is better"] {
+    for hidden in [
+        CANARY,
+        "CANARY",
+        "sk-",
+        "Chart ",
+        "Bar chart",
+        "Call cost",
+        "faster",
+        "Lower is better",
+    ] {
         assert!(!got.contains(hidden), "{hidden}: {got}");
     }
     for claim in ["clipped", "overlap", "cut off", "contrast"] {
@@ -272,16 +353,28 @@ fn label_alt_role_path_and_secret_text_never_appear() {
     }
 
     let tree = worktree();
-    put(tree.path(), SVG, &svg_source(LABEL).replace("role=\"img\"", &format!("role=\"{CANARY}\"")));
+    put(
+        tree.path(),
+        SVG,
+        &svg_source(LABEL).replace("role=\"img\"", &format!("role=\"{CANARY}\"")),
+    );
     let got = run(tree.path(), &[observed(PAGE, &page_source(ALT), 1, 5)], &[]);
-    assert!(got.as_deref().is_none_or(|text| !text.contains("CANARY")), "{got:?}");
+    assert!(
+        got.as_deref().is_none_or(|text| !text.contains("CANARY")),
+        "{got:?}"
+    );
 
     let tree = worktree();
     let png = format!("# Page\n\n![Chart](images/{CANARY}.png)\n");
     put(tree.path(), PAGE, &png);
     let got = run(tree.path(), &[whole(PAGE, &png)], &[]).unwrap();
     assert!(!got.contains("CANARY"), "{got}");
-    assert!(got.contains("embeds an image file (Markdown ![alt](src)); alt text present, 5 characters."), "{got}");
+    assert!(
+        got.contains(
+            "embeds an image file (Markdown ![alt](src)); alt text present, 5 characters."
+        ),
+        "{got}"
+    );
 }
 
 #[test]
@@ -293,7 +386,10 @@ fn sources_have_no_evaluation_repository_literals() {
         ["performance", ".svg"].concat(),
         ["Steady", "-state"].concat(),
     ];
-    for source in [include_str!("../accessibility.rs"), include_str!("tests.rs")] {
+    for source in [
+        include_str!("../accessibility.rs"),
+        include_str!("tests.rs"),
+    ] {
         for word in &words {
             assert!(!source.contains(word.as_str()), "{word}");
         }
@@ -311,10 +407,14 @@ fn inert_markup_is_never_an_image() {
     ] {
         let tree = worktree();
         put(tree.path(), PAGE, page);
-        assert!(run(tree.path(), &[whole(PAGE, page)], &[]).is_none(), "{page}");
+        assert!(
+            run(tree.path(), &[whole(PAGE, page)], &[]).is_none(),
+            "{page}"
+        );
     }
     let tree = worktree();
-    let html = "<template>\n<img src=\"images/chart.svg\" alt=\"Example\">\n</template>\n<p>Text</p>\n";
+    let html =
+        "<template>\n<img src=\"images/chart.svg\" alt=\"Example\">\n</template>\n<p>Text</p>\n";
     put(tree.path(), "docs/page.html", html);
     assert!(run(tree.path(), &[whole("docs/page.html", html)], &[]).is_none());
 }
@@ -327,10 +427,16 @@ fn hidden_elements_get_no_name() {
     let html = format!("<html><body>\n{hidden}</body></html>\n");
     put(tree.path(), INLINE, &html);
     assert!(run(tree.path(), &[whole(INLINE, &html)], &[]).is_none());
-    for tag in ["<img hidden src=\"images/chart.svg\" alt=\"Costs\">", "<img src=\"images/chart.svg\" alt=\"Costs\" style=\"display: none\">"] {
+    for tag in [
+        "<img hidden src=\"images/chart.svg\" alt=\"Costs\">",
+        "<img src=\"images/chart.svg\" alt=\"Costs\" style=\"display: none\">",
+    ] {
         let html = format!("<p>\n{tag}\n</p>\n");
         put(tree.path(), "docs/page.html", &html);
-        assert!(run(tree.path(), &[whole("docs/page.html", &html)], &[]).is_none(), "{tag}");
+        assert!(
+            run(tree.path(), &[whole("docs/page.html", &html)], &[]).is_none(),
+            "{tag}"
+        );
     }
 }
 
@@ -344,7 +450,10 @@ fn base_urls_and_image_selection_refuse() {
         "<picture>\n<source srcset=\"images/other.svg\">\n<img src=\"images/chart.svg\" alt=\"Costs\">\n</picture>\n",
     ] {
         put(tree.path(), "docs/page.html", html);
-        assert!(run(tree.path(), &[whole("docs/page.html", html)], &[]).is_none(), "{html}");
+        assert!(
+            run(tree.path(), &[whole("docs/page.html", html)], &[]).is_none(),
+            "{html}"
+        );
     }
 }
 
@@ -352,11 +461,23 @@ fn base_urls_and_image_selection_refuse() {
 #[test]
 fn only_known_roles_are_rendered() {
     let tree = worktree();
-    put(tree.path(), SVG, &svg_source(LABEL).replace("role=\"img\"", "role=\"internalReviewAlias\""));
+    put(
+        tree.path(),
+        SVG,
+        &svg_source(LABEL).replace("role=\"img\"", "role=\"internalReviewAlias\""),
+    );
     assert!(run(tree.path(), &[observed(PAGE, &page_source(ALT), 1, 5)], &[]).is_none());
-    put(tree.path(), SVG, &svg_source(LABEL).replace("role=\"img\"", "role=\"presentation\""));
+    put(
+        tree.path(),
+        SVG,
+        &svg_source(LABEL).replace("role=\"img\"", "role=\"presentation\""),
+    );
     assert!(run(tree.path(), &[observed(PAGE, &page_source(ALT), 1, 5)], &[]).is_none());
-    put(tree.path(), SVG, &svg_source(LABEL).replace("role=\"img\"", "role=\"graphics-document\""));
+    put(
+        tree.path(),
+        SVG,
+        &svg_source(LABEL).replace("role=\"img\"", "role=\"graphics-document\""),
+    );
     let got = run(tree.path(), &[observed(PAGE, &page_source(ALT), 1, 5)], &[]).unwrap();
     assert!(got.contains("has role graphics-document,"), "{got}");
 }
@@ -367,10 +488,14 @@ fn page_scans_stop_at_their_bound() {
     let scan = budget();
     let many: String = (0..2000).map(|n| format!("![{n}](x{n}.svg)\n")).collect();
     let started = std::time::Instant::now();
-    assert!(embeds(&many, &scan).is_err());
+    assert!(read_page(&many, PAGE, &scan).is_none());
     let svgs = "<svg></svg>\n".repeat(2000);
-    assert!(inline_roots(&svgs, &scan).is_err());
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(read_page(&svgs, INLINE, &budget()).is_none());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
     let tree = worktree();
     put(tree.path(), PAGE, &many);
     assert!(run(tree.path(), &[whole(PAGE, &many)], &[]).is_none());
@@ -379,22 +504,76 @@ fn page_scans_stop_at_their_bound() {
 // Re-review item 6: an incomplete index reply refuses.
 #[test]
 fn incomplete_search_replies_refuse() {
-    let results = json!([{ "path": "docs/a.md" }, { "path": "docs/b.html" }]);
-    assert_eq!(indexed_pages(&json!({ "results": results, "total": 2, "dropped": 0 }), SVG).unwrap(), ["docs/a.md", "docs/b.html"]);
+    let hit = |path: &str| json!({ "path": path, "line": 1, "kind": "text", "role": "document", "live": "current" });
+    let reply = |results: serde_json::Value, total: u64, dropped: u64, limit: Option<&str>| {
+        let mut value = json!({
+            "schema": FIND_SCHEMA,
+            "query": "chart.svg",
+            "revision": "1",
+            "outcome": "found",
+            "results": results,
+            "total": total,
+            "dropped": dropped,
+        });
+        if let Some(limit) = limit {
+            value["limit_reached"] = json!(limit);
+        }
+        value
+    };
+    let results = json!([hit("docs/a.md"), hit("docs/b.html")]);
+    let mut scoped = reply(results.clone(), 2, 0, None);
+    scoped["read_scope"] = json!("working_folder");
+    scoped["request_id"] = json!("synthetic-search");
+    scoped["scope_observation"] = json!({"mismatches": []});
+    assert_eq!(
+        indexed_pages(scoped, SVG, MAX_PAGES, is_page, &budget()).unwrap(),
+        ["docs/a.md", "docs/b.html"]
+    );
     for reply in [
-        json!({ "results": results, "total": 7, "dropped": 0 }),
-        json!({ "results": results, "total": 2, "dropped": 1 }),
-        json!({ "results": results, "total": 2, "dropped": 0, "limit_reached": "time" }),
+        reply(results.clone(), 7, 0, None),
+        reply(results.clone(), 2, 1, None),
+        reply(results, 2, 0, Some("time")),
+        json!({ "results": [], "total": 0, "dropped": 0 }),
     ] {
-        assert!(indexed_pages(&reply, SVG).is_none(), "{reply}");
+        assert!(indexed_pages(reply, SVG, MAX_PAGES, is_page, &budget()).is_none());
     }
+}
+
+#[test]
+fn a_comment_gap_cannot_make_an_embedded_image() {
+    let page = "# Overview\n\n![An example<!-- history -->](images/chart.svg)\n";
+    let tree = worktree();
+    put(tree.path(), PAGE, page);
+    assert!(run(tree.path(), &[whole(PAGE, page)], &[]).is_none());
+}
+
+#[test]
+fn metadata_text_does_not_supply_markdown_images() {
+    let body = "<svg role=\"img\"><title>![Example](images/decoy.svg)</title></svg>";
+    let page = read_page(body, PAGE, &budget()).unwrap();
+    assert!(page.images.is_empty());
+    assert!(page.inline.unwrap().title.is_some());
+}
+
+#[test]
+fn protected_audience_and_undecoded_text_operands_refuse() {
+    let tree = worktree();
+    let page = format!("---\naudience: internal\n---\n{}", page_source(ALT));
+    put(tree.path(), PAGE, &page);
+    assert!(run(tree.path(), &[whole(PAGE, &page)], &[]).is_none());
+    assert!(root_of("<svg aria-label=\"Costs &amp; benefits\"></svg>").is_none());
 }
 
 // The dispatcher holds only a box, so this case cannot grow the shared future.
 #[test]
 fn n39_keeps_its_hook_future_out_of_the_shared_stack_frame() {
-    fn inline_bytes<F: std::future::Future>(_: impl FnOnce(&'static Context<'static>) -> F) -> usize {
+    fn inline_bytes<F: std::future::Future>(
+        _: impl FnOnce(&'static Context<'static>) -> F,
+    ) -> usize {
         std::mem::size_of::<F>()
     }
-    assert_eq!(inline_bytes(|cx| after_read(cx, "", "", &[], Instant::now())), std::mem::size_of::<usize>());
+    assert_eq!(
+        inline_bytes(|cx| after_read(cx, "", "", &[], Instant::now())),
+        std::mem::size_of::<usize>()
+    );
 }

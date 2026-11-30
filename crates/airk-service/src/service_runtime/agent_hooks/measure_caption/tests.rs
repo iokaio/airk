@@ -622,7 +622,7 @@ fn incomplete_search_replies_refuse() {
     scoped["request_id"] = json!("synthetic-request");
     scoped["scope_observation"] = json!({"mismatches": []});
     assert_eq!(
-        indexed_markdown(scoped, SVG, MAX_SOURCES, &budget()).unwrap(),
+        indexed_pages(scoped, SVG, MAX_SOURCES, is_prose, &budget()).unwrap(),
         ["docs/a.md", "docs/b.md"]
     );
     for reply in [
@@ -631,7 +631,7 @@ fn incomplete_search_replies_refuse() {
         reply(results.clone(), 2, 0, Some("size")),
         json!({ "results": results, "total": 2, "dropped": 0 }),
     ] {
-        assert!(indexed_markdown(reply, SVG, MAX_SOURCES, &budget()).is_none());
+        assert!(indexed_pages(reply, SVG, MAX_SOURCES, is_prose, &budget()).is_none());
     }
 }
 
