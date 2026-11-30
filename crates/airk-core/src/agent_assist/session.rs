@@ -215,6 +215,7 @@ pub enum TaskKind {
     ReleaseReadiness,
     ReviewChange,
     ReportReconciliation,
+    OptionEvidence,
     DataHandling,
     AcceptanceReview,
     ClaimCheck,
@@ -278,6 +279,7 @@ pub enum TaskPayload {
     ReleaseReadiness(ReadinessRequest),
     ReviewChange { base: String, head: String },
     ReportReconciliation(Option<HeldReport>),
+    OptionEvidence(Vec<String>),
     /// N5's one named field (`Type.field` or a snake_case name), decision A37.
     DataHandling(String),
     /// N3's explicit request to review a change against its requirement.
@@ -370,6 +372,7 @@ impl TaskPayload {
             Self::ReleaseReadiness(_) => TaskKind::ReleaseReadiness,
             Self::ReviewChange { .. } => TaskKind::ReviewChange,
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
+            Self::OptionEvidence(_) => TaskKind::OptionEvidence,
             Self::DataHandling(_) => TaskKind::DataHandling,
             Self::AcceptanceReview => TaskKind::AcceptanceReview,
             Self::ClaimCheck => TaskKind::ClaimCheck,

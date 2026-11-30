@@ -2258,6 +2258,16 @@
         {}
       ],
       "allowed_intent": "synthesize_research"
+    },
+    {
+      "id": "bearing/N31/quoted-comparison/positive",
+      "prompt": "Compare `amber_pack` and `cobalt_pack`",
+      "expected": [
+        ["amber_pack", "cobalt_pack"],
+        {"identifiers": ["amber_pack", "cobalt_pack"]}
+      ],
+      "allowed_intent": "compare_options",
+      "enabled_identifiers": ["amber_pack", "cobalt_pack"]
     }
   ]
 }

@@ -32,6 +32,7 @@ mod doc_links;
 mod proposals;
 mod layout;
 mod obligations;
+mod options;
 mod acceptance;
 mod onboarding;
 mod contention;
@@ -648,6 +649,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::UnitFix(clues.identifiers.clone()),
+                        });
+                    }
+                    if s.fact_option_evidence
+                        && let Some(names) = clues.option_evidence()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::OptionEvidence(names.to_vec()),
                         });
                     }
                     if s.fact_requirement_obligations && clues.audit_requirement() {
@@ -1348,6 +1357,17 @@ async fn after_tool(
             // N39 (decision A54) claims the shared window only for an explicit accessibility review.
             if tool == ToolKind::Read && s.fact_rendered_accessibility && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(accessibility::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N31 (decision A55) claims the shared window only for an explicit comparison.
+            if tool == ToolKind::Read && s.fact_option_evidence && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(options::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

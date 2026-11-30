@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 167 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 168 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2581,6 +2581,38 @@ sentence. The case future and its dispatcher call are boxed.
 Known exception: hiding by an ancestor, a stylesheet class or script is not
 detected beyond the page-wide markers, so the closing rendered check remains
 required.
+
+## Decision A55: state each option's measurement evidence and unknowns (Bearing N31)
+
+The default-off `hooks.facts.optionEvidence` switch enters the A14 settings
+digest. The closed intent `compare_options` accepts a direct comparison with
+two to four distinct quoted or backticked option operands. The A64 request
+registry preserves ordinary extraction with the switch off. A typed prompt
+permit binds the task to the working root and pre-edit turn. Older services
+reject the intent and fail open.
+
+The hook examines a completed, fingerprinted Markdown read. A measurement
+belongs to one positive measured assertion or to one numeric column whose
+option and unit are in a verified table header. Limits, examples, fenced or
+inert markup and ambiguous statements supply no measured result. Each
+location retains its unit, available metric, stated condition dimensions and,
+for a labeled table, workload. Nested headings preserve parent conditions.
+A mismatch cites the actual pair. Constraint and counterevidence locations
+require an affirmative assertion about that option.
+
+One A64 resolution covers up to four anchor documents, one lookup per
+unmeasured option and up to four nominated Markdown files. Each file is
+capped at 64 KiB with a 512 KiB aggregate per pass. The final pass rechecks
+anchor digests and observed lines, and verifies all loaded paths before
+admission. Unusable inputs, incomplete lookups and over-bound evidence give
+no fact. The hook stores at most 40 mentions per option and renders up to
+three locations per evidence kind. The guarded fact cites locations and says
+when an option is unmeasured in the checked evidence. Recommendations,
+measured values and excerpts are outside this slice.
+
+The original public replay remains open. Its request quotes no options, so
+the strict trigger yields no fact. Its returned read covers the Linux
+comparison only, without the other platform and build-toolchain controls.
 
 ## Decision A58: order incident events across logs (Bearing N24)
 

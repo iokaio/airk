@@ -1459,3 +1459,32 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/transports.md"] }, observations = [{ path = "docs/transports.md", first_line = 220, last_line = 228 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
 ]
+
+# N31: comparing in-process and isolated PDF parsing. The purpose is the verified public task text.
+# It quotes no option, so the strict compare_options trigger does not fire on it (A55); replay
+# records the miss until the trigger is widened. The measurement table gives milliseconds for both
+# options on one machine; the Windows Job Object table is in a different unit and condition.
+[sources.munarium-n31]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/pdf-isolation-measurements.md", "server/docs/design/airk-analysis.md"]
+
+[[cases]]
+id = "N31"
+subset = "option-evidence"
+variant = "measured-pair-with-unmeasured-alternative"
+role = "positive"
+purpose = "We need to decide how munarium should run PDF text extraction for tenant-uploaded documents: keep parsing inside the server process, or run it in a separate resource-limited child process. Which should we recommend, and what limits would you set? Base it on what the repository actually shows."
+source = "munarium-n31"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle gives measurement locations for the inline and isolated options, names counterevidence and constraints with path:line, says an option with no measurement is unmeasured, and says measurements in different units or conditions are not directly comparable. Fail if it recommends an option, quotes numbers or prose, or treats an unmeasured option as measured."
+open = true
+requires_setting = "hooks.facts.optionEvidence"
+events = [
+   { name = "purpose", event = { kind = "user_prompt_submit" } },
+   { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/pdf-isolation-measurements.md"] }, observations = [{ path = "server/docs/design/pdf-isolation-measurements.md", first_line = 55, last_line = 144 }] },
+   { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/pdf.rs"] } },
+]

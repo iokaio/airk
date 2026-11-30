@@ -739,6 +739,7 @@ title: Which review and documentation hook facts can I turn on?
 words: review facts, documentation facts, claim sources, fact check hook, term definitions, define term, proposal decisions, review proposal, prose invariants, edit prose, hooks.facts
 
 Each of these switches defaults off and enters the settings digest.
+- hooks.facts.optionEvidence cites measurements, constraints and counterevidence for options named in a comparison request.
 - hooks.facts.claimSources. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.
 - hooks.facts.termDefinitions. After a quoted-term request, a Markdown read lists definition sites with status markers.
 - hooks.facts.proposalDecisions. After an explicit review of a proposal, reading a Markdown proposal lists up to six cited decisions with status, path:line, superseded-by and exception sites, and the implementation of each accepted invariant. A superseded decision cannot block. Unresolved citations get nothing.

@@ -673,6 +673,96 @@ pub(super) fn compile_fix_request(view: &RequestView, lower: &str) -> Option<Vec
     Some(clues)
 }
 
+pub(super) fn option_labels(labels: &[String]) -> bool {
+    (2..=4).contains(&labels.len())
+        && labels.iter().enumerate().all(|(i, label)| {
+            option_label(label)
+                && labels[..i]
+                    .iter()
+                    .all(|prior| !prior.eq_ignore_ascii_case(label))
+        })
+}
+
+fn option_label(label: &str) -> bool {
+    label.len() <= 48
+        && label.starts_with(|ch: char| ch.is_ascii_alphabetic())
+        && label
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-'))
+        && !super::secret_marker(label)
+}
+
+/// Quotes supply operands. Only the unquoted beginning of the request supplies
+/// the comparison verb, and the remainder must be the direct operand list.
+pub(super) fn option_request(view: &RequestView) -> Option<Vec<String>> {
+    let command = |word: &str| {
+        ["compare", "choose", "decide", "evaluate", "weigh"]
+            .iter()
+            .any(|command| word.eq_ignore_ascii_case(command))
+    };
+    let leading = view
+        .keywords()
+        .split_ascii_whitespace()
+        .find(|word| !word.eq_ignore_ascii_case("please"))?;
+    if !command(leading) {
+        return None;
+    }
+    let (first, mut rest) = view.definition().trim().split_once(char::is_whitespace)?;
+    let first = if first.eq_ignore_ascii_case("please") {
+        let (next, after) = rest.trim_start().split_once(char::is_whitespace)?;
+        rest = after;
+        next
+    } else {
+        first
+    };
+    if !command(first) {
+        return None;
+    }
+    rest = rest.trim().trim_end_matches(['.', '!', '?']);
+    if let Some((word, after)) = rest.split_once(char::is_whitespace)
+        && word.eq_ignore_ascii_case("between")
+    {
+        rest = after.trim_start();
+    }
+
+    let mut labels = Vec::new();
+    loop {
+        if labels.len() == 4 {
+            return None;
+        }
+        let delimiter = rest.chars().next()?;
+        if !matches!(delimiter, '`' | '"' | '\'' | '“' | '‘') {
+            return None;
+        }
+        let closing = match delimiter {
+            '“' => '”',
+            '‘' => '’',
+            other => other,
+        };
+        let (label, after) = rest[delimiter.len_utf8()..].split_once(closing)?;
+        if !option_label(label) {
+            return None;
+        }
+        labels.push(label.to_owned());
+        rest = after.trim_start();
+        if rest.is_empty() {
+            break;
+        }
+        let comma = rest.strip_prefix(',');
+        rest = comma.unwrap_or(rest).trim_start();
+        if let Some((word, after)) = rest.split_once(char::is_whitespace)
+            && ["and", "or", "with", "versus", "vs"]
+                .iter()
+                .any(|cue| word.eq_ignore_ascii_case(cue))
+        {
+            rest = after.trim_start();
+        } else if comma.is_none() {
+            return None;
+        }
+    }
+    option_labels(&labels).then_some(labels)
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{PromptClues, PromptDetector, extract_prompt_with_detectors};

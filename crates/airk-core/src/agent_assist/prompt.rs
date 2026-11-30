@@ -139,6 +139,7 @@ const INTENTS: &[&str] = &[
     DIAGNOSE_INTENT,
     ENCODING_INTENT,
     DOCUMENT_API_INTENT,
+    OPTIONS_INTENT,
     COMPILE_FIX_INTENT,
     UPDATE_EXPECTATION_INTENT,
     WRITE_TUTORIAL_INTENT,
@@ -163,6 +164,7 @@ const CONTRIBUTOR_INTENT: &str = "onboard_contributor";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const ENCODING_INTENT: &str = "change_encoding";
+const OPTIONS_INTENT: &str = "compare_options";
 const COMPILE_FIX_INTENT: &str = "fix_compile_error";
 const BENCHMARK_INTENT: &str = "explain_benchmark";
 const MEASURE_PAIRS: &str = "measure_pairs.";
@@ -239,6 +241,7 @@ impl PromptClues {
                             | REVIEW_CHANGE_INTENT
                             | RELEASE_READINESS_INTENT
                             | DOCUMENT_API_INTENT
+                            | OPTIONS_INTENT
                             | COMPILE_FIX_INTENT
                             | WRITE_TUTORIAL_INTENT
                             | WRITE_REPRO_INTENT
@@ -612,6 +615,13 @@ impl PromptClues {
             .then_some(selector.as_str())
     }
 
+    /// Two to four explicit option operands from a comparison request.
+    pub fn option_evidence(&self) -> Option<&[String]> {
+        (self.intent.as_deref() == Some(OPTIONS_INTENT)
+            && request::option_labels(&self.identifiers))
+            .then_some(&self.identifiers)
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -625,6 +635,8 @@ impl PromptClues {
                 self.change_handoff().is_some()
             } else if self.intent.as_deref() == Some(RELEASE_READINESS_INTENT) {
                 self.release_readiness().is_some()
+            } else if self.intent.as_deref() == Some(OPTIONS_INTENT) {
+                self.option_evidence().is_some()
             } else if self.intent.as_deref() == Some(COMPILE_FIX_INTENT) {
                 self.dependency_fix().is_some()
             } else if self.intent.as_deref() == Some(DOCUMENT_API_INTENT) {
@@ -2921,6 +2933,7 @@ pub enum PromptDetector {
     ChangeHandoff,
     ReleaseReadiness,
     ApiDeclaration,
+    OptionEvidence,
     DependencyTarget,
     ReleaseNotes,
     UpgradeGuide,
@@ -2961,6 +2974,7 @@ impl PromptDetector {
         Self::ChangeHandoff,
         Self::ReleaseReadiness,
         Self::ApiDeclaration,
+        Self::OptionEvidence,
         Self::DependencyTarget,
         Self::ReleaseNotes,
         Self::UpgradeGuide,
@@ -3005,6 +3019,7 @@ impl PromptDetector {
             Self::ChangeHandoff => settings.fact_change_handoff,
             Self::ReleaseReadiness => settings.fact_release_readiness,
             Self::ApiDeclaration => settings.fact_api_declarations,
+            Self::OptionEvidence => settings.fact_option_evidence,
             Self::DependencyTarget => settings.fact_dependency_targets,
             Self::ReleaseNotes => settings.fact_release_notes,
             Self::UpgradeGuide => settings.fact_upgrade_path,
@@ -3093,6 +3108,9 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     (PromptDetector::DependencyTarget, |in_| {
         request::compile_fix_request(in_.view, &in_.lower)
             .map(|args| exclusive(COMPILE_FIX_INTENT, args))
+    }),
+    (PromptDetector::OptionEvidence, |in_| {
+        request::option_request(in_.view).map(|names| exclusive(OPTIONS_INTENT, names))
     }),
     (PromptDetector::ApiDeclaration, |in_| {
         document_api_request(in_.view.selectors()).map(|args| exclusive(DOCUMENT_API_INTENT, args))
@@ -4220,6 +4238,31 @@ mod tests {
             "Fix issue E0431 for crate `reader`.",
         ] {
             assert!(extract_prompt_with_detectors(prompt, &enabled).1.dependency_fix().is_none(), "{prompt}");
+        }
+    }
+
+    #[test]
+    fn comparison_requires_direct_quoted_operands_and_preserves_ordinary_repair_clues() {
+        let enabled = [PromptDetector::OptionEvidence];
+        let text = "Compare \"Granite\" with `Willow`.";
+        let clues = extract_prompt_with_detectors(text, &enabled).1;
+        assert!(clues.valid());
+        assert_eq!(clues.option_evidence().unwrap(), ["Granite", "Willow"]);
+        let repair = "Fix HTTP503 in retry_gate. Compare the trace logs and include lines containing \"connection reset\" and \"request refused\".";
+        let ordinary = extract_prompt(repair);
+        assert_eq!(ordinary.1.intent.as_deref(), Some("fix"));
+        assert!(ordinary.1.errors.iter().any(|clue| clue == "connection reset"));
+        assert!(ordinary.1.identifiers.iter().any(|clue| clue == "retry_gate"));
+        assert_eq!(extract_prompt_with_detectors(repair, &[]), ordinary);
+        assert_eq!(extract_prompt_with_detectors(repair, &enabled), ordinary);
+        for text in [
+            "The request says compare `Granite` with `Willow`.",
+            "Compare the logs for \"Granite\" and \"Willow\".",
+            "Do not compare `Granite` and `Willow`.",
+            "Compare `Granite` and `granite`.",
+            "Compare Granite and Willow.",
+        ] {
+            assert!(extract_prompt_with_detectors(text, &enabled).1.option_evidence().is_none(), "{text}");
         }
     }
 
