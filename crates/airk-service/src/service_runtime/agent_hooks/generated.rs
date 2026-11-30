@@ -43,11 +43,11 @@ pub(super) use super::budget::{Gate, Run, run, within};
 pub(super) use super::evidence::read_bounded;
 use super::{
     Context, HookReason, HookReply,
-    budget::{Resolution, ScanLimits, StopToken},
+    budget::{Resolution, ScanBudget, ScanLimits, Stop, StopToken, checked_usize},
     evidence::{Evidence, ReadFailure, ReadLimits},
     render::{CitationStyle, FactText, LineAnchor, render_citation},
 };
-use airk_core::agent_assist::hook::{Observation, line_sha256};
+use airk_core::agent_assist::hook::{MAX_OBSERVED_LINES, Observation, line_sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -71,8 +71,6 @@ const MAX_KEYS: usize = 512;
 /// Deepest nesting of brackets and of strings inside f-string fields followed; deeper input is
 /// refused, so neither the tokenizer's stack nor its recursion grows without a bound.
 const MAX_NESTING: usize = 64;
-/// Characters (tokenizer) or lines (recognizer) between two cancellation checks.
-const CHECK_EVERY: usize = 4_096;
 const DATA_EXTENSIONS: &[&str] = &[
     "json", "yaml", "yml", "toml", "proto", "graphql", "gql", "xml", "csv",
 ];
@@ -85,6 +83,12 @@ enum Halt {
     Stop,
     /// The module is not one this reader can verify.
     Refused,
+}
+
+impl From<Stop> for Halt {
+    fn from(_: Stop) -> Self {
+        Self::Stop
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -179,15 +183,16 @@ impl<'a> Reader<'a> {
             return Ok(found.clone());
         }
         let parsed = match self.fetch(relative)? {
-            Fetch::Text(text) => match tokenize_bounded(&text, self.evidence.token()) {
-                Ok(lines) => match recognize(&lines, relative, self.evidence.token()) {
+            Fetch::Text(text) => {
+                let scan = generator_scan(self.evidence.token());
+                match tokenize_bounded(&text, &scan)
+                    .and_then(|lines| recognize(&lines, relative, &scan))
+                {
                     Ok(module) => Some(Rc::new(module)),
                     Err(Halt::Refused) => None,
                     Err(Halt::Stop) => return Err(Halt::Stop),
-                },
-                Err(Halt::Refused) => None,
-                Err(Halt::Stop) => return Err(Halt::Stop),
-            },
+                }
+            }
             Fetch::Unusable => None,
         };
         self.modules.insert(relative.to_owned(), parsed.clone());
@@ -221,38 +226,38 @@ struct Line {
     toks: Vec<(Tok, u32)>,
 }
 
-struct Lexer<'a> {
+struct Lexer<'b, 'a> {
     c: Vec<char>,
     i: usize,
     line: u32,
-    steps: usize,
     /// Strings being read, counting those nested inside f-string replacement fields.
     strings: usize,
-    token: StopToken<'a>,
+    scan: &'b ScanBudget<'a>,
 }
 
-impl Lexer<'_> {
+impl Lexer<'_, '_> {
     fn peek(&self, ahead: usize) -> Option<char> {
         self.c.get(self.i + ahead).copied()
     }
 
-    fn tick(&mut self) -> Result<(), Halt> {
-        self.steps += 1;
-        if self.steps.is_multiple_of(CHECK_EVERY) && self.token.checkpoint().is_err() {
-            return Err(Halt::Stop);
-        }
-        Ok(())
-    }
-
-    fn name(&mut self) -> String {
+    fn name(&mut self) -> Result<String, Halt> {
         let start = self.i;
         while self
             .peek(0)
             .is_some_and(|c| c.is_alphanumeric() || c == '_')
         {
+            self.scan.checkpoint()?;
             self.i += 1;
         }
-        self.c[start..self.i].iter().collect()
+        Ok(self.c[start..self.i].iter().collect())
+    }
+
+    fn skip_comment(&mut self) -> Result<(), Halt> {
+        while self.peek(0).is_some_and(|c| c != '\n') {
+            self.scan.checkpoint()?;
+            self.i += 1;
+        }
+        Ok(())
     }
 
     /// A string starting at the quote under the cursor.
@@ -276,7 +281,7 @@ impl Lexer<'_> {
         let mut text = String::new();
         let mut escaped = false;
         loop {
-            self.tick()?;
+            self.scan.checkpoint()?;
             let Some(c) = self.peek(0) else {
                 return Err(Halt::Refused);
             };
@@ -347,7 +352,7 @@ impl Lexer<'_> {
     fn replacement(&mut self) -> Result<(), Halt> {
         let mut depth = 0usize;
         loop {
-            self.tick()?;
+            self.scan.checkpoint()?;
             let Some(c) = self.peek(0) else {
                 return Err(Halt::Refused);
             };
@@ -356,7 +361,7 @@ impl Lexer<'_> {
                     self.string(String::new())?;
                 }
                 c if c.is_alphabetic() || c == '_' => {
-                    let word = self.name();
+                    let word = self.name()?;
                     let lower = word.to_lowercase();
                     if matches!(self.peek(0), Some('"' | '\''))
                         && STRING_PREFIXES.contains(&lower.as_str())
@@ -400,17 +405,35 @@ const TWO_CHAR_OPS: &[&str] = &[
 /// The logical lines of a Python module, or why it cannot be read.
 #[cfg(test)]
 fn tokenize(source: &str, cancel: &AtomicBool) -> Result<Vec<Line>, Halt> {
-    tokenize_bounded(source, StopToken::new(cancel, None))
+    tokenize_bounded(source, &generator_scan(StopToken::new(cancel, None)))
 }
 
-fn tokenize_bounded(source: &str, token: StopToken<'_>) -> Result<Vec<Line>, Halt> {
+fn generator_scan(token: StopToken<'_>) -> ScanBudget<'_> {
+    ScanBudget::new(
+        token,
+        ScanLimits {
+            bytes: MAX_FILE_BYTES as usize,
+            matches: 8 * MAX_FILE_BYTES as usize,
+        },
+    )
+}
+
+fn tokenize_bounded(source: &str, scan: &ScanBudget<'_>) -> Result<Vec<Line>, Halt> {
+    let mut chars = Vec::new();
+    let mut covered = 0;
+    let mut start = 0;
+    for chunk in scan.byte_chunks(source.as_bytes(), MAX_FILE_BYTES as usize)? {
+        covered += chunk?.len();
+        let end = source.floor_char_boundary(covered);
+        chars.extend(source[start..end].chars());
+        start = end;
+    }
     let mut lx = Lexer {
-        c: source.chars().collect(),
+        c: chars,
         i: 0,
         line: 1,
-        steps: 0,
         strings: 0,
-        token,
+        scan,
     };
     let mut lines = Vec::new();
     let mut toks: Vec<(Tok, u32)> = Vec::new();
@@ -418,10 +441,11 @@ fn tokenize_bounded(source: &str, token: StopToken<'_>) -> Result<Vec<Line>, Hal
     let mut indent = 0;
     let mut at_start = true;
     loop {
-        lx.tick()?;
+        scan.checkpoint()?;
         if at_start && brackets.is_empty() {
             let mut width = 0;
             while lx.peek(0) == Some(' ') {
+                scan.checkpoint()?;
                 width += 1;
                 lx.i += 1;
             }
@@ -437,9 +461,7 @@ fn tokenize_bounded(source: &str, token: StopToken<'_>) -> Result<Vec<Line>, Hal
                     continue;
                 }
                 Some('#') => {
-                    while lx.peek(0).is_some_and(|c| c != '\n') {
-                        lx.i += 1;
-                    }
+                    lx.skip_comment()?;
                     continue;
                 }
                 None => break,
@@ -452,11 +474,7 @@ fn tokenize_bounded(source: &str, token: StopToken<'_>) -> Result<Vec<Line>, Hal
         let line = lx.line;
         match c {
             ' ' | '\t' | '\x0c' | '\r' => lx.i += 1,
-            '#' => {
-                while lx.peek(0).is_some_and(|c| c != '\n') {
-                    lx.i += 1;
-                }
-            }
+            '#' => lx.skip_comment()?,
             '\n' => {
                 lx.i += 1;
                 lx.line += 1;
@@ -483,7 +501,7 @@ fn tokenize_bounded(source: &str, token: StopToken<'_>) -> Result<Vec<Line>, Hal
                 toks.push((Tok::Str(lit), line));
             }
             c if c.is_alphabetic() || c == '_' => {
-                let word = lx.name();
+                let word = lx.name()?;
                 let lower = word.to_lowercase();
                 if matches!(lx.peek(0), Some('"' | '\''))
                     && STRING_PREFIXES.contains(&lower.as_str())
@@ -499,6 +517,7 @@ fn tokenize_bounded(source: &str, token: StopToken<'_>) -> Result<Vec<Line>, Hal
             {
                 let start = lx.i;
                 while let Some(d) = lx.peek(0) {
+                    scan.checkpoint()?;
                     if !(d.is_alphanumeric() || d == '_' || d == '.') {
                         break;
                     }
@@ -583,7 +602,7 @@ fn plain(tok: Option<&(Tok, u32)>) -> Option<(&str, u32)> {
 }
 
 /// Levels above the module file that a whole `Path(__file__)...` expression reaches.
-fn root_levels(toks: &Toks) -> Option<usize> {
+fn root_levels(toks: &Toks, scan: &ScanBudget<'_>) -> Option<usize> {
     let mut i = 0;
     if name(toks.get(i), "pathlib") && op(toks.get(i + 1), ".") {
         i += 2;
@@ -596,8 +615,9 @@ fn root_levels(toks: &Toks) -> Option<usize> {
         return None;
     }
     i += 4;
-    let mut levels = 0;
+    let mut levels = 0usize;
     while i < toks.len() {
+        scan.charge_matches(1).ok()?;
         if !op(toks.get(i), ".") {
             return None;
         }
@@ -609,7 +629,7 @@ fn root_levels(toks: &Toks) -> Option<usize> {
                 i += 4;
             }
             Some((Tok::Name(step), _)) if step == "parent" => {
-                levels += 1;
+                levels = levels.checked_add(1)?;
                 i += 2;
             }
             Some((Tok::Name(step), _)) if step == "parents" => {
@@ -619,7 +639,7 @@ fn root_levels(toks: &Toks) -> Option<usize> {
                 if !(op(toks.get(i + 2), "[") && op(toks.get(i + 4), "]")) {
                     return None;
                 }
-                levels += n.parse::<usize>().ok()? + 1;
+                levels = levels.checked_add(checked_usize(n)?.checked_add(1)?)?;
                 i += 5;
             }
             _ => return None,
@@ -635,6 +655,7 @@ fn joined(
     at: usize,
     roots: &BTreeSet<String>,
     paren: bool,
+    scan: &ScanBudget<'_>,
 ) -> Option<(String, u32, usize)> {
     let mut i = at;
     if paren {
@@ -653,6 +674,7 @@ fn joined(
     let mut parts = Vec::new();
     let mut line = 0;
     while op(toks.get(i), "/") {
+        scan.charge_matches(1).ok()?;
         let (segment, at_line) = plain(toks.get(i + 1))?;
         parts.push(segment.to_owned());
         line = at_line;
@@ -672,12 +694,17 @@ fn joined(
 
 /// Whether the call whose arguments start at `at` (just after its `(`) opens for reading: the
 /// mode at argument `mode_position`, or `mode=`, is absent or only `r`, `b` and `t`.
-fn read_mode(toks: &Toks, at: usize, mode_position: usize) -> bool {
+fn read_mode(
+    toks: &Toks,
+    at: usize,
+    mode_position: usize,
+    scan: &ScanBudget<'_>,
+) -> Result<bool, Halt> {
     let mut depth = 0usize;
     let mut position = 0;
     let mut start = true;
-    let mut i = at;
-    while let Some((tok, _)) = toks.get(i) {
+    for indexed in scan.iter(toks.iter().enumerate().skip(at)) {
+        let (i, (tok, _)) = indexed?;
         if depth == 0 && start {
             let mode = if name(toks.get(i), "mode") && op(toks.get(i + 1), "=") {
                 Some(toks.get(i + 2))
@@ -691,9 +718,11 @@ fn read_mode(toks: &Toks, at: usize, mode_position: usize) -> bool {
             };
             if let Some(found) = mode {
                 let Some((text, _)) = plain(found) else {
-                    return false;
+                    return Ok(false);
                 };
-                return !text.is_empty() && text.chars().all(|c| matches!(c, 'r' | 'b' | 't'));
+                return Ok(!text.is_empty()
+                    && text.len() <= 3
+                    && text.bytes().all(|c| matches!(c, b'r' | b'b' | b't')));
             }
         }
         start = false;
@@ -701,7 +730,7 @@ fn read_mode(toks: &Toks, at: usize, mode_position: usize) -> bool {
             Tok::Op(o) if o == "(" || o == "[" || o == "{" => depth += 1,
             Tok::Op(o) if o == ")" || o == "]" || o == "}" => {
                 if depth == 0 {
-                    return true;
+                    return Ok(true);
                 }
                 depth -= 1;
             }
@@ -711,39 +740,44 @@ fn read_mode(toks: &Toks, at: usize, mode_position: usize) -> bool {
             }
             _ => {}
         }
-        i += 1;
     }
-    false
+    Ok(false)
 }
 
 /// The data paths that recognized read calls take on one logical line.
-fn line_reads(toks: &Toks, roots: &BTreeSet<String>, out: &mut Vec<(String, u32)>) {
+fn line_reads(
+    toks: &Toks,
+    roots: &BTreeSet<String>,
+    out: &mut Vec<(String, u32)>,
+    scan: &ScanBudget<'_>,
+) -> Result<(), Halt> {
     if roots.is_empty() {
-        return;
+        return Ok(());
     }
-    for i in 0..toks.len() {
+    for i in scan.iter(0..toks.len()) {
+        let i = i?;
         // `open(ROOT / "p", ...)`: the builtin, not a method.
         if name(toks.get(i), "open")
             && !(i > 0 && op(toks.get(i - 1), "."))
             && op(toks.get(i + 1), "(")
         {
-            let found =
-                joined(toks, i + 2, roots, true).or_else(|| joined(toks, i + 2, roots, false));
+            let found = joined(toks, i + 2, roots, true, scan)
+                .or_else(|| joined(toks, i + 2, roots, false, scan));
             if let Some((path, line, next)) = found
                 && (op(toks.get(next), ")") || op(toks.get(next), ","))
-                && read_mode(toks, i + 2, 1)
+                && read_mode(toks, i + 2, 1, scan)?
             {
                 out.push((path, line));
             }
         }
         // `(ROOT / "p").read_text(...)`, `.read_bytes(...)` or `.open(...)` in a read mode.
-        if let Some((path, line, next)) = joined(toks, i, roots, true)
+        if let Some((path, line, next)) = joined(toks, i, roots, true, scan)
             && op(toks.get(next), ".")
             && op(toks.get(next + 2), "(")
         {
             let reads = match toks.get(next + 1) {
                 Some((Tok::Name(m), _)) if m == "read_text" || m == "read_bytes" => true,
-                Some((Tok::Name(m), _)) if m == "open" => read_mode(toks, next + 3, 0),
+                Some((Tok::Name(m), _)) if m == "open" => read_mode(toks, next + 3, 0, scan)?,
                 _ => false,
             };
             if reads {
@@ -751,6 +785,8 @@ fn line_reads(toks: &Toks, roots: &BTreeSet<String>, out: &mut Vec<(String, u32)
             }
         }
     }
+    scan.checkpoint()?;
+    Ok(())
 }
 
 /// One entry `"path": value` of a returned literal, or `None`.
@@ -762,14 +798,15 @@ fn entry_key(entry: &[&(Tok, u32)]) -> Option<(String, u32)> {
 
 /// The direct keys of the dict literal returned on `toks` (`return { ... }`), or `None` when the
 /// literal is not a plain map of path keys.
-fn returned_map(toks: &Toks) -> Option<Vec<(String, u32)>> {
+fn returned_map(toks: &Toks, scan: &ScanBudget<'_>) -> Option<Vec<(String, u32)>> {
     if !(name(toks.first(), "return") && op(toks.get(1), "{") && op(toks.last(), "}")) {
         return None;
     }
     let mut depth = 0usize;
     let mut keys = Vec::new();
     let mut entry: Vec<&(Tok, u32)> = Vec::new();
-    for (at, tok) in toks.iter().enumerate().skip(1) {
+    for indexed in scan.iter(toks.iter().enumerate().skip(1)) {
+        let (at, tok) = indexed.ok()?;
         match &tok.0 {
             Tok::Op(o) if o == "(" || o == "[" || o == "{" => {
                 depth += 1;
@@ -805,8 +842,13 @@ fn returned_map(toks: &Toks) -> Option<Vec<(String, u32)>> {
 }
 
 /// Names bound by a line: `n = ...`, `a, n = ...`, `n := ...`, and the targets of `for` and `as`.
-fn bindings<'a>(toks: &'a Toks, out: &mut BTreeMap<&'a str, usize>) {
-    for (i, (tok, _)) in toks.iter().enumerate() {
+fn bindings<'a>(
+    toks: &'a Toks,
+    out: &mut BTreeMap<&'a str, usize>,
+    scan: &ScanBudget<'_>,
+) -> Result<(), Halt> {
+    for indexed in scan.iter(toks.iter().enumerate()) {
+        let (i, (tok, _)) = indexed?;
         let Tok::Name(n) = tok else { continue };
         let assigned =
             (op(toks.get(i + 1), "=") || op(toks.get(i + 1), ":=") || op(toks.get(i + 1), ","))
@@ -819,21 +861,20 @@ fn bindings<'a>(toks: &'a Toks, out: &mut BTreeMap<&'a str, usize>) {
             *out.entry(n.as_str()).or_default() += 1;
         }
     }
+    Ok(())
 }
 
 /// Read the module's roots, reads and output maps, checking cancellation as it goes.
-fn recognize(lines: &[Line], relative: &str, token: StopToken<'_>) -> Result<Module, Halt> {
+fn recognize(lines: &[Line], relative: &str, scan: &ScanBudget<'_>) -> Result<Module, Halt> {
     let dirs = relative.split('/').count() - 1;
     let mut bound: BTreeMap<&str, usize> = BTreeMap::new();
     let mut roots = BTreeSet::new();
-    for (index, line) in lines.iter().enumerate() {
-        if index.is_multiple_of(CHECK_EVERY) && token.checkpoint().is_err() {
-            return Err(Halt::Stop);
-        }
-        bindings(&line.toks, &mut bound);
+    for line in scan.iter(lines) {
+        let line = line?;
+        bindings(&line.toks, &mut bound, scan)?;
         if let (0, Some((Tok::Name(n), _)), true) =
             (line.indent, line.toks.first(), op(line.toks.get(1), "="))
-            && root_levels(&line.toks[2..]) == Some(dirs + 1)
+            && root_levels(&line.toks[2..], scan) == Some(dirs + 1)
         {
             roots.insert(n.clone());
         }
@@ -844,11 +885,9 @@ fn recognize(lines: &[Line], relative: &str, token: StopToken<'_>) -> Result<Mod
     let mut seen = BTreeSet::new();
     let mut body_indent = None;
     let mut in_def = false;
-    for (index, line) in lines.iter().enumerate() {
-        if index.is_multiple_of(CHECK_EVERY) && token.checkpoint().is_err() {
-            return Err(Halt::Stop);
-        }
-        line_reads(&line.toks, &roots, &mut module.reads);
+    for line in scan.iter(lines) {
+        let line = line?;
+        line_reads(&line.toks, &roots, &mut module.reads, scan)?;
         if line.indent == 0 {
             in_def = name(line.toks.first(), "def");
             body_indent = None;
@@ -862,7 +901,7 @@ fn recognize(lines: &[Line], relative: &str, token: StopToken<'_>) -> Result<Mod
         {
             continue;
         }
-        let Some(keys) = returned_map(&line.toks) else {
+        let Some(keys) = returned_map(&line.toks, scan) else {
             // A returned literal that is not a plain path map is not an output map.
             continue;
         };
@@ -876,6 +915,7 @@ fn recognize(lines: &[Line], relative: &str, token: StopToken<'_>) -> Result<Mod
             return Err(Halt::Refused);
         }
     }
+    scan.checkpoint()?;
     Ok(module)
 }
 
@@ -883,33 +923,67 @@ fn recognize(lines: &[Line], relative: &str, token: StopToken<'_>) -> Result<Mod
 // Resolution.
 
 /// The generator a comment header names (`// Generated by scripts/gen.py.`) and its line.
-fn header_generator(text: &str) -> Option<(String, u32)> {
-    for (index, line) in text.split('\n').take(HEADER_LINES).enumerate() {
+fn header_generator(text: &str, token: StopToken<'_>) -> Result<Option<(String, u32)>, Halt> {
+    let scan = ScanBudget::new(
+        token,
+        ScanLimits {
+            matches: HEADER_LINES,
+            bytes: 8 * 1024,
+        },
+    );
+    let mut comment_end = None;
+    for indexed in scan.iter(text.lines().take(HEADER_LINES).enumerate()) {
+        let (index, line) = indexed?;
+        if line.len() > 1024 {
+            return Err(Halt::Refused);
+        }
+        scan.charge_bytes(line.len())?;
         let trimmed = line.trim_start();
-        if !["//", "#", "/*", "*", "--", "<!--", ";", "'"]
-            .iter()
-            .any(|marker| trimmed.starts_with(marker))
+        let body = if let Some(end) = comment_end {
+            if trimmed.contains(end) {
+                comment_end = None;
+            }
+            trimmed.strip_prefix('*').unwrap_or(trimmed)
+        } else if let Some((body, end)) = trimmed
+            .strip_prefix("/*")
+            .map(|s| (s, "*/"))
+            .or_else(|| trimmed.strip_prefix("<!--").map(|s| (s, "-->")))
+        {
+            if !body.contains(end) {
+                comment_end = Some(end);
+            }
+            body
+        } else {
+            let Some(body) = ["//", "#", "--", ";", "'"]
+                .iter()
+                .find_map(|marker| trimmed.strip_prefix(marker))
+            else {
+                if trimmed.is_empty() {
+                    continue;
+                }
+                break;
+            };
+            body
+        };
+        let body = body.trim_start();
+        let prefix = "generated by ";
+        if !body
+            .get(..prefix.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(prefix))
         {
             continue;
         }
-        let lower = trimmed.to_ascii_lowercase();
-        let Some(at) = lower.find("generated by ") else {
-            continue;
+        let Some(path) = body[prefix.len()..].split_whitespace().next() else {
+            return Ok(None);
         };
-        let token = trimmed[at + "generated by ".len()..]
-            .split_whitespace()
-            .next()?
-            .trim_start_matches(['`', '"', '\''])
-            .trim_end_matches(['.', ',', ';', ':', ')', '`', '"', '\'']);
-        let token = token.strip_prefix("./").unwrap_or(token);
-        return (safe_relative(token) && extension(token) == "py").then(|| {
-            (
-                token.to_owned(),
-                u32::try_from(index + 1).unwrap_or(u32::MAX),
-            )
-        });
+        let path = path
+            .trim_start_matches(['\x60', '"', '\''])
+            .trim_end_matches(['.', ',', ';', ':', ')', '\x60', '"', '\'']);
+        let path = path.strip_prefix("./").unwrap_or(path);
+        return Ok((safe_relative(path) && extension(path) == "py")
+            .then(|| (path.to_owned(), (index + 1) as u32)));
     }
-    None
+    Ok(None)
 }
 
 /// The returned lines still match the file, as line numbers; `None` on any mismatch or no range.
@@ -930,6 +1004,49 @@ pub(super) fn observed_lines(text: &str, observed: &[Observation]) -> Option<BTr
         }
     }
     (!numbers.is_empty()).then_some(numbers)
+}
+
+/// Authenticate only the returned lines. This scan is for byte identity,
+/// never for extracting a fact from source text.
+pub(super) fn observed_lines_bounded(
+    text: &str,
+    observed: &[Observation],
+    scan: &ScanBudget<'_>,
+) -> Option<BTreeSet<u32>> {
+    let mut expected = BTreeMap::new();
+    let mut count = 0;
+    for item in scan.iter(observed) {
+        let item = item.ok()?;
+        let (first, last) = (item.first_line?, item.last_line?);
+        let size = usize::try_from(last.checked_sub(first)?.checked_add(1)?).ok()?;
+        count = usize::checked_add(count, size)?;
+        if first == 0 || size != item.line_sha256.len() || count > MAX_OBSERVED_LINES {
+            return None;
+        }
+        for entry in scan.iter(item.line_sha256.iter().enumerate()) {
+            let (offset, digest) = entry.ok()?;
+            let number = first.checked_add(u32::try_from(offset).ok()?)?;
+            if expected
+                .insert(number, digest)
+                .is_some_and(|prior| prior != digest)
+            {
+                return None;
+            }
+        }
+    }
+    let &last = expected.last_key_value()?.0;
+    let mut numbers = BTreeSet::new();
+    for row in scan.iter(text.split('\n').take(last as usize).enumerate()) {
+        let (index, line) = row.ok()?;
+        let number = u32::try_from(index + 1).ok()?;
+        if let Some(digest) = expected.get(&number) {
+            if line_sha256(line) != digest.as_str() {
+                return None;
+            }
+            numbers.insert(number);
+        }
+    }
+    (numbers.len() == expected.len()).then_some(numbers)
 }
 
 /// The verified owner of one generated file.
@@ -962,6 +1079,7 @@ fn verified_generator(
     reader: &mut Reader<'_>,
     file: &str,
     generator: &str,
+    scan: &ScanBudget<'_>,
 ) -> Result<Option<(Rc<Module>, u32)>, Halt> {
     if reader.same(generator, file) {
         return Ok(None);
@@ -969,16 +1087,14 @@ fn verified_generator(
     let Some(module) = reader.module(generator)? else {
         return Ok(None);
     };
-    let named: Vec<u32> = module
-        .outputs
-        .iter()
-        .filter(|(key, _)| reader.same(key, file))
-        .map(|(_, line)| *line)
-        .collect();
-    Ok(match named.as_slice() {
-        [line] => Some((module.clone(), *line)),
-        _ => None,
-    })
+    let mut mapped = None;
+    for item in scan.iter(&module.outputs) {
+        let (path, line) = item?;
+        if reader.same(path, file) && mapped.replace(*line).is_some() {
+            return Ok(None);
+        }
+    }
+    Ok(mapped.map(|line| (module, line)))
 }
 
 /// The maintained inputs behind one generator, or `None` when any read input is unusable or
@@ -989,8 +1105,11 @@ fn maintained_inputs(
     module: &Module,
     depth: usize,
     inputs: &mut Vec<Input>,
+    scan: &ScanBudget<'_>,
 ) -> Result<Option<()>, Halt> {
-    for (path, line) in &module.reads {
+    for item in scan.iter(&module.reads) {
+        let (path, line) = item?;
+        scan.charge_matches(module.outputs.len() + inputs.len())?;
         if !DATA_EXTENSIONS.contains(&extension(path))
             || module.outputs.iter().any(|(key, _)| reader.same(key, path))
             || inputs.iter().any(|input| reader.same(&input.path, path))
@@ -1000,25 +1119,26 @@ fn maintained_inputs(
         let Fetch::Text(text) = reader.fetch(path)? else {
             return Ok(None);
         };
-        if let Some((next, _)) = header_generator(&text) {
-            let Some((next_module, _)) = verified_generator(reader, path, &next)? else {
+        if let Some((next, _)) = header_generator(&text, reader.evidence.token())? {
+            let Some((next_module, _)) = verified_generator(reader, path, &next, scan)? else {
                 return Ok(None);
             };
             if depth + 1 >= MAX_DEPTH
-                || maintained_inputs(reader, &next, &next_module, depth + 1, inputs)?.is_none()
+                || maintained_inputs(reader, &next, &next_module, depth + 1, inputs, scan)?
+                    .is_none()
             {
                 return Ok(None);
             }
             continue;
+        }
+        if inputs.len() == MAX_INPUTS {
+            return Ok(None);
         }
         inputs.push(Input {
             path: path.clone(),
             read_by: generator.to_owned(),
             line: *line,
         });
-        if inputs.len() > MAX_INPUTS {
-            return Ok(None);
-        }
     }
     Ok(Some(()))
 }
@@ -1037,7 +1157,8 @@ pub(super) fn names_output(
     file: &str,
 ) -> Option<bool> {
     let mut reader = Reader::new(root, cancel)?;
-    verified_generator(&mut reader, file, generator)
+    let scan = generator_scan(reader.evidence.token());
+    verified_generator(&mut reader, file, generator, &scan)
         .ok()
         .map(|found| found.is_some())
 }
@@ -1050,21 +1171,22 @@ fn resolve_inner(
     let Fetch::Text(text) = reader.fetch(relative)? else {
         return Ok(None);
     };
-    let Some(seen) = observed_lines(&text, observed) else {
+    let scan = generator_scan(reader.evidence.token());
+    let Some(seen) = observed_lines_bounded(&text, observed, &scan) else {
         return Ok(None);
     };
     // The header must be among the returned, still-matching lines.
-    let Some((generator, header_line)) = header_generator(&text) else {
+    let Some((generator, header_line)) = header_generator(&text, reader.evidence.token())? else {
         return Ok(None);
     };
     if !seen.contains(&header_line) {
         return Ok(None);
     }
-    let Some((module, map_line)) = verified_generator(reader, relative, &generator)? else {
+    let Some((module, map_line)) = verified_generator(reader, relative, &generator, &scan)? else {
         return Ok(None);
     };
     let mut inputs = Vec::new();
-    if maintained_inputs(reader, &generator, &module, 0, &mut inputs)?.is_none() {
+    if maintained_inputs(reader, &generator, &module, 0, &mut inputs, &scan)?.is_none() {
         return Ok(None);
     }
     use sha2::{Digest, Sha256};
