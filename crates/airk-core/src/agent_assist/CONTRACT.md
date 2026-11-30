@@ -1277,6 +1277,14 @@ The owner is `airk-service/src/service_runtime/agent_hooks/contention.rs`.
   settings digest. The existing event, reply and persisted session shapes
   are unchanged.
 
+- **A64 migration.** The root-bound contention task uses the shared prompt
+  permit. A single gated resolution covers discovery and both bounded scans.
+  A rooted Cargo package manifest establishes the search boundary. Conditional
+  or test-only writers cannot establish a production transaction owner.
+  The guarded fact cites only reverified paths. The public prompt describes
+  the symptom and request in separated sentences and does not arm the strict
+  detector. Its recorded read continues to be a silence control.
+
 ## Decision A27: where a specification term is defined (Bearing N19)
 
 `hooks.facts.termDefinitions` is a repository and profile scoped switch,

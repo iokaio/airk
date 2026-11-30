@@ -1,8 +1,12 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Match storage keys and transaction owners using only proved SQL bindings.
 
+use super::super::{
+    budget::ScanBudget,
+    render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token},
+};
 use super::{rust, sql};
-use std::{collections::BTreeSet, fmt::Write as _};
+use std::collections::BTreeSet;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Key {
@@ -29,10 +33,6 @@ impl Key {
                 .map(|(i, name)| (name, i))
                 .collect(),
         )
-    }
-
-    fn display(&self) -> String {
-        self.columns.iter().cloned().collect::<Vec<_>>().join(", ")
     }
 }
 
@@ -120,7 +120,11 @@ struct Statement<'a> {
     sql: sql::Statement,
 }
 
-fn connect<'a>(source: &'a rust::Source<'a>, function: &rust::Function<'a>) -> Vec<Statement<'a>> {
+fn connect<'a>(
+    source: &'a rust::Source<'a>,
+    function: &rust::Function<'a>,
+    scan: &ScanBudget<'_>,
+) -> Vec<Statement<'a>> {
     let queries = source.queries(function);
     if queries.len() > 32 {
         return Vec::new();
@@ -128,7 +132,7 @@ fn connect<'a>(source: &'a rust::Source<'a>, function: &rust::Function<'a>) -> V
     queries
         .into_iter()
         .filter_map(|query| {
-            let sql = sql::parse(query.sql)?;
+            let sql = sql::parse(query.sql, scan)?;
             Some(Statement { query, sql })
         })
         .collect()
@@ -350,11 +354,12 @@ fn writer(
     })
 }
 
-pub(super) fn writers(source: &rust::Source<'_>) -> Vec<Writer> {
-    let functions = source.functions().collect::<Vec<_>>();
+pub(super) fn writers(source: &rust::Source<'_>, scan: &ScanBudget<'_>) -> Option<Vec<Writer>> {
     let mut out = Vec::new();
-    for function in &functions {
-        let statements = connect(source, function);
+    for function in scan.iter(source.functions()) {
+        let function = function.ok()?;
+        let statements = connect(source, function, scan);
+        scan.charge_matches(0).ok()?;
         let mut writes = statements
             .iter()
             .filter_map(|statement| {
@@ -368,13 +373,16 @@ pub(super) fn writers(source: &rust::Source<'_>) -> Vec<Writer> {
         if writes.peek().is_none() {
             continue;
         }
-        let aliases = functions
-            .iter()
-            .filter(|other| source.forwards_to(other, function))
-            .map(|other| other.name.to_owned())
-            .chain(std::iter::once(function.name.to_owned()))
-            .take(4)
-            .collect::<Vec<_>>();
+        let mut aliases = vec![function.name.to_owned()];
+        for other in scan.iter(source.functions()) {
+            let other = other.ok()?;
+            if source.forwards_to(other, function) && other.name != function.name {
+                if aliases.len() >= 4 {
+                    return None;
+                }
+                aliases.insert(0, other.name.to_owned());
+            }
+        }
         for (statement, write) in writes {
             if statements.iter().filter(|entry| matches!(&entry.sql, sql::Statement::Write(other) if other.table == write.table)).count() != 1 {
                 continue;
@@ -383,19 +391,20 @@ pub(super) fn writers(source: &rust::Source<'_>) -> Vec<Writer> {
             {
                 out.push(writer);
                 if out.len() == 128 {
-                    return Vec::new();
+                    return None;
                 }
             }
         }
     }
-    out
+    Some(out)
 }
 
 pub(super) fn target(
     source: &rust::Source<'_>,
     observed: &BTreeSet<u32>,
+    scan: &ScanBudget<'_>,
 ) -> Option<(Writer, Vec<Writer>)> {
-    let mut writers = writers(source);
+    let mut writers = writers(source, scan)?;
     let mut targets = writers
         .iter()
         .enumerate()
@@ -413,14 +422,21 @@ pub(super) struct Witness {
     pub line: u32,
 }
 
-pub(super) fn witness(source: &rust::Source<'_>, target: &Writer) -> Option<Witness> {
-    let function = source
-        .functions()
-        .find(|f| source.witness(f, &target.aliases))?;
-    Some(Witness {
-        name: function.name.to_owned(),
-        line: function.line,
-    })
+pub(super) fn witness(
+    source: &rust::Source<'_>,
+    target: &Writer,
+    scan: &ScanBudget<'_>,
+) -> Option<Option<Witness>> {
+    for function in scan.iter(source.functions()) {
+        let function = function.ok()?;
+        if source.witness(function, &target.aliases) {
+            return Some(Some(Witness {
+                name: function.name.to_owned(),
+                line: function.line,
+            }));
+        }
+    }
+    Some(None)
 }
 
 fn mechanism_for<'a>(
@@ -449,80 +465,114 @@ fn mechanism_for<'a>(
         })
 }
 
+fn identifier(text: &mut FactText, value: &str) -> Option<()> {
+    text.literal("`")?;
+    text.push(&render_token(TokenKind::Identifier, value)?)?;
+    text.literal("`")
+}
+
+fn columns<'a>(text: &mut FactText, values: impl IntoIterator<Item = &'a String>) -> Option<()> {
+    text.literal("`")?;
+    for (i, column) in values.into_iter().enumerate() {
+        if i > 0 {
+            text.literal(", ")?;
+        }
+        text.push(&render_token(TokenKind::Identifier, column)?)?;
+    }
+    text.literal("`")
+}
+
+fn cite(text: &mut FactText, path: &str, line: u32, style: CitationStyle) -> Option<()> {
+    text.push(&render_citation(
+        path,
+        Some(LineAnchor {
+            first: line.into(),
+            through: None,
+            outside: false,
+        }),
+        style,
+    )?)
+}
+
 pub(super) fn render(
     target: &Writer,
     path: &str,
     siblings: &[(String, Writer)],
     witness: (&str, &Witness),
-) -> Option<String> {
-    let candidates = siblings
-        .iter()
-        .flat_map(|(source, sibling)| {
-            mechanism_for(target, sibling, source == path)
-                .map(move |mechanism| (source, sibling, mechanism))
-        })
-        .collect::<Vec<_>>();
+    style: CitationStyle,
+    max_bytes: usize,
+    scan: &ScanBudget<'_>,
+) -> Option<FactText> {
+    let mut candidates = Vec::new();
+    for item in scan.iter(siblings) {
+        let (source, sibling) = item.ok()?;
+        for mechanism in scan.iter(mechanism_for(target, sibling, source == path)) {
+            candidates.push((source, sibling, mechanism.ok()?));
+        }
+    }
     let (source, sibling, mechanism) = *candidates.first()?;
-    if let Protection::Advisory(chosen) = mechanism
-        && candidates.iter().any(|(_, _, other)| {
-            matches!(other, Protection::Advisory(lock) if lock.scope != chosen.scope)
-        })
-    {
-        return None;
+    if let Protection::Advisory(chosen) = mechanism {
+        for other in scan.iter(candidates) {
+            let (_, _, other) = other.ok()?;
+            if matches!(other, Protection::Advisory(lock) if lock.scope != chosen.scope) {
+                return None;
+            }
+        }
     }
     let label = mechanism.label();
-    let mut text = format!(
-        "Writer `{}` at {}:{} writes `{}` on key `{}`. The completed read shows no matching {}.\n",
-        target.name,
-        path,
-        target.line,
-        target.table,
-        target.key.display(),
-        label,
-    );
-    writeln!(
-        text,
-        "Same-key sibling `{}` at {}:{} uses {} at {}:{}.",
-        sibling.name,
-        source,
-        sibling.line,
-        label,
-        source,
-        mechanism.line()
-    )
-    .ok()?;
+    let mut text = FactText::new(max_bytes);
+    text.literal("Writer ")?;
+    identifier(&mut text, &target.name)?;
+    text.literal(" at ")?;
+    cite(&mut text, path, target.line, style)?;
+    text.literal(" writes ")?;
+    identifier(&mut text, &target.table)?;
+    text.literal(" on key ")?;
+    columns(&mut text, &target.key.columns)?;
+    text.literal(". The completed read shows no matching ")?;
+    text.literal(label)?;
+    text.literal(".\nSame-key sibling ")?;
+    identifier(&mut text, &sibling.name)?;
+    text.literal(" at ")?;
+    cite(&mut text, source, sibling.line, style)?;
+    text.literal(" uses ")?;
+    text.literal(label)?;
+    text.literal(" at ")?;
+    cite(&mut text, source, mechanism.line(), style)?;
+    text.literal(".\n")?;
     if let Protection::Advisory(lock) = mechanism
         && let Some(seed) = lock.scope.seed
     {
-        writeln!(text, "Advisory seed: {seed}.").ok()?;
+        text.literal("Advisory seed: ")?;
+        text.push(&render_token(TokenKind::Value, &seed.to_string())?)?;
+        text.literal(".\n")?;
     }
-    writeln!(
-        text,
-        "Contention witness `{}` at {}:{}.",
-        witness.1.name, witness.0, witness.1.line
-    )
-    .ok()?;
+    text.literal("Contention witness ")?;
+    identifier(&mut text, &witness.1.name)?;
+    text.literal(" at ")?;
+    cite(&mut text, witness.0, witness.1.line, style)?;
+    text.literal(".\n")?;
     let mut warnings = BTreeSet::new();
-    for (source, writer) in siblings
-        .iter()
-        .map(|(path, writer)| (path.as_str(), writer))
-        .chain(std::iter::once((path, target)))
-    {
-        for lock in &writer.locks {
+    for item in scan.iter(
+        siblings
+            .iter()
+            .map(|(path, writer)| (path.as_str(), writer))
+            .chain(std::iter::once((path, target))),
+    ) {
+        let (source, writer) = item.ok()?;
+        for lock in scan.iter(&writer.locks) {
+            let lock = lock.ok()?;
             let lock_key = lock.scope.key()?;
             let different = match mechanism {
                 Protection::Advisory(chosen) => lock.scope != chosen.scope,
                 _ => lock_key != target.key,
             };
             if different && warnings.insert((source, lock.site)) {
-                writeln!(
-                    text,
-                    "lock at {}:{} keys on `{}`, not this writer's key",
-                    source,
-                    lock.site,
-                    lock.scope.columns.join(", ")
-                )
-                .ok()?;
+                text.literal("lock at ")?;
+                cite(&mut text, source, lock.site, style)?;
+                text.literal(" keys on ")?;
+                columns(&mut text, &lock.scope.columns)?;
+                text.literal(", not this writer's key\n")?;
             }
         }
     }

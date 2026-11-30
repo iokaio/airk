@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A closed SQL subset for table identity, bound columns and lock shapes.
 
+use super::super::budget::ScanBudget;
 use std::collections::BTreeSet;
 
 const MAX_TOKENS: usize = 2_048;
@@ -21,12 +22,13 @@ struct Token<'a> {
     next: usize,
 }
 
-fn lex(source: &str) -> Option<Vec<Token<'_>>> {
+fn lex<'a>(source: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> {
     let mut tokens: Vec<Token<'_>> = Vec::new();
     let mut opens = Vec::new();
     let mut i = 0;
     let bytes = source.as_bytes();
     while i < bytes.len() {
+        scan.charge_matches(1).ok()?;
         if tokens.len() >= MAX_TOKENS {
             return None;
         }
@@ -492,8 +494,8 @@ pub(super) fn protection_marker(source: &str) -> bool {
         .any(|pair| pair == ["for", "update"] || pair == ["on", "conflict"])
 }
 
-pub(super) fn parse(source: &str) -> Option<Statement> {
-    let sql = Sql(lex(source)?);
+pub(super) fn parse(source: &str, scan: &ScanBudget<'_>) -> Option<Statement> {
+    let sql = Sql(lex(source, scan)?);
     match sql.word(0)? {
         "insert" => sql.insert().map(Statement::Write),
         "update" => sql.changed(1, Operation::Update).map(Statement::Write),

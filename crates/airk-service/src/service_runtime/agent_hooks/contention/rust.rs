@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Rust syntax needed to connect SQL literals to an executor and tests.
 
-use std::sync::atomic::{AtomicBool, Ordering};
+use super::super::budget::ScanBudget;
+use std::collections::BTreeMap;
+use std::ops::Range;
 
 const MAX_TOKENS: usize = 48_000;
 const MAX_NESTING: usize = 72;
+const MAX_FUNCTIONS: usize = 512;
+const MAX_WORD_BYTES: usize = 128;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kind {
@@ -37,7 +41,7 @@ fn raw_head(source: &[u8]) -> Option<(usize, usize, bool)> {
         )
     };
     let hashes = rest.iter().take_while(|&&byte| byte == b'#').count();
-    (rest.get(hashes) == Some(&b'"')).then_some((
+    (hashes <= 255 && rest.get(hashes) == Some(&b'"')).then_some((
         source.len() - rest.len() + hashes + 1,
         hashes,
         plain,
@@ -64,16 +68,20 @@ fn char_end(source: &str, quote: usize) -> Option<usize> {
 
 pub(super) struct Source<'a> {
     tokens: Vec<Token<'a>>,
+    functions: Vec<Function<'a>>,
+    constants: BTreeMap<(Option<usize>, &'a str), Option<usize>>,
+    scan: &'a ScanBudget<'a>,
 }
 
 impl<'a> Source<'a> {
-    pub(super) fn parse(source: &'a str, cancel: &AtomicBool) -> Option<Self> {
+    pub(super) fn parse(source: &'a str, scan: &'a ScanBudget<'a>) -> Option<Self> {
         let bytes = source.as_bytes();
         let mut tokens: Vec<Token<'a>> = Vec::new();
         let mut opens: Vec<usize> = Vec::new();
         let (mut i, mut line) = (0, 1);
         while i < bytes.len() {
-            if cancel.load(Ordering::Relaxed) || tokens.len() >= MAX_TOKENS {
+            scan.charge_matches(1).ok()?;
+            if tokens.len() >= MAX_TOKENS {
                 return None;
             }
             let start = i;
@@ -95,6 +103,7 @@ impl<'a> Source<'a> {
                 i += 2;
                 let mut depth = 1;
                 while depth != 0 {
+                    scan.token().checkpoint().ok()?;
                     match bytes.get(i..i + 2)? {
                         b"/*" => {
                             depth += 1;
@@ -119,6 +128,7 @@ impl<'a> Source<'a> {
                 i += prefix;
                 let begin = i;
                 loop {
+                    scan.token().checkpoint().ok()?;
                     let byte = *bytes.get(i)?;
                     line += u32::from(byte == b'\n');
                     i += 1;
@@ -141,6 +151,7 @@ impl<'a> Source<'a> {
                 i += if plain { 1 } else { 2 };
                 let begin = i;
                 while *bytes.get(i)? != b'"' {
+                    scan.token().checkpoint().ok()?;
                     if bytes[i] == b'\\' {
                         plain = false;
                         i += 1;
@@ -167,6 +178,9 @@ impl<'a> Source<'a> {
                         (!(ch.is_alphanumeric() || ch == '_' || !ch.is_ascii())).then_some(j)
                     })
                     .unwrap_or(rest.len());
+                if i - start > MAX_WORD_BYTES {
+                    return None;
+                }
                 (Kind::Word, &source[start..i])
             } else {
                 i += if rest.starts_with(b"::") || rest.starts_with(b"->") {
@@ -217,7 +231,38 @@ impl<'a> Source<'a> {
                 opaque,
             });
         }
-        opens.is_empty().then_some(Self { tokens })
+        if !opens.is_empty() {
+            return None;
+        }
+        let mut parsed = Self {
+            tokens,
+            functions: Vec::new(),
+            constants: BTreeMap::new(),
+            scan,
+        };
+        for item in scan.iter(0..parsed.tokens.len()) {
+            let i = item.ok()?;
+            if let Some(function) = parsed.function(i) {
+                if parsed.functions.len() == MAX_FUNCTIONS {
+                    return None;
+                }
+                parsed.functions.push(function);
+            }
+            if let Some((scope, name, value)) = parsed.constant(i) {
+                parsed
+                    .constants
+                    .entry((scope, name))
+                    .and_modify(|old| *old = None)
+                    .or_insert(Some(value));
+            }
+        }
+        scan.charge_matches(0).ok()?;
+        Some(parsed)
+    }
+
+    // An exhausted scan is sticky. No evidence can be admitted after a scan stops.
+    fn indices(&self, range: Range<usize>) -> impl Iterator<Item = usize> + '_ {
+        self.scan.iter(range).map_while(Result::ok)
     }
 
     fn is(&self, i: usize, value: &str) -> bool {
@@ -245,6 +290,7 @@ impl<'a> Source<'a> {
 
     fn top_any(&self, mut i: usize, end: usize, needles: &[&str]) -> Option<usize> {
         while i < end {
+            self.scan.charge_matches(1).ok()?;
             if needles.iter().any(|needle| self.is(i, needle)) {
                 return Some(i);
             }
@@ -277,39 +323,105 @@ impl<'a> Source<'a> {
         false
     }
 
-    pub(super) fn functions(&self) -> impl Iterator<Item = Function<'a>> + '_ {
-        self.tokens.iter().enumerate().filter_map(|(i, token)| {
-            if token.opaque || !self.is(i, "fn") {
-                return None;
+    fn header_start(&self, at: usize) -> Option<usize> {
+        let mut i = at;
+        while let Some(prev) = i.checked_sub(1) {
+            self.scan.charge_matches(1).ok()?;
+            if matches!(self.tokens[prev].value, "{" | "}" | ";")
+                && self.tokens[prev].kind == Kind::Symbol
+            {
+                break;
             }
-            let name = self.word(i + 1)?;
-            let params = self.top_any(i + 2, self.tokens.len(), &["(", ";", "{"])?;
-            if !self.is(params, "(") {
-                return None;
-            }
-            let open = self.top_any(self.next(params), self.tokens.len(), &["{", ";", "}"])?;
-            if !self.is(open, "{") || self.tokens[open].parent != token.parent {
-                return None;
-            }
-            Some(Function {
-                name,
-                line: token.line,
-                open,
-                end: self.tokens[open].group,
-                container: token.parent,
-                test: self.attr_test(i),
-            })
+            i = if self.is(prev, "]") || self.is(prev, ")") {
+                self.tokens[prev].group
+            } else {
+                prev
+            };
+        }
+        Some(i)
+    }
+
+    fn conditional(&self, start: usize, end: usize, allow_test: bool) -> bool {
+        self.indices(start..end).any(|i| {
+            self.is(i, "#")
+                && self.is(i + 1, "[")
+                && matches!(self.word(i + 2), Some("cfg" | "cfg_attr"))
+                && !(allow_test
+                    && self.is(i + 2, "cfg")
+                    && self.is(i + 3, "(")
+                    && self.is(i + 4, "test")
+                    && self.is(i + 5, ")")
+                    && self.is(i + 6, "]"))
         })
+    }
+
+    fn function(&self, i: usize) -> Option<Function<'a>> {
+        let token = self.tokens.get(i)?;
+        if token.opaque || !self.is(i, "fn") {
+            return None;
+        }
+        let name = self.word(i + 1)?;
+        if !name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+            return None;
+        }
+        let params = self.top_any(i + 2, self.tokens.len(), &["(", ";", "{", "}"])?;
+        if !self.is(params, "(") {
+            return None;
+        }
+        let open = self.top_any(self.next(params), self.tokens.len(), &["{", ";", "}"])?;
+        if !self.is(open, "{") || self.tokens[open].parent != token.parent {
+            return None;
+        }
+        let test = self.attr_test(i);
+        if self.conditional(self.header_start(i)?, i, test) {
+            return None;
+        }
+        let mut container = token.parent;
+        while let Some(parent) = container {
+            let start = self.header_start(parent)?;
+            if self.conditional(start, parent, test) {
+                return None;
+            }
+            container = self.tokens[parent].parent;
+        }
+        Some(Function {
+            name,
+            line: token.line,
+            open,
+            end: self.tokens[open].group,
+            container: token.parent,
+            test,
+        })
+    }
+
+    pub(super) fn functions(&self) -> impl Iterator<Item = &Function<'a>> {
+        self.functions.iter()
+    }
+
+    fn constant(&self, i: usize) -> Option<(Option<usize>, &'a str, usize)> {
+        let token = self.tokens.get(i)?;
+        if token.opaque || !self.is(i, "const") || !self.is(i + 2, ":") {
+            return None;
+        }
+        let name = self.word(i + 1)?;
+        let equals = self.top_any(i + 3, self.tokens.len(), &["=", ";", "{", "}"])?;
+        if self.is(equals, "=")
+            && self.is(equals + 2, ";")
+            && self.literal(equals + 1).is_some()
+            && !self.conditional(self.header_start(i)?, i, false)
+        {
+            Some((token.parent, name, equals + 1))
+        } else {
+            None
+        }
     }
 
     fn impl_owner(&self, function: &Function<'_>) -> Option<String> {
         let container = function.container?;
         let parent = self.tokens[container].parent;
-        let i = (0..container).rev().find(|&i| {
-            self.tokens[i].parent == parent
-                && self.is(i, "impl")
-                && self.top_any(i + 1, container + 1, &["{", ";"]) == Some(container)
-        })?;
+        let i = self
+            .indices(self.header_start(container)?..container)
+            .find(|&i| self.tokens[i].parent == parent && self.is(i, "impl"))?;
         let mut start = i + 1;
         if let Some(last_for) = (start..container).rev().find(|&j| self.is(j, "for")) {
             start = last_for + 1;
@@ -351,7 +463,7 @@ impl<'a> Source<'a> {
     }
 
     fn pool_and_tx(&self, f: &Function<'_>) -> Option<(String, String)> {
-        let mut candidates = (f.open + 1..f.end).filter_map(|i| {
+        let mut candidates = self.indices(f.open + 1..f.end).filter_map(|i| {
             if self.tokens[i].parent != Some(f.open)
                 || !self.is(i, "let")
                 || !self.is(i + 1, "mut")
@@ -374,7 +486,8 @@ impl<'a> Source<'a> {
     }
 
     fn tx_changes(&self, f: &Function<'_>, name: &str) -> bool {
-        let rebindings = (f.open + 1..f.end)
+        let rebindings = self
+            .indices(f.open + 1..f.end)
             .filter(|&i| self.is(i, name) && self.is(i + 1, "=") && !self.is(i + 2, "="))
             .count();
         rebindings != 1
@@ -389,6 +502,9 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn owner(&self, f: &Function<'_>, executed_on: &str) -> Option<Owner> {
+        if f.test {
+            return None;
+        }
         let implementation = self.impl_owner(f)?;
         if let Some((pool, tx)) = self.pool_and_tx(f)
             && executed_on == tx
@@ -415,7 +531,7 @@ impl<'a> Source<'a> {
         let Some(tx) = &owner.transaction else {
             return true;
         };
-        (after..f.end).any(|i| {
+        self.indices(after..f.end).any(|i| {
             self.tokens[i].parent == Some(f.open)
                 && self.is(i, tx)
                 && self.is(i + 1, ".")
@@ -454,21 +570,20 @@ impl<'a> Source<'a> {
             return Some(literal);
         }
         let name = self.word(i)?;
-        let mut literals = self.tokens.iter().enumerate().filter_map(|(i, token)| {
-            if !token.opaque
-                && token.parent != Some(f.open)
-                && self.is(i, "const")
-                && self.is(i + 1, name)
-            {
-                let equals = self.top_any(i + 2, self.tokens.len(), &["=", ";", "{"])?;
-                if self.is(equals, "=") && self.is(equals + 2, ";") {
-                    return self.literal(equals + 1);
-                }
-            }
-            None
-        });
-        let one = literals.next()?;
-        literals.next().is_none().then_some(one)
+        let module = self.tokens.get(f.container?)?.parent;
+        // The unqualified constant must be declared in this module, and may not
+        // share its name with a parameter or a local binding.
+        let opening = self.tokens[f.open].parent;
+        let f_head = self
+            .indices(self.header_start(f.open)?..f.open)
+            .find(|&j| self.is(j, "fn") && self.tokens[j].parent == opening)?;
+        let used_again = self
+            .indices(f_head..f.end)
+            .any(|j| j != i && self.is(j, name));
+        if used_again {
+            return None;
+        }
+        self.literal(self.constants.get(&(module, name)).copied().flatten()?)
     }
 
     fn previous_binding(&self, f: &Function<'_>, i: usize) -> Option<&'a str> {
@@ -491,6 +606,7 @@ impl<'a> Source<'a> {
             && self.next(open) == end
             && self.next(open) == open + 3
             && let Some(column) = self.literal(open + 1)
+            && column.value.len() <= MAX_WORD_BYTES
         {
             return Bind::Column {
                 receiver: receiver.to_owned(),
@@ -585,14 +701,14 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn queries(&self, f: &Function<'_>) -> Vec<Query<'a>> {
-        (f.open + 1..f.end)
+        self.indices(f.open + 1..f.end)
             .filter_map(|i| self.query(f, i))
             .take(33)
             .collect()
     }
 
     pub(super) fn has_unresolved_protection(&self, f: &Function<'_>, verified: &[&str]) -> bool {
-        (f.open + 1..f.end).any(|i| {
+        self.indices(f.open + 1..f.end).any(|i| {
             self.literal(i).is_some_and(|token| {
                 super::sql::protection_marker(token.value) && !verified.contains(&token.value)
             })
@@ -605,7 +721,7 @@ impl<'a> Source<'a> {
         spawn: usize,
         collection: &str,
     ) -> Option<(usize, usize)> {
-        (spawn..f.end).find_map(|i| {
+        self.indices(spawn..f.end).find_map(|i| {
             let handle = self.word(i + 1)?;
             if !self.is(i, "for")
                 || !self.is(i + 2, "in")
@@ -615,7 +731,7 @@ impl<'a> Source<'a> {
                 return None;
             }
             let end = self.next(i + 4);
-            (i + 5..end)
+            self.indices(i + 5..end)
                 .any(|j| self.is(j, handle) && self.is(j + 1, ".") && self.is(j + 2, "await"))
                 .then_some((i + 5, end))
         })
@@ -627,13 +743,13 @@ impl<'a> Source<'a> {
         spawn: usize,
         receiver: &str,
     ) -> Option<(usize, usize)> {
-        let declared = (f.open + 1..spawn).any(|i| {
+        let declared = self.indices(f.open + 1..spawn).any(|i| {
             self.is(i, "let")
                 && self.is(i + 1, "mut")
                 && self.is(i + 2, receiver)
                 && self.is(i + 3, "=")
                 && self.top_any(i + 4, spawn, &[";"]).is_some_and(|end| {
-                    (i + 4..end).any(|j| {
+                    self.indices(i + 4..end).any(|j| {
                         self.is(j, "JoinSet")
                             && self.is(j + 1, "::")
                             && self.is(j + 2, "new")
@@ -644,7 +760,7 @@ impl<'a> Source<'a> {
         if !declared {
             return None;
         }
-        (spawn..f.end).find_map(|i| {
+        self.indices(spawn..f.end).find_map(|i| {
             if !self.is(i, receiver)
                 || !self.is(i + 1, ".")
                 || !self.is(i + 2, "join_next")
@@ -666,7 +782,7 @@ impl<'a> Source<'a> {
         binding: Option<&str>,
     ) -> bool {
         let (join_start, join_end) = joined;
-        (join_end..f.end).any(|i| {
+        self.indices(join_end..f.end).any(|i| {
             if self.tokens[i].opaque
                 || !matches!(self.word(i), Some("assert" | "assert_eq"))
                 || !self.is(i + 1, "!")
@@ -676,28 +792,31 @@ impl<'a> Source<'a> {
             }
             let close = self.tokens[i + 2].group;
             let end = self.top_any(i + 3, close, &[","]).unwrap_or(close);
-            (i + 3..end).filter_map(|j| self.word(j)).any(|name| {
-                binding == Some(name)
-                    || (join_start..join_end).any(|j| {
-                        self.is(j, name)
-                            && ((self.is(j + 1, "+") && self.is(j + 2, "="))
-                                || (self.is(j + 1, "=") && !self.is(j + 2, "=")))
-                    })
-                    || receiver.is_some_and(|receiver| {
-                        (join_end..i).any(|j| {
-                            if !self.is(j, "let")
-                                || !self.is(j + 1, name)
-                                || !self.is(j + 2, "=")
-                                || !self.is(j + 3, receiver)
-                                || !self.is(j + 4, ".")
-                            {
-                                return false;
-                            }
-                            self.top_any(j + 5, i, &[";"])
-                                .is_some_and(|end| (j + 5..end).any(|at| self.is(at, "await")))
+            self.indices(i + 3..end)
+                .filter_map(|j| self.word(j))
+                .any(|name| {
+                    binding == Some(name)
+                        || self.indices(join_start..join_end).any(|j| {
+                            self.is(j, name)
+                                && ((self.is(j + 1, "+") && self.is(j + 2, "="))
+                                    || (self.is(j + 1, "=") && !self.is(j + 2, "=")))
                         })
-                    })
-            })
+                        || receiver.is_some_and(|receiver| {
+                            self.indices(join_end..i).any(|j| {
+                                if !self.is(j, "let")
+                                    || !self.is(j + 1, name)
+                                    || !self.is(j + 2, "=")
+                                    || !self.is(j + 3, receiver)
+                                    || !self.is(j + 4, ".")
+                                {
+                                    return false;
+                                }
+                                self.top_any(j + 5, i, &[";"]).is_some_and(|end| {
+                                    self.indices(j + 5..end).any(|at| self.is(at, "await"))
+                                })
+                            })
+                        })
+                })
         })
     }
 
@@ -706,7 +825,7 @@ impl<'a> Source<'a> {
             return false;
         }
         let is_call = |i| aliases.iter().any(|name| self.is(i, name)) && self.is(i + 1, "(");
-        (f.open + 1..f.end).any(|i| {
+        self.indices(f.open + 1..f.end).any(|i| {
             if self.tokens[i].opaque
                 || !matches!(self.word(i), Some("spawn" | "join_all" | "try_join_all"))
                 || !self.is(i + 1, "(")
@@ -714,7 +833,10 @@ impl<'a> Source<'a> {
                 return false;
             }
             let end = self.next(i + 1);
-            let Some(call) = (i + 2..end).find(|&at| is_call(at)) else {
+            let Some(call) = self
+                .indices(i + 2..end)
+                .find(|&at| !self.tokens[at].opaque && is_call(at))
+            else {
                 return false;
             };
             let receiver = call

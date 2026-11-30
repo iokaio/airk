@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use crate::service_runtime::agent_hooks::budget::StopToken;
 use airk_core::agent_assist::hook::line_sha256;
+use std::sync::atomic::AtomicBool;
 
 const WRITER: &str = "engine/src/quota.rs";
 const OTHER: &str = "engine/src/pricing.rs";
@@ -96,10 +98,22 @@ fn observed(path: &str, text: &str, needle: &str) -> Observation {
     }
 }
 
-fn resolve(root: &Path, text: &str, statement: &str, paths: &[&str]) -> Option<String> {
-    put(root, WRITER, text);
+fn scan(cancel: &AtomicBool) -> ScanBudget<'_> {
+    ScanBudget::new(StopToken::new(cancel, None), SCAN_LIMITS)
+}
+
+fn resolve_at(
+    root: &Path,
+    writer: &str,
+    text: &str,
+    statement: &str,
+    paths: &[&str],
+) -> Option<String> {
+    put(root, "engine/Cargo.toml", "[package]\nname = \"engine\"\n");
+    put(root, writer, text);
     let cancel = AtomicBool::new(false);
-    let candidate = prepare(root, &[observed(WRITER, text, statement)], &cancel)?;
+    let scan = scan(&cancel);
+    let candidate = prepare(root, &[observed(writer, text, statement)], &scan)?;
     finish(
         root,
         &candidate,
@@ -107,9 +121,15 @@ fn resolve(root: &Path, text: &str, statement: &str, paths: &[&str]) -> Option<S
             .iter()
             .map(|path| (*path).to_owned())
             .collect::<Vec<_>>(),
-        &cancel,
+        &scan,
+        CitationStyle::Plain,
+        4096,
     )
-    .map(|prepared| prepared.text)
+    .map(VerifiedFact::into_text)
+}
+
+fn resolve(root: &Path, text: &str, statement: &str, paths: &[&str]) -> Option<String> {
+    resolve_at(root, WRITER, text, statement, paths)
 }
 
 #[test]
@@ -265,13 +285,24 @@ fn contention_checkout_movement_ambiguity_or_missing_witness_falls_open() {
     put(tree.path(), WRITER, &text);
     let cancel = AtomicBool::new(false);
     let obs = [observed(WRITER, &text, "INSERT INTO credit_reservations")];
-    let candidate = prepare(tree.path(), &obs, &cancel).unwrap();
+    let scan = scan(&cancel);
+    let candidate = prepare(tree.path(), &obs, &scan).unwrap();
     put(
         tree.path(),
         WRITER,
         &text.replace("'PRIVATE_SQL_CANARY'", "'different'"),
     );
-    assert!(finish(tree.path(), &candidate, &[TEST.into()], &cancel).is_none());
+    assert!(
+        finish(
+            tree.path(),
+            &candidate,
+            &[TEST.into()],
+            &scan,
+            CitationStyle::Plain,
+            4096
+        )
+        .is_none()
+    );
     assert!(!generated::ends_event(&Ok(HookReply::nothing(
         HookReason::NothingToAdd
     ))));
@@ -279,11 +310,6 @@ fn contention_checkout_movement_ambiguity_or_missing_witness_falls_open() {
 
 #[test]
 fn contention_switch_and_file_bounds_refuse_ineligible_reads() {
-    assert_eq!(crate_prefix("src/state.rs"), Some(""));
-    assert_eq!(
-        crate_prefix("platform/src/engine/src/state.rs"),
-        Some("platform/src/engine")
-    );
     let tree = tempfile::tempdir().unwrap();
     let obs = [observed(WRITER, TARGET, "INSERT INTO credit_reservations")];
     assert!(!eligible(&AssistSettings::default(), &obs));
@@ -429,4 +455,270 @@ fn contention_matches_row_lock_fence_serializable_and_conflict_boundaries() {
     }"#;
     let result = resolve(tree.path(), insert, "INSERT INTO counters", &[TEST]).unwrap();
     assert!(result.contains("ON CONFLICT DO NOTHING"));
+}
+
+#[test]
+fn contention_uses_the_nearest_observed_cargo_package_not_the_nearest_src_directory() {
+    let tree = tempfile::tempdir().unwrap();
+    let text = format!("{TARGET}{SIBLING}");
+    put(tree.path(), TEST, WITNESS);
+    let nested = "engine/src/modules/src/quota.rs";
+    let result = resolve_at(
+        tree.path(),
+        nested,
+        &text,
+        "INSERT INTO credit_reservations",
+        &[TEST],
+    )
+    .unwrap();
+    assert!(result.contains("engine/src/modules/src/quota.rs:7"));
+    assert!(result.contains("engine/tests/storage.rs:3"));
+    // The same layout can actually contain a nested package.
+    put(
+        tree.path(),
+        "engine/src/modules/Cargo.toml",
+        "[package]\nname = \"another\"\n",
+    );
+    assert!(
+        resolve_at(
+            tree.path(),
+            nested,
+            &text,
+            "INSERT INTO credit_reservations",
+            &[TEST]
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn contention_refuses_inactive_and_different_impl_writers() {
+    let tree = tempfile::tempdir().unwrap();
+    put(tree.path(), TEST, WITNESS);
+    assert!(
+        resolve(
+            tree.path(),
+            &format!("{TARGET}{SIBLING}"),
+            "INSERT INTO credit_reservations",
+            &[TEST]
+        )
+        .is_some()
+    );
+    for excluded in [
+        format!("#[cfg(test)]\n{SIBLING}"),
+        format!("#[cfg(feature = \"other-pool\")]\n{SIBLING}"),
+        format!("/* {SIBLING} */"),
+        format!("example! {{ {SIBLING} }}"),
+        SIBLING.replace("impl QuotaStore", "impl OtherStore"),
+    ] {
+        assert!(
+            resolve(
+                tree.path(),
+                &format!("{TARGET}{excluded}"),
+                "INSERT INTO credit_reservations",
+                &[TEST]
+            )
+            .is_none(),
+            "{excluded}"
+        );
+    }
+    let target = TARGET.replace("impl QuotaStore", "impl crate::QuotaStore");
+    let inactive = SIBLING.replace("impl QuotaStore", "impl crate::QuotaStore");
+    assert!(
+        resolve(
+            tree.path(),
+            &format!("{target}\n#[cfg(test)] mod test_only {{ {inactive} }}"),
+            "INSERT INTO credit_reservations",
+            &[TEST]
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn contention_all_rendered_names_and_paths_use_the_shared_guard() {
+    let tree = tempfile::tempdir().unwrap();
+    let plain = format!("{TARGET}{SIBLING}");
+    put(tree.path(), TEST, WITNESS);
+    put(tree.path(), OTHER, DIFFERENT);
+    assert!(
+        resolve(
+            tree.path(),
+            &plain,
+            "INSERT INTO credit_reservations",
+            &[TEST, OTHER]
+        )
+        .is_some()
+    );
+
+    let canary = "sk_live_hidden";
+    for name in ["place", "adjust", "credit_reservations", "org_id"] {
+        let text = plain.replace(name, canary);
+        let observed_table = if name == "credit_reservations" {
+            canary
+        } else {
+            "credit_reservations"
+        };
+        let prefix = format!("INSERT INTO {observed_table}");
+        assert!(
+            resolve(tree.path(), &text, &prefix, &[TEST, OTHER]).is_none(),
+            "{name}"
+        );
+    }
+    let hidden_witness = WITNESS.replace(
+        "persisted_quota_is_bounded_after_concurrent_allocation",
+        canary,
+    );
+    put(tree.path(), TEST, &hidden_witness);
+    assert!(
+        resolve(
+            tree.path(),
+            &plain,
+            "INSERT INTO credit_reservations",
+            &[TEST]
+        )
+        .is_none()
+    );
+    put(tree.path(), TEST, WITNESS);
+    let hidden_writer = "engine/src/sk_live_hidden.rs";
+    assert!(
+        resolve_at(
+            tree.path(),
+            hidden_writer,
+            &plain,
+            "INSERT INTO credit_reservations",
+            &[TEST]
+        )
+        .is_none()
+    );
+    let hidden_test = "engine/tests/sk_live_hidden.rs";
+    put(tree.path(), hidden_test, WITNESS);
+    assert!(
+        resolve(
+            tree.path(),
+            &plain,
+            "INSERT INTO credit_reservations",
+            &[hidden_test]
+        )
+        .is_none()
+    );
+
+    let cross_target = TARGET.replace("impl QuotaStore", "impl crate::QuotaStore");
+    let cross_sibling = SIBLING.replace("impl QuotaStore", "impl crate::QuotaStore");
+    put(tree.path(), OTHER, &cross_sibling);
+    assert!(
+        resolve(
+            tree.path(),
+            &cross_target,
+            "INSERT INTO credit_reservations",
+            &[TEST, OTHER]
+        )
+        .is_some()
+    );
+    let hidden_sibling = "engine/src/sk_live_sibling.rs";
+    put(tree.path(), hidden_sibling, &cross_sibling);
+    assert!(
+        resolve(
+            tree.path(),
+            &cross_target,
+            "INSERT INTO credit_reservations",
+            &[TEST, hidden_sibling]
+        )
+        .is_none()
+    );
+
+    let hidden_warning = "engine/src/ghp_hidden.rs";
+    put(tree.path(), hidden_warning, DIFFERENT);
+    assert!(
+        resolve(
+            tree.path(),
+            &plain,
+            "INSERT INTO credit_reservations",
+            &[TEST, hidden_warning]
+        )
+        .is_none()
+    );
+    put(tree.path(), OTHER, &DIFFERENT.replace("org_id", canary));
+    assert!(
+        resolve(
+            tree.path(),
+            &plain,
+            "INSERT INTO credit_reservations",
+            &[TEST, OTHER]
+        )
+        .is_none()
+    );
+
+    let guarded_seed = plain.replace("$2, 0", "$2, sk_live_hidden");
+    assert!(
+        resolve(
+            tree.path(),
+            &guarded_seed,
+            "INSERT INTO credit_reservations",
+            &[TEST]
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn contention_truncation_cancellation_and_file_growth_cannot_deliver_partial_evidence() {
+    let tree = tempfile::tempdir().unwrap();
+    put(tree.path(), TEST, WITNESS);
+    let text = format!("{TARGET}{SIBLING}");
+    assert!(
+        resolve(
+            tree.path(),
+            &text,
+            "INSERT INTO credit_reservations",
+            &[TEST]
+        )
+        .is_some()
+    );
+    let over = "engine/src/too_large.rs";
+    put(tree.path(), over, &"a".repeat(128 * 1024 + 1));
+    assert!(
+        resolve(
+            tree.path(),
+            &text,
+            "INSERT INTO credit_reservations",
+            &[over, TEST]
+        )
+        .is_none()
+    );
+    let observed = [observed(WRITER, &text, "INSERT INTO credit_reservations")];
+    let cancelled = AtomicBool::new(true);
+    assert!(prepare(tree.path(), &observed, &scan(&cancelled)).is_none());
+    let active = AtomicBool::new(false);
+    let tiny = ScanBudget::new(
+        StopToken::new(&active, None),
+        ScanLimits {
+            matches: 20,
+            bytes: 8192,
+        },
+    );
+    assert!(prepare(tree.path(), &observed, &tiny).is_none());
+    let scan = scan(&active);
+    let candidate = prepare(tree.path(), &observed, &scan).unwrap();
+    std::fs::rename(
+        tree.path().join(WRITER),
+        tree.path().join("engine/src/previous.rs"),
+    )
+    .unwrap();
+    put(
+        tree.path(),
+        WRITER,
+        &text.replace("'PRIVATE_SQL_CANARY'", "'replacement'"),
+    );
+    assert!(
+        finish(
+            tree.path(),
+            &candidate,
+            &[TEST.into()],
+            &scan,
+            CitationStyle::Plain,
+            4096
+        )
+        .is_none()
+    );
 }

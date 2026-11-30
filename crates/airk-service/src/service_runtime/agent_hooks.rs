@@ -499,7 +499,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_configuration_launch(&key);
         hooks.sessions.close_change_handoff(&key);
         hooks.sessions.close_release_notes(&key);
-        hooks.sessions.close_contention_scope(&key);
         hooks.sessions.close_review_change(&key);
         hooks.sessions.close_release_readiness(&key);
         hooks.sessions.close_diagnose_root(&key);
@@ -588,6 +587,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::RequirementAudit,
                         });
                     }
+                    if s.fact_contention_siblings && clues.fixes_contended_write() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::Contention,
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -633,11 +638,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_proposal_check(&key, root, clues);
-                }
-                if current_prompt && s.fact_contention_siblings
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_contention_scope(&key, root, clues);
                 }
                 if current_prompt && s.fact_prose_invariants
                     && let Some((_, root)) = &prompt_folder

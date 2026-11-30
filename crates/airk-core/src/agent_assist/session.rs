@@ -109,8 +109,6 @@ pub struct Working {
     change_handoff: Option<(String, PromptClues)>,
     /// N12 tag selectors for the authorized root and current prompt.
     release_notes: Option<(String, PromptClues)>,
-    /// C9's explicit repair request, scoped to its working root before the first edit.
-    contention_root: Option<String>,
     review_change: Option<(String, PromptClues)>,
     review_closed: bool,
     release_readiness: Option<(String, PromptClues)>,
@@ -184,6 +182,7 @@ pub enum TaskKind {
     /// C6 (A25): an explicit unit-fix request.
     UnitFix,
     RequirementAudit,
+    Contention,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,6 +192,7 @@ pub enum TaskPayload {
     UnitFix(Vec<String>),
     /// N34's explicit requirement-audit request.
     RequirementAudit,
+    Contention,
 }
 
 impl TaskPayload {
@@ -201,6 +201,7 @@ impl TaskPayload {
             Self::ConfigurationLaunch(_) => TaskKind::ConfigurationLaunch,
             Self::UnitFix(_) => TaskKind::UnitFix,
             Self::RequirementAudit => TaskKind::RequirementAudit,
+            Self::Contention => TaskKind::Contention,
         }
     }
 }
@@ -607,7 +608,6 @@ impl Sessions {
             working.observations.clear();
             working.observation_lines = 0;
             working.profile_conditional_scope = None;
-            working.contention_root = None;
             working.api_declaration = None;
         }
     }
@@ -814,25 +814,6 @@ impl Sessions {
         }
     }
 
-    pub fn set_contention_scope(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.contention_root = clues.fixes_contended_write().then(|| root.to_owned());
-        }
-    }
-
-    pub fn has_contention_scope(&self, key: &SessionKey, root: &str) -> bool {
-        self.records
-            .get(key)
-            .and_then(|r| r.working.as_ref())
-            .is_some_and(|working| working.contention_root.as_deref() == Some(root))
-    }
-
-    pub fn close_contention_scope(&mut self, key: &SessionKey) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.contention_root = None;
-        }
-    }
-
     /// Bind the ordered review selectors to the current worktree.
     pub fn set_review_change(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
@@ -1008,7 +989,6 @@ impl Sessions {
         self.close_configuration_launch(key);
         self.close_change_handoff(key);
         self.close_release_notes(key);
-        self.close_contention_scope(key);
         self.close_release_readiness(key);
         self.close_diagnose_root(key);
         self.close_api_declaration(key);
