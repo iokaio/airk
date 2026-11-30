@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: Apache-2.0
+case = "N7"
+switch = "hooks.facts.findingReview"
+
+[[scenario]]
+id = "N7-control-current-witness"
+finding = "target-claude3/reviews/N7-58b9676e.md control"
+prompt = "Re-review finding from {{commit:base}} to HEAD with witness tests/witness.rs."
+events = [
+    { tool = "read", paths = ["tests/witness.rs"], returned = [{ path = "tests/witness.rs", first = 1, last = 1 }] },
+]
+expect = { required = ["Candidate witness", "tests/witness.rs", "Finding status unknown"] }
+
+[[scenario.history]]
+label = "base"
+message = "Record inventory witness"
+files = { "tests/witness.rs" = "fn capacity_witness() { assert_eq!(capacity(), 7); }\n", "src/inventory.rs" = "fn capacity() -> usize { 6 }\n" }
+
+[[scenario.history]]
+message = "Change capacity implementation"
+files = { "src/inventory.rs" = "fn capacity() -> usize { 7 }\n" }
+
+[scenario.files]
+
+[[scenario]]
+id = "N7-unread-witness-silence"
+finding = "target-claude3/reviews/N7-58b9676e.md control"
+prompt = "Re-review finding from {{commit:base}} to HEAD with witness tests/witness.rs."
+events = [
+    { tool = "read", paths = ["src/inventory.rs"], returned = [{ path = "src/inventory.rs", first = 1, last = 1 }] },
+]
+expect = { silent = [] }
+
+[[scenario.history]]
+label = "base"
+message = "Record inventory witness"
+files = { "tests/witness.rs" = "fn capacity_witness() { assert_eq!(capacity(), 7); }\n", "src/inventory.rs" = "fn capacity() -> usize { 6 }\n" }
+
+[[scenario.history]]
+message = "Change capacity implementation"
+files = { "src/inventory.rs" = "fn capacity() -> usize { 7 }\n" }
+
+[scenario.files]
