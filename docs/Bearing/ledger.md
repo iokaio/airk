@@ -1166,3 +1166,21 @@ Report: `artifacts/bearing/returns/N1-fixture-claude-1.report.md` (`3BAC936F…`
 | `1A-service-codex-1` | Codex | `ctx_6b14d5260b8a` | receipt cache and delivery, `hooks.facts.commandReceipts`, A21 | `target-codex` |
 
 **Separation rule check.** No seat implements a case whose key it sealed. Grok sealed N8, Copilot sealed C7, and Grok will seal N20. The N20 key is still pending. It will be sealed after Grok's C7 block and before N20 is graded.
+
+**History-group design accepted with changes (`history-design-codex3-1`, Codex3).** Summary: `artifacts/bearing/returns/history-design-codex3-1.summary.md`.
+
+- **The fact:** one ephemeral `RevisionHistoryFact` serves N12, N32, N33, N7, C10 and N27.
+- **Conditional vocabulary:** `missing_ref`, `ambiguous_ref`, `ref_moved`, `incomplete_history`, `non_ancestor`, `receipt_mismatch`, `receipt_unbound` and `budget_exhausted`.
+- **Per case:** a default-off switch and an intent.
+- **First slice:** N32 (change handoff).
+
+**Coordinator decisions on the design:**
+- **Reader:** an in-process, read-only Git reader, with no `git` child process. A service-spawned `git` would add a temporary process that the user's one-resident-process decision (10 Nov 2026) does not list. The Git CLI remains only the independent test oracle.
+- **Slice 1 support:** loose and packed refs, peeled tags, and loose and packed commits with OFS/REF deltas through the existing `flate2`. Parent walks only.
+- **Deferred:** tree and revert verification, linked worktrees, alternates, grafts and replace refs, the commit graph, MIDX and SHA-256 repositories. Each returns `incomplete_history` or unsupported.
+- **No new dependency:** there is no SHA-1 crate in the lockfile, so objects are not hash-verified in slice 1. This is recorded as an exception for A22.
+- **Names:** contract decisions A22 (Git evidence) and A23 (history prompt). The switch is `hooks.facts.changeHandoff`, and the intent is `prepare_change_handoff`.
+
+Dispatched `N32-impl-codex3-1` (`ctx_54a22599f052`) in the new target `artifacts/bearing/target-codex3`, with 150 GB reserved.
+
+**Codex2's N20 question.** Prompt clues are retained only when ranking is on. The coordinator allowed one guarded retention hunk in the UserPromptSubmit branch for N20, following C3's `set_configuration_launch` precedent. The `prompt_ranking` gate is unchanged.
