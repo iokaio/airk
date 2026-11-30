@@ -6,24 +6,36 @@
 //! contradicts it:
 //!
 //! - a table row `| \`ENV_NAME\` | \`default\` | ... |` (also the `NAME / _SUFFIX` list form) whose
-//!   name is read exactly once, with a literal or constant-profile default, in non-test Rust code;
-//! - "source version is X.Y.Z" or "current version is X.Y.Z" against the nearest Cargo manifest;
-//! - "requires Rust X.Y" against the nearest `rust-version`.
+//!   name is read exactly once, in non-test, non-comment Rust code, through a verified environment
+//!   read: `env::var(..)` with `unwrap_or`, or a helper defined once whose body reads the
+//!   environment. The setting name's unit suffix, the source's unit and the claimed number's
+//!   plain decimal form must agree exactly, and a constant profile must resolve uniquely;
+//! - "source version is X.Y.Z" or "current version is X.Y.Z" against the nearest manifest binding
+//!   (a literal, or an explicit workspace inheritance);
+//! - "requires Rust X.Y" against the same binding of `rust-version`.
 //!
-//! A correct statement, an unverifiable one and anything under a released version's heading or
-//! scoped by "since", "as of" or "before" gets nothing: a true historical statement needs no
-//! present-version correction, and the release tag is not read here. Output holds paths, lines,
-//! short names and values, never source or prose excerpts. A name or value that looks like a
-//! credential drops the claim.
+//! A correct statement, an unverifiable one, anything under any ancestor heading naming a
+//! released version, a fenced block or HTML comment, or scoped by "since", "as of" or "before"
+//! gets nothing. Any ambiguity, unit mismatch or unreadable eligible source file refuses.
+//! Files are read through an owned directory handle and rechecked by identity before delivery.
+//! Output holds paths, lines, short names and values, never source or prose excerpts or a commit.
+//! A path, name or value that looks like a credential drops the claim.
 
-use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
-use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
+use super::budget::{Resolution, ScanBudget, ScanLimits, StopToken};
+use super::evidence::{Evidence, ReadLimits};
+use super::render::{CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
+use super::{Context, HookReason, HookReply, admit_after_read, generated};
+use airk_core::agent_assist::session::TaskKind;
+use airk_core::agent_assist::{hook::Observation, secret_marker, settings::AssistSettings};
 use airk_core::identity::framed_digest;
+use airk_process::directory::{ObjectIdentity, OpenedDirectory, identity};
 use std::collections::BTreeSet;
+use std::ffi::OsStr;
 use std::fs::File;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 use tokio::time::Instant;
 
 pub(super) const MAX_DOC_BYTES: u64 = 256 * 1024;
@@ -68,10 +80,16 @@ pub(super) fn safe_path(path: &str) -> bool {
             .all(|part| !part.is_empty() && part != "." && part != "..")
 }
 
+/// A path that may be read and shown: contained, and nothing credential-shaped in any part.
+fn shown_path(path: &str) -> bool {
+    safe_path(path) && !secret_marker(path)
+}
+
 /// A short token that cannot carry a credential or break a code span.
 fn safe_value(value: &str) -> bool {
     let lower = value.to_ascii_lowercase();
     (1..=32).contains(&value.len())
+        && !secret_marker(value)
         && value
             .bytes()
             .all(|b| b.is_ascii_alphanumeric() || b"_.:-".contains(&b))
@@ -94,28 +112,44 @@ fn env_name(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
         && !name.split('_').any(|part| SECRET_SEGMENTS.contains(&part))
+        && !secret_marker(name)
+        && !SECRET_SEGMENTS.iter().any(|segment| name.contains(segment))
 }
 
-type Stamp = (u64, Option<SystemTime>);
-
-fn stamp(metadata: &std::fs::Metadata) -> Stamp {
-    (metadata.len(), metadata.modified().ok())
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    identity: ObjectIdentity,
+    size: u64,
+    modified: Option<SystemTime>,
 }
 
-/// Bounded, read-only, contained file access for one resolution.
+impl Stamp {
+    fn of(file: &File) -> io::Result<Self> {
+        let metadata = file.metadata()?;
+        Ok(Self {
+            identity: identity(file)?,
+            size: metadata.len(),
+            modified: metadata.modified().ok(),
+        })
+    }
+}
+
+/// Bounded, read-only file access for one resolution. Every file is opened through an owned
+/// directory handle, which refuses redirected components, and is rechecked by identity.
 pub(super) struct Tree<'a> {
-    root: PathBuf,
+    directory: OpenedDirectory,
     cancel: &'a AtomicBool,
     files: usize,
     bytes: u64,
     pub(super) over: bool,
-    stamps: Vec<(String, PathBuf, Stamp)>,
+    stamps: Vec<(String, Stamp)>,
 }
 
 impl<'a> Tree<'a> {
     pub(super) fn new(root: &Path, cancel: &'a AtomicBool) -> Option<Self> {
+        let root = std::fs::canonicalize(root).ok()?;
         Some(Self {
-            root: std::fs::canonicalize(root).ok()?,
+            directory: OpenedDirectory::open(&root).ok()?,
             cancel,
             files: 0,
             bytes: 0,
@@ -131,114 +165,175 @@ impl<'a> Tree<'a> {
         self.over
     }
 
-    fn read_file(&mut self, absolute: &Path, relative: &str, limit: u64) -> Option<String> {
+    fn parent(&self, relative: &str) -> io::Result<(OpenedDirectory, String)> {
+        if !safe_path(relative) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut parts: Vec<&str> = relative.split('/').collect();
+        let leaf = parts.pop().unwrap_or_default().to_owned();
+        let mut directory = self.directory.clone();
+        for part in parts {
+            directory = directory.open_child(OsStr::new(part))?;
+        }
+        Ok((directory, leaf))
+    }
+
+    fn open(&self, relative: &str) -> io::Result<File> {
+        let (directory, leaf) = self.parent(relative)?;
+        directory.open_file(OsStr::new(&leaf))
+    }
+
+    fn read_file(&mut self, relative: &str, limit: u64) -> Option<String> {
         if self.halted() || self.files >= MAX_FILES {
             self.over = true;
             return None;
         }
-        let before = std::fs::symlink_metadata(absolute).ok()?;
-        if !before.file_type().is_file() || before.len() > limit {
+        let file = self.open(relative).ok()?;
+        let before = Stamp::of(&file).ok()?;
+        if before.size > limit {
             return None;
         }
         let remaining = MAX_TOTAL_BYTES.saturating_sub(self.bytes);
-        if before.len() > remaining {
+        if before.size > remaining {
             self.over = true;
             return None;
         }
         self.files += 1;
-        let file = File::open(absolute).ok()?;
-        let opened = file.metadata().ok()?;
-        if !opened.is_file() || opened.len() != before.len() {
-            return None;
-        }
-        let (read, bytes) = generated::read_bounded(file, limit.min(remaining));
+        let (read, bytes) = generated::read_bounded(&file, limit.min(remaining));
         self.bytes += read;
         let text = String::from_utf8(bytes?).ok()?;
-        let after = std::fs::symlink_metadata(absolute).ok()?;
-        if stamp(&before) != stamp(&after) {
+        if Stamp::of(&file).ok()? != before {
             return None;
         }
-        self.stamps
-            .push((relative.to_owned(), absolute.to_owned(), stamp(&before)));
+        self.stamps.push((relative.to_owned(), before));
         Some(text)
     }
 
     pub(super) fn read(&mut self, relative: &str, limit: u64) -> Option<String> {
-        if !safe_path(relative) {
-            return None;
-        }
-        let absolute = std::fs::canonicalize(self.root.join(relative)).ok()?;
-        if !absolute.starts_with(&self.root) {
-            return None;
-        }
-        self.read_file(&absolute, relative, limit)
+        self.read_file(relative, limit)
     }
 
     /// Every cited file is still the file that was read.
     pub(super) fn current(&self, cited: &[&str]) -> bool {
         !self.cancel.load(Ordering::Relaxed)
             && cited.iter().all(|relative| {
-                self.stamps.iter().any(|(path, absolute, seen)| {
+                self.stamps.iter().any(|(path, seen)| {
                     path == relative
-                        && std::fs::symlink_metadata(absolute)
-                            .is_ok_and(|now| stamp(&now) == *seen)
+                        && self
+                            .open(path)
+                            .ok()
+                            .and_then(|file| Stamp::of(&file).ok())
+                            .is_some_and(|now| now == *seen)
                 })
             })
     }
+}
 
-    /// Non-test Rust sources below `base`, with test items blanked so line numbers hold.
-    fn sources(&mut self, base: &str) -> Option<Vec<(String, String)>> {
-        let start = if base.is_empty() {
-            self.root.clone()
-        } else {
-            let absolute = std::fs::canonicalize(self.root.join(base)).ok()?;
-            absolute.starts_with(&self.root).then_some(absolute)?
-        };
-        let mut found = Vec::new();
-        let mut entries = 0usize;
-        let mut pending = vec![(start, base.to_owned(), 0usize)];
-        while let Some((directory, relative, depth)) = pending.pop() {
-            let mut listing: Vec<_> = std::fs::read_dir(&directory)
-                .ok()?
-                .filter_map(Result::ok)
-                .collect();
-            listing.sort_by_key(|entry| entry.file_name());
-            for entry in listing {
-                entries += 1;
-                if entries > MAX_ENTRIES || self.halted() {
-                    self.over = true;
-                    return None;
+/// Non-test Rust sources below `base`, with test items blanked so line numbers hold. Names are
+/// listed from the folder under the entry budget and every file is read through `files`; a source
+/// file that qualifies but cannot be read leaves the whole set unresolved.
+fn sources(files: &mut Evidence<'_>, budget: &ScanBudget<'_>, base: &str) -> Option<Vec<(String, String)>> {
+    let start = if base.is_empty() {
+        files.root().to_path_buf()
+    } else {
+        if !safe_path(base) {
+            return None;
+        }
+        files.root().join(base)
+    };
+    let mut found = Vec::new();
+    let mut pending = vec![(start, base.to_owned(), 0usize)];
+    while let Some((directory, relative, depth)) = pending.pop() {
+        let names = std::fs::read_dir(&directory).ok()?.filter_map(Result::ok);
+        let mut listing = Vec::new();
+        for entry in budget.iter(names) {
+            listing.push(entry.ok()?);
+        }
+        listing.sort_by_key(|entry| entry.file_name());
+        for entry in listing {
+            let (Ok(kind), Some(name)) = (entry.file_type(), entry.file_name().to_str().map(str::to_owned))
+            else {
+                continue;
+            };
+            let child = if relative.is_empty() { name.clone() } else { format!("{relative}/{name}") };
+            if kind.is_dir() {
+                if depth < MAX_DEPTH && !name.starts_with('.') && !SKIPPED_DIRECTORIES.contains(&name.as_str()) {
+                    pending.push((entry.path(), child, depth + 1));
                 }
-                let (Ok(kind), Some(name)) = (entry.file_type(), entry.file_name().to_str().map(str::to_owned))
-                else {
-                    continue;
-                };
-                let child = if relative.is_empty() {
-                    name.clone()
-                } else {
-                    format!("{relative}/{name}")
-                };
-                if kind.is_dir() {
-                    if depth < MAX_DEPTH
-                        && !name.starts_with('.')
-                        && !SKIPPED_DIRECTORIES.contains(&name.as_str())
-                    {
-                        pending.push((entry.path(), child, depth + 1));
-                    }
-                } else if kind.is_file()
-                    && name.ends_with(".rs")
-                    && name != "tests.rs"
-                    && !name.ends_with("_tests.rs")
-                    && !name.ends_with("_test.rs")
-                    && let Some(text) = self.read_file(&entry.path(), &child, MAX_FILE_BYTES)
-                {
-                    found.push((child, blank_tests(&text)));
-                }
+            } else if kind.is_file()
+                && name.ends_with(".rs")
+                && name != "tests.rs"
+                && !name.ends_with("_tests.rs")
+                && !name.ends_with("_test.rs")
+            {
+                let text = files.load(&child).ok()??;
+                budget.charge_bytes(text.len()).ok()?;
+                found.push((child, blank_tests(&mask_comments(&text))));
             }
         }
-        found.sort();
-        Some(found)
     }
+    found.sort();
+    Some(found)
+}
+
+/// Block comments and trailing or full-line `//` comments replaced by spaces, so offsets and
+/// lines hold. Doc comments (`///`) stay for the frozen-profile note; lookups skip them.
+fn mask_comments(text: &str) -> String {
+    let b = text.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let (mut i, mut block, mut string) = (0, 0usize, false);
+    while i < b.len() {
+        let c = b[i];
+        let next = b.get(i + 1).copied();
+        if block > 0 {
+            if c == b'*' && next == Some(b'/') {
+                block -= 1;
+                out.extend(b"  ");
+                i += 2;
+            } else if c == b'/' && next == Some(b'*') {
+                block += 1;
+                out.extend(b"  ");
+                i += 2;
+            } else {
+                out.push(if c == b'\n' { b'\n' } else { b' ' });
+                i += 1;
+            }
+        } else if string {
+            out.push(c);
+            if c == b'\\' && i + 1 < b.len() {
+                out.push(b[i + 1]);
+                i += 2;
+                continue;
+            }
+            string = c != b'"';
+            i += 1;
+        } else if c == b'"' {
+            string = true;
+            out.push(c);
+            i += 1;
+        } else if c == b'\'' && (next == Some(b'\\') || b.get(i + 2) == Some(&b'\'')) {
+            let end = b[i + 2..].iter().position(|x| *x == b'\'').map_or(b.len(), |p| i + 3 + p);
+            out.extend_from_slice(&b[i..end.min(b.len())]);
+            i = end.min(b.len());
+        } else if c == b'/' && next == Some(b'*') {
+            block = 1;
+            out.extend(b"  ");
+            i += 2;
+        } else if c == b'/' && next == Some(b'/') {
+            let doc = b.get(i + 2) == Some(&b'/') && b.get(i + 3) != Some(&b'/');
+            let end = b[i..].iter().position(|x| *x == b'\n').map_or(b.len(), |p| i + p);
+            if doc {
+                out.extend_from_slice(&b[i..end]);
+            } else {
+                out.extend(std::iter::repeat_n(b' ', end - i));
+            }
+            i = end;
+        } else {
+            out.push(c);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).unwrap_or_default()
 }
 
 /// `#[cfg(test)]` items replaced by empty lines.
@@ -351,8 +446,47 @@ fn evaluate(expr: &str, file: &str) -> Option<(u64, bool)> {
         .map(|value| (value, false))
 }
 
-/// The one exact quoted occurrence of `name` outside test code and its default.
-fn lookup(sources: &[(String, String)], name: &str) -> Option<Site> {
+/// Whether `callee` is a function defined once in non-test code whose body reads the process
+/// environment.
+fn reads_environment(sources: &[(String, String)], callee: &str) -> bool {
+    let definition = format!("fn {callee}");
+    let mut defined: Vec<&str> = Vec::new();
+    for (_, text) in sources {
+        for (at, _) in text.match_indices(&definition) {
+            let after = text[at + definition.len()..].chars().next();
+            let before = text[..at].chars().next_back();
+            if matches!(after, Some('(' | '<')) && before.is_none_or(|c| !(c.is_alphanumeric() || c == '_')) {
+                defined.push(&text[at..]);
+            }
+        }
+    }
+    let [body] = defined.as_slice() else {
+        return false;
+    };
+    let Some(open) = body.find('{') else {
+        return false;
+    };
+    let mut depth = 0i64;
+    let mut end = body.len();
+    for (index, c) in body[open..].char_indices() {
+        match c {
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    end = open + index;
+                    break;
+                }
+            }
+            _ => {}
+        }
+    }
+    body[open..end].contains("env::var(") || body[open..end].contains("env::var_os(")
+}
+
+/// The one exact quoted occurrence of `name` outside test code and comments, read as an
+/// environment default through a verified shape, and its default.
+fn lookup(sources: &[(String, String)], name: &str, token: StopToken<'_>) -> Option<Site> {
     let quoted = format!("\"{name}\"");
     let mut hits = sources.iter().flat_map(|(path, text)| {
         text.match_indices(&quoted)
@@ -363,15 +497,20 @@ fn lookup(sources: &[(String, String)], name: &str) -> Option<Site> {
             .map(move |(at, _)| (path, text, at))
     });
     let (path, text, at) = hits.next()?;
-    if hits.next().is_some() {
+    if hits.next().is_some() || token.checkpoint().is_err() {
         return None;
     }
     let before = text[..at].trim_end();
     let function = before.strip_suffix('(')?.trim_end();
-    let function = function
-        .rsplit(|c: char| !(c.is_alphanumeric() || c == '_'))
-        .next()
-        .filter(|f| !f.is_empty())?;
+    let name_start = function
+        .rfind(|c: char| !(c.is_alphanumeric() || c == '_'))
+        .map_or(0, |i| i + 1);
+    let callee = &function[name_start..];
+    if callee.is_empty() {
+        return None;
+    }
+    let direct = callee == "var" && function[..name_start].ends_with("env::");
+    let function = callee;
     let rest = text[at + quoted.len()..].trim_start();
     let mut site = Site {
         path: path.clone(),
@@ -381,6 +520,9 @@ fn lookup(sources: &[(String, String)], name: &str) -> Option<Site> {
         frozen: None,
     };
     if let Some(after) = rest.strip_prefix(',') {
+        if direct || function == "var" || !reads_environment(sources, function) {
+            return None;
+        }
         let arg = argument(after);
         if let Some(text) = literal(arg) {
             site.actual = Actual::Text(text);
@@ -398,16 +540,31 @@ fn lookup(sources: &[(String, String)], name: &str) -> Option<Site> {
             {
                 return None;
             }
+            // The binding must be the only one of that name in the enclosing function.
             let binding = format!("let {variable} = ");
-            let definition = &text[text[..at].rfind(&binding)? + binding.len()..];
+            let function_start = text[..at].rfind("fn ")?;
+            let scope = &text[function_start..at];
+            if scope.matches(&binding).count() != 1 {
+                return None;
+            }
+            let definition = &scope[scope.find(&binding)? + binding.len()..];
             let constant = definition[..definition.find(';')?].trim();
             let mut parts: Vec<&str> = constant.split("::").collect();
-            let (name, owner) = (parts.pop()?, parts.pop()?);
-            let (def_path, def_text, def_at) = sources.iter().find_map(|(p, t)| {
-                let impl_at = t.find(&format!("impl {owner} {{"))?;
-                let at = impl_at + t[impl_at..].find(&format!("const {name}:"))?;
-                Some((p, t, at))
-            })?;
+            let (const_name, owner) = (parts.pop()?, parts.pop()?);
+            let header = format!("impl {owner} {{");
+            let mut owners = sources.iter().flat_map(|(p, t)| {
+                t.match_indices(&header).map(move |(at, _)| (p, t, at))
+            });
+            let ((def_path, def_text, impl_at), None) = (owners.next()?, owners.next()) else {
+                return None;
+            };
+            let impl_body = &def_text[impl_at..];
+            let impl_body = &impl_body[..impl_body.find("\n}").unwrap_or(impl_body.len())];
+            let marker = format!("const {const_name}:");
+            if impl_body.matches(&marker).count() != 1 {
+                return None;
+            }
+            let def_at = impl_at + impl_body.find(&marker)?;
             let body = &def_text[def_at..];
             let body = &body[..body.find("\n    };")?];
             let prefix = format!("{field}:");
@@ -417,9 +574,14 @@ fn lookup(sources: &[(String, String)], name: &str) -> Option<Site> {
             let (value, is_seconds) = evaluate(expr, def_text)?;
             let field_line = def_text[..def_at].lines().count() as u32
                 + body.lines().position(|l| l.trim().starts_with(&prefix))? as u32;
-            site.actual = if function.contains("mebibytes") && !is_seconds {
+            // The unit in the name, the helper and the constant must agree exactly.
+            site.actual = if name.ends_with("_MIB") && function.contains("mebibytes") && !is_seconds && !seconds {
                 Actual::Number(value.checked_div(1024 * 1024).filter(|_| value % (1024 * 1024) == 0)?)
-            } else if is_seconds == seconds {
+            } else if (name.ends_with("_SECS") || name.ends_with("_SECONDS"))
+                && !function.contains("mebibytes")
+                && is_seconds == seconds
+                && (is_seconds || field.contains("sec"))
+            {
                 Actual::Number(value)
             } else {
                 return None;
@@ -438,7 +600,10 @@ fn lookup(sources: &[(String, String)], name: &str) -> Option<Site> {
         }
         return Some(site);
     }
-    // `var("NAME").as_deref().unwrap_or("default")` on one statement.
+    // `var("NAME").as_deref().unwrap_or("default")` on one statement, through `env::var` itself.
+    if !direct {
+        return None;
+    }
     let mut chain = rest.strip_prefix(')')?;
     loop {
         chain = chain.trim_start();
@@ -456,9 +621,13 @@ fn lookup(sources: &[(String, String)], name: &str) -> Option<Site> {
     Some(site)
 }
 
-/// Whether the documented and actual defaults are comparable, and equal.
+/// Whether the documented and actual defaults are comparable, and equal. A number must be written
+/// as a plain decimal in the same form as the source.
 fn same_default(claimed: &str, actual: &Actual) -> Option<bool> {
     let claimed_number = claimed.parse::<u64>().ok();
+    if claimed_number.is_some() && (claimed.len() > 1 && claimed.starts_with('0') || claimed.starts_with('+')) {
+        return None;
+    }
     let actual_number = match actual {
         Actual::Number(n) => Some(*n),
         Actual::Text(text) => text.parse().ok(),
@@ -553,21 +722,56 @@ fn release_scoped(lines: &[&str], index: usize) -> bool {
     if SCOPING_WORDS.iter().any(|word| own.contains(word)) {
         return true;
     }
-    lines[..index]
-        .iter()
-        .rev()
-        .find(|l| l.starts_with('#'))
-        .is_some_and(|heading| {
-            has_version(heading) && !heading.to_ascii_lowercase().contains("unreleased")
-        })
+    // Every ancestor heading counts, not only the nearest one.
+    let mut level = usize::MAX;
+    for line in lines[..index].iter().rev() {
+        let depth = line.bytes().take_while(|b| *b == b'#').count();
+        if depth == 0 || !line.as_bytes().get(depth).is_some_and(u8::is_ascii_whitespace) || depth >= level {
+            continue;
+        }
+        level = depth;
+        if has_version(line) && !line.to_ascii_lowercase().contains("unreleased") {
+            return true;
+        }
+    }
+    false
+}
+
+/// Lines inside fenced code blocks or HTML comments never state a current claim.
+fn hidden_lines(lines: &[&str]) -> Vec<bool> {
+    let mut hidden = Vec::with_capacity(lines.len());
+    let (mut fence, mut comment) = (false, false);
+    for line in lines {
+        let trimmed = line.trim_start();
+        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+            fence = !fence;
+            hidden.push(true);
+            continue;
+        }
+        let was = comment;
+        if !fence {
+            if trimmed.contains("<!--") && !trimmed.contains("-->") {
+                comment = true;
+            }
+            if comment && trimmed.contains("-->") {
+                comment = false;
+            }
+        }
+        hidden.push(fence || was || comment || trimmed.starts_with("<!--"));
+    }
+    hidden
 }
 
 fn recognize(doc: &str, seen: &BTreeSet<u32>) -> Vec<Claim> {
     let lines: Vec<&str> = doc.lines().collect();
+    let hidden = hidden_lines(&lines);
     let mut claims = Vec::new();
     for (index, line) in lines.iter().enumerate() {
         let number = index as u32 + 1;
-        if !seen.contains(&number) || release_scoped(&lines, index) {
+        if claims.len() >= 24 {
+            break;
+        }
+        if !seen.contains(&number) || hidden[index] || release_scoped(&lines, index) {
             continue;
         }
         let lower = line.to_ascii_lowercase();
@@ -599,7 +803,7 @@ fn row(line: &str, number: u32) -> Option<Row> {
         return None;
     }
     let spans = backticks(&cells[0]);
-    if spans.is_empty() || !only_spans(&cells[0]) || !env_name(spans[0]) {
+    if spans.is_empty() || spans.len() > 6 || !only_spans(&cells[0]) || !env_name(spans[0]) {
         return None;
     }
     if !spans[1..]
@@ -643,7 +847,7 @@ struct Mismatch {
 }
 
 /// The mismatching names of one row; empty when every default is correct or unverifiable.
-fn check_row(row: &Row, sources: &[(String, String)]) -> Vec<Mismatch> {
+fn check_row(row: &Row, sources: &[(String, String)], token: StopToken<'_>) -> Vec<Mismatch> {
     let named = |name: &str| sources.iter().any(|(_, t)| t.contains(&format!("\"{name}\"")));
     let names: Vec<String> = if row.names.len() == 1 {
         row.names.clone()
@@ -661,14 +865,17 @@ fn check_row(row: &Row, sources: &[(String, String)]) -> Vec<Mismatch> {
     };
     let mut found = Vec::new();
     for (name, claimed) in names.iter().zip(&row.claimed) {
-        let Some(site) = lookup(sources, name) else {
+        if token.checkpoint().is_err() {
+            return Vec::new();
+        }
+        let Some(site) = lookup(sources, name, token) else {
             continue;
         };
         if same_default(claimed, &site.actual) == Some(false)
             && safe_value(claimed)
             && let Some(actual) = site.actual.shown()
-            && safe_path(&site.path)
-            && site.via.as_ref().is_none_or(|(p, _)| safe_path(p))
+            && shown_path(&site.path)
+            && site.via.as_ref().is_none_or(|(p, _)| shown_path(p))
         {
             found.push(Mismatch { name: name.clone(), claimed: claimed.clone(), actual, site });
         }
@@ -676,51 +883,72 @@ fn check_row(row: &Row, sources: &[(String, String)]) -> Vec<Mismatch> {
     found
 }
 
-struct Qualifiers(Vec<String>);
+#[derive(PartialEq, Eq)]
+enum Keep {
+    Allowed(Vec<String>),
+    AppliesTo(String),
+    Provisional,
+    OffByDefault,
+    Floor(u64),
+    Platforms(Vec<&'static str>),
+    FailClosed { stable: bool, line: u32 },
+    Requires { name: String, value: String, target: String, path: String, first: u32, last: u32 },
+    Frozen { path: String, line: u32 },
+    Unreleased,
+    ToolchainPin,
+}
+
+struct Qualifiers(Vec<Keep>);
 
 impl Qualifiers {
-    fn add(&mut self, text: String) {
-        if !self.0.contains(&text) {
-            self.0.push(text);
+    fn add(&mut self, keep: Keep) {
+        if !self.0.contains(&keep) {
+            self.0.push(keep);
         }
     }
 }
 
 fn row_qualifiers(
     row: &Row,
-    doc_path: &str,
     lines: &[&str],
     found: &[Mismatch],
     sources: &[(String, String)],
-) -> Vec<String> {
+) -> Vec<Keep> {
     let mut kept = Qualifiers(Vec::new());
     if !row.allowed.is_empty() {
-        kept.add(format!("allowed values {}", row.allowed.join("|")));
+        kept.add(Keep::Allowed(row.allowed.clone()));
     }
     let prose = row.prose.as_str();
     if let Some(at) = prose.find("` only")
         && let Some(span) = backticks(&prose[..at + 1]).last().filter(|s| safe_value(s))
     {
-        kept.add(format!("applies to {span} only"));
+        kept.add(Keep::AppliesTo((*span).to_owned()));
     }
     let lower = prose.to_ascii_lowercase();
-    if lower.contains("provisional") {
-        kept.add("documented as provisional".to_owned());
+    let affirmed = |word: &str| {
+        lower.match_indices(word).any(|(at, _)| {
+            let before = lower[..at].trim_end();
+            !(lower[..at].ends_with("non-")
+                || ["not", "no longer", "isn't", "was", "never"].iter().any(|n| before.ends_with(n)))
+        })
+    };
+    if affirmed("provisional") {
+        kept.add(Keep::Provisional);
     }
-    if lower.contains("off by default") {
-        kept.add("documented as off by default".to_owned());
+    if affirmed("off by default") {
+        kept.add(Keep::OffByDefault);
     }
     if let Some(at) = lower.find("floor ")
         && let Some(n) = integer(lower[at + 6..].split(|c: char| !c.is_ascii_digit()).next().unwrap_or(""))
     {
-        kept.add(format!("floor {n}"));
+        kept.add(Keep::Floor(n));
     }
-    let platforms: Vec<&str> = ["Linux", "Windows", "macOS"]
+    let platforms: Vec<&'static str> = ["Linux", "Windows", "macOS"]
         .into_iter()
         .filter(|p| prose.contains(p))
         .collect();
     if !platforms.is_empty() {
-        kept.add(format!("platform note for {}", platforms.join(", ")));
+        kept.add(Keep::Platforms(platforms));
     }
     let index = row.line as usize - 1;
     let section: Vec<(usize, &&str)> = lines[..index]
@@ -735,11 +963,7 @@ fn row_qualifiers(
         l.contains("fail closed") || l.contains("fails closed")
     }) {
         let stable = text.to_ascii_lowercase().contains("stable");
-        kept.add(format!(
-            "section states {}fail-closed behavior ({doc_path}:{})",
-            if stable { "a stable contract with " } else { "" },
-            at + 1
-        ));
+        kept.add(Keep::FailClosed { stable, line: *at as u32 + 1 });
     }
     for item in found {
         let (_, text) = match sources.iter().find(|(p, _)| *p == item.site.path) {
@@ -766,15 +990,21 @@ fn row_qualifiers(
                 } else {
                     offset + 1
                 };
-                let span = if first == offset + 1 { format!("{first}") } else { format!("{first}-{}", offset + 1) };
-                kept.add(format!("{}={value} requires {target} ({}:{span})", item.name, item.site.path));
+                kept.add(Keep::Requires {
+                    name: item.name.clone(),
+                    value,
+                    target,
+                    path: item.site.path.clone(),
+                    first: first as u32,
+                    last: offset as u32 + 1,
+                });
                 break;
             }
         }
         if let (Some(line), Some((path, _))) = (item.site.frozen, &item.site.via)
-            && lower.contains("provisional")
+            && affirmed("provisional")
         {
-            kept.add(format!("source comment calls the profile frozen ({path}:{line}); owner to reconcile"));
+            kept.add(Keep::Frozen { path: path.clone(), line });
         }
     }
     kept.0
@@ -792,31 +1022,53 @@ fn numbers(version: &str) -> Option<[u64; 3]> {
     parts.next().is_none().then_some(out)
 }
 
-/// The nearest manifest value of `key` at or above `directory`: path, line and value.
-fn manifest(tree: &mut Tree<'_>, directory: &str, key: &str) -> Option<(String, u32, String)> {
+/// The manifest value of `key` bound to `directory`: the nearest manifest decides. A literal in
+/// `[package]` wins, `key.workspace = true` climbs to the workspace declaration, and a manifest
+/// that does neither refuses.
+fn manifest(files: &mut Evidence<'_>, directory: &str, key: &str) -> Option<(String, u32, String)> {
     let mut dir = directory.to_owned();
+    let mut inheriting = false;
     loop {
         let path = if dir.is_empty() { "Cargo.toml".to_owned() } else { format!("{dir}/Cargo.toml") };
-        if let Some(text) = tree.read(&path, MAX_FILE_BYTES) {
+        let loaded = files.load(&path).ok()?;
+        if let Some(text) = loaded {
             let mut section = String::new();
-            let mut inherited = false;
+            let (mut has_package, mut inherits) = (false, false);
+            let mut package_value = None;
+            let mut workspace_value = None;
+            let mut has_workspace = false;
             for (index, line) in text.lines().enumerate() {
                 let line = line.trim();
                 if let Some(name) = line.strip_prefix('[').and_then(|l| l.strip_suffix(']')) {
                     section = name.trim().to_owned();
-                } else if matches!(section.as_str(), "package" | "workspace.package")
-                    && let Some((k, v)) = line.split_once('=')
-                {
+                    has_package |= section == "package";
+                    has_workspace |= section == "workspace.package" || section == "workspace";
+                } else if let Some((k, v)) = line.split_once('=') {
                     let (k, v) = (k.trim(), v.trim());
-                    if k == key
-                        && let Some(value) = literal(v.split('#').next().unwrap_or("").trim())
+                    let value = literal(v.split('#').next().unwrap_or("").trim());
+                    if section == "package" {
+                        if k == key && let Some(value) = value {
+                            package_value = Some((index as u32 + 1, value));
+                        }
+                        inherits |= k == format!("{key}.workspace") && v == "true";
+                    } else if section == "workspace.package" && k == key
+                        && let Some(value) = value
                     {
-                        return Some((path, index as u32 + 1, value));
+                        workspace_value = Some((index as u32 + 1, value));
                     }
-                    inherited |= k == format!("{key}.workspace") && v == "true";
                 }
             }
-            let _ = inherited;
+            if !inheriting && let Some((line, value)) = package_value {
+                return Some((path, line, value));
+            }
+            if has_package && !inheriting {
+                if !inherits {
+                    return None;
+                }
+                inheriting = true;
+            } else if let (true, Some((line, value))) = (has_workspace, workspace_value) {
+                return Some((path, line, value));
+            }
         }
         if dir.is_empty() {
             return None;
@@ -872,34 +1124,49 @@ pub(super) fn head_commit(root: &Path) -> Option<String> {
     Some(id[..7].to_owned())
 }
 
-struct Prepared {
-    worktree: PathBuf,
-    text: String,
+struct Shown {
+    style: CitationStyle,
+    prefix: bool,
+    limit: usize,
 }
 
-struct Evidence {
+enum Subject {
+    Env(String),
+    Version,
+    Rust,
+}
+
+struct Finding {
     doc_line: u32,
-    subject: String,
+    subject: Subject,
     claimed: String,
     actual: String,
-    at: String,
-    via: Option<String>,
+    at: (String, u32),
+    via: Option<(String, u32)>,
 }
 
-fn prepare(
-    root: &Path,
-    wiki: bool,
-    prefix: bool,
-    returned: &[Observation],
-    cancel: &AtomicBool,
-) -> Option<Prepared> {
-    let mut tree = Tree::new(root, cancel)?;
-    let mut cited: BTreeSet<String> = BTreeSet::new();
-    let mut groups: Vec<(Vec<Evidence>, Vec<String>)> = Vec::new();
+struct Group {
+    findings: Vec<Finding>,
+    kept: Vec<Keep>,
+}
+
+fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
+    let token = budget.token();
+    let mut files = Evidence::open(
+        root,
+        token,
+        ReadLimits { files: MAX_FILES, file_bytes: MAX_FILE_BYTES, total_bytes: MAX_TOTAL_BYTES },
+    )
+    .ok()?;
+    let mut groups: Vec<Group> = Vec::new();
     let mut count = 0;
-    let doc_path = returned.iter().find(|o| is_prose(&o.path))?.path.clone();
+    let doc_path = returned.iter().find(|o| is_prose(&o.path) && shown_path(&o.path))?.path.clone();
     let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc_path).cloned().collect();
-    let doc = tree.read(&doc_path, MAX_DOC_BYTES)?;
+    let doc = files.load(&doc_path).ok()??;
+    if doc.len() as u64 > MAX_DOC_BYTES {
+        return None;
+    }
+    budget.charge_bytes(doc.len()).ok()?;
     let seen = generated::observed_lines(&doc, &observed)?;
     let claims = recognize(&doc, &seen);
     if claims.is_empty() {
@@ -907,120 +1174,221 @@ fn prepare(
     }
     let doc_dir = doc_path.rsplit_once('/').map_or("", |(d, _)| d).to_owned();
     let lines: Vec<&str> = doc.lines().collect();
-    let mut sources: Option<Vec<(String, String)>> = None;
+    let mut found_sources: Option<Vec<(String, String)>> = None;
     for claim in &claims {
+        token.checkpoint().ok()?;
         if count >= MAX_MISMATCHES {
             break;
         }
         match claim {
             Claim::Row(row) => {
-                if sources.is_none() {
-                    let base = source_base(&mut tree, &doc_dir);
-                    sources = Some(tree.sources(&base)?);
+                if found_sources.is_none() {
+                    let base = source_base(&mut files, &doc_dir)?;
+                    found_sources = Some(sources(&mut files, budget, &base)?);
                 }
-                let sources = sources.as_ref()?;
-                let found = check_row(row, sources);
+                let found_sources = found_sources.as_ref()?;
+                let found = check_row(row, found_sources, token);
+                token.checkpoint().ok()?;
                 if found.is_empty() {
                     continue;
                 }
-                let kept = row_qualifiers(row, &doc_path, &lines, &found, sources);
-                let mut evidence = Vec::new();
+                let kept = row_qualifiers(row, &lines, &found, found_sources);
+                let mut findings = Vec::new();
                 for item in found.into_iter().take(MAX_MISMATCHES - count) {
-                    cited.insert(item.site.path.clone());
-                    if let Some((path, _)) = &item.site.via {
-                        cited.insert(path.clone());
-                    }
-                    evidence.push(Evidence {
+                    findings.push(Finding {
                         doc_line: row.line,
-                        subject: item.name,
+                        subject: Subject::Env(item.name),
                         claimed: item.claimed,
                         actual: item.actual,
-                        at: format!("{}:{}", item.site.path, item.site.line),
-                        via: item.site.via.map(|(p, l)| format!("{p}:{l}")),
+                        at: (item.site.path, item.site.line),
+                        via: item.site.via,
                     });
                     count += 1;
                 }
-                groups.push((evidence, kept));
+                groups.push(Group { findings, kept });
             }
             Claim::Version { line, claimed, unreleased } => {
-                let Some((path, at, actual)) = manifest(&mut tree, &doc_dir, "version") else { continue };
-                if numbers(claimed).zip(numbers(&actual)).is_some_and(|(a, b)| a != b)
-                    && safe_value(claimed)
-                    && safe_value(&actual)
-                {
-                    cited.insert(path.clone());
-                    let kept = if *unreleased { vec!["documented as unreleased".to_owned()] } else { Vec::new() };
-                    groups.push((vec![Evidence {
-                        doc_line: *line,
-                        subject: "source version".to_owned(),
-                        claimed: claimed.clone(),
-                        actual,
-                        at: format!("{path}:{at}"),
-                        via: None,
-                    }], kept));
+                let Some((path, at, actual)) = manifest(&mut files, &doc_dir, "version") else { continue };
+                if numbers(claimed).zip(numbers(&actual)).is_some_and(|(a, b)| a != b) {
+                    let kept = if *unreleased { vec![Keep::Unreleased] } else { Vec::new() };
+                    groups.push(Group {
+                        findings: vec![Finding {
+                            doc_line: *line,
+                            subject: Subject::Version,
+                            claimed: claimed.clone(),
+                            actual,
+                            at: (path, at),
+                            via: None,
+                        }],
+                        kept,
+                    });
                     count += 1;
                 }
             }
             Claim::Rust { line, claimed } => {
-                let Some((path, at, actual)) = manifest(&mut tree, &doc_dir, "rust-version") else { continue };
-                if numbers(claimed).zip(numbers(&actual)).is_some_and(|(a, b)| a != b)
-                    && safe_value(claimed)
-                    && safe_value(&actual)
-                {
-                    cited.insert(path.clone());
-                    groups.push((vec![Evidence {
-                        doc_line: *line,
-                        subject: "required Rust".to_owned(),
-                        claimed: claimed.clone(),
-                        actual,
-                        at: format!("{path}:{at}"),
-                        via: None,
-                    }], vec!["a minimum toolchain pin (rust-version)".to_owned()]));
+                let Some((path, at, actual)) = manifest(&mut files, &doc_dir, "rust-version") else { continue };
+                if numbers(claimed).zip(numbers(&actual)).is_some_and(|(a, b)| a != b) {
+                    groups.push(Group {
+                        findings: vec![Finding {
+                            doc_line: *line,
+                            subject: Subject::Rust,
+                            claimed: claimed.clone(),
+                            actual,
+                            at: (path, at),
+                            via: None,
+                        }],
+                        kept: vec![Keep::ToolchainPin],
+                    });
                     count += 1;
                 }
             }
         }
     }
-    if groups.is_empty() {
-        return None;
+    let mut text = FactText::new(shown.limit);
+    text.literal("Fact check")?;
+    if shown.prefix {
+        text.literal(" (AIRK, read from the working folder)")?;
     }
-    cited.insert(doc_path.clone());
-    let cited: Vec<&str> = cited.iter().map(String::as_str).collect();
-    let worktree = std::fs::canonicalize(root).ok()?;
-    if tree.over || !tree.current(&cited) {
-        return None;
-    }
-    let p = |path: &str| if wiki { format!("[[{path}]]") } else { format!("`{path}`") };
-    let label = match (prefix, head_commit(&worktree)) {
-        (true, Some(commit)) => format!(" (AIRK, working copy at commit {commit})"),
-        (true, None) => " (AIRK, read from the working folder)".to_owned(),
-        (false, Some(commit)) => format!(" (commit {commit})"),
-        (false, None) => String::new(),
-    };
-    let mut text = format!("Fact check{label}: the source contradicts what {} states.", p(&doc_path));
-    for (evidence, kept) in &groups {
-        for item in evidence {
-            let via = item.via.as_deref().map_or(String::new(), |v| format!(", constant at {}", p(v)));
-            text.push_str(&format!(
-                "\n- {}:{} {}: documented `{}`, source `{}` at {}{via}.",
-                p(&doc_path), item.doc_line, item.subject, item.claimed, item.actual, p(&item.at),
-            ));
+    text.literal(": the source contradicts what ")?;
+    text.push(&render_citation(&doc_path, None, shown.style)?)?;
+    text.literal(" states.")?;
+    let mut written = 0;
+    for group in &groups {
+        // A group whose text cannot be rendered safely is dropped whole.
+        let mut probe = FactText::new(shown.limit);
+        if !group.findings.iter().all(|f| write_finding(&mut probe, f, &doc_path, shown.style).is_some()) {
+            continue;
         }
+        for finding in &group.findings {
+            write_finding(&mut text, finding, &doc_path, shown.style)?;
+        }
+        let kept: Vec<&Keep> = group
+            .kept
+            .iter()
+            .filter(|keep| write_keep(&mut FactText::new(shown.limit), keep, &doc_path, shown.style).is_some())
+            .collect();
         if !kept.is_empty() {
-            text.push_str(&format!("\n  Keep: {}.", kept.join("; ")));
+            text.literal("\n  Keep: ")?;
+            for (index, keep) in kept.iter().enumerate() {
+                if index > 0 {
+                    text.literal("; ")?;
+                }
+                write_keep(&mut text, keep, &doc_path, shown.style)?;
+            }
+            text.literal(".")?;
         }
+        written += 1;
     }
-    Some(Prepared { worktree, text })
+    if written == 0 {
+        return None;
+    }
+    text.finish(files.verify_cited(root)?)
+}
+
+fn cite(path: &str, line: u32, style: CitationStyle) -> Option<Guarded<String>> {
+    render_citation(path, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), style)
+}
+
+fn write_finding(out: &mut FactText, finding: &Finding, doc_path: &str, style: CitationStyle) -> Option<()> {
+    out.literal("\n- ")?;
+    out.push(&render_citation(
+        doc_path,
+        Some(LineAnchor { first: u64::from(finding.doc_line), through: None, outside: true }),
+        style,
+    )?)?;
+    out.literal(" ")?;
+    match &finding.subject {
+        Subject::Env(name) => out.push(&render_token(TokenKind::Identifier, name)?)?,
+        Subject::Version => out.literal("source version")?,
+        Subject::Rust => out.literal("required Rust")?,
+    }
+    out.literal(": documented `")?;
+    out.push(&render_token(TokenKind::Value, &finding.claimed)?)?;
+    out.literal("`, source `")?;
+    out.push(&render_token(TokenKind::Value, &finding.actual)?)?;
+    out.literal("` at ")?;
+    out.push(&cite(&finding.at.0, finding.at.1, style)?)?;
+    if let Some((path, line)) = &finding.via {
+        out.literal(", constant at ")?;
+        out.push(&cite(path, *line, style)?)?;
+    }
+    out.literal(".")
+}
+
+fn write_keep(out: &mut FactText, keep: &Keep, doc_path: &str, style: CitationStyle) -> Option<()> {
+    match keep {
+        Keep::Allowed(values) => {
+            out.literal("allowed values ")?;
+            for (index, value) in values.iter().enumerate() {
+                if index > 0 {
+                    out.literal("|")?;
+                }
+                out.push(&render_token(TokenKind::Value, value)?)?;
+            }
+            Some(())
+        }
+        Keep::AppliesTo(value) => {
+            out.literal("applies to ")?;
+            out.push(&render_token(TokenKind::Value, value)?)?;
+            out.literal(" only")
+        }
+        Keep::Provisional => out.literal("documented as provisional"),
+        Keep::OffByDefault => out.literal("documented as off by default"),
+        Keep::Floor(n) => {
+            out.literal("floor ")?;
+            out.push(&render_token(TokenKind::Value, &n.to_string())?)
+        }
+        Keep::Platforms(names) => {
+            out.literal("platform note for ")?;
+            for (index, name) in names.iter().enumerate() {
+                if index > 0 {
+                    out.literal(", ")?;
+                }
+                out.literal(name)?;
+            }
+            Some(())
+        }
+        Keep::FailClosed { stable, line } => {
+            out.literal("section states ")?;
+            if *stable {
+                out.literal("a stable contract with ")?;
+            }
+            out.literal("fail-closed behavior (")?;
+            out.push(&cite(doc_path, *line, style)?)?;
+            out.literal(")")
+        }
+        Keep::Requires { name, value, target, path, first, last } => {
+            out.push(&render_token(TokenKind::Identifier, name)?)?;
+            out.literal("=")?;
+            out.push(&render_token(TokenKind::Value, value)?)?;
+            out.literal(" requires ")?;
+            out.push(&render_token(TokenKind::Identifier, target)?)?;
+            out.literal(" (")?;
+            let anchor = LineAnchor { first: u64::from(*first), through: (last > first).then_some(u64::from(*last)), outside: false };
+            out.push(&render_citation(path, Some(anchor), style)?)?;
+            out.literal(")")
+        }
+        Keep::Frozen { path, line } => {
+            out.literal("source comment calls the profile frozen (")?;
+            out.push(&cite(path, *line, style)?)?;
+            out.literal("); owner to reconcile")
+        }
+        Keep::Unreleased => out.literal("documented as unreleased"),
+        Keep::ToolchainPin => out.literal("a minimum toolchain pin (rust-version)"),
+    }
 }
 
 /// The package directory the documented names belong to: the nearest manifest directory at or
 /// above the document, or the document's own directory.
-fn source_base(tree: &mut Tree<'_>, doc_dir: &str) -> String {
+fn source_base(files: &mut Evidence<'_>, doc_dir: &str) -> Option<String> {
     let mut dir = doc_dir.to_owned();
     loop {
         let manifest = if dir.is_empty() { "Cargo.toml".to_owned() } else { format!("{dir}/Cargo.toml") };
-        if tree.root.join(&manifest).is_file() || dir.is_empty() {
-            return if tree.root.join(&manifest).is_file() { dir } else { doc_dir.to_owned() };
+        if files.load(&manifest).ok()?.is_some() {
+            return Some(dir);
+        }
+        if dir.is_empty() {
+            return Some(doc_dir.to_owned());
         }
         dir = dir.rsplit_once('/').map_or(String::new(), |(parent, _)| parent.to_owned());
     }
@@ -1030,9 +1398,10 @@ pub(super) fn is_prose(path: &str) -> bool {
     path.ends_with(".md") || path.ends_with(".markdown")
 }
 
-/// Whether this event may start a fact check: the switch, an open request and a prose read.
-fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]) -> bool {
-    settings.fact_claim_sources && requested && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
+/// Whether this event may start a fact check: the switch and a prose read. The open request is
+/// the installed `ClaimCheck` slot.
+fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
+    settings.fact_claim_sources && returned.iter().any(|o| is_prose(&o.path) && shown_path(&o.path))
 }
 
 pub(in crate::service_runtime::agent_hooks) async fn after_read(
@@ -1043,42 +1412,55 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     deadline: Instant,
 ) -> Option<anyhow::Result<HookReply>> {
     let ticket = cx.ticket.as_ref()?;
-    {
+    let slot_id = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket)
-            || !admitted(cx.s, hooks.sessions.claim_check(cx.key, root), returned)
-        {
+        let slot = hooks.sessions.task_slot(cx.key, TaskKind::ClaimCheck, root)?;
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, returned) {
             return None;
         }
-    }
+        slot.id
+    };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    if Instant::now() >= deadline {
-        return Some(Ok(HookReply::nothing(HookReason::Late)));
-    }
+    let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+        return nothing();
+    };
+    let cutoff = job.deadline();
     let root_path = Path::new(root).to_owned();
     let returned = returned.to_vec();
-    let (wiki, prefix) = (cx.wording.wiki, cx.wording.prefix);
-    let prepared = match generated::run(&gate, format!("{:?}", cx.key), deadline, move |cancel| {
-        prepare(&root_path, wiki, prefix, &returned, cancel)
-    })
-    .await
-    {
-        generated::Run::Done(Some(prepared)) => prepared,
-        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
-        _ => return Some(Ok(HookReply::nothing(HookReason::NothingToAdd))),
+    let shown = Shown {
+        style: if cx.wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code },
+        prefix: cx.wording.prefix,
+        limit: cx.wording.max_bytes,
+    };
+    let Ok(Some(prepared)) = job
+        .blocking(
+            ScanLimits { matches: MAX_ENTRIES + MAX_FILES + 64, bytes: MAX_TOTAL_BYTES as usize },
+            move |budget| prepare(&root_path, &shown, &returned, budget),
+        )
+        .await
+    else {
+        return nothing();
     };
     let digest = framed_digest(
         b"claim-source/1",
         &[
             index.as_bytes(),
-            prepared.worktree.as_os_str().as_encoded_bytes(),
-            prepared.text.as_bytes(),
+            prepared.root().as_os_str().as_encoded_bytes(),
+            prepared.text().as_bytes(),
         ],
     );
     let fact = format!("claims:{digest}");
-    Some(Ok(admit_legacy_after_read(cx, &fact, prepared.text, deadline, |sessions| {
-        sessions.claim_check(cx.key, root)
-    })))
+    let reply = admit_after_read(cx, &fact, prepared, cutoff, |sessions| {
+        sessions
+            .task_slot(cx.key, TaskKind::ClaimCheck, root)
+            .is_some_and(|slot| slot.id == slot_id)
+    });
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

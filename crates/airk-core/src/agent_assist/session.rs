@@ -92,8 +92,6 @@ pub struct Working {
     /// Bounded clues from the current prompt, kept in working memory only.
     pub clues: PromptClues,
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
-    /// N8's explicit fact-check request and the working root it was made in, open until the first edit.
-    claim_check: Option<String>,
     /// N6's explicit proposal-review request and the working root it was made in, open until the first edit.
     proposal_check: Option<String>,
     /// N17's explicit prose-edit request and the working root it was made in, open until the first edit.
@@ -185,6 +183,7 @@ pub enum TaskKind {
     ReportReconciliation,
     DataHandling,
     AcceptanceReview,
+    ClaimCheck,
     Definition,
 }
 
@@ -205,6 +204,7 @@ pub enum TaskPayload {
     /// N34's explicit requirement-audit request.
     RequirementAudit,
     Contention,
+    ClaimCheck,
     Definition(String),
     UpgradeGuide { from: String, to: String },
     ReviewChange { base: String, head: String },
@@ -246,6 +246,7 @@ impl TaskPayload {
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
             Self::DataHandling(_) => TaskKind::DataHandling,
             Self::AcceptanceReview => TaskKind::AcceptanceReview,
+            Self::ClaimCheck => TaskKind::ClaimCheck,
             Self::Definition(_) => TaskKind::Definition,
         }
     }
@@ -702,7 +703,6 @@ impl Sessions {
     pub fn close_configuration_launch(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.tasks.clear();
-            working.claim_check = None;
             working.proposal_check = None;
             working.prose_check = None;
             working.expectation_check = None;
@@ -751,21 +751,6 @@ impl Sessions {
             .get(key)
             .and_then(|record| record.working.as_ref())
             .and_then(|working| working.proposal_check.as_deref())
-            == Some(root)
-    }
-
-    /// Retain an explicit fact-check request for the current worktree (decision A20).
-    pub fn set_claim_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.claim_check = clues.fact_check().then(|| root.to_owned());
-        }
-    }
-
-    pub fn claim_check(&self, key: &SessionKey, root: &str) -> bool {
-        self.records
-            .get(key)
-            .and_then(|record| record.working.as_ref())
-            .and_then(|working| working.claim_check.as_deref())
             == Some(root)
     }
 

@@ -569,6 +569,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 };
                 let mut install = Vec::new();
                 if let Some((_, root)) = &prompt_folder {
+                    if s.fact_claim_sources && clues.fact_check() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ClaimCheck,
+                        });
+                    }
                     if s.fact_term_definitions
                         && let Some(term) = clues.define_term()
                     {
@@ -666,11 +672,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
                 let current_prompt = finish == PromptFinish::Tasks;
-                if current_prompt && s.fact_claim_sources
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_claim_check(&key, root, clues);
-                }
                 if current_prompt && s.fact_profile_conditionals
                     && let Some((_, root)) = &prompt_folder
                 {

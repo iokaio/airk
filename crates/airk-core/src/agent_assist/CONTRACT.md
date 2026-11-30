@@ -969,20 +969,39 @@ are `prompt.rs`, `settings.rs`, and
   argument, `unwrap_or`, or a field of a named constant profile. Every other
   claim, correct statement, unverifiable value and ambiguous name gets no
   delivery.
-- **Scope.** A claim under a released-version heading, or qualified by
-  since/as of/before/until/prior to, is a historical statement and is never
-  corrected against the present source. The service does not read release
-  tags, so claims scoped to a release stay silent.
+- **Scope.** A claim under a released-version heading (any ancestor heading, not
+  only the nearest), inside a fenced block or HTML comment, or qualified by
+  since/as of/before/until/prior to, is a historical or illustrative statement
+  and is never corrected against the present source. The service does not read
+  release tags, so claims scoped to a release stay silent.
+- **Narrowing (refuse rather than infer).** A contradiction is reported only
+  when the claim's setting name, unit and value form match the single source
+  site exactly. The name must occur once in non-test, non-comment code, read
+  through `env::var(..).unwrap_or(..)` or through a helper defined once whose
+  body reads the environment; a comma-argument call on `env::var` or an
+  unwrap on a local `var` is refused. A name ending `_MIB` needs a mebibyte
+  helper and an exactly divisible byte constant; `_SECS`/`_SECONDS` need
+  seconds (a `Duration` read through `.as_secs()`, or a seconds field); any
+  other unit is unresolved. The claimed number must be a plain decimal (no
+  sign, zero padding, separators or unit text). A constant profile needs one
+  `impl` owner, one constant and one binding in the enclosing function. A
+  version or `rust-version` is bound to the nearest manifest: a literal in
+  `[package]`, or `key.workspace = true` climbing to `[workspace.package]`; a
+  package that declares neither refuses. An eligible source file that cannot
+  be read, or a cancelled check, leaves the claim unresolved. Provisional and
+  off-by-default qualifiers are kept only when not negated.
 - **Evidence and wording.** A delivery states the documented value, the source
-  value, the source `path:line` (and the constant's line when a profile
-  supplies it) and the commit read from the working copy's `.git`. It keeps the
+  value and the source `path:line` (and the constant's line when a profile
+  supplies it). It does not state a commit. It keeps the
   qualifiers: allowed values, "applies to X only", provisional, off by default,
   floor, platform notes, the section's stable or fail-closed statement, a
   source-declared `NAME=value requires OTHER` condition and a source comment
   calling a documented-provisional profile frozen. Credential-looking names,
-  values and prose never appear. Bounds are 256 KiB for the document, 512 KiB
-  per source file, 8 MiB and 400 files in total, 4,000 directory entries, depth
-  8 and 6 findings. Source identities are checked again before delivery.
+  values, paths and prose never appear. Bounds are 256 KiB for the document,
+  512 KiB per source file, 8 MiB and 400 files in total, 4,000 directory
+  entries, depth 8, 24 claims, 6 names per row and 6 findings. Files are opened
+  through an owned directory handle (no redirected component) and their
+  identities are checked again before delivery.
 - **Admission.** N8 follows C2 and C3 inside the same after-tool deadline, with
   the same background gate, turn ticket and atomic session admission. The fact
   ID is a digest of the index, worktree and rendered conclusion. An
@@ -993,6 +1012,18 @@ are `prompt.rs`, `settings.rs`, and
   default digest to `350c370b0bf5b951` (re-pinned when sibling switches
   merge). The event and reply fields and the persisted session format are
   unchanged.
+
+A64 migration. The request is a `TaskKind::ClaimCheck` slot installed by
+`finish_hook_prompt` (the per-case session field is gone). One `Resolution`
+covers the blocking read; the document, manifests and sources are loaded only
+through `Evidence`, the source listing and every file charge the scan budget,
+and the reply is built only from `render_token`/`render_citation`/`FactText`.
+Names are identifier tokens and values are value tokens, so a claimed or actual
+value containing a colon (for example a socket address) delivers nothing. A
+Keep qualifier is a typed variant rendered from guarded tokens; one that cannot
+render is omitted, and a finding that cannot render is dropped whole. Admission
+takes only the `VerifiedFact` and rechecks the slot id. The document line
+citation keeps the established `` `path`:line `` form.
 
 ## Decision A21: invocation-only command receipts (Bearing 1A receipts)
 

@@ -33,7 +33,6 @@ fn legacy_admission_is_confined_to_unmigrated_modules() {
     let allowed = [
         "api_docs.rs",
         "behavior.rs",
-        "claims.rs",
         "diagnostic.rs",
         "expectations.rs",
         "persisted.rs",

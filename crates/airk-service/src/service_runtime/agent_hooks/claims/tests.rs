@@ -9,7 +9,7 @@ const PROFILE: &str = "server/src/extract/src/lib.rs";
 const MANIFEST: &str = "server/Cargo.toml";
 
 const README: &str = "# Server\n\nThe source version is **1.4.0 (unreleased)**. It requires Rust 1.70.\n\n## Configuration\n\nAll `ACME_`-prefixed. The contract is stable; unset-but-required vars fail closed at startup:\n\n| Var | Default | Purpose |\n|---|---|---|\n| `ACME_ADDR` | `0.0.0.0:8080` | listener |\n| `ACME_STORE` | `postgres` | `postgres` \\| `memory` |\n| `ACME_PDF_MEMORY_MIB` / `_CPU_SECS` / `_TIMEOUT_SECS` | 512 / 10 / 30 | `isolated` only, **provisional**: Linux enforces; Windows does not |\n";
-const CONFIG_SOURCE: &str = "fn env_or(key: &str, default: &str) -> String {\n    std::env::var(key).unwrap_or_else(|_| default.to_string())\n}\n\npub fn from_env() -> Result<(), String> {\n    let store = match env_or(\"ACME_STORE\", \"memory\").as_str() {\n        \"postgres\" | \"memory\" => 1,\n        _ => return Err(\"bad\".into()),\n    };\n    let url = std::env::var(\"ACME_DATABASE_URL\").ok();\n    if store == 1 && url.is_none() {\n        return Err(\"ACME_STORE=postgres requires ACME_DATABASE_URL\".into());\n    }\n    let addr = env_or(\"ACME_ADDR\", \"0.0.0.0:8080\");\n    Ok(())\n}\n\nfn limits() {\n    const MIB: u64 = 1024 * 1024;\n    let d = acme_extract::Limits::DEFAULT_PROFILE;\n    let a = mebibytes(\"ACME_PDF_MEMORY_MIB\", d.memory_bytes)?;\n    let b = number(\"ACME_PDF_CPU_SECS\", d.cpu_seconds)?;\n    let c = number(\n        \"ACME_PDF_TIMEOUT_SECS\",\n        d.wall_clock.as_secs(),\n    )?;\n}\n\n#[cfg(test)]\nmod tests {\n    fn t() {\n        std::env::set_var(\"ACME_STORE\", \"postgres\");\n    }\n}\n";
+const CONFIG_SOURCE: &str = "fn env_or(key: &str, default: &str) -> String {\n    std::env::var(key).unwrap_or_else(|_| default.to_string())\n}\n\nfn number(key: &str, default: u64) -> Result<u64, String> {\n    std::env::var(key).ok().map_or(Ok(default), |v| v.parse().map_err(|_| key.to_string()))\n}\n\nfn mebibytes(key: &str, default: u64) -> Result<u64, String> {\n    Ok(number(key, default / (1024 * 1024))? * 1024 * 1024)\n}\n\npub fn from_env() -> Result<(), String> {\n    let store = match env_or(\"ACME_STORE\", \"memory\").as_str() {\n        \"postgres\" | \"memory\" => 1,\n        _ => return Err(\"bad\".into()),\n    };\n    let url = std::env::var(\"ACME_DATABASE_URL\").ok();\n    if store == 1 && url.is_none() {\n        return Err(\"ACME_STORE=postgres requires ACME_DATABASE_URL\".into());\n    }\n    let addr = env_or(\"ACME_ADDR\", \"0.0.0.0:8080\");\n    Ok(())\n}\n\nfn limits() {\n    const MIB: u64 = 1024 * 1024;\n    let d = acme_extract::Limits::DEFAULT_PROFILE;\n    let a = mebibytes(\"ACME_PDF_MEMORY_MIB\", d.memory_bytes)?;\n    let b = number(\"ACME_PDF_CPU_SECS\", d.cpu_seconds)?;\n    let c = number(\n        \"ACME_PDF_TIMEOUT_SECS\",\n        d.wall_clock.as_secs(),\n    )?;\n}\n\n#[cfg(test)]\nmod tests {\n    fn t() {\n        std::env::set_var(\"ACME_STORE\", \"postgres\");\n    }\n}\n";
 const PROFILE_SOURCE: &str = "const MIB: u64 = 1024 * 1024;\n\nimpl Limits {\n    /// Default profile frozen after measurements.\n    pub const DEFAULT_PROFILE: Self = Self {\n        memory_bytes: 512 * MIB,\n        cpu_seconds: 30,\n        wall_clock: Duration::from_secs(60),\n    };\n}\n";
 const CARGO: &str = "[workspace]\n[workspace.package]\nversion = \"1.5.0\"\nrust-version = \"1.85\"\n";
 
@@ -44,8 +44,17 @@ fn observed(path: &str, text: &str, first: u32, last: u32) -> Observation {
     }
 }
 
+fn run(root: &Path, returned: &[Observation], stop: &AtomicBool) -> Option<String> {
+    let shown = Shown { style: CitationStyle::Code, prefix: true, limit: 8192 };
+    let budget = ScanBudget::new(
+        StopToken::new(stop, None),
+        ScanLimits { matches: MAX_ENTRIES + MAX_FILES + 64, bytes: MAX_TOTAL_BYTES as usize },
+    );
+    prepare(root, &shown, returned, &budget).map(VerifiedFact::into_text)
+}
+
 fn check(root: &Path, returned: &[Observation]) -> Option<String> {
-    prepare(root, false, true, returned, &AtomicBool::new(false)).map(|p| p.text)
+    run(root, returned, &AtomicBool::new(false))
 }
 
 fn whole(text: &str) -> Observation {
@@ -58,7 +67,8 @@ fn claims_a_false_default_with_its_source_and_qualifiers() {
     let got = check(tree.path(), &[whole(README)]).unwrap();
     let store = line(CONFIG_SOURCE, "env_or(\"ACME_STORE\"");
     let requires = line(CONFIG_SOURCE, "ACME_STORE=postgres requires");
-    assert!(got.contains("commit 1234567"), "{got}");
+    assert!(got.contains("AIRK, read from the working folder"), "{got}");
+    assert!(!got.contains("1234567"), "{got}");
     assert!(
         got.contains(&format!(
             "`{DOC}`:{} ACME_STORE: documented `postgres`, source `memory` at `{CONFIG}:{store}`",
@@ -69,14 +79,14 @@ fn claims_a_false_default_with_its_source_and_qualifiers() {
     assert!(got.contains("allowed values postgres|memory"), "{got}");
     assert!(
         got.contains(&format!(
-            "ACME_STORE=postgres requires ACME_DATABASE_URL ({CONFIG}:{}-{requires})",
+            "ACME_STORE=postgres requires ACME_DATABASE_URL (`{CONFIG}:{}-{requires}`)",
             requires - 1
         )),
         "{got}"
     );
     assert!(
         got.contains(&format!(
-            "section states a stable contract with fail-closed behavior ({DOC}:{})",
+            "section states a stable contract with fail-closed behavior (`{DOC}:{}`)",
             line(README, "fail closed")
         )),
         "{got}"
@@ -110,7 +120,7 @@ fn claims_constant_profile_defaults_and_keeps_the_scope() {
         "documented as provisional".to_owned(),
         "platform note for Linux, Windows".to_owned(),
         format!(
-            "source comment calls the profile frozen ({PROFILE}:{})",
+            "source comment calls the profile frozen (`{PROFILE}:{}`)",
             line(PROFILE_SOURCE, "frozen")
         ),
     ] {
@@ -168,12 +178,11 @@ fn ambiguous_names_deliver_nothing() {
 fn disabled_switch_or_missing_request_admits_nothing() {
     let returned = [observed(DOC, README, 11, 12)];
     let mut settings = AssistSettings::default();
-    assert!(!admitted(&settings, true, &returned));
+    assert!(!admitted(&settings, &returned));
     settings.fact_claim_sources = true;
-    assert!(admitted(&settings, true, &returned));
-    assert!(!admitted(&settings, false, &returned));
+    assert!(admitted(&settings, &returned));
     let code = [observed(CONFIG, CONFIG_SOURCE, 1, 2)];
-    assert!(!admitted(&settings, true, &code));
+    assert!(!admitted(&settings, &code));
 }
 
 #[test]
@@ -183,7 +192,7 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
     assert!(check(tree.path(), &[stale]).is_none());
     assert!(check(tree.path(), &[observed("server/MISSING.md", README, 1, 2)]).is_none());
     let cancelled = AtomicBool::new(true);
-    assert!(prepare(tree.path(), false, true, &[whole(README)], &cancelled).is_none());
+    assert!(run(tree.path(), &[whole(README)], &cancelled).is_none());
     put(tree.path(), CONFIG, "\u{0}\u{1}not rust");
     assert!(check(tree.path(), &[observed(DOC, README, 11, 12)]).is_none());
 }
@@ -203,9 +212,11 @@ fn over_bound_trees_and_documents_deliver_nothing() {
 
     let tree = worktree();
     let rows: String = (0..40).map(|n| format!("| `ACME_X{n}_LIMIT` | `1` | n |\n")).collect();
-    let source: String = (0..40)
-        .map(|n| format!("let v{n} = env_or(\"ACME_X{n}_LIMIT\", \"2\");\n"))
-        .collect();
+    let source: String = std::iter::once(
+        "fn env_or(k: &str, d: &str) -> String {\n    std::env::var(k).unwrap_or_else(|_| d.to_string())\n}\n".to_owned(),
+    )
+    .chain((0..40).map(|n| format!("let v{n} = env_or(\"ACME_X{n}_LIMIT\", \"2\");\n")))
+    .collect();
     put(tree.path(), DOC, &rows);
     put(tree.path(), CONFIG, &source);
     let got = check(tree.path(), &[observed(DOC, &rows, 1, 40)]).unwrap();
@@ -248,4 +259,166 @@ fn test_code_is_blanked_without_moving_lines() {
     let blanked = blank_tests(text);
     assert_eq!(blanked.lines().count(), text.lines().count());
     assert!(!blanked.contains("fn x"));
+}
+
+const HELPERS: &str = "fn number(key: &str, default: u64) -> u64 {\n    std::env::var(key).ok().and_then(|v| v.parse().ok()).unwrap_or(default)\n}\nfn mebibytes(key: &str, default: u64) -> u64 {\n    number(key, default / 1048576);\n    std::env::var_os(key);\n    0\n}\nfn label(key: &str, default: u64) -> u64 {\n    default\n}\nfn var(key: &str) -> Option<String> {\n    None\n}\n";
+const LIMITS: &str = "let d = acme_extract::Limits::DEFAULT_PROFILE;\n";
+
+fn row_doc(name: &str, claimed: &str, prose: &str) -> String {
+    format!("| `{name}` | {claimed} | {prose} |\n")
+}
+
+fn verdict(source: &str, doc: &str) -> Option<String> {
+    let tree = worktree();
+    put(tree.path(), CONFIG, &format!("{HELPERS}\nfn f() {{\n{LIMITS}{source}\n}}\n"));
+    put(tree.path(), DOC, doc);
+    check(tree.path(), &[whole(doc)])
+}
+
+fn claims(source: &str, name: &str, claimed: &str) -> Option<String> {
+    verdict(source, &row_doc(name, claimed, "n"))
+}
+
+#[test]
+fn contradiction_needs_the_exact_environment_read_shape() {
+    let ok = claims("let a = number(\"ACME_WAIT_SECS\", 30);", "ACME_WAIT_SECS", "10").unwrap();
+    assert!(ok.contains("documented `10`, source `30`"), "{ok}");
+    // The callee does not read the environment.
+    assert!(claims("let a = label(\"ACME_WAIT_SECS\", 30);", "ACME_WAIT_SECS", "10").is_none());
+    // The same names inside comments never count, alone or beside the real site.
+    assert!(claims("// number(\"ACME_WAIT_SECS\", 30)\n/* number(\"ACME_WAIT_SECS\", 30) */", "ACME_WAIT_SECS", "10").is_none());
+    let beside = claims("// number(\"ACME_WAIT_SECS\", 99)\nlet a = number(\"ACME_WAIT_SECS\", 30);", "ACME_WAIT_SECS", "10").unwrap();
+    assert!(beside.contains("source `30`") && !beside.contains("99"), "{beside}");
+    // A comma form on `env::var`, and an unwrap on a local `var`, are not environment defaults.
+    assert!(claims("let a = std::env::var(\"ACME_STORE\", \"memory\");", "ACME_STORE", "postgres").is_none());
+    assert!(claims("let a = var(\"ACME_STORE\").unwrap_or(\"memory\");", "ACME_STORE", "postgres").is_none());
+    let real = claims("let a = std::env::var(\"ACME_STORE\").as_deref().unwrap_or(\"memory\");", "ACME_STORE", "postgres").unwrap();
+    assert!(real.contains("source `memory`"), "{real}");
+}
+
+#[test]
+fn contradiction_needs_the_unit_and_value_form_to_match() {
+    let seconds = claims("let a = number(\"ACME_X_SECS\", d.cpu_seconds);", "ACME_X_SECS", "10").unwrap();
+    assert!(seconds.contains("source `30`"), "{seconds}");
+    assert!(claims("let a = number(\"ACME_X_MS\", d.cpu_seconds);", "ACME_X_MS", "10").is_none());
+    assert!(claims("let a = number(\"ACME_X_SECS\", d.memory_bytes);", "ACME_X_SECS", "10").is_none());
+    assert!(claims("let a = number(\"ACME_X_MIB\", d.memory_bytes);", "ACME_X_MIB", "10").is_none());
+    assert!(claims("let a = mebibytes(\"ACME_X_SECS\", d.memory_bytes);", "ACME_X_SECS", "10").is_none());
+    assert!(claims("let a = number(\"ACME_X_SECS\", d.wall_clock);", "ACME_X_SECS", "10").is_none());
+    let mib = claims("let a = mebibytes(\"ACME_X_MIB\", d.memory_bytes);", "ACME_X_MIB", "256").unwrap();
+    assert!(mib.contains("source `512`"), "{mib}");
+    for claimed in ["010", "+10", "1_0", "10 s", "10.0"] {
+        assert!(claims("let a = number(\"ACME_WAIT_SECS\", 30);", "ACME_WAIT_SECS", claimed).is_none(), "{claimed}");
+    }
+}
+
+#[test]
+fn profile_resolution_must_be_unique() {
+    let source = "let a = number(\"ACME_X_SECS\", d.cpu_seconds);";
+    assert!(claims(source, "ACME_X_SECS", "10").is_some());
+    let twice = format!("{LIMITS}{source}");
+    assert!(claims(&twice, "ACME_X_SECS", "10").is_none());
+
+    let tree = worktree();
+    put(tree.path(), CONFIG, &format!("{HELPERS}\nfn f() {{\n{LIMITS}{source}\n}}\n"));
+    put(tree.path(), "server/src/other/src/lib.rs", &PROFILE_SOURCE.replace("cpu_seconds: 30", "cpu_seconds: 31"));
+    let doc = row_doc("ACME_X_SECS", "10", "n");
+    put(tree.path(), DOC, &doc);
+    assert!(check(tree.path(), &[whole(&doc)]).is_none());
+}
+
+#[test]
+fn historical_hidden_and_negated_prose_is_not_a_current_claim() {
+    let source = "let a = std::env::var(\"ACME_STORE\").unwrap_or(\"memory\");";
+    let row = row_doc("ACME_STORE", "`postgres`", "n");
+    let current = format!("## Unreleased\n\n### Settings\n\n{row}");
+    assert!(verdict(source, &current).is_some());
+    let nested = format!("## 1.0.0\n\n### Settings\n\n{row}");
+    assert!(verdict(source, &nested).is_none());
+    assert!(verdict(source, &format!("```\n{row}```\n")).is_none());
+    assert!(verdict(source, &format!("<!--\n{row}-->\n")).is_none());
+
+    let with = |prose: &str| verdict(source, &row_doc("ACME_STORE", "`postgres`", prose)).unwrap();
+    assert!(with("provisional").contains("documented as provisional"));
+    for negated in ["not provisional", "no longer provisional", "non-provisional"] {
+        assert!(!with(negated).contains("provisional"), "{negated}");
+    }
+    assert!(!with("was off by default").contains("off by default"));
+}
+
+#[test]
+fn manifest_binds_to_the_nearest_declaration_without_guessing() {
+    let tree = worktree();
+    let doc = "# App\n\nThe source version is 1.4.0.\n";
+    put(tree.path(), "server/app/README.md", doc);
+    put(tree.path(), "server/app/Cargo.toml", "[package]\nname = \"app\"\n");
+    let at = [observed("server/app/README.md", doc, 3, 3)];
+    assert!(check(tree.path(), &at).is_none());
+    put(tree.path(), "server/app/Cargo.toml", "[package]\nname = \"app\"\nversion.workspace = true\n");
+    let got = check(tree.path(), &at).unwrap();
+    assert!(got.contains(&format!("source `1.5.0` at `{MANIFEST}:3`")), "{got}");
+    put(tree.path(), "server/app/Cargo.toml", "[package]\nname = \"app\"\nversion = \"1.4.0\"\n");
+    assert!(check(tree.path(), &at).is_none());
+}
+
+#[test]
+fn an_unreadable_eligible_source_leaves_the_claim_unresolved() {
+    let source = "let a = number(\"ACME_WAIT_SECS\", 30);";
+    let doc = row_doc("ACME_WAIT_SECS", "10", "n");
+    assert!(verdict(source, &doc).is_some());
+    let tree = worktree();
+    put(tree.path(), CONFIG, &format!("{HELPERS}\nfn f() {{\n{source}\n}}\n"));
+    put(tree.path(), DOC, &doc);
+    put(tree.path(), "server/src/big.rs", &"//\n".repeat(MAX_FILE_BYTES as usize));
+    assert!(check(tree.path(), &[whole(&doc)]).is_none());
+}
+
+#[test]
+fn credential_shaped_paths_names_and_values_never_render() {
+    let source = "let a = std::env::var(\"ACME_STORE\").unwrap_or(\"sk_live_CANARY123\");\nlet b = std::env::var(\"ACME_MODE\").unwrap_or(\"fast\");";
+    let doc = format!("{}{}", row_doc("ACME_STORE", "`postgres`", "n"), row_doc("ACME_MODE", "`slow`", "n"));
+    let got = verdict(source, &doc).unwrap();
+    assert!(got.contains("ACME_MODE"), "{got}");
+    assert!(!got.contains("CANARY") && !got.contains("ACME_STORE"), "{got}");
+
+    let tree = worktree();
+    let named = "server/ghp_CANARY0123456789/README.md";
+    let clean = "server/docs/README.md";
+    for (path, expect) in [(clean, true), (named, false)] {
+        let readme = row_doc("ACME_STORE", "`postgres`", "n");
+        put(tree.path(), path, &readme);
+        let got = check(tree.path(), &[observed(path, &readme, 1, 1)]);
+        assert_eq!(got.is_some(), expect, "{path}");
+        assert!(got.is_none_or(|g| !g.contains("CANARY")));
+    }
+}
+
+#[test]
+fn a_value_outside_the_guarded_token_shape_delivers_nothing() {
+    let tree = worktree();
+    let readme = row_doc("ACME_ADDR", "`0.0.0.0:80`", "n");
+    put(tree.path(), DOC, &readme);
+    assert!(check(tree.path(), &[whole(&readme)]).is_none());
+}
+
+#[test]
+fn a_cancelled_row_check_proves_nothing() {
+    let sources = vec![(CONFIG.to_owned(), "fn f() { number(\"ACME_WAIT_SECS\", 30); }".to_owned()), (
+        "x.rs".to_owned(),
+        HELPERS.to_owned(),
+    )];
+    let row = row("| `ACME_WAIT_SECS` | 10 | n |", 1).unwrap();
+    let (idle, stopped) = (AtomicBool::new(false), AtomicBool::new(true));
+    assert_eq!(check_row(&row, &sources, StopToken::new(&idle, None)).len(), 1);
+    assert!(check_row(&row, &sources, StopToken::new(&stopped, None)).is_empty());
+}
+
+#[test]
+fn comments_are_masked_without_moving_offsets() {
+    let text = "a // x\n/* b\n c */ d\n/// doc\nlet s = \"// not\"; // end\n";
+    let masked = mask_comments(text);
+    assert_eq!(masked.len(), text.len());
+    assert_eq!(masked.lines().count(), text.lines().count());
+    assert!(!masked.contains('x') && !masked.contains("b\n") && !masked.contains("end"));
+    assert!(masked.contains("/// doc") && masked.contains("\"// not\"") && masked.contains('d'));
 }
