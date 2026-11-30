@@ -1898,8 +1898,9 @@ installs one transient worktree-bound slot. An edit, new turn, compaction or
 session closure clears it. An older service keeps ordinary hook behavior.
 
 The slot holds the latest unambiguous fingerprinted read of a parser entry and
-a Markdown guide from that turn. Delivery requires a complete witnessed shell
-fence of literal interpreter invocations naming the entry's exact relative path. The hook compares exactly
+a Markdown guide from that turn. The shared structural reader must identify a
+complete typed shell fence inside the observed guide range. Literal interpreter
+invocations must name the entry's exact relative path. The hook compares exactly
 two named blobs through A22, at the peeled A24 tag and HEAD. The tag must be
 on HEAD's bounded first-parent path. The live entry must match the HEAD blob after newline normalization.
 Each input is limited to 128 KiB. The tagged and HEAD catalogs allow up to 32

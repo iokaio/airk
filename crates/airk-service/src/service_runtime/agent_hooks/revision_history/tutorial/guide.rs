@@ -5,7 +5,9 @@ use super::{
     Observation, Parser, ScanBudget,
     parser::{Catalog, safe_name},
 };
-use crate::service_runtime::agent_hooks::text::{self, LiveSpan, TextFormat};
+use crate::service_runtime::agent_hooks::text::{
+    FenceLanguage, OperandKind, TextFormat, structural_spans,
+};
 
 const MAX_GUIDE_FACTS: usize = 8;
 
@@ -87,25 +89,6 @@ fn unbound_flag<'a>(
     Some(None)
 }
 
-/// Inclusive one-based line count, matching `text::live_spans`.
-fn physical_lines(source: &str) -> usize {
-    if source.is_empty() {
-        return 1;
-    }
-    let newlines = source.bytes().filter(|byte| *byte == b'\n').count();
-    if source.ends_with('\n') {
-        newlines
-    } else {
-        newlines + 1
-    }
-}
-
-fn live_prose(spans: &[LiveSpan<'_>], line_no: usize, line: &str) -> bool {
-    spans
-        .binary_search_by_key(&line_no, |span| span.line)
-        .is_ok_and(|at| spans[at].text.trim() == line.trim())
-}
-
 pub(super) fn inspect<'a>(
     text: &'a str,
     anchor: &Observation,
@@ -116,89 +99,60 @@ pub(super) fn inspect<'a>(
 ) -> Option<Examples<'a>> {
     let first = anchor.first_line?;
     let last = anchor.last_line?;
-    let spans = text::live_spans(
-        text.as_bytes(),
-        1..=physical_lines(text),
-        TextFormat::Markdown,
-        scan,
-    )
-    .ok()?;
-    let mut fence = None;
-    let mut pending = None;
-    // A heading stays in force across the blank lines before its example.
-    let mut previous_live = false;
-    for line in scan.iter(text.lines().enumerate().take(last as usize)) {
-        let (zero, line) = line.ok()?;
-        let number = zero as u32 + 1;
-        let trimmed = line.trim_start();
-        if let Some(&marker) = trimmed
-            .as_bytes()
-            .first()
-            .filter(|&&b| matches!(b, b'\x60' | b'~'))
-        {
-            let width = trimmed.bytes().take_while(|&b| b == marker).count();
-            if width >= 3 && line.len() - trimmed.len() <= 3 && !line.starts_with('\t') {
-                let tail = trimmed[width..].trim();
-                match fence {
-                    None => {
-                        let language = matches!(
-                            (kind, tail),
-                            (Parser::PowerShell, "powershell" | "pwsh" | "ps1")
-                                | (
-                                    Parser::Argparse | Parser::Getopts,
-                                    "shell" | "sh" | "bash" | "console"
-                                )
-                        );
-                        // An operative example follows live prose. Fences in hidden text are inert.
-                        let admitted = language && previous_live && number >= first;
-                        fence = Some((marker, width, admitted));
-                    }
-                    Some((open, needed, _))
-                        if open == marker && width >= needed && tail.is_empty() =>
-                    {
-                        fence = None;
-                        if let Some(complete) = pending.take() {
-                            return Some(complete);
-                        }
-                    }
-                    _ => {}
-                }
-                previous_live = false;
+    let view = structural_spans(text.as_bytes(), TextFormat::Markdown, scan).ok()?;
+    'fences: for operand in scan.iter(view.operands) {
+        let operand = operand.ok()?;
+        if !matches!(
+            (kind, operand.kind),
+            (
+                Parser::PowerShell,
+                OperandKind::Fence(FenceLanguage::PowerShell | FenceLanguage::Ps1)
+            ) | (
+                Parser::Argparse | Parser::Getopts,
+                OperandKind::Fence(FenceLanguage::Shell | FenceLanguage::Bash)
+            )
+        ) {
+            continue;
+        }
+        let body = u32::try_from(operand.line).ok()?;
+        // The opening delimiter is one line before the first body line.
+        if body <= first || body >= last {
+            continue;
+        }
+        let mut pending = None;
+        for entry in scan.iter(operand.text.lines().enumerate()) {
+            let (offset, line) = entry.ok()?;
+            let number = body.checked_add(u32::try_from(offset).ok()?)?;
+            // Keep the complete body inside the read, with a line left for its closing delimiter.
+            if number >= last {
+                continue 'fences;
+            }
+            let line = line.trim_start();
+            if line.is_empty() || line.starts_with('#') {
                 continue;
             }
-        }
-        if !fence.is_some_and(|(_, _, eligible)| eligible) {
-            if fence.is_none() && !trimmed.is_empty() {
-                previous_live = live_prose(&spans, zero + 1, line);
+            let Some((path, args)) = command(line, kind) else {
+                // An unknown command may change the working directory for later relative paths.
+                continue 'fences;
+            };
+            if path != script {
+                continue;
             }
-            continue;
-        }
-        if trimmed.is_empty() || trimmed.starts_with('#') {
-            continue;
-        }
-        let Some((path, args)) = command(trimmed, kind) else {
-            // In particular, an unknown command may change the working directory.
-            // A later matching relative spelling would then refer elsewhere.
-            if let Some((_, _, eligible)) = &mut fence {
-                *eligible = false;
+            let current = pending.get_or_insert_with(|| Examples {
+                command_line: number,
+                unsupported: Vec::new(),
+                truncated: false,
+            });
+            if let Some(flag) = unbound_flag(args, kind, at_tag, scan)? {
+                if current.unsupported.len() == MAX_GUIDE_FACTS {
+                    current.truncated = true;
+                } else {
+                    current.unsupported.push((number, flag));
+                }
             }
-            pending = None;
-            continue;
-        };
-        if path != script {
-            continue;
         }
-        let current = pending.get_or_insert_with(|| Examples {
-            command_line: number,
-            unsupported: Vec::new(),
-            truncated: false,
-        });
-        if let Some(flag) = unbound_flag(args, kind, at_tag, scan)? {
-            if current.unsupported.len() == MAX_GUIDE_FACTS {
-                current.truncated = true;
-            } else {
-                current.unsupported.push((number, flag));
-            }
+        if pending.is_some() {
+            return pending;
         }
     }
     None

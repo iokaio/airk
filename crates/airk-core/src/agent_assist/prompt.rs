@@ -2866,13 +2866,6 @@ fn change_review_request(prompt: &str) -> Option<Vec<String>> {
 }
 
 fn tutorial_request(prompt: &str) -> Option<String> {
-    if !cue::has_request_cue(
-        prompt,
-        &["write"],
-        &["tutorial", "quickstart", "example"],
-    ) {
-        return None;
-    }
     let mut words = prompt.split_whitespace();
     let mut verb = words.next()?;
     if verb.eq_ignore_ascii_case("please") {
@@ -2929,7 +2922,17 @@ fn tutorial_request(prompt: &str) -> Option<String> {
             break;
         }
     }
-    (!explicit_tag).then_some(release?).map(str::to_owned)
+    let tag = release.filter(|_| !explicit_tag)?;
+    // Negation in the request is meaningful; the parsed tag is an operand.
+    let start = tag.as_ptr().addr() - prompt.as_ptr().addr();
+    let mut directive = prompt.to_owned();
+    directive.replace_range(start..start + tag.len(), "release");
+    cue::has_request_cue(
+        &directive,
+        &["write"],
+        &["tutorial", "quickstart", "example"],
+    )
+    .then(|| tag.to_owned())
 }
 
 /// A bounded control-plane capability, separate from prompt text and task operands.
@@ -4023,6 +4026,13 @@ mod tests {
         assert!(clues.valid());
         clues.intent = Some("review_acceptances".into());
         assert!(!clues.valid());
+    }
+
+    #[test]
+    fn tutorial_request_treats_the_selected_tag_as_an_operand() {
+        let selectors = super::tutorial_request("Write a tutorial for tag no.");
+        assert_eq!(selectors.as_deref(), Some("no"));
+        assert!(super::tutorial_request("Write a tutorial for tag current, no examples.").is_none());
     }
 
     #[test]

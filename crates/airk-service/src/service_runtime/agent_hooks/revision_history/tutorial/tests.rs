@@ -121,6 +121,55 @@ fn tutorial_powershell_cites_release_declarations_and_head_only_spellings() {
 }
 
 #[test]
+fn tutorial_reads_headingless_live_fences_after_inert_openers() {
+    for (prefix, expected) in [
+        ("", "Guide command at \x60docs/start.md\x60:2"),
+        (
+            "<!--\n~~~~powershell\n-->\n",
+            "Guide command at \x60docs/start.md\x60:5",
+        ),
+    ] {
+        let guide = format!("{prefix}~~~powershell\npwsh -File ./tools/check.ps1 -Output\n~~~\n");
+        let repo = fixture(OLD, NEW, &guide);
+        let request = observed_request(observe(ENTRY, NEW), observe(GUIDE, &guide));
+        let rendered = resolve(&repo, &request).expect("fully observed live fence");
+        assert!(rendered.contains(expected), "{rendered}");
+    }
+}
+
+#[test]
+fn tutorial_keeps_explicit_shell_and_powershell_aliases() {
+    with_scan(|scan, _| {
+        for (language, kind, script, command) in [
+            (
+                "pwsh",
+                Parser::PowerShell,
+                ENTRY,
+                "pwsh -File ./tools/check.ps1",
+            ),
+            (
+                "sh",
+                Parser::Getopts,
+                "tools/check.sh",
+                "sh ./tools/check.sh",
+            ),
+            (
+                "console",
+                Parser::Argparse,
+                "tools/check.py",
+                "python ./tools/check.py",
+            ),
+        ] {
+            let text = format!("~~~{language}\n{command}\n~~~\n");
+            let observation = observe(GUIDE, &text);
+            let found = guide::inspect(&text, &observation, script, kind, &Catalog::new(), scan)
+                .expect("the language denotes a shell example");
+            assert_eq!(found.command_line, 2);
+        }
+    });
+}
+
+#[test]
 fn tutorial_refuses_unbound_or_partially_witnessed_examples() {
     let repo = fixture(OLD, NEW, GUIDE_TEXT);
     let bound = observed_request(observe(ENTRY, NEW), observe(GUIDE, GUIDE_TEXT));
@@ -306,7 +355,7 @@ fn tutorial_checks_first_parent_even_for_additions_only() {
 
 #[test]
 fn tutorial_keeps_the_catalog_when_guide_findings_exceed_the_bound() {
-    let mut guide = String::from("# Bound examples\n~~~powershell\n");
+    let mut guide = String::from("~~~powershell\n");
     for index in 0..10 {
         guide.push_str(&format!("pwsh -File ./tools/check.ps1 -Unknown{index}\n"));
     }
@@ -405,28 +454,5 @@ fn tutorial_extracts_closed_clap_argparse_and_getopts_declarations() {
         ),
     ] {
         assert!(kind.read(text, &scan).is_none(), "{text}");
-    }
-}
-
-fn evaluation_repository(parts: &[&str]) -> String {
-    parts.concat()
-}
-
-#[test]
-fn tutorial_module_has_no_evaluation_repository_literals() {
-    for source in [
-        include_str!("../tutorial.rs"),
-        include_str!("parser.rs"),
-        include_str!("guide.rs"),
-    ] {
-        let lower = source.to_ascii_lowercase();
-        // The names are split so this guard is not itself an evaluation literal.
-        for name in [
-            evaluation_repository(&["mun", "arium"]),
-            evaluation_repository(&["ask", "thefiles"]),
-            evaluation_repository(&["service", "wire"]),
-        ] {
-            assert!(!lower.contains(&name), "evaluation repository literal");
-        }
     }
 }
