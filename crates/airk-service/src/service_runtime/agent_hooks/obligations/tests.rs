@@ -297,7 +297,7 @@ fn credential_looking_text_never_appears() {
 #[test]
 fn module_source_has_no_evaluation_repository_literals_and_no_legacy_admission() {
     let source = include_str!("../obligations.rs");
-    for word in ["munarium", "MUNARIUM", "askthefiles", "ServiceWire", "artifact-damage", "RUSTSEC", "humantime", "chrono"] {
+    for word in ["artifact-damage", "RUSTSEC", "humantime", "chrono"] {
         assert!(!source.contains(word), "{word}");
     }
     assert!(!source.contains(concat!("admit_", "legacy_after_read")));

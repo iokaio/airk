@@ -62,7 +62,7 @@ fn index_reply(query: &str, results: Vec<Value>) -> Value {
     })
 }
 
-fn searched(plan: &Plan, replies: &[(&str, Vec<Value>)]) -> BTreeMap<String, Vec<Hit>> {
+fn searched(plan: &Plan, replies: &[(&str, Vec<Value>)]) -> BTreeMap<String, Searched> {
     plan.queries
         .iter()
         .map(|query| {
@@ -72,7 +72,7 @@ fn searched(plan: &Plan, replies: &[(&str, Vec<Value>)]) -> BTreeMap<String, Vec
         .collect()
 }
 
-fn deliver(root: &Path, plan: &Plan, hits: &BTreeMap<String, Vec<Hit>>) -> Option<String> {
+fn deliver(root: &Path, plan: &Plan, hits: &BTreeMap<String, Searched>) -> Option<String> {
     finish(root, CODE, TODAY, plan, hits, &AtomicBool::new(false)).map(|fact| fact.text().to_owned())
 }
 
@@ -115,9 +115,9 @@ fn lists_each_criterion_with_its_own_exclusion_and_where_its_identifiers_occur_w
     assert_eq!(got.matches("exception or exclusion").count(), 1, "{got}");
     let t2 = got.split("- LOGIN1-T2").nth(1).unwrap();
     assert!(t2.contains(&format!("exception or exclusion {}", p(l("**LOGIN1-T2.**")))), "{got}");
-    assert!(t2.contains("no identifiers named to search"), "{got}");
+    assert!(t2.contains("names nothing to search"), "{got}");
     let t1 = got.split("- LOGIN1-T1").nth(1).unwrap().split("\n- ").next().unwrap();
-    assert!(t1.contains("no reference found for its identifiers") && !t1.contains("exception"), "{got}");
+    assert!(t1.contains("its identifiers: not found in the completed search") && !t1.contains("exception"), "{got}");
     assert!(!plan.queries.iter().any(|q| q == "launch_proposal"), "an excluded identifier is searched");
     for prose in ["legacy login", "rolling upgrade", "mixed fleet", "Sign in", "single-use"] {
         assert!(!got.contains(prose), "{prose}: {got}");
@@ -268,7 +268,7 @@ fn the_switch_and_a_prose_read_admit_a_review() {
 #[test]
 fn module_source_has_no_evaluation_repository_literals_and_no_legacy_admission() {
     let source = include_str!("../acceptance.rs");
-    for word in ["munarium", "MUNARIUM", "askthefiles", "ServiceWire", "artifact-damage", "RUSTSEC", "LOGIN1", "head_commit"] {
+    for word in ["artifact-damage", "RUSTSEC", "LOGIN1", "head_commit"] {
         assert!(!source.contains(word), "{word}");
     }
     assert!(!source.contains(concat!("admit_", "legacy_after_read")));
@@ -300,9 +300,9 @@ fn an_unindexed_capped_or_incomplete_reply_cannot_supply_absence() {
     let plan = plan_of(tree.path(), spec).unwrap();
     let hits = |reply| BTreeMap::from([(query.to_owned(), hits_of(reply, query, DOC).unwrap())]);
     let no_hits = deliver(tree.path(), &plan, &hits(empty)).unwrap();
-    assert!(no_hits.contains("no reference found for its identifiers"), "{no_hits}");
+    assert!(no_hits.contains("its identifiers: not found in the completed search"), "{no_hits}");
     let docs_only = deliver(tree.path(), &plan, &hits(one_doc)).unwrap();
-    assert!(docs_only.contains("no reference found in code or tests"), "{docs_only}");
+    assert!(docs_only.contains("code and tests: not found in the completed search"), "{docs_only}");
 }
 
 #[test]
@@ -313,7 +313,7 @@ fn a_partial_criterion_with_a_document_hit_does_not_assert_code_absence() {
     let hits = searched(&plan, &[("fleet_preflight", vec![hit("docs/design.md", 1, "document")])]);
     let got = deliver(tree.path(), &plan, &hits).unwrap();
     assert!(got.contains("referenced in docs") && got.contains("search incomplete"), "{got}");
-    assert!(!got.contains("no reference found"), "{got}");
+    assert!(!got.contains("not found in the completed search"), "{got}");
 }
 
 #[test]
@@ -325,7 +325,7 @@ fn ordinary_uses_of_deferred_outside_and_exceptions_keep_criteria_searchable() {
     assert_eq!(plan.queries, ["DeferredQueue", "OriginCheck", "Recorder", "ExportWriter", "Fallback"]);
     let got = deliver(tree.path(), &plan, &searched(&plan, &[])).unwrap();
     assert!(!got.contains("exception or exclusion"), "{got}");
-    assert!(!got.contains("no identifiers named to search"), "{got}");
+    assert!(!got.contains("names nothing to search"), "{got}");
     assert!(!exclusion("The mode is out-of-scope-check."));
     assert!(!exclusion("The toggle is deferred_execution."));
     assert!(exclusion("Deferred: revisit the sunset deadline."));
@@ -339,4 +339,14 @@ fn the_shared_expiry_keeps_a_dated_waiver_after_an_ordinary_preposition() {
     let mixed = spec.replace("routed through the mirror", "until further notice");
     let mixed = review(&mixed).unwrap();
     assert!(mixed.contains("expiry unclear") && !mixed.contains("in force"), "{mixed}");
+}
+
+#[test]
+fn a_delivered_reply_with_transport_fields_still_decodes() {
+    let query = "fleet_preflight";
+    let mut reply = index_reply(query, vec![hit("src/fleet.rs", 2, "source")]);
+    reply["request_id"] = json!("0123456789abcdef");
+    reply["scope_observation"] = json!({"qualifier": "selected_subset"});
+    let searched = hits_of(reply, query, DOC).expect("the transport fields are not part of the find reply");
+    assert_eq!(searched.hits.len(), 1);
 }

@@ -553,21 +553,23 @@ pub(super) fn nearest(markers: &[(u32, Status)], line: u32) -> Option<(u32, Stat
         .min_by_key(|(at, _)| (at.abs_diff(line), *at > line))
 }
 
-/// Every status marker and the "Open questions" line ranges of a document, outside code fences.
-/// Sibling fact readers (decision A28) reuse this reader instead of keeping their own.
 pub(super) type Markers = Vec<(u32, Status)>;
 
-pub(super) fn statuses(text: &str) -> (Markers, Vec<(u32, u32)>) {
-    let found = scan(text, "\u{1}");
-    let markers = found
-        .markers
-        .into_iter()
-        .filter_map(|(at, marker)| match marker {
-            DeclaredStatus::Clear(status) => Some((at, status)),
-            DeclaredStatus::Uncertain => None,
-        })
-        .collect();
-    (markers, found.open)
+/// Every status marker and the "Open questions" line ranges of a document, outside code fences.
+/// Sibling fact readers (decision A28) reuse this reader instead of keeping their own. The scan is
+/// charged to the caller's budget, so it stops with its work. `None` when the budget stops or the
+/// reader declines the document (front matter or an overlong line), so the caller refuses instead
+/// of reading the document as having no markers.
+pub(super) fn statuses_within(text: &str, budget: &ScanBudget<'_>) -> Option<(Markers, Vec<(u32, u32)>)> {
+    let lines = bounded_lines(text, budget)?;
+    let found = scan_until(&lines, "\u{1}", budget, MAX_SITES)?;
+    let mut markers = Vec::new();
+    for each in budget.iter(found.markers) {
+        if let (at, DeclaredStatus::Clear(status)) = each.ok()? {
+            markers.push((at, status));
+        }
+    }
+    Some((markers, found.open))
 }
 
 /// The definition-site lines of a lowercase `term` in a document, outside code fences. Sibling

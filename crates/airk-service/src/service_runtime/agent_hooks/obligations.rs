@@ -31,9 +31,9 @@
 //! Recorded exception: only Markdown documents are read, and conditions other than calendar dates
 //! are not interpreted.
 
-use super::budget::{Resolution, ScanBudget, ScanLimits};
+use super::budget::{Resolution, ScanBudget, ScanLimits, checked_u64};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
-use super::definitions::{Markers, nearest, statuses};
+use super::definitions::{Markers, nearest, statuses_within};
 use super::evidence::{Evidence, ReadFailure, ReadLimits};
 use super::layout::{self, Expiry, Note};
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token};
@@ -104,10 +104,13 @@ fn valid(day: Day) -> Option<Day> {
     ((1900..=2999).contains(&year) && (1..=long).contains(&date)).then_some(day)
 }
 
+/// A decimal of exactly the allowed digit count, through the shared checked parser.
 fn number(token: &str, digits: std::ops::RangeInclusive<usize>) -> Option<u32> {
-    (digits.contains(&token.len()) && token.bytes().all(|b| b.is_ascii_digit()))
-        .then(|| token.parse().ok())
+    digits
+        .contains(&token.len())
+        .then(|| checked_u64(token))
         .flatten()
+        .and_then(|value| u32::try_from(value).ok())
 }
 
 fn iso(token: &str) -> Option<Day> {
@@ -500,8 +503,9 @@ fn prepare_bounded(
     budget.charge_bytes(text.len()).ok()?;
     let span = generated::observed_lines(&text, &observed)?;
     let dir = doc.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let (markers, open): (Markers, Vec<(u32, u32)>) = statuses(&text);
     let lay = layout::layout(&text, MAX_LINES, |_| false, budget)?;
+    // Status markers and open-question ranges come from the live text only.
+    let (markers, open): (Markers, Vec<(u32, u32)>) = statuses_within(&lay.live_text(), budget)?;
     let lines = &lay.lines;
 
     let rules = layout::Rules {

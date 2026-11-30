@@ -1752,6 +1752,17 @@ which is TOML, so the Markdown-only trigger and hook cannot deliver on it. The
 replay row keeps the verified text and the ledger read unchanged and records
 that miss; the TOML audit is outside A33.
 
+
+Phase 6C migration (A68 primitives). The shared layout (with N3) reads only
+live text from the structural reader instead of its own fence and comment
+masking: each line keeps its live spans and its inline code at their original
+columns, and every other byte is blank, so a comment sharing a line with prose
+is never read. Status markers and open-question ranges are read from that live
+text, charged to the hook's scan budget. A document the reader cannot scan
+completely delivers nothing. Date and line numbers go through the shared checked decimal parser. Activation also
+requires the shared same-clause, unnegated request cue (`audit` with one of the
+recognizer's object nouns, or "against" for a policy object), in addition to the
+existing opening-request recognizer.
 ## Decision A34: preserve an older persisted encoding (Bearing C5)
 
 `hooks.facts.persistedFormats` defaults off and enters the A14 settings
@@ -2179,6 +2190,24 @@ Known exceptions from the N3 review.
 - F2. Headings that contain the word `criteria` can include unrelated list items.
 - F3. Whole-file hit verification can exhaust the aggregate read budget and silence the review.
 - F4. The plan and finish jobs each use a separate scan budget within the shared resolution.
+
+Phase 6C migration (A68 primitives). A text search counts only when
+`search::classify` proves it complete, and the reply is kept as that proof. The
+absence lines are written through the proof-gated claim builder:
+"its identifiers: not found in the completed search" and "code and tests: not
+found in the completed search". A criterion without identifiers says "names
+nothing to search", and the closing lines carry no absence wording. The shared
+layout (with N34) reads only live text from the structural reader, so code
+fences matched by character and length, indented code, comments, hidden markup
+and block quotes are not criteria, and inline code stays in place between its
+backticks. Status markers come from the same live text, and every walk over
+lines, markers and items is charged to the scan budget. A document the reader
+cannot scan completely (for example a line over 1 KiB, or front matter the
+status reader declines) delivers nothing. Recorded exception: the
+shared same-clause request cue is not adopted for N3. Its object phrase ends at
+the first preposition, and the verified public request names the change before
+"in ... against the ... requirement", so the cue would refuse the verbatim
+public prompt; the existing opening-request recognizer stays.
 
 ## Decision A43: cite a tagged upgrade path (Bearing N13)
 

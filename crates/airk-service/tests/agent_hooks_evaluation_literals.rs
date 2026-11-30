@@ -15,9 +15,6 @@ crates/airk-core/src/agent_assist/prompt.rs|askthefiles|1
 crates/airk-core/src/agent_assist/prompt.rs|deploy/compose.knowledge.yaml|3
 crates/airk-core/src/agent_assist/prompt.rs|deploy/compose.private.yaml|2
 crates/airk-core/src/agent_assist/prompt.rs|munarium|1
-crates/airk-service/src/service_runtime/agent_hooks/acceptance/tests.rs|askthefiles|1
-crates/airk-service/src/service_runtime/agent_hooks/acceptance/tests.rs|munarium|2
-crates/airk-service/src/service_runtime/agent_hooks/acceptance/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|server/cargo.toml|1
@@ -71,9 +68,6 @@ crates/airk-service/src/service_runtime/agent_hooks/expectations/tests.rs|askthe
 crates/airk-service/src/service_runtime/agent_hooks/expectations/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/expectations/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/measure_caption/tests.rs|readme.md|2
-crates/airk-service/src/service_runtime/agent_hooks/obligations/tests.rs|askthefiles|1
-crates/airk-service/src/service_runtime/agent_hooks/obligations/tests.rs|munarium|2
-crates/airk-service/src/service_runtime/agent_hooks/obligations/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/onboarding/document.rs|contributing.md|1
 crates/airk-service/src/service_runtime/agent_hooks/onboarding/document.rs|readme.md|2
 crates/airk-service/src/service_runtime/agent_hooks/onboarding/pins.rs|directory.build.props|2

@@ -64,18 +64,6 @@ reason = "Open release blocker target-codex2/reviews/N6-af81972b.md 4, re-review
 id = "N6-af81-7-test-only-definition-is-not-the-implementation"
 reason = "Open release blocker target-codex2/reviews/N6-af81972b.md 7, re-reviewed in target-codex2/reviews/N6-af81972b-narrow.md; the narrow fix is not on feat/bearing a9387888."
 
-[[failure]]
-id = "N34-c3-B1-prohibited-path-as-evidence"
-reason = "Open: claude3 N34-15580856 B1. A33 takes every backticked path on an obligation line as evidence, so the path a MUST NOT names is reported as missing evidence."
-
-[[failure]]
-id = "N34-c3-B2-programming-exception"
-reason = "Open: claude3 N34-15580856 B2. The plain noun 'exceptions' on an obligation line is recorded as a waiver with no expiry."
-
-
-[[failure]]
-id = "N34-c3-B3-through-preposition-hides-expiry"
-reason = "Open: claude3 N34-15580856 B3. An undated cue ('through') discards the dated expiry on the same line, so an expired waiver reads 'no expiry stated'."
 
 [[failure]]
 id = "N26-4-since-later-patch"

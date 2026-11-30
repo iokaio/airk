@@ -43,6 +43,12 @@ fn whole(text: &str) -> Observation {
     observed(DOC, text, 1, text.lines().count() as u32)
 }
 
+fn markers_of(text: &str) -> Markers {
+    let flag = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&flag, None), ScanLimits { matches: SCAN_MATCHES, bytes: MAX_DOC_BYTES as usize });
+    statuses_within(text, &budget).expect("a complete status scan").0
+}
+
 fn run(root: &Path, returned: &[Observation], extra: &[String], cancelled: bool) -> Option<String> {
     let flag = AtomicBool::new(cancelled);
     let budget = ScanBudget::new(
@@ -343,10 +349,10 @@ fn a_status_marker_applies_only_within_its_own_section() {
 fn hidden_markdown_is_not_read() {
     let nested = "# T\n\n````\n```\nStatus: Accepted\n**widget**: hidden.\n```\n**widget**: still hidden.\n````\n\n**widget**: shown.\n";
     assert_eq!(sites(nested, "widget"), [line(nested, "shown")]);
-    assert!(statuses(nested).0.is_empty());
+    assert!(markers_of(nested).is_empty());
     let commented = "<!--\nStatus: Accepted\n**widget**: hidden.\n-->\n<!-- Status: Draft -->\n**widget**: shown.\n";
     assert_eq!(sites(commented, "widget"), [line(commented, "shown")]);
-    assert!(statuses(commented).0.is_empty());
+    assert!(markers_of(commented).is_empty());
     let mixed = "~~~\n```\n**widget**: hidden.\n~~~\n**widget**: shown.\n";
     assert_eq!(sites(mixed, "widget"), [line(mixed, "shown")]);
 }

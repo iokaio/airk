@@ -33,19 +33,22 @@
 
 use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
-use super::definitions::{Markers, nearest, statuses};
+use super::definitions::{Markers, nearest, statuses_within};
 use super::evidence::{Evidence, ReadLimits};
 use super::layout::{self, Expiry, Note, Rules};
 use super::obligations::{self, Day, NOT_IDENTIFIERS};
 use super::proposals;
-use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
+use super::render::{
+    AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+};
+use super::search::{SearchCompleteness, classify, decode_reply};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
     hook::Observation,
     secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FIND_SCHEMA, FindKind, FindReply, Outcome},
+    tools::{FindKind, FindReply, Outcome},
     FileRole,
 };
 use airk_core::identity::framed_digest;
@@ -92,6 +95,12 @@ enum Class {
     Code,
     Test,
     Doc,
+}
+
+/// One search: its hits outside the requirement document, and the reply that proves it complete.
+struct Searched {
+    hits: Vec<Hit>,
+    reply: FindReply,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -302,23 +311,24 @@ fn plan_bounded(root: &Path, returned: &[Observation], budget: &ScanBudget<'_>) 
     let text = reader.load(&doc).ok()??;
     budget.charge_bytes(text.len()).ok()?;
     let span = generated::observed_lines(&text, &observed)?;
-    let (markers, open): (Markers, Vec<(u32, u32)>) = statuses(&text);
-
     let lay = layout::layout(&text, MAX_LINES, |line| bold_label(line).is_some(), budget)?;
+    // Status markers and open-question ranges come from the live text only.
+    let (markers, open): (Markers, Vec<(u32, u32)>) = statuses_within(&lay.live_text(), budget)?;
     let items = layout::collect(&lay, &span, &RULES, MAX_CRITERIA, MAX_EXCEPTIONS, budget)?;
     let mut criteria = Vec::new();
     for item in items {
         budget.token().checkpoint().ok()?;
-        let mut all = tokens(lay.lines[item.line as usize - 1]);
+        let mut all = tokens(&lay.lines[item.line as usize - 1]);
         let omitted = all.len() > MAX_TOKENS;
         all.truncate(MAX_TOKENS);
-        let own: Markers = markers
-            .iter()
-            .copied()
-            .filter(|(at, _)| {
-                at.checked_sub(1).and_then(|n| lay.meta.get(n as usize)).is_some_and(|meta| meta.section == item.section)
-            })
-            .collect();
+        // The markers of the criterion's own section; the rescan per criterion is charged.
+        let mut own: Markers = Vec::new();
+        for each in budget.iter(markers.iter().copied()) {
+            let (at, status) = each.ok()?;
+            if at.checked_sub(1).and_then(|n| lay.meta.get(n as usize)).is_some_and(|meta| meta.section == item.section) {
+                own.push((at, status));
+            }
+        }
         criteria.push(Criterion {
             line: item.line,
             id: item.id,
@@ -355,27 +365,23 @@ fn class_of(path: &str, role: FileRole) -> Class {
     }
 }
 
-/// Only a complete, indexed reply can support an absence statement.
-fn hits_of(reply: Value, query: &str, doc: &str) -> Option<Vec<Hit>> {
-    let reply: FindReply = serde_json::from_value(reply).ok()?;
-    let indexed = match reply.outcome {
+/// The hits of one text search for `query`. Only a reply that `search::classify` proves complete
+/// is kept, so every later absence statement has its proof.
+fn hits_of(reply: Value, query: &str, doc: &str) -> Option<Searched> {
+    let reply: FindReply = decode_reply(reply)?;
+    let consistent = match reply.outcome {
         Outcome::Found => !reply.results.is_empty(),
         Outcome::NothingFound => reply.results.is_empty(),
         Outcome::NotIndexed => false,
     };
-    if !indexed
-        || reply.schema != FIND_SCHEMA
-        || reply.query != query
-        || reply.kind != Some(FindKind::Text)
-        || reply.dropped != 0
-        || reply.limit_reached.is_some()
-        || reply.total != reply.results.len()
-        || reply.results.len() >= SEARCH_LIMIT
-    {
+    if !consistent || reply.query != query || reply.kind != Some(FindKind::Text) {
         return None;
     }
+    let SearchCompleteness::Complete(_) = classify(&reply, SEARCH_LIMIT) else {
+        return None;
+    };
     let mut found = Vec::new();
-    for item in reply.results {
+    for item in &reply.results {
         if item.path == doc {
             continue;
         }
@@ -384,12 +390,12 @@ fn hits_of(reply: Value, query: &str, doc: &str) -> Option<Vec<Hit>> {
         }
         let line = u32::try_from(item.line).ok()?;
         let class = class_of(&item.path, item.role);
-        let hit = Hit { path: item.path, line, class };
+        let hit = Hit { path: item.path.clone(), line, class };
         if !found.contains(&hit) {
             found.push(hit);
         }
     }
-    Some(found)
+    Some(Searched { hits: found, reply })
 }
 
 /// Reopen the document and every hit after the searches, then render and verify what is cited.
@@ -398,7 +404,7 @@ fn finish_bounded(
     style: Style,
     today: Day,
     plan: &Plan,
-    hits: &BTreeMap<String, Vec<Hit>>,
+    hits: &BTreeMap<String, Searched>,
     budget: &ScanBudget<'_>,
 ) -> Option<VerifiedFact> {
     let mut reader = Evidence::open(root, budget.token(), HIT_READS).ok()?;
@@ -408,7 +414,7 @@ fn finish_bounded(
         return None;
     }
     for (query, found) in hits {
-        for hit in found {
+        for hit in &found.hits {
             budget.charge_matches(1).ok()?;
             let body = reader.load(&hit.path).ok()??;
             budget.charge_bytes(body.len()).ok()?;
@@ -422,7 +428,7 @@ fn finish_bounded(
     let at = |path: &str, line: u32| {
         render_citation(path, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), cite_style)
     };
-    let mut out = FactText::new(style.max_bytes);
+    let mut out = ClaimText::new(style.max_bytes);
     out.literal("Acceptance review of ")?;
     out.push(&render_citation(&plan.doc, None, CitationStyle::Code)?)?;
     if style.prefix {
@@ -474,13 +480,13 @@ fn finish_bounded(
             }
         }
         if criterion.tokens.is_empty() {
-            out.literal("\n  no identifiers named to search")?;
+            out.literal("\n  names nothing to search")?;
             continue;
         }
         let searched = criterion.tokens.iter().filter(|t| hits.contains_key(*t)).count();
         let mut seen: Vec<&Hit> = Vec::new();
         for token in criterion.tokens.iter().filter(|t| hits.contains_key(*t)) {
-            for hit in &hits[token] {
+            for hit in &hits[token].hits {
                 if !seen.contains(&hit) {
                     seen.push(hit);
                 }
@@ -504,12 +510,19 @@ fn finish_bounded(
             }
         }
         let complete = searched == criterion.tokens.len() && !criterion.omitted;
+        // Every identifier was searched and each reply was proved complete when it was kept.
+        let proof = criterion.tokens.first().and_then(|token| match classify(&hits.get(token)?.reply, SEARCH_LIMIT) {
+            SearchCompleteness::Complete(proof) => Some(proof),
+            SearchCompleteness::Incomplete => None,
+        });
         if !complete {
             out.literal("\n  search incomplete for its identifiers (search limit)")?;
         } else if seen.is_empty() {
-            out.literal("\n  no reference found for its identifiers")?;
+            out.literal("\n  its identifiers: ")?;
+            out.absence(AbsenceClaim::NotFound, &proof?)?;
         } else if seen.iter().all(|hit| hit.class == Class::Doc) {
-            out.literal("\n  no reference found in code or tests")?;
+            out.literal("\n  code and tests: ")?;
+            out.absence(AbsenceClaim::NotFound, &proof?)?;
         }
     }
     out.literal("\nA requirement can be met indirectly.")?;
@@ -533,7 +546,7 @@ fn finish(
     style: Style,
     today: Day,
     plan: &Plan,
-    hits: &BTreeMap<String, Vec<Hit>>,
+    hits: &BTreeMap<String, Searched>,
     cancel: &std::sync::atomic::AtomicBool,
 ) -> Option<VerifiedFact> {
     let budget = ScanBudget::new(super::budget::StopToken::new(cancel, None), SCAN);
@@ -581,7 +594,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     else {
         return nothing();
     };
-    let mut hits: BTreeMap<String, Vec<Hit>> = BTreeMap::new();
+    let mut hits: BTreeMap<String, Searched> = BTreeMap::new();
     for query in plan.queries.clone() {
         let Ok(Some(Some(reply))) = job
             .search(Box::pin(proposals::find(cx, index, &query, "text", SEARCH_LIMIT, cutoff)))

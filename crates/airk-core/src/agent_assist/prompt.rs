@@ -1939,6 +1939,13 @@ fn requirement_audit_request(lower: &str) -> bool {
         && has(&["policy", "policies", "licence", "licences", "license", "licenses", "standard"]))
 }
 
+/// The object cues of an audit request for the shared same-clause cue check. "against" stands
+/// for an "against <policy>" object, whose noun can follow a coordination.
+const AUDIT_OBJECT_CUES: &[&str] = &[
+    "inventory", "obligation", "obligations", "requirement", "requirements", "compliance",
+    "conformance", "conforms", "complies", "exceptions", "against",
+];
+
 /// An opening "review/check/verify ... against <requirement>" request, with no negation. The
 /// requirement is a noun of the closed set after "against"; a bare "review the change" is a code
 /// review, and "review the requirement document" is not a review against anything.
@@ -3030,6 +3037,7 @@ struct IntentMatch {
 
 struct DetectorInput<'a> {
     view: &'a RequestView,
+    prompt: &'a str,
     lower: String,
     selector_lower: String,
     ordinary: Option<&'a str>,
@@ -3192,7 +3200,9 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     (PromptDetector::RequirementAudit, |in_| {
         flag(
             AUDIT_REQUIREMENT_INTENT,
-            in_.ordinary.is_none() && requirement_audit_request(&in_.lower),
+            in_.ordinary.is_none()
+                && requirement_audit_request(&in_.lower)
+                && cue::has_request_cue(in_.prompt, &["audit"], AUDIT_OBJECT_CUES),
         )
     }),
     (PromptDetector::Expectation, |in_| {
@@ -3340,6 +3350,7 @@ pub fn prepare_prompt(prompt: &str) -> PreparedPrompt {
     let ordinary = prepared.legacy.1.intent.as_deref();
     let input = DetectorInput {
         view: &view,
+        prompt,
         lower,
         ordinary,
         identifiers: &prepared.legacy.1.identifiers,
