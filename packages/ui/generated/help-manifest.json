@@ -2248,7 +2248,43 @@
         "settings-hook-budgets"
       ],
       "source": "crates/airk-mcp/src/help/content.json",
-      "body": "# How do I change how much the hooks add?\n\n- hooks.budget.perPrompt (6) and hooks.budget.perSession (60): additions between two prompts and in one session.\n- hooks.addition.maxBytes (1,600) and hooks.addition.maxBytesPerPrompt (8,000): size of one addition and of all additions between prompts, the map excluded.\n- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests and hooks.facts.related: turn one kind of addition off. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.\n- hooks.covering.maxTests (4) and hooks.related.min (2) and max (4).\n- hooks.wording.style: terse (one line per fact) or full (a sentence saying why).\n- hooks.wording.factsPrefix: the label saying the text is facts, not instructions."
+      "body": "# How do I change how much the hooks add?\n\n- hooks.budget.perPrompt (6) and hooks.budget.perSession (60): additions between two prompts and in one session.\n- hooks.addition.maxBytes (1,600) and hooks.addition.maxBytesPerPrompt (8,000): size of one addition and of all additions between prompts, the map excluded.\n- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests, hooks.facts.related, hooks.facts.generatedOwner and the Bearing task facts (see \"Which task-specific hook facts can I turn on?\") control each kind of addition. hooks.facts.generatedOwner (default off; included in the settings digest) names the maintained source of a generated file the agent just read, only when its generator's output map is verified in the working folder. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.\n- hooks.covering.maxTests (4) and hooks.related.min (2) and max (4).\n- hooks.wording.style: terse (one line per fact) or full (a sentence saying why).\n- hooks.wording.factsPrefix: the label saying the text is facts, not instructions."
+    },
+    {
+      "id": "engine.settings-hook-task-facts",
+      "title": "Engine: Which task-specific hook facts can I turn on?",
+      "area": "engine",
+      "aliases": [
+        "settings-hook-task-facts",
+        "settings",
+        "hook",
+        "task",
+        "facts"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "settings-hook-task-facts"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# Which task-specific hook facts can I turn on?\n\nEach of these switches defaults off and enters the settings digest.\n- hooks.facts.configurationOverrides. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.\n- hooks.facts.profileConditionals. After a behavioral question and a verified read of a supported Rust mode selector, the hook cites the setting, default and accepted branches. If the question names no mode, the fact preserves the condition on the launch environment.\n- hooks.facts.changeHandoff. On a verified read for an explicit change handoff with named base and head, the supported history slice gives the committed range, compares named receipt sources, and cites the unfinished step. Dirty and untracked edits are outside the range. Incomplete history leaves ordinary hook handling available.\n- hooks.facts.releaseNotes. An explicit request naming a release tag and a verified changelog, release notes or release guide read can yield the tagged range, bounded subjects, later HEAD commits and document consistency. Use artifact and feature evidence to decide what shipped.\n- hooks.facts.commandReceipts is global. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending."
+    },
+    {
+      "id": "engine.settings-hook-review-facts",
+      "title": "Engine: Which review and documentation hook facts can I turn on?",
+      "area": "engine",
+      "aliases": [
+        "settings-hook-review-facts",
+        "settings",
+        "hook",
+        "review",
+        "facts"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "settings-hook-review-facts"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# Which review and documentation hook facts can I turn on?\n\nEach of these switches defaults off and enters the settings digest.\n- hooks.facts.claimSources. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.\n- hooks.facts.termDefinitions. After a quoted-term request, a Markdown read lists definition sites with status markers."
     },
     {
       "id": "engine.settings-events",
@@ -18094,8 +18130,18 @@
       },
       {
         "id": "settings-hook-budgets",
-        "text": "- hooks.budget.perPrompt (6) and hooks.budget.perSession (60): additions between two prompts and in one session.\n- hooks.addition.maxBytes (1,600) and hooks.addition.maxBytesPerPrompt (8,000): size of one addition and of all additions between prompts, the map excluded.\n- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests and hooks.facts.related: turn one kind of addition off. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.\n- hooks.covering.maxTests (4) and hooks.related.min (2) and max (4).\n- hooks.wording.style: terse (one line per fact) or full (a sentence saying why).\n- hooks.wording.factsPrefix: the label saying the text is facts, not instructions.",
+        "text": "- hooks.budget.perPrompt (6) and hooks.budget.perSession (60): additions between two prompts and in one session.\n- hooks.addition.maxBytes (1,600) and hooks.addition.maxBytesPerPrompt (8,000): size of one addition and of all additions between prompts, the map excluded.\n- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests, hooks.facts.related, hooks.facts.generatedOwner and the Bearing task facts (see \"Which task-specific hook facts can I turn on?\") control each kind of addition. hooks.facts.generatedOwner (default off; included in the settings digest) names the maintained source of a generated file the agent just read, only when its generator's output map is verified in the working folder. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.\n- hooks.covering.maxTests (4) and hooks.related.min (2) and max (4).\n- hooks.wording.style: terse (one line per fact) or full (a sentence saying why).\n- hooks.wording.factsPrefix: the label saying the text is facts, not instructions.",
         "title": "How do I change how much the hooks add?"
+      },
+      {
+        "id": "settings-hook-task-facts",
+        "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.configurationOverrides. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.\n- hooks.facts.profileConditionals. After a behavioral question and a verified read of a supported Rust mode selector, the hook cites the setting, default and accepted branches. If the question names no mode, the fact preserves the condition on the launch environment.\n- hooks.facts.changeHandoff. On a verified read for an explicit change handoff with named base and head, the supported history slice gives the committed range, compares named receipt sources, and cites the unfinished step. Dirty and untracked edits are outside the range. Incomplete history leaves ordinary hook handling available.\n- hooks.facts.releaseNotes. An explicit request naming a release tag and a verified changelog, release notes or release guide read can yield the tagged range, bounded subjects, later HEAD commits and document consistency. Use artifact and feature evidence to decide what shipped.\n- hooks.facts.commandReceipts is global. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.",
+        "title": "Which task-specific hook facts can I turn on?"
+      },
+      {
+        "id": "settings-hook-review-facts",
+        "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.claimSources. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.\n- hooks.facts.termDefinitions. After a quoted-term request, a Markdown read lists definition sites with status markers.",
+        "title": "Which review and documentation hook facts can I turn on?"
       },
       {
         "id": "settings-events",

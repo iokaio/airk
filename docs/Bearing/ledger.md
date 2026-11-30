@@ -1513,3 +1513,9 @@ They were sent back as `C6-impl-claude-2`. Findings 9–11 (the prompt-ticket ra
 - one citation renderer, with the wiki form only for safe paths and otherwise a code span with a backtick delimiter longer than any run in the path.
 
 It touches every case module. It is scheduled as one change after the in-flight cases land, and it must land before any switch defaults on.
+
+**Defect fixed: stale shared help manifest.** `packages/ui/generated/help-manifest.json` is generated from the native help catalog by `node packages/vscode/scripts/build-explorer.cjs --write-help-manifest`. It was missing the `settings-hook-task-facts` and `settings-hook-review-facts` topics that the 2b and N12 integrations added. Copilot flagged it in the N6 report. It was regenerated, and the diff adds exactly those two topics. `node --test packages/ui/test/helpPresentation.test.mjs codegenStrings.test.mjs help.dom.test.mjs` passes 10/10.
+
+**Help-change rule from now on:** regenerate `content.json`, the UI-pilot help snapshot and `native_reads.json` by hand-patching only its topic list, then this manifest, and run the UI help tests.
+
+**N6 returned:** Copilot, local commit `522b1360`, stacked on N19 `5c47e184`. Decision A28, `hooks.facts.proposalDecisions`, intent `review_proposal`. It adds the `settings-hook-review-facts` topic; feat/bearing already created that topic at N12. Copilot notes that the public ledger numbers decisions as list items, so the ADR/Decision-label slice may deliver nothing on the public case. It is pending coordinator review.
