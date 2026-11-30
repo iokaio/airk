@@ -135,7 +135,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N5 | `N5-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Ready for implementation |
 | N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Integrated, screened only — independent review pending (A28, `hooks.facts.proposalDecisions`, default off); public case may be silent |
 | N10 | `N10-fixture-codex-1` (Codex) | `keys-copilot-2` (Copilot) | munarium | Ready for implementation |
-| N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Integrated, screened only — independent review pending (A20, `hooks.facts.claimSources`, default off); replay graded later |
+| N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Integrated, screened only: migrated onto A64 (`af2ee232`, rebased by Claude2). Independent review pending (A20, `hooks.facts.claimSources`, default off); replay graded later |
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N11 | `N11-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Ready for implementation |
 | N12 | `N12-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | **Reviewed: accepted with follow-ups** (migration `8e56f5ad`, train input M24; Claude3's deep review). F1: replay revision-scope caveat; F2: the cited heading can lie outside the returned lines; F3: the non-ancestor fact has no citation |
