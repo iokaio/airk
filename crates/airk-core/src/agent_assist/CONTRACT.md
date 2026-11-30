@@ -1614,7 +1614,9 @@ backticked names with a definition site of A27's reader (or a table row that
 lists the name as a value) in the file read or in at most 4 Markdown files
 returned by the index's own text search (at most 4 searches, 256 KiB per file,
 never a repository scan). Exception and modal checks require complete line
-coverage. Typed inline operands stay opaque for those checks.
+coverage. Typed inline operands stay opaque for exception checks. Modal
+findings require an entirely live line without inline operands and a visible
+word after the modal.
 
 Delivery is mechanical: each item's kind and `path:line`, the term, token or
 closed cue itself, a term's definition `path:line`, at most 12 items with the

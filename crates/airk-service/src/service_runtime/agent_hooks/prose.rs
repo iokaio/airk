@@ -204,11 +204,13 @@ fn normative(plain: &str, budget: &ScanBudget<'_>) -> Option<Vec<&'static str>> 
     let mut found = Vec::new();
     while let Some(word) = words.next() {
         budget.charge_matches(1).ok()?;
-        let negated = words.peek().is_some_and(|&next| {
-            let start = word.as_ptr().addr() - plain.as_ptr().addr() + word.len();
-            let end = next.as_ptr().addr() - plain.as_ptr().addr();
-            next == "NOT" && plain[start..end].bytes().all(|b| b.is_ascii_whitespace() || matches!(b, b'*' | b'_'))
-        });
+        let Some(&next) = words.peek() else { break };
+        let start = word.as_ptr().addr() - plain.as_ptr().addr() + word.len();
+        let end = next.as_ptr().addr() - plain.as_ptr().addr();
+        if !plain[start..end].bytes().all(|b| b.is_ascii_whitespace() || matches!(b, b'*' | b'_')) {
+            continue;
+        }
+        let negated = next.eq_ignore_ascii_case("NOT");
         let token = match (word, negated) {
             ("MUST", false) => "MUST",
             ("MUST", true) => "MUST NOT",
@@ -216,7 +218,7 @@ fn normative(plain: &str, budget: &ScanBudget<'_>) -> Option<Vec<&'static str>> 
             ("SHALL", true) => "SHALL NOT",
             ("SHOULD", false) => "SHOULD",
             ("SHOULD", true) => "SHOULD NOT",
-            ("MAY", _) => "MAY",
+            ("MAY", false) => "MAY",
             _ => continue,
         };
         if !found.contains(&token) {
@@ -449,8 +451,11 @@ fn scan(doc: &Doc, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option<S
         }
         if let Some(statement) = &statement {
             line_cue = cue(statement, budget)?;
-            for word in normative(statement, budget)? {
-                push(&mut items, budget, number, Kind::Normative(word))?;
+            // Inline operands are opaque, including anything that could negate a modal.
+            if line.code.is_empty() {
+                for word in normative(statement, budget)? {
+                    push(&mut items, budget, number, Kind::Normative(word))?;
+                }
             }
         }
         if line_cue.is_none()

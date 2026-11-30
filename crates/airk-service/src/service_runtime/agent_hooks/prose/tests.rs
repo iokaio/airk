@@ -214,6 +214,19 @@ fn a_hidden_gap_cannot_turn_a_prohibition_into_an_affirmative_modal() {
 }
 
 #[test]
+fn opaque_inline_negation_cannot_supply_an_affirmative_modal() {
+    let doc = "# Notes\n\nClients MUST `NOT` reuse a token.\nClients MUST authenticate.\nClients MUST NOT retry.\nClients MUST\n";
+    let tree = worktree(doc);
+    let report = text(run(tree.path(), doc, 3, 6, &[]));
+    assert!(report.contains("normative keyword `MUST` at `docs/guide.md:4`"), "{report}");
+    assert!(report.contains("normative keyword `MUST NOT` at `docs/guide.md:5`"), "{report}");
+    assert!(
+        !report.contains("at `docs/guide.md:3`") && !report.contains("at `docs/guide.md:6`"),
+        "{report}"
+    );
+}
+
+#[test]
 fn live_words_are_not_joined_across_a_comment_or_html_tag() {
     let doc = "# Notes\n\nThe client MUST NOT retry.\nA retry is allowed only <!-- aside --> after reset.\n<p hidden>The client SHALL retry, unless expired.</p>\n";
     let tree = worktree(doc);
