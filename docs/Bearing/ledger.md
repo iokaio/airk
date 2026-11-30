@@ -878,3 +878,13 @@ The coordinator confirmed the field is absent at `v1.4.0` and present at the pin
 Report: `artifacts/bearing/returns/N33-fixture-copilot-1.report.md` (`7B51AA13…`).
 
 **Dispatch — N32-fixture-copilot-1.** Copilot, dispatch `ctx_66ed062092eb`. Change-handoff fixture: base and head, matching receipts, a stale pass, the unfinished step, and unrelated edits.
+
+**N32-fixture-copilot-1 returned → verified.** Source: munarium `server/docs/design/handoff-128.md`.
+
+- **Range:** base `72810a0`, head `9948345`; `67e368d` and `e8a0076` fall in the window.
+- **Stale for the head:** the 460-test pass and the `e8a0076` image evidence are tied to `e8a0076` or a tree based on `72810a0`. The handoff itself says so at lines 67-69, which the coordinator checked.
+- **Unfinished step:** workstation re-baseline and the W0 run.
+- **Unrelated work to exclude:** I3, B4, the R11 client and LENS-D2.
+- **Limitation:** `changed_paths` is partial.
+
+Report: `artifacts/bearing/returns/N32-fixture-copilot-1.report.md` (`D0FCB7F8…`).
