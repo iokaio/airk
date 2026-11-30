@@ -1058,6 +1058,8 @@ or service restart. There is no parent or sibling inheritance. A later
 edit marks the summary historical and suppresses its pass wording.
 Delivery always identifies the candidate revision as unverified. The
 completion-worktree witness and N28 candidate claims remain pending.
+The verbatim C1 request names an unqualified Rust test, so it does not
+activate the named-test prompt path.
 
 
 ## Decision A22: bounded Git evidence for Bearing N32
@@ -1416,6 +1418,8 @@ current ticket and task slot.
 The public ServiceWire replay remains open. The direct callers are in the
 changed blob, and the unchanged route uses reflection. The recognizer also
 leaves C# silent until it can establish assembly and overload identity.
+The verbatim ServiceWire request supplies only the head commit, so it does
+not activate the two-selector prompt detector.
 
 The switch `hooks.facts.callerRegressions` defaults off. The A14 default
 digest with this field changes from `58e266d3e74f3f1e` to

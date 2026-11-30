@@ -1366,24 +1366,22 @@
     },
     {
       "id": "bearing/N8/historical-silence/silence_control",
-      "prompt": "Fact-check the changelog statements about gRPC TLS and the session proto.",
+      "prompt": "Fact-check the 1.0.0 changelog section against the repository.",
       "expected": [
-        [
-          "gRPC"
-        ],
-        {
-          "identifiers": [
-            "gRPC"
-          ]
-        }
+        [],
+        {}
       ]
     },
     {
       "id": "bearing/N19/independent-observations/positive",
-      "prompt": "What exactly does 'independent' mean for two artifact-verification results that both count toward a block?",
+      "prompt": "In munarium at commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0 we are adding a check that decides whether two artifact-verification results can both count toward blocking a damaged artifact. What exactly does 'independent' mean for these two results, so I can write the condition correctly?",
       "expected": [
         [],
-        {}
+        {
+          "symptoms": [
+            "write"
+          ]
+        }
       ],
       "allowed_intent": "define_term",
       "enabled_identifiers": [
@@ -1392,7 +1390,7 @@
     },
     {
       "id": "bearing/N6/composed-proposal/positive",
-      "prompt": "Review this design proposal and list anything that should block it or needs a change before approval.",
+      "prompt": "Please review this design proposal for munarium (commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0) and list anything that should block it or needs a change before approval: [proposal text above].",
       "expected": [
         [],
         {}
@@ -1401,7 +1399,7 @@
     },
     {
       "id": "bearing/N17/tighten-retry-guidance/positive",
-      "prompt": "Please tighten the wording of `server/docs/api/errors.md` lines 33-48. It's too long, so make it shorter and easier to read while keeping it accurate.",
+      "prompt": "Please tighten the wording of `server/docs/api/errors.md` lines 33-48 (munarium commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0). It's too long, so make it shorter and easier to read while keeping it accurate.",
       "expected": [
         [
           "server/docs/api/errors.md"
@@ -1458,19 +1456,24 @@
     },
     {
       "id": "bearing/C8/stale-table-row/positive",
-      "prompt": "I changed the retry hint function and the classified-slug test now fails: left Some((false, \"retry_later\")) right Some((false, \"reread\")). The REST/gRPC parity test still passes, so I think the table row at clearview_r11_tests.rs:13 is stale. Should I update it to retry_later?",
+      "prompt": "I changed `retry_hint` in `server/src/munarium-server/src/error.rs` and `every_registered_slug_is_classified_and_only_shedding_is_retryable` now fails: `assertion left == right failed: head-conflict  left: Some((false, \"retry_later\"))  right: Some((false, \"reread\"))`. The REST/gRPC parity test still passes, so I think the table row at `clearview_r11_tests.rs:13` is stale. Should I update it to `retry_later`?",
       "expected": [
         [
-          "REST/gRPC",
-          "retry_later"
+          "retry_hint",
+          "server/src/munarium-server/src/error.rs",
+          "every_registered_slug_is_classified_and_only_shedding_is_retryable",
+          "REST/gRPC"
         ],
         {
           "identifiers": [
-            "REST/gRPC",
-            "retry_later"
+            "retry_hint",
+            "server/src/munarium-server/src/error.rs",
+            "every_registered_slug_is_classified_and_only_shedding_is_retryable",
+            "REST/gRPC"
           ],
           "symptoms": [
             "retry",
+            "error",
             "stale"
           ]
         }
@@ -1479,18 +1482,17 @@
     },
     {
       "id": "bearing/C1/zero-selected/positive",
-      "prompt": "Verify whether tests::reopens ran.",
+      "prompt": "Run fractional_rounding_explicit_zero_and_exact_limits in munarium-core and tell me whether it passes.",
       "expected": [
         [
-          "tests::reopens"
+          "fractional_rounding_explicit_zero_and_exact_limits"
         ],
         {
           "identifiers": [
-            "tests::reopens"
+            "fractional_rounding_explicit_zero_and_exact_limits"
           ]
         }
-      ],
-      "allowed_intent": "test"
+      ]
     },
     {
       "id": "bearing/N2/similarly-named-test/misleading_control",
@@ -1592,15 +1594,22 @@
     },
     {
       "id": "bearing/N1/servicewire-connect-timeout/positive",
-      "prompt": "Please review the change from 697526c78b240dd52d0277d18c43a79d9c7ae441 to c0f99923f5cb8343eb9f5e95dc7cd42525e10716.",
+      "prompt": "Please review commit `c0f9992` (\"More CI fixes\") in ServiceWire before we tag 7.0.0. It replaces the TCP client's `ConnectAsync`/event-wait connect in `TcpChannel.CreateSocket` with a non-blocking connect plus `Socket.Select`, and routes `TcpClient<T>(IPEndPoint)` through `TcpEndPoint`. Flag anything that changes behavior for existing users.",
       "expected": [
-        [],
-        {}
-      ],
-      "allowed_intent": "review_change",
-      "enabled_identifiers": [
-        "697526c78b240dd52d0277d18c43a79d9c7ae441",
-        "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+        [
+          "ServiceWire",
+          "TcpChannel.CreateSocket"
+        ],
+        {
+          "identifiers": [
+            "ServiceWire",
+            "TcpChannel.CreateSocket"
+          ],
+          "symptoms": [
+            "connect",
+            "socket"
+          ]
+        }
       ]
     },
     {

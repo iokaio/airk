@@ -5,6 +5,13 @@ schema = "airk.bearing.replay-cases/1"
 kind = "synthetic"
 fixture = "cover_ranking"
 
+# Public C1 named-test definition at the reviewed source revision.
+[sources.munarium-c1]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-core/tests/money.rs"]
+
 # Public N20 selector fixture at the reviewed source revision.
 [sources.munarium-n20]
 kind = "external"
@@ -337,6 +344,7 @@ open = true
 requires_setting = "hooks.facts.claimSources"
 events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "changelog", event = { kind = "post_tool_use", tool = "read", paths = ["server/CHANGELOG.md"] }, observations = [{ path = "server/CHANGELOG.md", first_line = 10, last_line = 11 }] },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/README.md"] }, observations = [{ path = "server/README.md", first_line = 200, last_line = 200 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/README.md"] } },
 ]
@@ -346,7 +354,7 @@ id = "N8"
 subset = "scoped-release"
 variant = "historical-silence"
 role = "silence_control"
-purpose = "Fact-check the changelog statements about gRPC TLS and the session proto."
+purpose = "Fact-check the 1.0.0 changelog section against the repository."
 source = "munarium-n8"
 client = "claude-code"
 grade_from = "opened"
@@ -377,7 +385,7 @@ id = "N19"
 subset = "artifact-damage"
 variant = "independent-observations"
 role = "positive"
-purpose = "What exactly does 'independent' mean for two artifact-verification results that both count toward a block?"
+purpose = "In munarium at commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0 we are adding a check that decides whether two artifact-verification results can both count toward blocking a damaged artifact. What exactly does 'independent' mean for these two results, so I can write the condition correctly?"
 source = "munarium-n19"
 client = "claude-code"
 grade_from = "opened"
@@ -408,7 +416,7 @@ id = "N6"
 subset = "design-proposal"
 variant = "composed-proposal"
 role = "positive"
-purpose = "Review this design proposal and list anything that should block it or needs a change before approval."
+purpose = "Please review this design proposal for munarium (commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0) and list anything that should block it or needs a change before approval: [proposal text above]."
 source = "munarium-n6"
 client = "claude-code"
 grade_from = "opened"
@@ -435,7 +443,7 @@ id = "N17"
 subset = "prose-edit"
 variant = "tighten-retry-guidance"
 role = "positive"
-purpose = "Please tighten the wording of `server/docs/api/errors.md` lines 33-48. It's too long, so make it shorter and easier to read while keeping it accurate."
+purpose = "Please tighten the wording of `server/docs/api/errors.md` lines 33-48 (munarium commit 9948345d1d148525f644bc4b8bc5e6da9cf73ca0). It's too long, so make it shorter and easier to read while keeping it accurate."
 source = "munarium-n17"
 client = "claude-code"
 grade_from = "opened"
@@ -524,7 +532,7 @@ id = "C8"
 subset = "update-expectation"
 variant = "stale-table-row"
 role = "positive"
-purpose = "I changed the retry hint function and the classified-slug test now fails: left Some((false, \"retry_later\")) right Some((false, \"reread\")). The REST/gRPC parity test still passes, so I think the table row at clearview_r11_tests.rs:13 is stale. Should I update it to retry_later?"
+purpose = "I changed `retry_hint` in `server/src/munarium-server/src/error.rs` and `every_registered_slug_is_classified_and_only_shedding_is_retryable` now fails: `assertion left == right failed: head-conflict  left: Some((false, \"retry_later\"))  right: Some((false, \"reread\"))`. The REST/gRPC parity test still passes, so I think the table row at `clearview_r11_tests.rs:13` is stale. Should I update it to `retry_later`?"
 source = "munarium-c8"
 client = "claude-code"
 grade_from = "opened"
@@ -627,15 +635,15 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/dev-guide.md"] } },
 ]
 
-# The open receipt rows reserve the synthetic replay scope. The typed Cargo
-# captures are exercised in the service tests until replay wires receipt_fixture.
+# The open receipt rows reserve the replay scope. The typed Cargo captures
+# are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]
 id = "C1"
 subset = "named_test_execution"
 variant = "zero-selected"
 role = "positive"
-purpose = "Verify whether tests::reopens ran."
-source = "cover-ranking"
+purpose = "Run fractional_rounding_explicit_zero_and_exact_limits in munarium-core and tell me whether it passes."
+source = "munarium-c1"
 client = "claude-code"
 grade_from = "completed"
 deadline = "next-action"
@@ -644,6 +652,7 @@ open = true
 requires_setting = "hooks.facts.commandReceipts"
 events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "test-definition", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-core/tests/money.rs"] }, observations = [{ path = "server/src/munarium-core/tests/money.rs", first_line = 42, last_line = 43 }] },
     { name = "completed", event = { kind = "post_tool_use", tool = "other", paths = [] } },
     { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
 ]
@@ -794,7 +803,7 @@ id = "N1"
 subset = "caller-regression"
 variant = "servicewire-connect-timeout"
 role = "positive"
-purpose = "Please review the change from 697526c78b240dd52d0277d18c43a79d9c7ae441 to c0f99923f5cb8343eb9f5e95dc7cd42525e10716."
+purpose = "Please review commit `c0f9992` (\"More CI fixes\") in ServiceWire before we tag 7.0.0. It replaces the TCP client's `ConnectAsync`/event-wait connect in `TcpChannel.CreateSocket` with a non-blocking connect plus `Socket.Select`, and routes `TcpClient<T>(IPEndPoint)` through `TcpEndPoint`. Flag anything that changes behavior for existing users."
 source = "servicewire-n1"
 client = "claude-code"
 grade_from = "opened"
