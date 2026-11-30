@@ -1444,43 +1444,44 @@ The event and reply fields and the persisted session format are unchanged.
 The request is a transient, root-bound session slot that closes at the first
 edit.
 
-After the intent and a completed read of a Markdown file, the hook takes the
-decisions that file names: `ADR 0028` or `Decision A14` forms (whole words)
-and relative links to Markdown files under adr, decision or rfc folders, at
-most 6 (more are counted, not examined). Each ID is resolved only through the
-index's own text search (at most 4 Markdown candidates each, 256 KiB per file,
-never a repository scan) plus the file read, and counts only where a heading or
-line-leading citation has a status marker. Status uses A27's marker reader:
-accepted, decided, proposed, superseded [by X], deprecated, draft or open
-(inside an open-questions section). An explicit exception line (`exception`,
-`except`) in the same decision is recorded, labelled proposed when it says so.
-When an accepted decision outside open sections states an invariant with a
-code identifier in backticks, the identifier's definition is found through the
-index (at most 4 lookups) and verified in the live file; otherwise it states
-that no implementation was found.
+After the intent and a completed read of a Markdown file, the hook takes at
+most six decision identifiers or relative links on observed lines. An ID
+resolves through the index's text search and the observed document, with at
+most four distinct Markdown candidates per search. Saturated or partial
+replies, stale or unchecked hits, unreadable candidates and lookup errors
+refuse. Listed files are opened and verified through A64 Evidence.
 
-Delivery is mechanical: each decision with status and `path:line`; "superseded
-by X ..., so it cannot block"; "accepted exception at `path:line`"; and for
-each accepted invariant the identifier and its implementation `path:line`. It
-never summarizes or quotes decision prose and carries no secret-looking
-identifier. No resolved decision, a stale, unreadable or over-bound file, or a
-failed search delivers nothing. It uses the turn ticket taken at admission,
-rechecked before delivery, a worktree-qualified fact ID and atomic admission
-under the session lock.
+An owner is a unique heading consisting of the ID alone or the ID followed
+by a colon and title. A heading that names several decisions owns none. A
+linked fragment must resolve to one heading. A fragmentless link needs a
+single-heading document. A status must appear in the direct body of its own
+heading: an exact accepted, proposed, deprecated, draft or superseded marker,
+optionally prefixed with Status, or Superseded by followed by one exact ID.
+Conflicting, repeated or qualified markers refuse. An Open questions section
+labels its decisions as open. The hook reports only explicit Accepted
+exception or Proposed exception lines in a governing decision's direct body,
+and omits lines with uncertainty or negation.
 
-Recorded exception: list-numbered decisions without an ADR or Decision label,
-and superseded text that exists only in Git history, are out of scope.
+Delivery contains guarded decision identifiers, status and file line
+citations. A labeled superseded decision cannot block. The hook does not
+read implementation definitions or claim that an invariant is enforced
+or unimplemented. The observed proposal discovery reads one document, and
+the remaining read budget is reserved across resolution and verification.
+The combined input and verification budget is 2 MiB, with 256 KiB per
+document and a 4,096-byte line cap. Budgeted scans skip correctly delimited
+fences and refuse documents with uncertain containers, including raw HTML,
+comments, block quotations, indented markup and front matter. One Resolution
+and its shared afterTool deadline cover both blocking phases and every
+search. The slot, ticket, worktree fact ID and atomic VerifiedFact admission
+still govern delivery.
 
-A64 migration: the proposal request is a session task slot
-(`TaskKind::ProposalCheck`), installed from the prompt clues only when the
-switch is on. One `Resolution` covers the searches and both blocking passes,
-reads go through `Evidence` and end in `verify_cited`, and the reply is built
-only from render tokens and citations before `admit_after_read` takes the
-`VerifiedFact`. Ambiguity delivers nothing: qualified invariant names,
-unmatched or non-unique fragment links, marked duplicate decisions, negated
-exceptions, conflicting status markers, and an implementation lookup with
-several non-test definitions or a line that does not define the name are
-refused or omitted. The header count is the number of rendered rows.
+**Known exceptions.** List-numbered decisions without an ADR or Decision
+label, date-only status markers and superseded text in Git history are out
+of scope. The public replay remains unchanged and its numbered ledger
+decisions can deliver nothing. The text index cannot attest to repository-wide
+completeness or disclose every internal search cut. The fact covers only
+the verified candidate files. Implementation and caller scope are withheld
+because an index definition alone cannot establish enforcement.
 
 ## Decision A29: caller review evidence (Bearing N1)
 
