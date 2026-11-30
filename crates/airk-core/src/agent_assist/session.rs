@@ -103,6 +103,8 @@ pub struct Working {
     change_handoff: Option<(String, PromptClues)>,
     /// N12 tag selectors for the authorized root and current prompt.
     release_notes: Option<(String, PromptClues)>,
+    /// C9's explicit repair request, scoped to its working root before the first edit.
+    contention_root: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -355,6 +357,7 @@ impl Sessions {
             working.observations.clear();
             working.observation_lines = 0;
             working.profile_conditional_scope = None;
+            working.contention_root = None;
         }
     }
 
@@ -548,6 +551,25 @@ impl Sessions {
         }
     }
 
+    pub fn set_contention_scope(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.contention_root = clues.fixes_contended_write().then(|| root.to_owned());
+        }
+    }
+
+    pub fn has_contention_scope(&self, key: &SessionKey, root: &str) -> bool {
+        self.records
+            .get(key)
+            .and_then(|r| r.working.as_ref())
+            .is_some_and(|working| working.contention_root.as_deref() == Some(root))
+    }
+
+    pub fn close_contention_scope(&mut self, key: &SessionKey) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.contention_root = None;
+        }
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
@@ -560,6 +582,7 @@ impl Sessions {
         self.close_configuration_launch(key);
         self.close_change_handoff(key);
         self.close_release_notes(key);
+        self.close_contention_scope(key);
     }
 
     /// The turn and working folder a delivery is about to be worked out against.

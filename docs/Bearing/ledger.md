@@ -1595,3 +1595,30 @@ The common packet rules now include the full help regeneration chain: `content.j
 **Catalog sentence corrected.** CONTRACT.md has said "22 groups" since A16, but the settings macro has 19 groups. Grok found the discrepancy, and the coordinator confirmed it from the macro: 132 keys and 19 groups at `3677cef6`, 140 keys with C9. The sentence is corrected in the C9 merge.
 
 **Dispatched:** the `2c-live-claude-1` live check, which asks whether Claude Code surfaces `additionalContext` from `PostToolUseFailure` (`ctx_334163a9021c`).
+
+**C9 integrated.** Codex2, from rebased local commit `64de10de` (implementation byte-identical to the reviewed `3698981f`), merged onto N6 (`e7fd97b4`).
+
+**What it adds:**
+- `agent_hooks/contention.rs`, with `evidence.rs`, `rust.rs`, `sql.rs` and their tests;
+- the `hooks.facts.contentionSiblings` switch (default off), the `fix_contended_write` intent and decision A26;
+- one open replay row: the protected public silence control at the pinned revision.
+
+**Recognizer.** It works on literal SQLx calls with a closed mechanism set: advisory lock, `FOR UPDATE`, `ON CONFLICT`, version or generation fence, and `SERIALIZABLE`. Advisory signatures compare columns, order, delimiters, hash and seed. It requires a joined concurrency test as the witness, uses C3's rooted reader, and reads at most 6 files.
+
+**Exceptions:** dynamic SQL, macros, externally owned transactions and ambiguous cross-module writers all fall through. The seeded positive case exists only as synthetic tests.
+
+**Coordinator merge.**
+- **Conflicts:** three files (`prompt.rs`, `settings.rs`, `agent_hooks.rs`), resolved as unions.
+- **Digests:** re-pinned from the merged serialization, hashed outside the crate.
+  - Default: `7feacdfebefe3dc7`.
+  - With one switch on: C2 `88e635cecfa3b49e`, C3 `8bb37cff82b05513`, N8 `ce04b72ee22df5d6`, receipts `f2c17496b9d2758c`, N20 `cd1bfcc0b6f16491`, N32 `5d6dac2833302b22`, N12 `d4823816488d9330`, N19 `40656e56d419b6ac`, N6 `ff0f9b0dc3c504d0`, C9 `e6fbdd8244d9c8a1`. N12 and N32 together: `b89a0aa5a7954187`.
+  - Removing C9's field reproduces `3e44c24e2aed1b48`.
+- **Help:** `content.json` and the help manifest were regenerated.
+- **Catalog:** the sentence was corrected to 140 keys in 19 groups.
+
+**Coordinator checks, target `target/`:**
+- Clippy for core, service and MCP: pass, 93 s. The CLI targets: pass, 9 s.
+- Nextest: 223/223, 105 s.
+- UI Node tests: 10/10.
+- Native: pass.
+- Log: `artifacts/bearing/returns/C9-integration.log`.

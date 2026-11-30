@@ -112,12 +112,14 @@ const INTENTS: &[&str] = &[
     DEFINE_TERM_INTENT,
     RELEASE_NOTES_INTENT,
     REVIEW_PROPOSAL_INTENT,
+    CONTENTION_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
 
 const CHANGE_HANDOFF_INTENT: &str = "prepare_change_handoff";
 const RELEASE_NOTES_INTENT: &str = "draft_release_notes";
+const CONTENTION_INTENT: &str = "fix_contended_write";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -161,6 +163,11 @@ impl PromptClues {
             .chain(&self.constraints)
             .chain(self.intent.iter())
             .map(String::as_str)
+    }
+
+    /// This turn explicitly asks to repair a contended write.
+    pub fn fixes_contended_write(&self) -> bool {
+        self.intent.as_deref() == Some(CONTENTION_INTENT)
     }
 
     /// The single checked Compose launch named in an explicit C3 request.
@@ -929,6 +936,62 @@ fn code_literal(token: &str) -> &str {
         .unwrap_or(token)
 }
 
+fn contention_request(normalized: &str) -> bool {
+    let words: Vec<_> = normalized.split_whitespace().collect();
+    let mut first = words.iter().copied();
+    let lead = first.next();
+    let lead = if lead == Some("please") {
+        first.next()
+    } else {
+        lead
+    };
+    let asks_to_fix = matches!(lead, Some("fix" | "repair"))
+        || words
+            .iter()
+            .rposition(|w| matches!(*w, "fix" | "repair"))
+            .is_some_and(|fix| {
+                words[..fix]
+                    .windows(2)
+                    .rev()
+                    .take(14)
+                    .any(|pair| matches!(pair, ["can" | "could" | "would", "you"]))
+            });
+    let negated = words.windows(2).any(|pair| {
+        matches!(
+            pair,
+            ["not" | "without", "fix" | "fixing" | "repair" | "repairing"]
+                | ["don", "t"]
+                | ["explain", "only"]
+        )
+    });
+    let writes = words.iter().any(|word| {
+        matches!(
+            *word,
+            "write" | "writes" | "rows" | "row" | "budget" | "budgets" | "quota"
+        ) || word.starts_with("insert")
+            || word.starts_with("updat")
+            || word.starts_with("reserv")
+            || word.starts_with("persist")
+            || word.starts_with("overspen")
+            || word.starts_with("oversub")
+            || word.starts_with("over-admit")
+    });
+    asks_to_fix
+        && writes
+        && !negated
+        && (normalized.contains("under load")
+            || normalized.contains("at once")
+            || words
+                .iter()
+                .any(|w| w.starts_with("concurren") || w.starts_with("replica") || *w == "race"))
+        && words.iter().any(|w| {
+            w.starts_with("duplicat")
+                || w.starts_with("overspend")
+                || w.starts_with("oversub")
+                || matches!(*w, "overspent" | "lost" | "over-admit" | "over-admitted")
+        })
+}
+
 fn mode_value(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 24
@@ -1149,6 +1212,10 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     if let Some(selectors) = behavior_request(prompt, &lower) {
         clues.intent = Some(BEHAVIOR_INTENT.to_owned());
         clues.identifiers.extend(selectors);
+    }
+
+    if contention_request(&normalized) {
+        clues.intent = Some(CONTENTION_INTENT.to_owned());
     }
 
     let mut quote = None;
@@ -1407,6 +1474,28 @@ mod tests {
                 Some("change_configuration"),
                 "{prompt}"
             );
+        }
+    }
+
+    #[test]
+    fn contention_intent_requires_an_explicit_fix_and_contended_write_symptom() {
+        for text in [
+            "Fix duplicate inserts under load.",
+            "Writes are lost on concurrent calls. Could you track down the cause and fix it?",
+            "Under load we overspent the daily quota. Can you find out why the cap failed and fix it?",
+        ] {
+            let clues = extract_prompt(text).1;
+            assert!(clues.valid());
+            assert!(clues.fixes_contended_write(), "{text}");
+        }
+        for text in [
+            "Explain why concurrent calls produce duplicate writes.",
+            "Do not fix the duplicate inserts under load.",
+            "Fix duplicate logging with a single caller.",
+            "Fix slow reads under load.",
+            "Fix lost connections under load.",
+        ] {
+            assert!(!extract_prompt(text).1.fixes_contended_write(), "{text}");
         }
     }
 

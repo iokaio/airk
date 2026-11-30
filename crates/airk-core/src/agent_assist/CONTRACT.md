@@ -577,8 +577,8 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 138 keys in 22 groups as of A27 (135 keys as of A21 and
-128 keys in 19 groups when this decision was recorded), each with a description, kind
+**The catalog.** 140 keys in 19 groups as of A26 and A28. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
 file changed nothing (checked by the existing kernel and end-to-end tests).
@@ -1109,6 +1109,38 @@ completion-worktree witness and N28 candidate claims remain pending.
   tag are outside the release. The agent still needs artifact availability
   and feature state evidence before claiming shipment. The disabled-feature
   control remains agent-owned in this slice.
+
+## Decision A26: cite a same-key contended writer (Bearing C9)
+
+After an explicit repair request for a contended write, the hook can cite
+a protected sibling and a concurrency test on the first relevant Rust read.
+The owner is `airk-service/src/service_runtime/agent_hooks/contention.rs`.
+
+- **Intent.** A14 adds `fix_contended_write`. The root-bound intent is
+  transient, independent of prompt ranking, and closes on the first edit,
+  new prompt or compaction. An older service rejects the intent and the
+  adapter fails open without retrying.
+- **Evidence.** A returned SQL line must still match its fingerprint in the
+  live worktree. The recognizer follows literal SQLx calls to their executor.
+  A sibling must write the same table and share the verified pool or local
+  transaction boundary. The target's bound key columns must agree with the
+  sibling's protection scope. Advisory matching retains column order,
+  hash operation, separators and seed. Conflicting signatures leave the
+  match unresolved. The supported protections also include row locks,
+  explicit conflict targets, generation or version fences, and explicit
+  serializable transaction isolation.
+- **Witness.** A test in the crate shows concurrent calls to the writer or a
+  direct forwarding method and asserts a result after an await. The hook
+  cites the test function. The workspace and index determine the candidate
+  files, and at most six live files are read and revalidated.
+- **Delivery.** The fact contains identifiers, line locations, the mechanism
+  and any verified nearby difference in advisory scope. Ambiguous keys,
+  unknown owners, unsupported source, missing witnesses and expired turns
+  fall through. The hook shares the existing deadline, guarded reader, and
+  atomic admission. Fact identifiers include the worktree.
+- **Setting.** `hooks.facts.contentionSiblings` defaults off and enters the
+  settings digest. The existing event, reply and persisted session shapes
+  are unchanged.
 
 ## Decision A27: where a specification term is defined (Bearing N19)
 

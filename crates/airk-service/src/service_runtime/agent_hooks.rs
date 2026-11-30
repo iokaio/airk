@@ -16,6 +16,7 @@ mod configuration;
 mod claims;
 mod definitions;
 mod proposals;
+mod contention;
 mod generated;
 mod receipts;
 mod revision_history;
@@ -403,6 +404,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_configuration_launch(&key);
         hooks.sessions.close_change_handoff(&key);
         hooks.sessions.close_release_notes(&key);
+        hooks.sessions.close_contention_scope(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -492,6 +494,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_proposal_check(&key, root, clues);
+                }
+                if current_prompt && s.fact_contention_siblings
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_contention_scope(&key, root, clues);
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
@@ -926,6 +933,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_release_notes && !read_inside.is_empty()
                 && let Some(outcome) = revision_history::release_notes_after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_contention_siblings && !read_inside.is_empty()
+                && let Some(outcome) = contention::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

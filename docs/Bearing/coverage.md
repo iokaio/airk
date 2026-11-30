@@ -123,7 +123,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | C6 | `C6-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | Ready for implementation |
 | C7 | `C7-public-v1` (Grok) | `C7-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
 | C8 | `C8-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
-| C9 | `C9-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | Ready for implementation |
+| C9 | `C9-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | Integrated (A26, `hooks.facts.contentionSiblings`, default off); positive case synthetic only |
 | N1 | `N1-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | ServiceWire | Ready for implementation. Behavior observed by running base and head |
 | N3 | `N3-fixture-copilot-1` (Copilot) | `N3-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N37 | `N37-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Ready for implementation |

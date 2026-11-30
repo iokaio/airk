@@ -706,6 +706,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.changeHandoff. On a verified read for an explicit change handoff with named base and head, the supported history slice gives the committed range, compares named receipt sources, and cites the unfinished step. Dirty and untracked edits are outside the range. Incomplete history leaves ordinary hook handling available.
 - hooks.facts.releaseNotes. An explicit request naming a release tag and a verified changelog, release notes or release guide read can yield the tagged range, bounded subjects, later HEAD commits and document consistency. Use artifact and feature evidence to decide what shipped.
 - hooks.facts.commandReceipts is global. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.
+- hooks.facts.contentionSiblings cites a protected Rust SQL writer for the same key and its contention test.
 
 ## settings-hook-review-facts
 title: Which review and documentation hook facts can I turn on?
