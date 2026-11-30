@@ -1703,3 +1703,5 @@ It ends with "keep these when rewriting the span". When none are found it says n
 All four are now ready for implementation.
 
 **Process note:** the identity guard script is absent at `origin/main`, where the Orca worktree starts, so Grok2 ran it only after `git reset --keep`. The first dispatch packet for a new seat now verifies identity with a read-only `whoami /user` and token-owner check **before** the reset. The scripted guard then runs after it.
+
+**Second Claude worker opened** (user authorization, 29 Nov 2026). It is `bearing-claude2`, with target `target-claude2` (150 GB reserved) and first assignment N5, decision A37, `hooks.facts.dataSinks`. Codex reviews it. The first Claude worker takes N40 after C6 lands.
