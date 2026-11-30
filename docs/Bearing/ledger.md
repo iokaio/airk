@@ -2045,3 +2045,4 @@ C2 and C3 are migrated.
 - **C8 re-review: revise, narrow** (Claude3). B1: the absence claim is drawn from searches whose completeness is not checked (the incomplete-search class). Codex3 fixes it after C10. F1: C8's edit corrupted the A64 heading in `CONTRACT.md`; the train repairs it while integrating M17.
 - **N37 and N42 re-reviews: revise** (Codex: seven and eight blockers; the public prompts are verbatim). Codex, which sealed neither key, runs both narrow passes after the N23 and N10 fixes. Both then close complete with exceptions.
 - **N17 re-review:** code accepted with follow-ups (Claude3). The process blocker, a Copilot co-author trailer, is removed when the train applies M12. Reviewed so far: N32, N1, C9, N13, N20, C4, N12, N16, N18 and N17.
+- **N33 re-review: accept with follow-ups** (Claude3), with no blockers. Reviewed: 11 (N32, N1, C9, N13, N20, C4, N12, N16, N18, N17 and N33).
