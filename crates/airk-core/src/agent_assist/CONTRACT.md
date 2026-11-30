@@ -2495,6 +2495,70 @@ Known exceptions: value witnesses still match by number, unit and sign
 rather than by metric name inside the bound scope, and the slug rule follows
 the common Markdown form, so a renderer with another anchor scheme refuses.
 
+## Decision A49: state each plan item's prerequisites and completion conditions (Bearing N29)
+
+`hooks.facts.planPrerequisites` is a repository and profile scoped switch, off
+by default, in the A14 digest. Appended after A40's switch, it changes the
+default digest to `20ab190fac9b60a5` (with the switch on, `f3daa0a08f5b36fc`).
+The closed A14 prompt intent `plan_implementation` is an explicit positive
+sentence that opens with "plan" (after an optional polite prefix) and names a
+step, implementation, rollout, transfer, migration, roadmap, work, milestone or
+phase; it may follow a sentence of context. Negated, quoted or ambiguous
+prompts set no intent. An older service rejects the value and fails open. The
+event and reply fields and the persisted session format are unchanged. The
+request is a transient, root-bound `PlanCheck` session slot that closes at the
+first edit; its identity is rechecked at admission.
+
+After the intent and a completed read of a Markdown plan, roadmap or contract
+document, the hook examines the returned span through the shared layout
+(outside code fences, comments, quotes and templates). An item is a table row,
+a list or checklist item or a heading that opens with an identifier (a token
+such as `R-12` or `P1-T2`, or "Step 4"; its leading identifiers are its own).
+Its prerequisites are the identifiers after a dependency cue from the closed
+set "after", "depends on", "requires", "require", "blocked by", "following" and
+"once", up to the next cue, the end of the sentence or the table cell. A
+dependency clause that is negated, quoted or names more than 6 identifiers
+makes the hook deliver nothing.
+
+Each prerequisite resolves to the plan's own document first, then to all of at
+most 4 prose documents that at most 4 index searches returned. More than one
+definition is reported as defined more than once; more matching documents than
+the read limit leave it not established; none is reported as not found. A
+status comes from a checkbox or a done, complete, completed, accepted, open,
+pending, incomplete or todo word on its line (in a table row only a cell of
+three words or fewer after the first counts), or an A27 marker on that line. A
+negation or rejection on the line makes the status unmarked, or open when an
+open word is present. A completion condition is a verification cue (passes,
+test, tests, receipt, receipts, verified, merged or released) within 60 bytes
+of a path or backticked name on a line with no negation; the detector finds no
+other wording. A duration of days, weeks or hours is reported as an estimate
+unless the same line carries a measured cue (took, elapsed, measured, recorded
+or actual) beside the number and no estimate cue, negation or "unknown"; at most
+3 are listed.
+
+Delivery goes through the shared evidence, budget, resolution and rendering
+primitives (A64), without the legacy admission. It prints each dependent item
+with `path:line` and status, each prerequisite with its cue, "is marked
+complete" or "is not marked complete" with the status line, "no observable
+completion condition stated for <id>" and the estimate label. It keeps the
+document's order, never reorders the plan, proposes no duration and never
+quotes prose. The plan and every candidate document are reopened after the
+searches; a deleted, changed or over-bound file, a credential-shaped
+candidate path, a failed search, nothing to report or a closed window delivers
+nothing. The fact ID is `plan:` plus a digest of the plan document and is
+admitted once under the session lock.
+
+Recorded exceptions: ordering that a document states only by position names no
+cue and yields no prerequisite; a plan kept in TOML, YAML or code is not read.
+The commit label of the earlier implementation is dropped. The public replay
+row keeps the verified task text.
+
+Recorded gap: the hook finds a completion condition only as a verification cue
+next to a path or backticked name, so it misses the conditions that the
+handoff document states in other words (deletion matching, exact revisions,
+CLI and real-peer results, reviewer confirmations). On the replay row it
+reports only what the ledger row states and does not supply the condition.
+
 ## Decision A50: count summaries of one experiment once (Bearing N35)
 
 `hooks.facts.researchSources` defaults off and enters the settings digest.

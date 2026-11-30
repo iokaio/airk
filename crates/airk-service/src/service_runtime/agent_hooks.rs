@@ -38,6 +38,7 @@ mod obligations;
 mod options;
 mod acceptance;
 mod onboarding;
+mod plan_deps;
 mod contention;
 mod expectations;
 mod prose;
@@ -851,6 +852,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::MeasureComparison(scope),
                         });
                     }
+                    if s.fact_plan_prerequisites && clues.plan_implementation() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::PlanCheck,
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1405,6 +1412,17 @@ async fn after_tool(
             // N3 (decision A40) claims the shared window only for an explicit acceptance review.
             if tool == ToolKind::Read && s.fact_acceptance_criteria && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(acceptance::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N29 (decision A49) claims the shared window only for an explicit plan request.
+            if tool == ToolKind::Read && s.fact_plan_prerequisites && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(plan_deps::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

@@ -275,6 +275,7 @@ settings! {
     fact_acceptance_criteria: bool = false, "hooks.facts.acceptanceCriteria", "Hook facts", Limit::Flag, false, "After an explicit request to review a change against its requirement or acceptance criteria and a read of a Markdown requirements document, list each criterion with its exceptions and where its backticked identifiers occur in code, tests and docs.";
     fact_incident_timeline: bool = false, "hooks.facts.incidentTimeline", "Hook facts", Limit::Flag, false, "After an explicit request to reconstruct an incident timeline and reads in that turn of timestamped logs from two to four single-host sources, group events by shared IDs and give an order only within one source, by a counter whose increment and job binding were read, or beyond stated per-source clock offsets.";
     fact_research_sources: bool = false, "hooks.facts.researchSources", "Hook facts", Limit::Flag, false, "After an explicit request to synthesize or weigh research and reads in that turn of two to six Markdown or text sources, group the sources by an identical DOI, arXiv ID, scoped run ID or result-artifact link, count each group once, and list differing dates and populations near each citation.";
+    fact_plan_prerequisites: bool = false, "hooks.facts.planPrerequisites", "Hook facts", Limit::Flag, false, "After an explicit request to plan an implementation and a read of a Markdown plan, roadmap or contract document, list each item with its prerequisites, their status and completion conditions, and flag a duration stated without comparable evidence.";
 
     budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
     budget_per_session: u64 = 60, "hooks.budget.perSession", "Hook budgets", Limit::Int(0, 1_000), false, "Additions over one session.";
@@ -2158,5 +2159,17 @@ mod tests {
         assert_eq!(settings.digest(), "0670b59f69f367f4");
     }
 
+
+    #[test]
+    fn plan_prerequisites_default_off_and_enter_the_digest() {
+        let mut settings = AssistSettings::default();
+        assert!(!settings.fact_plan_prerequisites);
+        // Default compact JSON with `"fact_plan_prerequisites":false` last among the facts,
+        // hashed outside the crate with Python hashlib.sha256, then the same text with only
+        // that value changed to true.
+        assert_eq!(settings.digest(), "20ab190fac9b60a5");
+        settings.fact_plan_prerequisites = true;
+        assert_eq!(settings.digest(), "f3daa0a08f5b36fc");
+    }
 
 }

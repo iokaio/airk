@@ -2432,6 +2432,24 @@
       "body": "# Which acceptance review hook fact can I turn on?\n\nThis switch defaults off and enters the settings digest.\n- hooks.facts.acceptanceCriteria. After an explicit request to review a change against a requirement, reading a Markdown requirements file lists up to eight criteria with ID, path:line and exceptions or exclusions, and where their backticked names occur in code, tests or docs, or that no reference was found. A reference is an index locator, not evidence about the change, and a missing reference is never reported as a missing feature. No prose is quoted."
     },
     {
+      "id": "engine.settings-hook-plan-facts",
+      "title": "Engine: Which plan prerequisite hook fact can I turn on?",
+      "area": "engine",
+      "aliases": [
+        "settings-hook-plan-facts",
+        "settings",
+        "hook",
+        "plan",
+        "facts"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "settings-hook-plan-facts"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# Which plan prerequisite hook fact can I turn on?\n\nThis switch defaults off and enters the settings digest.\n- hooks.facts.planPrerequisites. After an explicit request to plan, reading a Markdown plan lists up to eight dependent items with path:line and status, each prerequisite as marked complete or not, whether a completion condition is stated beside a path or backticked name, and any duration stated without a same-line measurement as an estimate. A negated, quoted or ambiguous dependency, or a changed or deleted document, delivers nothing. The plan's order is kept and no duration is proposed."
+    },
+    {
       "id": "engine.settings-events",
       "title": "Engine: How do I turn a hook event off, or change hook timeouts?",
       "area": "engine",
@@ -18327,6 +18345,11 @@
         "id": "settings-hook-acceptance-facts",
         "text": "This switch defaults off and enters the settings digest.\n- hooks.facts.acceptanceCriteria. After an explicit request to review a change against a requirement, reading a Markdown requirements file lists up to eight criteria with ID, path:line and exceptions or exclusions, and where their backticked names occur in code, tests or docs, or that no reference was found. A reference is an index locator, not evidence about the change, and a missing reference is never reported as a missing feature. No prose is quoted.",
         "title": "Which acceptance review hook fact can I turn on?"
+      },
+      {
+        "id": "settings-hook-plan-facts",
+        "text": "This switch defaults off and enters the settings digest.\n- hooks.facts.planPrerequisites. After an explicit request to plan, reading a Markdown plan lists up to eight dependent items with path:line and status, each prerequisite as marked complete or not, whether a completion condition is stated beside a path or backticked name, and any duration stated without a same-line measurement as an estimate. A negated, quoted or ambiguous dependency, or a changed or deleted document, delivers nothing. The plan's order is kept and no duration is proposed.",
+        "title": "Which plan prerequisite hook fact can I turn on?"
       },
       {
         "id": "settings-events",

@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 191);
+    assert_eq!(fixture.prompts.len(), 193);
     let ids = fixture
         .prompts
         .iter()
@@ -65,6 +65,7 @@ fn switch_off_prompt_parity() {
 fn intent(detector: PromptDetector) -> &'static str {
     match detector {
         PromptDetector::AcceptanceReview => "review_acceptance",
+        PromptDetector::PlanCheck => "plan_implementation",
         PromptDetector::ApiDeclaration => "document_api",
         PromptDetector::OptionEvidence => "compare_options",
         PromptDetector::DependencyTarget => "fix_compile_error",
@@ -110,6 +111,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
     let mut settings = AssistSettings::default();
     match detector {
         PromptDetector::AcceptanceReview => settings.fact_acceptance_criteria = true,
+        PromptDetector::PlanCheck => settings.fact_plan_prerequisites = true,
         PromptDetector::ApiDeclaration => settings.fact_api_declarations = true,
         PromptDetector::OptionEvidence => settings.fact_option_evidence = true,
         PromptDetector::DependencyTarget => settings.fact_dependency_targets = true,

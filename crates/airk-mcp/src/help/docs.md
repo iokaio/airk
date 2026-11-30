@@ -795,6 +795,13 @@ words: acceptance criteria, review against requirement, review change, acceptanc
 This switch defaults off and enters the settings digest.
 - hooks.facts.acceptanceCriteria. After an explicit request to review a change against a requirement, reading a Markdown requirements file lists up to eight criteria with ID, path:line and exceptions or exclusions, and where their backticked names occur in code, tests or docs, or that no reference was found. A reference is an index locator, not evidence about the change, and a missing reference is never reported as a missing feature. No prose is quoted.
 
+## settings-hook-plan-facts
+title: Which plan prerequisite hook fact can I turn on?
+words: plan prerequisites, plan next step, completion condition, dependency order, plan implementation, estimate duration, hooks.facts.planPrerequisites
+
+This switch defaults off and enters the settings digest.
+- hooks.facts.planPrerequisites. After an explicit request to plan, reading a Markdown plan lists up to eight dependent items with path:line and status, each prerequisite as marked complete or not, whether a completion condition is stated beside a path or backticked name, and any duration stated without a same-line measurement as an estimate. A negated, quoted or ambiguous dependency, or a changed or deleted document, delivers nothing. The plan's order is kept and no duration is proposed.
+
 ## settings-events
 title: How do I turn a hook event off, or change hook timeouts?
 words: disable hook event, hook events, hooks.events, hook timeout, timeoutseconds, hook deadline, turn off session start, turn off prompt hook

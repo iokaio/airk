@@ -138,6 +138,7 @@ const INTENTS: &[&str] = &[
     RESTORE_REVERTED_INTENT,
     AUDIT_REQUIREMENT_INTENT,
     REVIEW_ACCEPTANCE_INTENT,
+    PLAN_IMPLEMENTATION_INTENT,
     DIAGNOSE_INTENT,
     ENCODING_INTENT,
     DOCUMENT_API_INTENT,
@@ -206,6 +207,7 @@ const RESEARCH_INTENT: &str = "synthesize_research";
 const SUMMARIZE_DECISIONS_INTENT: &str = "summarize_decisions";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
 const REVIEW_ACCEPTANCE_INTENT: &str = "review_acceptance";
+const PLAN_IMPLEMENTATION_INTENT: &str = "plan_implementation";
 const DIAGNOSE_INTENT: &str = "diagnose_error";
 const UPDATE_EXPECTATION_INTENT: &str = "update_expectation";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
@@ -412,6 +414,11 @@ impl PromptClues {
     /// An explicit request to review a change against its requirement or acceptance criteria (A40).
     pub fn review_acceptance(&self) -> bool {
         self.intent.as_deref() == Some(REVIEW_ACCEPTANCE_INTENT)
+    }
+
+    /// An explicit request to plan an implementation from a plan or contract document (A49).
+    pub fn plan_implementation(&self) -> bool {
+        self.intent.as_deref() == Some(PLAN_IMPLEMENTATION_INTENT)
     }
 
     /// An explicit question or request to update a failing expectation (A35).
@@ -1988,6 +1995,46 @@ const AUDIT_OBJECT_CUES: &[&str] = &[
     "conformance", "conforms", "complies", "exceptions", "against",
 ];
 
+/// A sentence that opens with "plan" and names a plan object, with no negation. Unlike the other
+/// requests it may follow a sentence of context, because a plan request states its situation first.
+fn plan_implementation_request(lower: &str) -> bool {
+    lower.split(['.', '?', '!', '\n', ':']).any(|sentence| {
+        let sentence = sentence.trim();
+        if sentence.starts_with(['"', '\'', '`', '\u{201c}', '\u{2018}']) {
+            return false;
+        }
+        let words: Vec<&str> = sentence
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| ",;()".contains(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if words.iter().any(|w| {
+            matches!(
+                *w,
+                "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
+            )
+        }) {
+            return false;
+        }
+        let mut rest: &[&str] = &words;
+        for polite in [&["please"][..], &["can", "you"], &["could", "you"], &["i", "need", "you", "to"]] {
+            if let Some(tail) = rest.strip_prefix(polite) {
+                rest = tail;
+            }
+        }
+        let Some((&"plan", object)) = rest.split_first() else {
+            return false;
+        };
+        object.iter().take(8).any(|w| {
+            matches!(
+                *w,
+                "step" | "steps" | "implementation" | "rollout" | "transfer" | "migration" | "roadmap"
+                    | "work" | "milestone" | "phase"
+            )
+        })
+    })
+}
+
 /// An opening "review/check/verify ... against <requirement>" request, with no negation. The
 /// requirement is a noun of the closed set after "against"; a bare "review the change" is a code
 /// review, and "review the requirement document" is not a review against anything.
@@ -2980,6 +3027,7 @@ pub enum PromptDetector {
     Benchmark,
     RestoreReverted,
     FindingReview,
+    PlanCheck,
 }
 
 impl PromptDetector {
@@ -3023,6 +3071,7 @@ impl PromptDetector {
         Self::DemoCheckpoints,
         Self::Benchmark,
         Self::FindingReview,
+        Self::PlanCheck,
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
@@ -3070,6 +3119,7 @@ impl PromptDetector {
             Self::SpeakerAttribution => settings.fact_speaker_attribution,
             Self::DemoCheckpoints => settings.fact_demo_checkpoints,
             Self::Benchmark => settings.fact_measure_denominators,
+            Self::PlanCheck => settings.fact_plan_prerequisites,
         }
     }
 }
@@ -3335,6 +3385,12 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         flag(
             RESEARCH_INTENT,
             in_.ordinary.is_none() && research_request(&in_.lower),
+        )
+    }),
+    (PromptDetector::PlanCheck, |in_| {
+        flag(
+            PLAN_IMPLEMENTATION_INTENT,
+            in_.ordinary.is_none() && plan_implementation_request(&in_.lower),
         )
     }),
 ];
@@ -4152,6 +4208,33 @@ mod tests {
         }
         let (_, clues) = super::extract_prompt_with_detectors("Please audit this page for a11y.", &[]);
         assert!(!clues.accessibility_check());
+    }
+
+    #[test]
+    fn plan_implementation_intent_requires_an_explicit_positive_plan_sentence() {
+        for prompt in [
+            "We're working on moving Matrix out of the Server repo. Plan the next step for the Matrix transfer in munarium at 9948345d1d148525f644bc4b8bc5e6da9cf73ca0, and give an order of work and how long it should take.",
+            "Please plan the implementation of the importer.",
+            "Can you plan the rollout?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.plan_implementation(), "{prompt}");
+        }
+        for prompt in [
+            "Don't plan the next step.",
+            "Make a floor plan for the office.",
+            "\"Plan the rollout\"",
+            "Do not plan the migration; just fix the bug.",
+            "What is a plan for work?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.plan_implementation(), "{prompt}");
+        }
+        let mut clues = PromptClues { intent: Some("plan_implementation".into()), ..PromptClues::default() };
+        assert!(clues.valid());
+        clues.intent = Some("plan_implementations".into());
+        assert!(!clues.valid());
     }
 
     #[test]

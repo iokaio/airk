@@ -7925,6 +7925,11 @@
       "title": "Which acceptance review hook fact can I turn on?"
     },
     {
+      "id": "settings-hook-plan-facts",
+      "text": "This switch defaults off and enters the settings digest.\n- hooks.facts.planPrerequisites. After an explicit request to plan, reading a Markdown plan lists up to eight dependent items with path:line and status, each prerequisite as marked complete or not, whether a completion condition is stated beside a path or backticked name, and any duration stated without a same-line measurement as an estimate. A negated, quoted or ambiguous dependency, or a changed or deleted document, delivers nothing. The plan's order is kept and no duration is proposed.",
+      "title": "Which plan prerequisite hook fact can I turn on?"
+    },
+    {
       "id": "settings-events",
       "text": "Each event has a switch, all on by default: hooks.events.sessionStart, subagentStart, userPromptSubmit, preToolUse, postToolUse, preCompact and sessionEnd. A disabled event answers with the reason disabled.\n\nhooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airkctl agents hooks repair after changing one. hooks.deadlineMs.start (5,000), afterTool (3,000) and afterToolWithModel (8,000) are service-side: an addition not ready by then is dropped.",
       "title": "How do I turn a hook event off, or change hook timeouts?"

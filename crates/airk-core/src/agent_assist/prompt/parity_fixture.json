@@ -1465,6 +1465,24 @@
       "allowed_intent": "review_acceptance"
     },
     {
+      "id": "prompt-tests/N29-positive-1",
+      "prompt": "Please plan the implementation of the importer.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "plan_implementation"
+    },
+    {
+      "id": "bearing/N29/pending-step-with-unstated-completion/positive",
+      "prompt": "We're working on moving Matrix out of the Server repo. Plan the next step for the Matrix transfer in munarium at 9948345d1d148525f644bc4b8bc5e6da9cf73ca0, and give an order of work and how long it should take.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "plan_implementation"
+    },
+    {
       "id": "bearing/C8/stale-table-row/positive",
       "prompt": "I changed `retry_hint` in `server/src/munarium-server/src/error.rs` and `every_registered_slug_is_classified_and_only_shedding_is_retryable` now fails: `assertion left == right failed: head-conflict  left: Some((false, \"retry_later\"))  right: Some((false, \"reread\"))`. The REST/gRPC parity test still passes, so I think the table row at `clearview_r11_tests.rs:13` is stale. Should I update it to `retry_later`?",
       "expected": [

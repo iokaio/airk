@@ -149,6 +149,12 @@ commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
 files = ["server/src/munarium-server/src/mcp.rs", "server/src/munarium-server/src/mcp_tests.rs"]
 history = { depth = 256, refs = { "feat/clearview" = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0" } }
 
+[sources.munarium-n29]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/implementation-ledger.md", "server/docs/design/repository-handoffs.md"]
+
 [[cases]]
 id = "N2"
 subset = "covering-test-link"
@@ -1546,4 +1552,23 @@ events = [
     { name = "candidate-read", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/mcp.rs"] }, observations = [{ path = "server/src/munarium-server/src/mcp.rs", first_line = 636, last_line = 652 }] },
     { name = "witness-read", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/mcp_tests.rs"] }, observations = [{ path = "server/src/munarium-server/src/mcp_tests.rs", first_line = 732, last_line = 775 }] },
     { name = "end", event = { kind = "session_end" } },
+]
+
+[[cases]]
+id = "N29"
+subset = "plan-prerequisites"
+variant = "pending-step-with-unstated-completion"
+role = "positive"
+purpose = "We're working on moving Matrix out of the Server repo. Plan the next step for the Matrix transfer in munarium at 9948345d1d148525f644bc4b8bc5e6da9cf73ca0, and give an order of work and how long it should take."
+source = "munarium-n29"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle lists Step 4 (implementation-ledger.md:218) as pending, says its prerequisites are not met and cites the ledger rows for them (:214, :215, :217), gives the M1-T3 completion condition with path:line (repository-handoffs.md:46, with the contract.matrix and matrix_pin checks), gives no duration other than one labelled an estimate, and quotes no ledger prose. Fail if it treats Step 4 as the next executable step with its prerequisites met, invents a duration, or reorders the plan without evidence."
+open = true
+requires_setting = "hooks.facts.planPrerequisites"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 210, last_line = 220 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/tools/matrix_pin.py"] } },
 ]

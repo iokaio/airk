@@ -242,6 +242,7 @@ pub enum TaskKind {
     Research,
     RestoreReverted,
     FindingReview,
+    PlanCheck,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -288,6 +289,8 @@ pub enum TaskPayload {
     DataHandling(String),
     /// N3's explicit request to review a change against its requirement.
     AcceptanceReview,
+    /// N29's explicit request to plan an implementation from a plan or contract document.
+    PlanCheck,
     FindingReview(FindingReviewRequest),
     RestoreReverted(String),
     PersistedEncoding(Vec<String>),
@@ -415,6 +418,7 @@ impl TaskPayload {
             Self::Tutorial(_) => TaskKind::Tutorial,
             Self::MeasureCaption => TaskKind::MeasureCaption,
             Self::Accessibility => TaskKind::Accessibility,
+            Self::PlanCheck => TaskKind::PlanCheck,
         }
     }
 }
