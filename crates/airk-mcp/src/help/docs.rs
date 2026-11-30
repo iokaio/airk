@@ -145,6 +145,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn authored_help_topics_fit_source_byte_limit() {
+        let mut starts = SOURCE
+            .match_indices("## ")
+            .map(|(start, _)| start)
+            .filter(|&start| start == 0 || SOURCE.as_bytes()[start - 1] == b'\n')
+            .peekable();
+        assert!(starts.peek().is_some(), "no authored Help topics");
+        while let Some(start) = starts.next() {
+            let end = starts.peek().copied().unwrap_or(SOURCE.len());
+            let bytes = end - start;
+            let heading = SOURCE[start..end].lines().next().unwrap();
+            assert!(bytes <= 2_000, "{heading} is {bytes} bytes, above the 2,000-byte limit");
+        }
+    }
+
+    #[test]
     fn docs_are_well_formed_unique_and_small() {
         let parsed = parse(SOURCE);
         let bad: Vec<_> = parsed.iter().filter_map(|r| r.as_ref().err()).collect();

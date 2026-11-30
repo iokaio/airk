@@ -698,7 +698,7 @@ words: hook budget, hooks add too much, reduce hook output, hook size, hook byte
 
 ## settings-hook-task-facts
 title: Which task-specific hook facts can I turn on?
-words: bearing facts, task facts, configuration overrides, command receipts, test receipts, diagnostic branches, contention siblings, hooks.facts, data sinks, data handling, redaction
+words: bearing facts, task facts, configuration overrides, command receipts, test receipts, diagnostic branches, contention siblings, hooks.facts
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.configurationOverrides. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.
@@ -706,6 +706,12 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.diagnosticBranches defaults off. One read names one method's .Debug branches and a trigger. The message selects nothing.
 - hooks.facts.commandReceipts is global. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.
 - hooks.facts.contentionSiblings cites a protected Rust SQL writer for the same key and its contention test.
+
+## settings-hook-code-facts
+title: Which code and data hook facts can I turn on?
+words: code facts, data facts, unit boundaries, persisted formats, API declarations, data sinks, data handling, redaction, hooks.facts
+
+Each of these switches defaults off and enters the settings digest.
 - hooks.facts.unitBoundaries: on a unit-fix request, a Rust read cites a field's units on each side.
 - hooks.facts.persistedFormats cites the old decoder arm, golden fixtures and compatibility policy after a verified codec read for an encoding change.
 - hooks.facts.apiDeclarations cites a requested Rust field at HEAD or a named release, with Serde defaults, enum values and available tag history.
@@ -723,13 +729,19 @@ Each of these switches defaults off and enters the settings digest.
 
 ## settings-hook-review-facts
 title: Which review and documentation hook facts can I turn on?
-words: review facts, documentation facts, claim sources, fact check hook, term definitions, define term, proposal decisions, review proposal, prose invariants, edit prose, audit requirement, expectation sources, update expectation, hooks.facts
+words: review facts, documentation facts, claim sources, fact check hook, term definitions, define term, proposal decisions, review proposal, prose invariants, edit prose, hooks.facts
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.claimSources. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.
 - hooks.facts.termDefinitions. After a quoted-term request, a Markdown read lists definition sites with status markers.
 - hooks.facts.proposalDecisions. After an explicit review of a proposal, reading a Markdown proposal lists up to six cited decisions with status, path:line, superseded-by and exception sites, and the implementation of each accepted invariant. A superseded decision cannot block. Unresolved citations get nothing.
 - hooks.facts.proseInvariants. After an explicit request to shorten or reword prose, reading a Markdown span lists, with path:line, its defined terms, exception clauses, placeholders and MUST/SHALL/SHOULD/MAY keywords, to keep when rewriting. A span without any gets nothing.
+
+## settings-hook-change-review-facts
+title: Which change review hook facts can I turn on?
+words: change review, caller regressions, review change, audit requirement, requirement obligations, expectation sources, update expectation, hooks.facts
+
+Each of these switches defaults off and enters the settings digest.
 - hooks.facts.callerRegressions. After a base/head review request, cite a changed conditional or constant and unchanged direct callers. Behavior is unobserved.
 - hooks.facts.requirementObligations. After an explicit audit request, reading a Markdown policy or inventory lists up to eight MUST or SHALL obligations with ID and path:line, each exception labeled expired, in force until a date, or no expiry stated, and each evidence path present or missing. An expired exception or missing evidence cannot close an obligation. No prose is quoted.
 - hooks.facts.expectationSources. After an explicit request to update a failing expectation, reading a Rust or C# test span with an assertion lists, with path:line, the function under test, independent Markdown, JSON or YAML sources holding the expected values, and same-source items. Generated or test files do not count. With none, it says so.
