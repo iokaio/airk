@@ -76,11 +76,30 @@ pub(super) struct OperandSpan<'s> {
     pub(super) kind: OperandKind,
 }
 
+pub(super) struct MarkupAttribute<'s> {
+    pub(super) name: &'s str,
+    pub(super) value: Option<&'s str>,
+    pub(super) quoted: bool,
+}
+
+pub(super) struct MarkupSpan<'s> {
+    pub(super) line: usize,
+    pub(super) offset: usize,
+    pub(super) name: &'s str,
+    pub(super) depth: usize,
+    pub(super) closing: bool,
+    pub(super) empty: bool,
+    pub(super) hidden: bool,
+    pub(super) attributes: Vec<MarkupAttribute<'s>>,
+}
+
 #[derive(Default)]
 pub(super) struct StructuralSpans<'s> {
     pub(super) live: Vec<LiveSpan<'s>>,
     pub(super) operands: Vec<OperandSpan<'s>>,
     pub(super) values: Vec<DataValueSpan<'s>>,
+    pub(super) markup: Vec<MarkupSpan<'s>>,
+    pub(super) markup_comments: bool,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]
@@ -125,7 +144,7 @@ pub(super) fn live_spans<'s>(
     if *range.start() == 0 || range.is_empty() {
         return Err(TextError::InvalidRange);
     }
-    Ok(scan_spans(bytes, Some(range), format, budget)?.live)
+    Ok(scan_spans(bytes, Some(range), format, budget, false)?.live)
 }
 
 /// Read the bounded file once and return typed operands separately from
@@ -139,7 +158,22 @@ pub(super) fn structural_spans<'s>(
     format: TextFormat,
     budget: &ScanBudget<'_>,
 ) -> Result<StructuralSpans<'s>> {
-    scan_spans(bytes, None, format, budget)
+    scan_spans(bytes, None, format, budget, false)
+}
+
+/// Return live spans together with bounded, position-preserving markup operands.
+pub(super) fn markup_spans<'s>(
+    bytes: &'s [u8],
+    format: TextFormat,
+    budget: &ScanBudget<'_>,
+) -> Result<StructuralSpans<'s>> {
+    if !matches!(
+        format,
+        TextFormat::Markdown | TextFormat::Html | TextFormat::Svg
+    ) {
+        return Err(TextError::Unsupported);
+    }
+    scan_spans(bytes, None, format, budget, true)
 }
 
 // A projection keeps only live structural text, typed literals and physical
@@ -220,6 +254,7 @@ fn scan_spans<'s>(
     range: Option<RangeInclusive<usize>>,
     format: TextFormat,
     budget: &ScanBudget<'_>,
+    capture_markup: bool,
 ) -> Result<StructuralSpans<'s>> {
     let mut reader = Reader {
         bytes,
@@ -233,6 +268,7 @@ fn scan_spans<'s>(
         run: None,
         spans: StructuralSpans::default(),
         forbid_splices: matches!(format, TextFormat::CFamily),
+        capture_markup,
     };
     match format {
         TextFormat::Markdown => reader.markdown(None)?,
@@ -271,6 +307,7 @@ struct Reader<'s, 'b, 'a> {
     run: Option<usize>,
     spans: StructuralSpans<'s>,
     forbid_splices: bool,
+    capture_markup: bool,
 }
 
 impl<'s> Reader<'s, '_, '_> {

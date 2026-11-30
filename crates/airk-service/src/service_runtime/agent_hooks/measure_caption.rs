@@ -7,13 +7,8 @@
 //! measure claim: a percentage or multiplier (`40–65%`, `+800%`, `−20%`, `9×`) with exactly one
 //! direction word (`faster`, `slower`, `lower`, ...) and no negation.
 //!
-//! - **Visible text.** Live Markdown spans, or live SVG spans when the structural reader accepts
-//!   the file. A title, description or foreign object keeps the `<text>` channel instead, because
-//!   that reader refuses the file rather than skipping those elements. A claim line with a code
-//!   span or hiding markup refuses. SVG titles and `aria-label` values are not visible, and an
-//!   SVG with any hidden, transparent, commented or definition-only content refuses. A Markdown
-//!   caption must be exactly one claim line; an SVG chart is one caption whose claims share one
-//!   direction word.
+//! - **Visible text.** Complete live Markdown claim lines or individual visible spans inside
+//!   a supported SVG text element. Metadata, comments and hidden spans supply no operands.
 //! - **Source.** A Markdown file linked (not as an image) from the claim line, or, for an SVG, a
 //!   Markdown file that embeds it as an image and that a complete text search of the index
 //!   returns for its file name; more than six candidates, or an incomplete search, refuse.
@@ -36,16 +31,27 @@ use super::budget::{Resolution, ScanBudget, ScanLimits, checked_u64};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{has_term, heading};
 use super::evidence::{Evidence, ReadLimits};
-use super::render::{CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
+use super::frontmatter::{self, Audience};
+use super::render::{
+    CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+};
 use super::search::{self, SearchCompleteness};
-use super::text::{TextFormat, live_spans};
-use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply};
+use super::text::{LiveSpan, StructuralSpans, TextFormat, markup_spans};
+use super::{
+    Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply,
+};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
-use airk_core::agent_assist::tools::FindReply;
-use airk_core::agent_assist::{hook::Observation, settings::AssistSettings, tools::FIND_SCHEMA};
+use airk_core::agent_assist::{
+    hook::{Observation, line_sha256},
+    settings::AssistSettings,
+    tools::{FIND_SCHEMA, Live},
+};
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
-use std::path::{Path, PathBuf};
+use std::{
+    collections::BTreeSet,
+    path::{Path, PathBuf},
+};
 use tokio::time::Instant;
 
 const MAX_SOURCES: usize = 6;
@@ -55,12 +61,19 @@ const MAX_CLAIM_LINES: usize = 4;
 const MAX_MEASURES: usize = 8;
 const MAX_WORDS: usize = 6;
 const SEARCH_LIMIT: usize = 32;
-/// Bytes of one line scanned between cancellation checks.
-const CHECK_BYTES: usize = 1024;
-const READ_LIMITS: ReadLimits =
-    ReadLimits { files: 1 + MAX_SOURCES, file_bytes: MAX_DOC_BYTES, total_bytes: 1024 * 1024 };
+const MAX_LINE_BYTES: usize = 1024;
+const MAX_LINKS: usize = 16;
+const MAX_PERIODS: usize = 16;
+const READ_LIMITS: ReadLimits = ReadLimits {
+    files: 1 + MAX_SOURCES,
+    file_bytes: MAX_DOC_BYTES,
+    total_bytes: 1024 * 1024,
+};
 /// Lines scanned across all documents, and the bytes read.
-const SCAN: ScanLimits = ScanLimits { matches: 256 * 1024, bytes: 1024 * 1024 };
+const SCAN: ScanLimits = ScanLimits {
+    matches: 256 * 1024,
+    bytes: 1024 * 1024,
+};
 
 /// Denominator words and the name each is reported under.
 const DENOMINATORS: [(&str, &str); 22] = [
@@ -115,8 +128,8 @@ const DIRECTIONS: [(&str, &str); 12] = [
     ("cheaper", "costlier"),
 ];
 const NEGATIONS: [&str; 16] = [
-    "not", "never", "no", "none", "nor", "without", "isn't", "aren't", "wasn't", "weren't", "don't", "doesn't",
-    "didn't", "cannot", "can't", "won't",
+    "not", "never", "no", "none", "nor", "without", "isn't", "aren't", "wasn't", "weren't",
+    "don't", "doesn't", "didn't", "cannot", "can't", "won't",
 ];
 /// Audience restrictions that make a source or caption ineligible for an external brief.
 const RESTRICTED: [&str; 8] = [
@@ -132,12 +145,32 @@ const RESTRICTED: [&str; 8] = [
 /// A heading word that marks its document's content as restricted.
 const RESTRICTED_HEADINGS: [&str; 4] = ["internal", "confidential", "private", "embargoed"];
 const MONTHS: [&str; 12] = [
-    "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november",
+    "january",
+    "february",
+    "march",
+    "april",
+    "may",
+    "june",
+    "july",
+    "august",
+    "september",
+    "october",
+    "november",
     "december",
 ];
 /// Period words the hook cannot resolve to a calendar period.
-const VAGUE_PERIODS: [&str; 10] =
-    ["quarter", "quarterly", "month", "monthly", "weekly", "ytd", "mtd", "qtd", "yesterday", "fortnight"];
+const VAGUE_PERIODS: [&str; 10] = [
+    "quarter",
+    "quarterly",
+    "month",
+    "monthly",
+    "weekly",
+    "ytd",
+    "mtd",
+    "qtd",
+    "yesterday",
+    "fortnight",
+];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Measure {
@@ -149,26 +182,30 @@ struct Measure {
 
 /// The digit run starting at `i`, consumed once; `None` when it holds more than nine integer or
 /// six fraction digits. The integer component is parsed through the checked reader.
-fn number_at(bytes: &[u8], i: usize) -> (usize, Option<usize>) {
+fn number_at(bytes: &[u8], i: usize, scan: &ScanBudget<'_>) -> Result<(usize, Option<usize>), ()> {
     let mut end = i;
     while end < bytes.len() && bytes[end].is_ascii_digit() {
+        scan.checkpoint().map_err(|_| ())?;
         end += 1;
     }
     let integer_end = end;
     let integer = integer_end - i;
     let mut valid = (1..=9).contains(&integer)
-        && str::from_utf8(&bytes[i..integer_end]).ok().is_some_and(|text| checked_u64(text).is_some());
+        && str::from_utf8(&bytes[i..integer_end])
+            .ok()
+            .is_some_and(|text| checked_u64(text).is_some());
     if bytes.get(end) == Some(&b'.') && bytes.get(end + 1).is_some_and(u8::is_ascii_digit) {
         let fraction = end + 1;
         end = fraction;
         while end < bytes.len() && bytes[end].is_ascii_digit() {
+            scan.checkpoint().map_err(|_| ())?;
             end += 1;
         }
         if end - fraction > 6 {
             valid = false;
         }
     }
-    (end, valid.then_some(end))
+    Ok((end, valid.then_some(end)))
 }
 
 /// Percentages and multipliers on one line: `40%`, `40–65%`, `+800%`, `−20%`, `9×`, `2x`. Every
@@ -178,19 +215,17 @@ fn measures(text: &str, scan: &ScanBudget<'_>) -> Result<Vec<Measure>, ()> {
     let bytes = text.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
-    let mut checked = 0;
+    scan.charge_bytes(bytes.len()).map_err(|_| ())?;
     while i < bytes.len() {
-        if i >= checked + CHECK_BYTES {
-            scan.checkpoint().map_err(|_| ())?;
-            checked = i;
-        }
+        scan.checkpoint().map_err(|_| ())?;
         if !bytes[i].is_ascii_digit() {
             i += 1;
             continue;
         }
         let start = i;
-        let boundary = start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'.');
-        let (run_end, valid) = number_at(bytes, start);
+        let boundary =
+            start == 0 || !(bytes[start - 1].is_ascii_alphanumeric() || bytes[start - 1] == b'.');
+        let (run_end, valid) = number_at(bytes, start, scan)?;
         let Some(end) = valid.filter(|_| boundary) else {
             i = run_end.max(start + 1);
             continue;
@@ -201,7 +236,7 @@ fn measures(text: &str, scan: &ScanBudget<'_>) -> Result<Vec<Measure>, ()> {
         for dash in ["–", "—", "-", " to "] {
             if let Some(after) = rest.strip_prefix(dash)
                 && after.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                && let (_, Some(e)) = number_at(after.as_bytes(), 0)
+                && let (_, Some(e)) = number_at(after.as_bytes(), 0, scan)?
             {
                 values.push(after[..e].to_owned());
                 j += dash.len() + e;
@@ -213,7 +248,9 @@ fn measures(text: &str, scan: &ScanBudget<'_>) -> Result<Vec<Measure>, ()> {
             (false, 1)
         } else if tail.starts_with('×') {
             (true, '×'.len_utf8())
-        } else if tail.starts_with('x') && !tail[1..].starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        } else if tail.starts_with('x')
+            && !tail[1..].starts_with(|c: char| c.is_ascii_alphanumeric())
+        {
             (true, 1)
         } else {
             i = j.max(start + 1);
@@ -221,7 +258,9 @@ fn measures(text: &str, scan: &ScanBudget<'_>) -> Result<Vec<Measure>, ()> {
         };
         let before = &text[..start];
         let signed_by = |marker: &str| {
-            before.strip_suffix(marker).is_some_and(|head| !head.ends_with(|c: char| c.is_ascii_alphanumeric()))
+            before
+                .strip_suffix(marker)
+                .is_some_and(|head| !head.ends_with(|c: char| c.is_ascii_alphanumeric()))
         };
         let sign = if signed_by("+") {
             "+"
@@ -234,189 +273,145 @@ fn measures(text: &str, scan: &ScanBudget<'_>) -> Result<Vec<Measure>, ()> {
             return Err(());
         }
         scan.charge_matches(1).map_err(|_| ())?;
-        out.push(Measure { sign, values, times });
+        out.push(Measure {
+            sign,
+            values,
+            times,
+        });
         i = j + unit_len;
     }
     Ok(out)
 }
 
-fn words_of(text: &str) -> Vec<String> {
-    text.to_ascii_lowercase()
-        .replace(['’', '‘'], "'")
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '\''))
-        .filter(|w| !w.is_empty())
-        .map(str::to_owned)
-        .collect()
-}
-
-fn negated(text: &str) -> bool {
-    words_of(text).iter().any(|w| NEGATIONS.contains(&w.as_str()))
-}
-
-/// The one direction word of a claim, or `Err` when it names several.
-fn direction(text: &str) -> Result<Option<(&'static str, &'static str)>, ()> {
-    let lower = text.to_ascii_lowercase();
-    let found: Vec<(&'static str, &'static str)> = DIRECTIONS.iter().copied().filter(|(word, _)| has_term(&lower, word)).collect();
-    match found.as_slice() {
-        [] => Ok(None),
-        [one] => Ok(Some(*one)),
-        _ => Err(()),
+fn negated(text: &str, scan: &ScanBudget<'_>) -> Result<bool, ()> {
+    let normalized = text.to_ascii_lowercase().replace(['’', '‘'], "'");
+    for word in scan.iter(normalized.split(|c: char| !(c.is_ascii_alphanumeric() || c == '\''))) {
+        if NEGATIONS.contains(&word.map_err(|_| ())?) {
+            return Ok(true);
+        }
     }
+    Ok(false)
 }
 
-/// Lowercase text with hyphens between letters read as spaces, so `steady-state` is `steady state`.
-fn normal(text: &str) -> String {
+/// The one direction word of a claim, or an error when it names several.
+fn direction(
+    text: &str,
+    scan: &ScanBudget<'_>,
+) -> Result<Option<(&'static str, &'static str)>, ()> {
     let lower = text.to_ascii_lowercase();
-    let chars: Vec<char> = lower.chars().collect();
-    chars
-        .iter()
-        .enumerate()
-        .map(|(i, c)| {
-            let joined = *c == '-'
-                && i > 0
-                && chars[i - 1].is_ascii_alphabetic()
-                && chars.get(i + 1).is_some_and(char::is_ascii_alphabetic);
-            if joined { ' ' } else { *c }
-        })
-        .collect()
+    let mut found = None;
+    for candidate in scan.iter(DIRECTIONS) {
+        let candidate = candidate.map_err(|_| ())?;
+        if has_term(&lower, candidate.0) && found.replace(candidate).is_some() {
+            return Err(());
+        }
+    }
+    Ok(found)
+}
+
+fn normal(text: &str, scan: &ScanBudget<'_>) -> Option<String> {
+    let mut chars = text.chars().peekable();
+    let mut previous = ' ';
+    let mut normalized = String::with_capacity(text.len());
+    while let Some(ch) = chars.next() {
+        scan.checkpoint().ok()?;
+        let joined = ch == '-'
+            && previous.is_ascii_alphabetic()
+            && chars.peek().is_some_and(char::is_ascii_alphabetic);
+        normalized.push(if joined { ' ' } else { ch.to_ascii_lowercase() });
+        previous = ch;
+    }
+    Some(normalized)
 }
 
 fn year(word: &str) -> bool {
-    word.len() == 4 && (word.starts_with("19") || word.starts_with("20")) && word.bytes().all(|b| b.is_ascii_digit())
+    word.len() == 4
+        && (word.starts_with("19") || word.starts_with("20"))
+        && word.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// Reporting periods a text names, a month, quarter or half joined to the year that follows it;
 /// `Err` for a period word the hook cannot resolve.
-fn periods(text: &str) -> Result<Vec<String>, ()> {
-    let original: Vec<&str> = text.split(|c: char| !c.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).collect();
-    let words: Vec<String> = original.iter().map(|w| w.to_ascii_lowercase()).collect();
-    let mut out: Vec<String> = Vec::new();
-    let mut i = 0;
-    while i < words.len() {
-        let word = words[i].as_str();
+fn periods(text: &str, scan: &ScanBudget<'_>) -> Result<Vec<String>, ()> {
+    scan.charge_bytes(text.len()).map_err(|_| ())?;
+    let mut words = scan
+        .iter(text.split_ascii_whitespace().flat_map(|chunk| {
+            chunk
+                .split(|c: char| !c.is_ascii_alphanumeric())
+                .filter(|word| !word.is_empty())
+        }))
+        .peekable();
+    let mut out = BTreeSet::new();
+    while let Some(original) = words.next() {
+        let original = original.map_err(|_| ())?;
+        let lower = original.to_ascii_lowercase();
+        let word = lower.as_str();
         if VAGUE_PERIODS.contains(&word) {
             return Err(());
         }
-        // "may" is a month only when capitalized and followed by a day or year.
+        let next = match words.peek() {
+            Some(Ok(next)) => Some(*next),
+            Some(Err(_)) => return Err(()),
+            None => None,
+        };
         let month = MONTHS.contains(&word)
-            && (word != "may" || original[i] == "May" && words.get(i + 1).is_some_and(|n| n.bytes().all(|b| b.is_ascii_digit())));
-        let part = word.len() == 2 && matches!(word.as_bytes()[0], b'q' | b'h') && word.as_bytes()[1].is_ascii_digit();
-        let fiscal = word.strip_prefix("fy").is_some_and(|n| (2..=4).contains(&n.len()) && n.bytes().all(|b| b.is_ascii_digit()));
-        let period = if month || part {
-            match words.get(i + 1).filter(|next| year(next)) {
-                Some(next) => {
-                    i += 1;
-                    format!("{word} {next}")
-                }
-                None => word.to_owned(),
+            && (word != "may"
+                || original == "May" && next.is_some_and(|n| checked_u64(n).is_some()));
+        let part = word.len() == 2
+            && matches!(word.as_bytes()[0], b'q' | b'h')
+            && word.as_bytes()[1].is_ascii_digit();
+        let fiscal = word
+            .strip_prefix("fy")
+            .is_some_and(|n| (2..=4).contains(&n.len()) && checked_u64(n).is_some());
+        if month || part {
+            if let Some(next) = next.filter(|next| year(next)) {
+                words.next().ok_or(())?.map_err(|_| ())?;
+                out.insert(format!("{word} {next}"));
+            } else {
+                out.insert(lower);
             }
         } else if fiscal || year(word) {
-            word.to_owned()
-        } else {
-            i += 1;
-            continue;
-        };
-        if !out.contains(&period) {
-            out.push(period);
+            out.insert(lower);
         }
-        i += 1;
+        if out.len() > MAX_PERIODS {
+            return Err(());
+        }
     }
-    out.sort();
-    Ok(out)
+    Ok(out.into_iter().collect())
 }
 
-/// A document marked restricted: a restriction phrase, a restricted heading, or front matter
-/// whose audience is not public or that cannot be read with certainty.
-fn restricted(text: &str) -> bool {
-    let lower = normal(text);
-    if RESTRICTED.iter().any(|word| lower.contains(word)) || text.starts_with('\u{feff}') {
-        return true;
-    }
-    let mut lines = text.lines();
-    if lines.next().map(str::trim) == Some("---") {
-        let mut closed = false;
-        for line in lines.by_ref().take(64) {
-            let line = line.trim();
-            if line == "---" {
-                closed = true;
-                break;
-            }
-            let lower = line.to_ascii_lowercase();
-            if !lower.contains("audience") {
-                continue;
-            }
-            let Some((key, value)) = line.split_once(':') else { return true };
-            let key = key.trim().trim_matches(['"', '\'']);
-            let value = value.trim().trim_matches(['"', '\'']).to_ascii_lowercase();
-            if !key.eq_ignore_ascii_case("audience") || !matches!(value.as_str(), "public" | "external" | "customers") {
-                return true;
-            }
+fn collect_periods(text: &str, output: &mut BTreeSet<String>, scan: &ScanBudget<'_>) -> Option<()> {
+    for period in scan.iter(periods(text, scan).ok()?) {
+        let period = period.ok()?;
+        if output.len() == MAX_PERIODS && !output.contains(&period) {
+            return None;
         }
-        if !closed {
-            return true;
-        }
+        output.insert(period);
     }
-    text.lines().any(|line| {
-        heading(line.trim()).is_some_and(|(_, title)| words_of(title).iter().any(|w| RESTRICTED_HEADINGS.contains(&w.as_str())))
-    })
+    Some(())
 }
 
-/// Visible text of one SVG line: the contents of `<text>` and `<tspan>` elements, inner tags
-/// removed. Titles and `aria-label` values are accessible names, not visible text.
-fn svg_visible(line: &str) -> String {
-    let mut out = Vec::new();
-    let mut rest = line;
-    while let Some(open) = rest.find("<text") {
-        let after = &rest[open + 5..];
-        if !after.starts_with([' ', '>', '\t']) {
-            rest = after;
-            continue;
-        }
-        let Some(gt) = after.find('>') else { break };
-        let body = &after[gt + 1..];
-        let Some(close) = body.find("</text>") else { break };
-        let mut text = String::new();
-        let mut inside = false;
-        for c in body[..close].chars() {
-            match c {
-                '<' => inside = true,
-                '>' => inside = false,
-                _ if !inside => text.push(c),
-                _ => {}
+fn public_document(text: &str, lines: &[LiveSpan<'_>], scan: &ScanBudget<'_>) -> Option<()> {
+    scan.checkpoint().ok()?;
+    if text.starts_with('\u{feff}') || frontmatter::audience(text) != Audience::Public {
+        return None;
+    }
+    for span in scan.iter(lines) {
+        let lower = normal(span.ok()?.text, scan)?;
+        for phrase in scan.iter(RESTRICTED) {
+            if has_term(&lower, phrase.ok()?) {
+                return None;
             }
         }
-        out.push(text);
-        rest = &body[close..];
-    }
-    out.join(" ")
-}
-
-/// Whether an SVG may hide or omit part of its text: hidden or invisible presentation in any
-/// spelling, transparency, comments, or definition-only containers.
-fn svg_hides_text(text: &str) -> bool {
-    let compact: String = text.to_ascii_lowercase().chars().filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\'')).collect();
-    if ["display:none", "display=none", "visibility:hidden", "visibility=hidden", "visibility:collapse", "visibility=collapse", "aria-hidden", "<!--", "<defs", "<symbol", "<mask", "<clippath", "<pattern", "<switch", "<foreignobject", "<style", "<script"]
-        .iter()
-        .any(|marker| compact.contains(marker))
-    {
-        return true;
-    }
-    let spaced = text.to_ascii_lowercase();
-    if spaced.split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|w| w == "hidden") {
-        return true;
-    }
-    // Any opacity of zero, as an attribute or a style property.
-    let mut from = 0;
-    while let Some(at) = compact[from..].find("opacity") {
-        let value = &compact[from + at + 7..];
-        from += at + 7;
-        let Some(value) = value.strip_prefix([':', '=']) else { continue };
-        let number: String = value.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
-        if number.parse::<f64>().is_ok_and(|n| n <= 0.0) {
-            return true;
+        if let Some((_, title)) = heading(lower.trim()) {
+            for word in scan.iter(RESTRICTED_HEADINGS) {
+                if has_term(title, word.ok()?) {
+                    return None;
+                }
+            }
         }
     }
-    false
+    Some(())
 }
 
 fn is_svg(path: &str) -> bool {
@@ -426,7 +421,11 @@ fn is_svg(path: &str) -> bool {
 /// A relative link target resolved against `dir`, without an anchor; `None` for anything else.
 pub(super) fn resolve(dir: &str, target: &str) -> Option<String> {
     let target = target.split(['#', '?']).next()?.trim();
-    if target.is_empty() || target.contains("://") || target.starts_with('/') || target.starts_with("mailto:") {
+    if target.is_empty()
+        || target.contains("://")
+        || target.starts_with('/')
+        || target.starts_with("mailto:")
+    {
         return None;
     }
     let mut parts: Vec<&str> = dir.split('/').filter(|p| !p.is_empty()).collect();
@@ -464,98 +463,224 @@ fn slug(title: &str) -> String {
         .collect()
 }
 
-/// Markdown link targets on a line, `](target)`, with whether each is an image (`![...](...)`).
-fn links(line: &str) -> Vec<(&str, bool)> {
-    let mut out = Vec::new();
-    let mut from = 0;
-    while let Some(at) = line[from..].find("](") {
-        let at = from + at;
-        let body = &line[at + 2..];
-        let Some(end) = body.find(')') else { break };
-        let image = line[..at].rfind('[').is_some_and(|open| open > 0 && line.as_bytes()[open - 1] == b'!');
-        out.push((body[..end].split_whitespace().next().unwrap_or(""), image));
-        from = at + 2 + end;
-    }
-    out
+/// Inline paths from one uninterrupted live Markdown span. Escapes and compound links refuse
+/// rather than manufacturing a binding from separate spans.
+pub(super) struct InlineLink<'a> {
+    pub(super) target: &'a str,
+    pub(super) label: &'a str,
+    pub(super) image: bool,
 }
 
-/// `<img ... src="...">` targets on a line.
-fn img_sources(line: &str) -> Vec<&str> {
-    let mut out = Vec::new();
-    let mut rest = line;
-    while let Some(at) = rest.find("<img") {
-        let tag = &rest[at..];
-        let end = tag.find('>').unwrap_or(tag.len());
-        if let Some(src) = tag[..end].find("src=\"") {
-            let value = &tag[src + 5..end];
-            out.push(value.split('"').next().unwrap_or(""));
-        }
-        rest = &tag[end..];
+pub(super) fn links<'a>(line: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<InlineLink<'a>>> {
+    if line.len() > MAX_LINE_BYTES {
+        return None;
     }
-    out
+    let bytes = line.as_bytes();
+    let mut out = Vec::new();
+    let mut open = None;
+    let mut escaped = false;
+    let mut at = 0;
+    let mut from = 0;
+    for item in scan.iter(bytes.iter().copied().enumerate()) {
+        let (index, byte) = item.ok()?;
+        if index < from {
+            continue;
+        }
+        let previous = at;
+        at = index;
+        if escaped {
+            escaped = false;
+            open = None;
+            continue;
+        }
+        match byte {
+            b'\\' => {
+                escaped = true;
+                open = None;
+            }
+            b'[' => {
+                open = Some((
+                    index,
+                    index > 0
+                        && bytes[previous] == b'!'
+                        && (previous == 0 || bytes[previous - 1] != b'\\'),
+                ))
+            }
+            b']' => {
+                let Some((start, image)) = open.take() else {
+                    continue;
+                };
+                let Some(body) = line[index + 1..].strip_prefix('(') else {
+                    continue;
+                };
+                let (target, _) = body.split_once(')')?;
+                if target.is_empty()
+                    || target.contains(|c: char| {
+                        c.is_whitespace() || matches!(c, '(' | '<' | '>' | '\\' | '&')
+                    })
+                {
+                    continue;
+                }
+                if out.len() == MAX_LINKS {
+                    return None;
+                }
+                out.push(InlineLink {
+                    target,
+                    label: &line[start + 1..index],
+                    image,
+                });
+                from = index + 3 + target.len();
+            }
+            _ => {}
+        }
+    }
+    Some(out)
 }
 
 pub(super) fn dir_of(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(dir, _)| dir)
 }
 
-/// Physical lines, using the live-span reader's trailing-newline rule.
-fn physical_line_count(text: &str) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
-    if text.ends_with('\n') { newlines } else { newlines + 1 }
+fn source_spans<'a>(
+    text: &'a str,
+    format: TextFormat,
+    scan: &ScanBudget<'_>,
+) -> Option<StructuralSpans<'a>> {
+    let spans = markup_spans(text.as_bytes(), format, scan).ok()?;
+    public_document(text, &spans.live, scan)?;
+    Some(spans)
 }
 
-/// Live spans of one document, joined when a line has more than one. A reader error means the
-/// document is unavailable.
-fn spanned_lines(text: &str, format: TextFormat, scan: &ScanBudget<'_>) -> Option<Vec<(u32, String)>> {
-    let count = physical_line_count(text);
-    if count == 0 {
-        return Some(Vec::new());
+fn svg_body<'a>(
+    text: &'a str,
+    spans: StructuralSpans<'a>,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<LiveSpan<'a>>> {
+    let root = spans.markup.first()?;
+    if quoted_attribute(root, "xmlns", scan)?
+        .is_some_and(|namespace| namespace != "http://www.w3.org/2000/svg")
+    {
+        return None;
     }
-    let spans = live_spans(text.as_bytes(), 1..=count, format, scan).ok()?;
-    let mut lines: Vec<(u32, String)> = Vec::new();
-    for span in spans {
-        let number = u32::try_from(span.line).ok()?;
-        if let Some((_, visible)) = lines.last_mut().filter(|(known, _)| *known == number) {
-            visible.push_str(span.text);
-        } else {
-            lines.push((number, span.text.to_owned()));
+    if root.name != "svg" || root.closing || root.empty || root.depth != 0 || spans.markup_comments
+    {
+        return None;
+    }
+    let mut active = None;
+    let mut metadata = None;
+    let mut markup = scan.iter(&spans.markup).peekable();
+    let mut output = Vec::new();
+    // Markup operands and live text are separately ordered by source position. Never merge
+    // spans across markup or treat metadata as the contents of a visible text element.
+    for span in scan.iter(spans.live) {
+        let span = span.ok()?;
+        if span.line < root.line {
+            return None;
+        }
+        let offset = span.text.as_ptr() as usize - text.as_ptr() as usize;
+        loop {
+            match markup.peek() {
+                Some(Ok(tag)) if tag.offset < offset => {}
+                Some(Err(_)) => return None,
+                _ => break,
+            }
+            let tag = markup.next()?.ok()?;
+            svg_text_step(tag, root.offset, &mut active, &mut metadata, scan)?;
+        }
+        if let Some((_, was_read)) = &mut active {
+            if *was_read || span.text.contains('&') {
+                return None;
+            }
+            *was_read = true;
+            output.push(span);
         }
     }
-    Some(lines)
-}
-
-/// The structural SVG reader refuses a title, description or foreign object. Those elements are
-/// not visible text here, so the `<text>` channel remains when the hide check has already passed.
-fn svg_keeps_text_channel(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    ["<title", "<desc", "<foreignobject"].iter().any(|tag| lower.contains(tag))
-}
-
-/// Visible lines of a caption or source. Markdown and a supported SVG are live spans. An SVG the
-/// structural reader refuses for non-visible metadata uses the `<text>` channel and is charged
-/// once here.
-fn visible_lines(text: &str, svg: bool, scan: &ScanBudget<'_>) -> Option<Vec<(u32, String)>> {
-    if svg && svg_keeps_text_channel(text) {
-        scan.charge_bytes(text.len()).ok()?;
-        return Some(
-            text.lines().enumerate().map(|(index, line)| (index as u32 + 1, svg_visible(line))).collect(),
-        );
+    for tag in markup {
+        svg_text_step(tag.ok()?, root.offset, &mut active, &mut metadata, scan)?;
     }
-    let format = if svg { TextFormat::Svg } else { TextFormat::Markdown };
-    spanned_lines(text, format, scan)
+    Some(output)
 }
 
-/// Markup in a Markdown claim line that can hide or misrepresent the caption: a code span or a
-/// hiding attribute or style.
-fn hiding_markup(line: &str) -> bool {
-    let compact: String = line.to_ascii_lowercase().chars().filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\'')).collect();
-    line.contains('`')
-        || ["aria-hidden", "display:none", "display=none", "visibility:hidden", "visibility=hidden"].iter().any(|m| compact.contains(m))
-        || line.to_ascii_lowercase().split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|w| w == "hidden")
+fn svg_text_step(
+    tag: &super::text::MarkupSpan<'_>,
+    root: usize,
+    active: &mut Option<(usize, bool)>,
+    metadata: &mut Option<usize>,
+    scan: &ScanBudget<'_>,
+) -> Option<()> {
+    if tag.hidden
+        || tag.depth == 0 && tag.offset != root && !tag.closing
+        || !matches!(
+            tag.name,
+            "svg"
+                | "g"
+                | "title"
+                | "desc"
+                | "text"
+                | "tspan"
+                | "rect"
+                | "path"
+                | "line"
+                | "circle"
+                | "ellipse"
+                | "polyline"
+                | "polygon"
+        )
+    {
+        return None;
+    }
+    if let Some(depth) = *metadata {
+        if tag.depth > depth {
+            return None;
+        }
+        *metadata = None;
+    }
+    if active.is_some() && !matches!(tag.name, "text" | "tspan") {
+        return None;
+    }
+    if !tag.closing && !tag.empty && matches!(tag.name, "title" | "desc") {
+        *metadata = Some(tag.depth);
+    }
+    if tag.name == "text" && tag.closing && active.is_some_and(|(depth, _)| depth == tag.depth) {
+        *active = None;
+    } else if !tag.closing && !tag.empty && tag.name == "text" {
+        if tag.depth == 0 || active.is_some() {
+            return None;
+        }
+        *active = Some((tag.depth, false));
+    }
+    for attr in scan.iter(&tag.attributes) {
+        let attr = attr.ok()?;
+        match attr.name {
+            "style" | "class" | "filter" | "mask" | "clip-path" | "transform" | "font-size"
+            | "textLength" | "fill-opacity" => return None,
+            "display" if attr.value != Some("inline") => return None,
+            "visibility" if attr.value != Some("visible") => return None,
+            "opacity"
+                if !attr
+                    .value
+                    .and_then(|v| v.parse::<f64>().ok())
+                    .is_some_and(|value| value.is_finite() && value > 0.0 && value <= 1.0) =>
+            {
+                return None;
+            }
+            "fill" if attr.value == Some("none") || attr.value == Some("transparent") => {
+                return None;
+            }
+            name if name.starts_with("on") => return None,
+            _ => {}
+        }
+    }
+    Some(())
+}
+
+/// Same-line coverage by byte position only. The raw file is never reinterpreted as prose.
+fn complete_line(text: &str, span: &LiveSpan<'_>) -> bool {
+    let start = span.text.as_ptr() as usize - text.as_ptr() as usize;
+    let end = start + span.text.len();
+    let bytes = text.as_bytes();
+    (start == 0 || bytes[start - 1] == b'\n')
+        && matches!(bytes.get(end), None | Some(b'\r' | b'\n'))
 }
 
 struct Claim {
@@ -582,35 +707,64 @@ struct Source {
 }
 
 impl Source {
-    fn new(path: String, fragment: Option<String>, text: &str, scan: &ScanBudget<'_>) -> Option<Self> {
+    fn new(
+        path: String,
+        fragment: Option<String>,
+        spans: StructuralSpans<'_>,
+        text: &str,
+        scan: &ScanBudget<'_>,
+    ) -> Option<Self> {
         let mut section = 0;
         let mut headings = Vec::new();
-        let lines = visible_lines(text, false, scan)?
-            .into_iter()
-            .map(|(number, line)| {
-                if let Some((level, title)) = heading(line.trim()) {
-                    if level <= 2 {
-                        section += 1;
-                    }
-                    headings.push((number, level, slug(title)));
+        let mut lines = Vec::new();
+        for span in scan.iter(spans.live) {
+            let span = span.ok()?;
+            let number = u32::try_from(span.line).ok()?;
+            let line = span.text;
+            if !complete_line(text, &span) {
+                if heading(line.trim()).is_some() {
+                    return None;
                 }
-                let table = line.trim_start().starts_with('|');
-                (number, line, section, table)
-            })
-            .collect();
-        Some(Self { path, fragment, lines, headings })
+                continue;
+            }
+            if let Some((level, title)) = heading(line.trim()) {
+                if level <= 2 {
+                    section += 1;
+                }
+                headings.push((number, level, slug(title)));
+            }
+            lines.push((
+                number,
+                line.to_owned(),
+                section,
+                line.trim_start().starts_with('|'),
+            ));
+        }
+        Some(Self {
+            path,
+            fragment,
+            lines,
+            headings,
+        })
     }
 
-    /// The line range a fragment names: its heading to the next heading of the same or a higher
-    /// level. `None` for a fragment that names no heading or names several.
-    fn fragment_range(&self, fragment: &str) -> Option<(u32, u32)> {
-        let mut matching = self.headings.iter().filter(|(_, _, slug)| slug == fragment);
-        let (start, level, _) = matching.next()?;
-        if matching.next().is_some() {
-            return None;
+    /// A cited heading through the next heading of the same or a higher level.
+    fn fragment_range(&self, fragment: &str, scan: &ScanBudget<'_>) -> Option<(u32, u32)> {
+        let mut start = None;
+        let mut end = u32::MAX;
+        let mut from_level = 0;
+        for heading in scan.iter(&self.headings) {
+            let (line, level, slug) = heading.ok()?;
+            if slug == fragment {
+                if start.replace(*line).is_some() {
+                    return None;
+                }
+                from_level = *level;
+            } else if start.is_some() && *level <= from_level && end == u32::MAX {
+                end = *line;
+            }
         }
-        let end = self.headings.iter().find(|(line, l, _)| line > start && l <= level).map_or(u32::MAX, |(line, ..)| *line);
-        Some((*start, end))
+        Some((start?, end))
     }
 }
 
@@ -631,119 +785,201 @@ enum Scope {
     Section(usize, usize),
 }
 
+pub(super) fn quoted_attribute<'a>(
+    tag: &super::text::MarkupSpan<'a>,
+    name: &str,
+    scan: &ScanBudget<'_>,
+) -> Option<Option<&'a str>> {
+    for attr in scan.iter(&tag.attributes) {
+        let attr = attr.ok()?;
+        if attr.name.eq_ignore_ascii_case(name) {
+            return attr.quoted.then_some(Some(attr.value?));
+        }
+    }
+    Some(None)
+}
+
+fn embeds(
+    spans: &StructuralSpans<'_>,
+    path: &str,
+    read: &str,
+    scan: &ScanBudget<'_>,
+) -> Option<bool> {
+    let mut found = false;
+    let dir = dir_of(path);
+    for tag in scan.iter(&spans.markup) {
+        let tag = tag.ok()?;
+        if ["base", "picture", "source", "script", "style"]
+            .contains(&tag.name.to_ascii_lowercase().as_str())
+        {
+            return None;
+        }
+        if !tag.hidden && !tag.closing && tag.name.eq_ignore_ascii_case("img") {
+            if quoted_attribute(tag, "srcset", scan)?.is_some() {
+                return None;
+            }
+            if quoted_attribute(tag, "src", scan)?
+                .and_then(|src| resolve(dir, src))
+                .as_deref()
+                == Some(read)
+            {
+                found = true;
+            }
+        }
+    }
+    for span in scan.iter(&spans.live) {
+        for link in scan.iter(links(span.ok()?.text, scan)?) {
+            let link = link.ok()?;
+            if link.image
+                && !link.label.contains('[')
+                && resolve(dir, link.target).as_deref() == Some(read)
+            {
+                found = true;
+            }
+        }
+    }
+    Some(found)
+}
+
 fn prepare(root: &Path, inputs: &Inputs<'_>, scan: &ScanBudget<'_>) -> Option<VerifiedFact> {
     let mut evidence = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
-    let returned = inputs.returned;
-    let read = returned.iter().find(|o| (is_prose(&o.path) || is_svg(&o.path)) && safe_path(&o.path))?.path.clone();
-    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == read).cloned().collect();
-    let text = read_markdown(&mut evidence, &read)?;
-    let seen = generated::observed_lines(&text, &observed)?;
-    let svg = is_svg(&read);
-    if restricted(&text) || svg && svg_hides_text(&text) {
-        scan.charge_bytes(text.len()).ok()?;
+    if inputs.returned.len() > 32 {
         return None;
     }
-    let lines = visible_lines(&text, svg, scan)?;
-    let mut claims = Vec::new();
-    let mut caption = String::new();
-    let mut linked: Vec<(String, Option<String>)> = Vec::new();
-    for item in scan.iter(&lines) {
-        let (number, visible) = item.ok()?;
-        if !seen.contains(number) || visible.trim().is_empty() {
+    let read = relevant_read(inputs.returned)?.path.as_str();
+    let text = read_markdown(&mut evidence, read)?;
+    let seen = observed_lines(&text, read, inputs.returned, scan)?;
+    let svg = is_svg(read);
+    let format = if svg {
+        TextFormat::Svg
+    } else {
+        TextFormat::Markdown
+    };
+    let spans = source_spans(&text, format, scan)?;
+    let lines = if svg {
+        svg_body(&text, spans, scan)?
+    } else {
+        spans.live
+    };
+    let mut claims: Vec<Claim> = Vec::new();
+    let mut caption_periods = BTreeSet::new();
+    let mut linked = Vec::new();
+    let limit = if svg { MAX_CLAIM_LINES } else { 1 };
+    for item in scan.iter(lines) {
+        let span = item.ok()?;
+        let number = u32::try_from(span.line).ok()?;
+        if !seen.contains(&number) {
             continue;
         }
-        let found = measures(visible, scan).ok()?;
+        let visible = span.text;
         if svg {
-            caption.push(' ');
-            caption.push_str(visible);
+            collect_periods(visible, &mut caption_periods, scan)?;
         }
-        if found.is_empty() {
+        let measures = measures(visible, scan).ok()?;
+        if measures.is_empty() {
             continue;
         }
-        let Some(direction) = direction(visible).ok()? else { continue };
-        // A negated or hidden claim is never restated as a measure.
-        let original = text.lines().nth((*number as usize).saturating_sub(1)).unwrap_or("");
-        if negated(visible) || !svg && hiding_markup(original) {
+        let Some(direction) = direction(visible, scan).ok()? else {
+            continue;
+        };
+        if claims.len() == limit
+            || negated(visible, scan).ok()?
+            || claims
+                .first()
+                .is_some_and(|known| known.direction != direction)
+            || !svg && !complete_line(&text, &span)
+        {
             return None;
         }
         if !svg {
-            // A Markdown caption is the one claim line; another claim's words never qualify it.
-            caption = visible.clone();
-            for (target, image) in links(visible) {
-                if let Some(path) = resolve(dir_of(&read), target)
-                    && !image
+            collect_periods(visible, &mut caption_periods, scan)?;
+            for link in scan.iter(links(visible, scan)?) {
+                let link = link.ok()?;
+                if !link.image
+                    && let Some(path) = resolve(dir_of(read), link.target)
                     && is_prose(&path)
                 {
-                    let fragment = fragment(target);
-                    match linked.iter().find(|(known, _)| *known == path) {
-                        Some((_, known)) if *known != fragment => return None,
-                        Some(_) => {}
-                        None => linked.push((path, fragment)),
+                    let target = (path, fragment(link.target));
+                    if linked.len() == MAX_SOURCES {
+                        return None;
                     }
+                    linked.push(target);
                 }
             }
         }
-        claims.push(Claim { line: u64::from(*number), measures: found, direction });
+        claims.push(Claim {
+            line: u64::from(number),
+            measures,
+            direction,
+        });
     }
-    let limit = if svg { MAX_CLAIM_LINES } else { 1 };
-    if claims.is_empty() || claims.len() > limit || claims.iter().any(|c| c.direction != claims[0].direction) {
-        return None;
-    }
-    // The sources: linked Markdown for a Markdown claim, embedding Markdown for an SVG.
-    let candidates: Vec<(String, Option<String>)> =
-        if svg { inputs.embedding.iter().map(|p| (p.clone(), None)).collect() } else { linked };
-    if candidates.len() > MAX_SOURCES {
-        return None;
-    }
-    let mut sources: Vec<Source> = Vec::new();
-    for (path, fragment) in candidates {
-        if path == read || !is_prose(&path) || !safe_path(&path) {
-            continue;
-        }
-        let source = read_markdown(&mut evidence, &path)?;
-        if restricted(&source) {
-            scan.charge_bytes(source.len()).ok()?;
+    let opposite = claims.first()?.direction.1;
+
+    let candidates = if svg {
+        if inputs.embedding.len() > MAX_SOURCES {
             return None;
         }
-        let parsed = Source::new(path.clone(), fragment, &source, scan)?;
-        if svg
-            && !parsed.lines.iter().any(|(_, line, ..)| {
-                links(line).iter().any(|(t, image)| *image && resolve(dir_of(&path), t).as_deref() == Some(read.as_str()))
-                    || img_sources(line).iter().any(|t| resolve(dir_of(&path), t).as_deref() == Some(read.as_str()))
-            })
-        {
+        scan.iter(inputs.embedding)
+            .map(|path| Some((path.ok()?.clone(), None)))
+            .collect::<Option<Vec<_>>>()?
+    } else {
+        linked.sort();
+        linked.dedup();
+        linked
+    };
+    let mut sources = Vec::new();
+    for candidate in scan.iter(candidates) {
+        let (path, fragment) = candidate.ok()?;
+        if path == read || !is_prose(&path) || !safe_path(&path) {
+            return None;
+        }
+        let source = read_markdown(&mut evidence, &path)?;
+        let spans = source_spans(&source, TextFormat::Markdown, scan)?;
+        if svg && !embeds(&spans, &path, read, scan)? {
             continue;
         }
-        sources.push(parsed);
+        sources.push(Source::new(path, fragment, spans, &source, scan)?);
     }
-    // The scope that states the claimed values: a cited fragment, or one section of one source.
-    // A caption value the scope does not state is not reported as an absence.
-    let mut scope: Option<Scope> = None;
-    for measure in claims.iter().flat_map(|c| &c.measures) {
-        for value in &measure.values {
-            for (index, source) in sources.iter().enumerate() {
-                let range = match &source.fragment {
-                    Some(fragment) => Some(source.fragment_range(fragment)?),
-                    None => None,
-                };
-                for item in scan.iter(&source.lines) {
-                    let (number, line, section, _) = item.ok()?;
-                    let states = measures(line, scan)
-                        .ok()?
-                        .iter()
-                        .any(|m| m.times == measure.times && m.sign == measure.sign && m.values.contains(value));
-                    if !states {
-                        continue;
+
+    let mut measures_claimed = BTreeSet::new();
+    for claim in scan.iter(&claims) {
+        for measure in scan.iter(&claim.ok()?.measures) {
+            let measure = measure.ok()?;
+            for value in scan.iter(&measure.values) {
+                measures_claimed.insert((measure.times, measure.sign, value.ok()?.as_str()));
+            }
+        }
+    }
+
+    let mut scope = None;
+    for item in scan.iter(sources.iter().enumerate()) {
+        let (index, source) = item.ok()?;
+        let range = match &source.fragment {
+            Some(fragment) => Some(source.fragment_range(fragment, scan)?),
+            None => None,
+        };
+        for item in scan.iter(&source.lines) {
+            let (number, line, section, _) = item.ok()?;
+            let here = match range {
+                Some((start, end)) if (start..end).contains(number) => {
+                    Scope::Range(index, start, end)
+                }
+                Some(_) => continue,
+                None => Scope::Section(index, *section),
+            };
+            for measure in scan.iter(measures(line, scan).ok()?) {
+                let measure = measure.ok()?;
+                for value in scan.iter(&measure.values) {
+                    if measures_claimed.contains(&(
+                        measure.times,
+                        measure.sign,
+                        value.ok()?.as_str(),
+                    )) {
+                        if scope.is_some_and(|known| known != here) {
+                            return None;
+                        }
+                        scope = Some(here);
                     }
-                    let here = match range {
-                        Some((start, end)) if (start..end).contains(number) => Scope::Range(index, start, end),
-                        Some(_) => continue,
-                        None => Scope::Section(index, *section),
-                    };
-                    if scope.is_some_and(|known| known != here) {
-                        return None;
-                    }
-                    scope = Some(here);
                 }
             }
         }
@@ -752,10 +988,10 @@ fn prepare(root: &Path, inputs: &Inputs<'_>, scan: &ScanBudget<'_>) -> Option<Ve
     let source = match scope {
         Scope::Range(index, ..) | Scope::Section(index, _) => &sources[index],
     };
-    let caption = normal(&caption);
-    let opposite = claims[0].direction.1;
     let mut found = Found::default();
-    let mut scoped = String::new();
+    let mut scoped_periods = BTreeSet::new();
+    let mut seen_denominators = BTreeSet::new();
+    let mut seen_inclusions = BTreeSet::new();
     for item in scan.iter(&source.lines) {
         let (number, line, in_section, table) = item.ok()?;
         let inside = match scope {
@@ -765,33 +1001,37 @@ fn prepare(root: &Path, inputs: &Inputs<'_>, scan: &ScanBudget<'_>) -> Option<Ve
         if !inside || *table {
             continue;
         }
-        scoped.push(' ');
-        scoped.push_str(line);
-        let lower = normal(line);
+        collect_periods(line, &mut scoped_periods, scan)?;
+        let lower = normal(line, scan)?;
         let number = u64::from(*number);
-        for (word, name) in DENOMINATORS {
-            if has_term(&lower, word) && !found.denominators.iter().any(|(n, ..)| *n == name) {
+        for word in scan.iter(DENOMINATORS) {
+            let (word, name) = word.ok()?;
+            if has_term(&lower, word)
+                && seen_denominators.insert(name)
+                && found.denominators.len() < MAX_WORDS
+            {
                 found.denominators.push((name, source.path.clone(), number));
             }
         }
-        for word in INCLUSIONS {
-            if has_term(&lower, word) && !found.inclusions.iter().any(|(n, ..)| *n == word) {
+        for word in scan.iter(INCLUSIONS) {
+            let word = word.ok()?;
+            if has_term(&lower, word)
+                && seen_inclusions.insert(word)
+                && found.inclusions.len() < MAX_WORDS
+            {
                 found.inclusions.push((word, source.path.clone(), number));
             }
         }
-        if has_term(&lower, opposite) && !negated(line) && found.opposite.len() < 2 {
+        if has_term(&lower, opposite) && !negated(line, scan).ok()? && found.opposite.len() < 2 {
             found.opposite.push((source.path.clone(), number));
         }
     }
-    if periods(&scoped).ok()? != periods(&caption).ok()? {
+    if scoped_periods != caption_periods
+        || found.denominators.is_empty() && found.inclusions.is_empty() && found.opposite.is_empty()
+    {
         return None;
     }
-    found.denominators.truncate(MAX_WORDS);
-    found.inclusions.truncate(MAX_WORDS);
-    if found.denominators.is_empty() && found.inclusions.is_empty() && found.opposite.is_empty() {
-        return None;
-    }
-    let text = render(&inputs.wording, &read, &claims, &found, opposite)?;
+    let text = render(&inputs.wording, read, &claims, &found, opposite)?;
     text.finish(evidence.verify_cited(root)?)
 }
 
@@ -815,9 +1055,17 @@ fn render(
     found: &Found,
     opposite: &'static str,
 ) -> Option<ClaimText> {
-    let style = if wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+    let style = if wording.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
+    };
     let cite = |text: &mut ClaimText, path: &str, line: u64| -> Option<()> {
-        let anchor = LineAnchor { first: line, through: None, outside: false };
+        let anchor = LineAnchor {
+            first: line,
+            through: None,
+            outside: false,
+        };
         text.push(&render_citation(path, Some(anchor), style)?)
     };
     let mut t = ClaimText::new(wording.max_bytes);
@@ -842,7 +1090,10 @@ fn render(
         t.literal(claim.direction.0)?;
     }
     t.literal(".")?;
-    for (items, what) in [(&found.denominators, "\n- Denominator: "), (&found.inclusions, "\n- Inclusion: ")] {
+    for (items, what) in [
+        (&found.denominators, "\n- Denominator: "),
+        (&found.inclusions, "\n- Inclusion: "),
+    ] {
         if items.is_empty() {
             continue;
         }
@@ -877,33 +1128,99 @@ fn render(
 /// Whether a find reply listed every match: nothing dropped, no limit reached, and the total
 /// equal to the results returned. N39 still calls this raw check; N38 uses the typed search.
 pub(super) fn complete_reply(reply: &Value) -> bool {
-    let results = reply.get("results").and_then(Value::as_array).map_or(0, Vec::len);
+    let results = reply
+        .get("results")
+        .and_then(Value::as_array)
+        .map_or(0, Vec::len);
     reply.get("dropped").and_then(Value::as_u64) == Some(0)
         && reply.get("limit_reached").is_none_or(Value::is_null)
         && reply.get("total").and_then(Value::as_u64) == Some(results as u64)
 }
 
-/// The Markdown files, other than the one read, that a completed typed search returned.
-/// No hit is dropped; too many refuse later.
-fn indexed_markdown(reply: &Value, read: &str) -> Option<Vec<String>> {
-    let typed = serde_json::from_value::<FindReply>(reply.clone()).ok()?;
+/// Current Markdown paths from a complete index reply. Both image-related cases use this gate.
+pub(super) fn indexed_markdown(
+    reply: Value,
+    read: &str,
+    limit: usize,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<String>> {
+    let typed = search::decode_reply(reply)?;
     let SearchCompleteness::Complete(found) = search::classify(&typed, SEARCH_LIMIT) else {
         return None;
     };
-    let mut found_paths: Vec<String> = Vec::new();
-    for path in found.reply().results.iter().map(|item| item.path.as_str()) {
-        if path != read && is_prose(path) && safe_path(path) && !found_paths.iter().any(|known| known == path) {
-            found_paths.push(path.to_owned());
+    if !typed.changed.is_empty() {
+        return None;
+    }
+    let mut found_paths = BTreeSet::new();
+    for item in scan.iter(&found.reply().results) {
+        let item = item.ok()?;
+        let path = item.path.as_str();
+        if path != read && is_prose(path) && safe_path(path) {
+            if item.live != Live::Current
+                || found_paths.len() == limit && !found_paths.contains(path)
+            {
+                return None;
+            }
+            found_paths.insert(path);
         }
     }
-    Some(found_paths)
+    scan.iter(found_paths)
+        .map(|path| Some(path.ok()?.to_owned()))
+        .collect()
+}
+
+fn relevant_read(returned: &[Observation]) -> Option<&Observation> {
+    returned
+        .iter()
+        .take(32)
+        .find(|o| (is_prose(&o.path) || is_svg(&o.path)) && safe_path(&o.path))
+}
+
+/// Verify the read's fingerprints without using raw lines as claim evidence.
+pub(super) fn observed_lines(
+    text: &str,
+    path: &str,
+    returned: &[Observation],
+    scan: &ScanBudget<'_>,
+) -> Option<BTreeSet<u32>> {
+    let mut lines = Vec::new();
+    scan.charge_bytes(text.len()).ok()?;
+    for line in scan.iter(text.split('\n')) {
+        if lines.len() == 4096 {
+            return None;
+        }
+        lines.push(line.ok()?);
+    }
+    let mut numbers = BTreeSet::new();
+    for item in scan.iter(returned) {
+        let item = item.ok()?;
+        if item.path != path {
+            continue;
+        }
+        let first = item.first_line?;
+        let last = item.last_line?;
+        if first == 0
+            || first > last
+            || usize::try_from(last - first + 1).ok()? != item.line_sha256.len()
+        {
+            return None;
+        }
+        for pair in scan.iter((first..=last).zip(&item.line_sha256)) {
+            let (number, hash) = pair.ok()?;
+            let line = lines.get(number as usize - 1)?;
+            scan.charge_bytes(line.len()).ok()?;
+            if line_sha256(line) != *hash {
+                return None;
+            }
+            numbers.insert(number);
+        }
+    }
+    (!numbers.is_empty()).then_some(numbers)
 }
 
 /// Whether this event may start a check: the switch, an open request and a Markdown or SVG read.
 fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]) -> bool {
-    settings.fact_caption_measures
-        && requested
-        && returned.iter().any(|o| (is_prose(&o.path) || is_svg(&o.path)) && safe_path(&o.path))
+    settings.fact_caption_measures && requested && relevant_read(returned).is_some()
 }
 
 /// Keep N38's search and scan future off the shared hook dispatcher's stack (the C4 pattern).
@@ -932,17 +1249,24 @@ async fn resolve_after_read(
             .sessions
             .task_slot(cx.key, TaskKind::MeasureCaption, root)
             .filter(|slot| *slot.payload == TaskPayload::MeasureCaption);
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, slot.is_some(), returned) {
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket)
+            || !admitted(cx.s, slot.is_some(), returned)
+        {
             return None;
         }
         slot?.id
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, super::budget::FALLBACK_RESERVE) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        super::budget::FALLBACK_RESERVE,
+    ) else {
         return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let cutoff = job.deadline();
-    let read = returned.iter().find(|o| (is_prose(&o.path) || is_svg(&o.path)) && safe_path(&o.path))?.path.clone();
+    let read = relevant_read(returned)?.path.clone();
     // An SVG's caption source is a Markdown file that embeds it; the index finds them by name.
     let embedding = if is_svg(&read) {
         let name = read.rsplit('/').next().unwrap_or(&read).to_owned();
@@ -955,24 +1279,38 @@ async fn resolve_after_read(
         }
         arguments.insert("assist_hook".into(), json!(false));
         let remaining = cutoff.saturating_duration_since(Instant::now());
-        let Ok(Some(response)) = job.search(Box::pin(read_within(cx, index, "airk_find_code", arguments, remaining))).await else {
+        let Ok(Some(response)) = job
+            .search(Box::pin(read_within(
+                cx,
+                index,
+                "airk_find_code",
+                arguments,
+                remaining,
+            )))
+            .await
+        else {
             return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
         };
         let Some(reply) = tool_reply(&response, FIND_SCHEMA) else {
             return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
         };
-        let Some(pages) = indexed_markdown(&reply, &read) else {
-            return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-        };
-        pages
+        Some(reply)
     } else {
-        Vec::new()
+        None
     };
     let (root_path, returned) = (PathBuf::from(root), returned.to_vec());
     let wording = cx.wording;
     let Ok(Some(fact)) = job
         .blocking(SCAN, move |scan| {
-            let inputs = Inputs { returned: &returned, embedding: &embedding, wording };
+            let embedding = match embedding {
+                Some(reply) => indexed_markdown(reply, &read, MAX_SOURCES, scan)?,
+                None => Vec::new(),
+            };
+            let inputs = Inputs {
+                returned: &returned,
+                embedding: &embedding,
+                wording,
+            };
             prepare(&root_path, &inputs, scan)
         })
         .await
@@ -981,13 +1319,23 @@ async fn resolve_after_read(
     };
     let digest = framed_digest(
         b"caption-measure/2",
-        &[index.as_bytes(), fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
+        ],
     );
     let id = format!("captions:{digest}");
     let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {
-        sessions.task_slot(cx.key, TaskKind::MeasureCaption, root).is_some_and(|slot| slot.id == slot_id)
+        sessions
+            .task_slot(cx.key, TaskKind::MeasureCaption, root)
+            .is_some_and(|slot| slot.id == slot_id)
     });
-    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

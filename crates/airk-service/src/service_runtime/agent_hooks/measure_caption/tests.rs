@@ -18,7 +18,12 @@ const PERF_SOURCE: &str = "# Performance\n\n![Call cost, 2.0 versus 3.0](images/
 const SVG_SOURCE: &str = "<svg xmlns=\"http://www.w3.org/2000/svg\" role=\"img\" aria-label=\"Bar chart of mean microseconds per call in 2.0 and 3.0; 3.0 is faster in every one.\">\n  <title>Call cost</title>\n  <text x=\"1\" y=\"2\">Mean microseconds per call, same machine.</text>\n  <text x=\"1\" y=\"3\">40% faster</text>\n  <text x=\"1\" y=\"4\">65% faster</text>\n</svg>\n";
 
 fn wording() -> Wording {
-    Wording { full: false, prefix: true, wiki: false, max_bytes: 4096 }
+    Wording {
+        full: false,
+        prefix: true,
+        wiki: false,
+        max_bytes: 4096,
+    }
 }
 
 fn put(root: &Path, path: &str, text: &str) {
@@ -29,7 +34,11 @@ fn put(root: &Path, path: &str, text: &str) {
 
 fn worktree() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
-    for (path, text) in [(README, README_SOURCE), (PERF, PERF_SOURCE), (SVG, SVG_SOURCE)] {
+    for (path, text) in [
+        (README, README_SOURCE),
+        (PERF, PERF_SOURCE),
+        (SVG, SVG_SOURCE),
+    ] {
         put(root.path(), path, text);
     }
     root
@@ -54,8 +63,17 @@ fn whole(path: &str, text: &str) -> Observation {
     observed(path, text, 1, text.lines().count() as u32)
 }
 
-fn prepare_with(root: &Path, returned: &[Observation], embedding: &[String], cancel: &AtomicBool) -> Option<String> {
-    let inputs = Inputs { returned, embedding, wording: wording() };
+fn prepare_with(
+    root: &Path,
+    returned: &[Observation],
+    embedding: &[String],
+    cancel: &AtomicBool,
+) -> Option<String> {
+    let inputs = Inputs {
+        returned,
+        embedding,
+        wording: wording(),
+    };
     let scan = ScanBudget::new(StopToken::new(cancel, None), SCAN);
     prepare(root, &inputs, &scan).map(VerifiedFact::into_text)
 }
@@ -105,7 +123,10 @@ fn a_chart_keeps_the_unit_but_not_the_scope_or_the_slower_result() {
         )),
         "{got}"
     );
-    assert!(got.contains("- Denominator: the source states mean"), "{got}");
+    assert!(
+        got.contains("- Denominator: the source states mean"),
+        "{got}"
+    );
     assert!(got.contains("- Inclusion: the source states"), "{got}");
     assert!(got.contains("The source also says slower at"), "{got}");
     assert!(!got.to_ascii_lowercase().contains("not found"), "{got}");
@@ -114,7 +135,7 @@ fn a_chart_keeps_the_unit_but_not_the_scope_or_the_slower_result() {
 }
 
 #[test]
-fn a_value_absent_from_the_cited_source_is_reported_as_not_found() {
+fn a_value_absent_from_the_cited_source_is_not_reported_as_absent() {
     let tree = worktree();
     let readme = README_SOURCE.replace("**40–65% faster**", "**+800% faster**");
     put(tree.path(), README, &readme);
@@ -130,18 +151,25 @@ fn witnesses_must_share_the_sign_and_one_section() {
     let tree = worktree();
     let signed = README_SOURCE.replace("**40–65% faster**", "**+40% faster**");
     put(tree.path(), README, &signed);
-    put(tree.path(), PERF, &PERF_SOURCE.replace("| 40% |", "| -40% |"));
+    put(
+        tree.path(),
+        PERF,
+        &PERF_SOURCE.replace("| 40% |", "| -40% |"),
+    );
     let got = run(tree.path(), &[whole(README, &signed)], &[]).unwrap();
     assert!(got.contains("+40%"), "{got}");
     assert!(!got.to_ascii_lowercase().contains("not found"), "{got}");
 
     let tree = worktree();
-    let other = format!("{PERF_SOURCE}\n## Throughput last year\n\nMean throughput was 40% higher.\n");
+    let other =
+        format!("{PERF_SOURCE}\n## Throughput last year\n\nMean throughput was 40% higher.\n");
     put(tree.path(), PERF, &other);
     assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_none());
 
     let tree = worktree();
-    let two = format!("{README_SOURCE}\nMean per call, same machine: lookups are 12% faster. See [Performance](docs/perf.md).\n");
+    let two = format!(
+        "{README_SOURCE}\nMean per call, same machine: lookups are 12% faster. See [Performance](docs/perf.md).\n"
+    );
     put(tree.path(), README, &two);
     assert!(run(tree.path(), &[whole(README, &two)], &[]).is_none());
 }
@@ -151,11 +179,22 @@ fn witnesses_must_share_the_sign_and_one_section() {
 #[test]
 fn restricted_sources_and_other_periods_refuse() {
     let tree = worktree();
-    put(tree.path(), PERF, &PERF_SOURCE.replace("## The numbers\n", "## The numbers\n\nInternal only: do not forward.\n"));
+    put(
+        tree.path(),
+        PERF,
+        &PERF_SOURCE.replace(
+            "## The numbers\n",
+            "## The numbers\n\nInternal only: do not forward.\n",
+        ),
+    );
     assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_none());
 
     let tree = worktree();
-    put(tree.path(), PERF, &PERF_SOURCE.replace("on the same day.", "on the same day in Q1."));
+    put(
+        tree.path(),
+        PERF,
+        &PERF_SOURCE.replace("on the same day.", "on the same day in Q1."),
+    );
     assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_none());
     let q1 = README_SOURCE.replace("A performance release.", "A Q1 performance release.");
     put(tree.path(), README, &q1);
@@ -167,29 +206,39 @@ fn restricted_sources_and_other_periods_refuse() {
 #[test]
 fn hidden_text_never_counts_as_stated() {
     let tree = worktree();
-    let commented = README_SOURCE.replace("than 2.0", "<!-- mean per call, same machine --> than 2.0");
+    let commented =
+        README_SOURCE.replace("than 2.0", "<!-- mean per call, same machine --> than 2.0");
     put(tree.path(), README, &commented);
-    let got = run(tree.path(), &[whole(README, &commented)], &[]).unwrap();
-    assert!(got.contains("microseconds (`docs/perf.md:7`)."), "{got}");
-    assert!(!got.contains("states none"), "{got}");
+    assert!(run(tree.path(), &[whole(README, &commented)], &[]).is_none());
 
     let tree = worktree();
-    let hidden = SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x=\"1\" y=\"2\" display=\"none\">");
+    let hidden = SVG_SOURCE.replace(
+        "<text x=\"1\" y=\"2\">",
+        "<text x=\"1\" y=\"2\" display=\"none\">",
+    );
     put(tree.path(), SVG, &hidden);
     assert!(run(tree.path(), &[whole(SVG, &hidden)], &[PERF.to_owned()]).is_none());
 
     let tree = worktree();
-    let labelled = SVG_SOURCE.replace("  <text x=\"1\" y=\"2\">Mean microseconds per call, same machine.</text>\n", "");
+    let labelled = SVG_SOURCE.replace(
+        "  <text x=\"1\" y=\"2\">Mean microseconds per call, same machine.</text>\n",
+        "",
+    );
     put(tree.path(), SVG, &labelled);
     let got = run(tree.path(), &[whole(SVG, &labelled)], &[PERF.to_owned()]).unwrap();
     assert!(got.contains("- Inclusion: the source states"), "{got}");
     assert!(!got.contains("states none"), "{got}");
 
     let tree = worktree();
-    put(tree.path(), PERF, &PERF_SOURCE.replace("![Call cost, 2.0 versus 3.0](images/perf.svg)", "[Call cost](images/perf.svg)"));
+    put(
+        tree.path(),
+        PERF,
+        &PERF_SOURCE.replace(
+            "![Call cost, 2.0 versus 3.0](images/perf.svg)",
+            "[Call cost](images/perf.svg)",
+        ),
+    );
     assert!(run(tree.path(), &[whole(SVG, SVG_SOURCE)], &[PERF.to_owned()]).is_none());
-    assert_eq!(svg_visible("<svg aria-label=\"chart of means\"><title>Cost</title>"), "");
-    assert_eq!(svg_visible("<text x=\"1\">47% <tspan>faster</tspan></text>"), "47% faster");
 }
 
 #[test]
@@ -200,7 +249,11 @@ fn public_control_without_a_cited_source_or_source_words_delivers_nothing() {
     assert!(run(tree.path(), &[whole(README, &unlinked)], &[]).is_none());
 
     let tree = worktree();
-    put(tree.path(), PERF, "# Performance\n\nThe new release is better.\n");
+    put(
+        tree.path(),
+        PERF,
+        "# Performance\n\nThe new release is better.\n",
+    );
     assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_none());
 
     let tree = worktree();
@@ -219,7 +272,11 @@ fn disabled_switch_or_missing_request_admits_nothing() {
     assert!(admitted(&settings, true, &returned));
     assert!(!admitted(&settings, false, &returned));
     assert!(admitted(&settings, true, &[whole(SVG, SVG_SOURCE)]));
-    assert!(!admitted(&settings, true, &[observed("src/lib.rs", "fn x() {}\n", 1, 1)]));
+    assert!(!admitted(
+        &settings,
+        true,
+        &[observed("src/lib.rs", "fn x() {}\n", 1, 1)]
+    ));
 }
 
 #[test]
@@ -230,13 +287,23 @@ fn unusable_evidence_fails_open() {
     std::fs::remove_file(tree.path().join(PERF)).unwrap();
     assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_none());
     let tree = worktree();
-    assert!(prepare_with(tree.path(), &[whole(README, README_SOURCE)], &[], &AtomicBool::new(true)).is_none());
+    assert!(
+        prepare_with(
+            tree.path(),
+            &[whole(README, README_SOURCE)],
+            &[],
+            &AtomicBool::new(true)
+        )
+        .is_none()
+    );
 }
 
 #[test]
 fn over_bound_claims_and_documents_deliver_nothing() {
     let tree = worktree();
-    let rows: String = (0..5).map(|n| format!("  <text>{}% faster</text>\n", 10 + n)).collect();
+    let rows: String = (0..5)
+        .map(|n| format!("  <text>{}% faster</text>\n", 10 + n))
+        .collect();
     let many = format!("<svg>\n{rows}</svg>\n");
     put(tree.path(), SVG, &many);
     assert!(run(tree.path(), &[whole(SVG, &many)], &[PERF.to_owned()]).is_none());
@@ -249,10 +316,18 @@ fn over_bound_claims_and_documents_deliver_nothing() {
     let tree = worktree();
     let embedding: Vec<String> = (0..7).map(|n| format!("docs/e{n}.md")).collect();
     for path in &embedding {
-        put(tree.path(), path, "# E\n\n![x](images/perf.svg)\n\nMeans are per call.\n");
+        put(
+            tree.path(),
+            path,
+            "# E\n\n![x](images/perf.svg)\n\nMeans are per call.\n",
+        );
     }
     assert!(run(tree.path(), &[whole(SVG, SVG_SOURCE)], &embedding).is_none());
-    assert!(measures("A 1234567890% jump.", &budget()).unwrap().is_empty());
+    assert!(
+        measures("A 1234567890% jump.", &budget())
+            .unwrap()
+            .is_empty()
+    );
 }
 
 // Review item 4: every rendered path and value passes the shared guard.
@@ -264,7 +339,15 @@ fn source_prose_and_secrets_never_appear() {
         run(tree.path(), &[whole(README, README_SOURCE)], &[]).unwrap(),
         run(tree.path(), &[whole(SVG, SVG_SOURCE)], &[PERF.to_owned()]).unwrap(),
     ] {
-        for hidden in [CANARY, "CANARY", "sk-", "local sockets", "identical suite", "Build token", "Bar chart"] {
+        for hidden in [
+            CANARY,
+            "CANARY",
+            "sk-",
+            "local sockets",
+            "identical suite",
+            "Build token",
+            "Bar chart",
+        ] {
             assert!(!got.contains(hidden), "{hidden}: {got}");
         }
     }
@@ -274,7 +357,10 @@ fn source_prose_and_secrets_never_appear() {
     let linked = README_SOURCE.replace("](docs/perf.md)", &format!("]({secret})"));
     put(tree.path(), README, &linked);
     let got = run(tree.path(), &[whole(README, &linked)], &[]);
-    assert!(got.as_deref().is_none_or(|text| !text.contains("CANARY")), "{got:?}");
+    assert!(
+        got.as_deref().is_none_or(|text| !text.contains("CANARY")),
+        "{got:?}"
+    );
 }
 
 #[test]
@@ -284,20 +370,43 @@ fn measures_links_and_visible_svg_text() {
         measures(line, &scan)
             .unwrap()
             .into_iter()
-            .map(|m| format!("{}{}{}", m.sign, m.values.join("–"), if m.times { "×" } else { "%" }))
+            .map(|m| {
+                format!(
+                    "{}{}{}",
+                    m.sign,
+                    m.values.join("–"),
+                    if m.times { "×" } else { "%" }
+                )
+            })
             .collect::<Vec<_>>()
     };
-    assert_eq!(texts("Calls are **31–58% faster**; setup is **6× faster** and +410% more."), ["31–58%", "6×", "+410%"]);
-    assert_eq!(texts("A 2x gain, 3 to 5% less, version 7.0.0, x2 and 10.5%."), ["2×", "3–5%", "10.5%"]);
+    assert_eq!(
+        texts("Calls are **31–58% faster**; setup is **6× faster** and +410% more."),
+        ["31–58%", "6×", "+410%"]
+    );
+    assert_eq!(
+        texts("A 2x gain, 3 to 5% less, version 7.0.0, x2 and 10.5%."),
+        ["2×", "3–5%", "10.5%"]
+    );
     assert!(texts("Version 2.0 and 2026-10-09.").is_empty());
-    assert_eq!(svg_visible("<text x=\"1\">47% faster</text>"), "47% faster");
-    assert_eq!(svg_visible("<textPath>no</textPath>"), "");
-    assert_eq!(resolve("", "docs/perf.md#numbers").as_deref(), Some("docs/perf.md"));
-    assert_eq!(resolve("docs", "images/perf.svg").as_deref(), Some("docs/images/perf.svg"));
-    assert_eq!(resolve("docs", concat!("../READ", "ME.md")).as_deref(), Some(README));
+    assert_eq!(
+        resolve("", "docs/perf.md#numbers").as_deref(),
+        Some("docs/perf.md")
+    );
+    assert_eq!(
+        resolve("docs", "images/perf.svg").as_deref(),
+        Some("docs/images/perf.svg")
+    );
+    assert_eq!(
+        resolve("docs", concat!("../READ", "ME.md")).as_deref(),
+        Some(README)
+    );
     assert!(resolve("", "../escape.md").is_none());
     assert!(resolve("", "https://example.com/x.md").is_none());
-    assert_eq!(periods("Q2 and FY26, March 2026, may").unwrap(), ["fy26", "march 2026", "q2"]);
+    assert_eq!(
+        periods("Q2 and FY26, March 2026, may", &budget()).unwrap(),
+        ["fy26", "march 2026", "q2"]
+    );
 }
 
 #[test]
@@ -310,7 +419,10 @@ fn sources_have_no_evaluation_repository_literals() {
         ["Thread", "ripper"].concat(),
         ["9", "20"].concat(),
     ];
-    for (name, source) in [("module", include_str!("../measure_caption.rs")), ("tests", include_str!("tests.rs"))] {
+    for (name, source) in [
+        ("module", include_str!("../measure_caption.rs")),
+        ("tests", include_str!("tests.rs")),
+    ] {
         for word in &words {
             assert!(!source.contains(word.as_str()), "{name}: {word}");
         }
@@ -321,19 +433,32 @@ fn sources_have_no_evaluation_repository_literals() {
 #[test]
 fn svg_text_of_unproven_visibility_refuses() {
     for hidden in [
-        SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x='1' y='2' display='none'>"),
-        SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x=\"1\" y=\"2\" style=\"visibility: hidden\">"),
-        SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x=\"1\" y=\"2\" opacity=\"0.0\">"),
-        SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x=\"1\" y=\"2\" aria-hidden=\"true\">"),
+        SVG_SOURCE.replace(
+            "<text x=\"1\" y=\"2\">",
+            "<text x='1' y='2' display='none'>",
+        ),
+        SVG_SOURCE.replace(
+            "<text x=\"1\" y=\"2\">",
+            "<text x=\"1\" y=\"2\" style=\"visibility: hidden\">",
+        ),
+        SVG_SOURCE.replace(
+            "<text x=\"1\" y=\"2\">",
+            "<text x=\"1\" y=\"2\" opacity=\"0.0\">",
+        ),
+        SVG_SOURCE.replace(
+            "<text x=\"1\" y=\"2\">",
+            "<text x=\"1\" y=\"2\" aria-hidden=\"true\">",
+        ),
         SVG_SOURCE.replace("</svg>", "  <!-- <text>20% faster</text> -->\n</svg>"),
         SVG_SOURCE.replace("</svg>", "  <defs><text>20% faster</text></defs>\n</svg>"),
     ] {
         let tree = worktree();
         put(tree.path(), SVG, &hidden);
-        assert!(run(tree.path(), &[whole(SVG, &hidden)], &[PERF.to_owned()]).is_none(), "{hidden}");
+        assert!(
+            run(tree.path(), &[whole(SVG, &hidden)], &[PERF.to_owned()]).is_none(),
+            "{hidden}"
+        );
     }
-    assert!(!svg_hides_text(SVG_SOURCE));
-    assert!(!svg_hides_text("<svg><rect opacity=\"0.5\"/></svg>"));
 }
 
 // Re-review item 2: a cited fragment binds its section; values elsewhere do not establish it.
@@ -343,7 +468,9 @@ fn a_cited_fragment_binds_the_section() {
     let readme = README_SOURCE.replace("](docs/perf.md)", "](docs/perf.md#named-pipes)");
     put(tree.path(), README, &readme);
     assert!(run(tree.path(), &[whole(README, &readme)], &[]).is_none());
-    let perf = format!("{PERF_SOURCE}\n## Named pipes\n\nRaw timings only: 20.0 and 12.0 microseconds per call.\n");
+    let perf = format!(
+        "{PERF_SOURCE}\n## Named pipes\n\nRaw timings only: 20.0 and 12.0 microseconds per call.\n"
+    );
     put(tree.path(), PERF, &perf);
     assert!(run(tree.path(), &[whole(README, &readme)], &[]).is_none());
     let readme = README_SOURCE.replace("](docs/perf.md)", "](docs/perf.md#the-numbers)");
@@ -356,15 +483,28 @@ fn a_cited_fragment_binds_the_section() {
 #[test]
 fn negated_claims_refuse_and_negated_caveats_are_not_reported() {
     let tree = worktree();
-    let negated = README_SOURCE.replace("Calls are **40–65% faster**", "Calls are not **40–65% faster**");
+    let negated = README_SOURCE.replace(
+        "Calls are **40–65% faster**",
+        "Calls are not **40–65% faster**",
+    );
     put(tree.path(), README, &negated);
     assert!(run(tree.path(), &[whole(README, &negated)], &[]).is_none());
-    let two = README_SOURCE.replace("roughly **9× faster**", "roughly **9× faster** and setup is slower");
+    let two = README_SOURCE.replace(
+        "roughly **9× faster**",
+        "roughly **9× faster** and setup is slower",
+    );
     put(tree.path(), README, &two);
     assert!(run(tree.path(), &[whole(README, &two)], &[]).is_none());
 
     let tree = worktree();
-    put(tree.path(), PERF, &PERF_SOURCE.replace("Connection setup over local sockets is *slower* in 3.0;", "Setup was never slower in 3.0;"));
+    put(
+        tree.path(),
+        PERF,
+        &PERF_SOURCE.replace(
+            "Connection setup over local sockets is *slower* in 3.0;",
+            "Setup was never slower in 3.0;",
+        ),
+    );
     let got = run(tree.path(), &[whole(README, README_SOURCE)], &[]).unwrap();
     assert!(!got.contains("The source also says slower"), "{got}");
 }
@@ -372,14 +512,25 @@ fn negated_claims_refuse_and_negated_caveats_are_not_reported() {
 // Re-review item 4: periods keep month or quarter with its year, and a vague period refuses.
 #[test]
 fn periods_keep_their_year_and_vague_periods_refuse() {
-    assert_ne!(periods("May 2024 results").unwrap(), periods("June 2024 results").unwrap());
-    assert_ne!(periods("Q1 2024 and Q2 2025").unwrap(), periods("Q1 2025 and Q2 2024").unwrap());
-    assert!(periods("Results for this quarter").is_err());
-    assert!(periods("We may ship soon").unwrap().is_empty());
+    assert_ne!(
+        periods("May 2024 results", &budget()).unwrap(),
+        periods("June 2024 results", &budget()).unwrap()
+    );
+    assert_ne!(
+        periods("Q1 2024 and Q2 2025", &budget()).unwrap(),
+        periods("Q1 2025 and Q2 2024", &budget()).unwrap()
+    );
+    assert!(periods("Results for this quarter", &budget()).is_err());
+    assert!(periods("We may ship soon", &budget()).unwrap().is_empty());
     let tree = worktree();
-    let readme = README_SOURCE.replace("A performance release.", "A June 2024 performance release.");
+    let readme =
+        README_SOURCE.replace("A performance release.", "A June 2024 performance release.");
     put(tree.path(), README, &readme);
-    put(tree.path(), PERF, &PERF_SOURCE.replace("on the same day.", "on the same day in May 2024."));
+    put(
+        tree.path(),
+        PERF,
+        &PERF_SOURCE.replace("on the same day.", "on the same day in May 2024."),
+    );
     assert!(run(tree.path(), &[whole(README, &readme)], &[]).is_none());
 }
 
@@ -392,14 +543,24 @@ fn structured_internal_classifications_refuse() {
         format!("---\nmeta: {{audience: internal}}\n---\n{PERF_SOURCE}"),
         format!("\u{feff}---\naudience: public\n---\n{PERF_SOURCE}"),
         format!("---\ntitle: unclosed\n{PERF_SOURCE}"),
-        PERF_SOURCE.replace("## The numbers", "## Internal\n\nTeam notes.\n\n## The numbers"),
+        PERF_SOURCE.replace(
+            "## The numbers",
+            "## Internal\n\nTeam notes.\n\n## The numbers",
+        ),
     ] {
         let tree = worktree();
         put(tree.path(), PERF, &perf);
-        assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_none(), "{perf}");
+        assert!(
+            run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_none(),
+            "{perf}"
+        );
     }
     let tree = worktree();
-    put(tree.path(), PERF, &format!("---\naudience: public\n---\n{PERF_SOURCE}"));
+    put(
+        tree.path(),
+        PERF,
+        &format!("---\naudience: public\n---\n{PERF_SOURCE}"),
+    );
     assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_some());
 }
 
@@ -426,7 +587,11 @@ fn long_numeric_runs_are_linear_and_cancellable() {
     let started = std::time::Instant::now();
     let line = format!("{}% faster", "7".repeat(200_000));
     assert!(measures(&line, &scan).unwrap().is_empty());
-    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    assert!(
+        started.elapsed() < std::time::Duration::from_secs(5),
+        "{:?}",
+        started.elapsed()
+    );
     let cancel = AtomicBool::new(true);
     let stopped = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
     assert!(measures(&"x ".repeat(4096), &stopped).is_err());
@@ -435,9 +600,7 @@ fn long_numeric_runs_are_linear_and_cancellable() {
 // Re-review item 8: an incomplete index reply refuses.
 #[test]
 fn incomplete_search_replies_refuse() {
-    let hit = |path: &str| {
-        json!({ "path": path, "line": 1, "kind": "text", "role": "document", "live": "current" })
-    };
+    let hit = |path: &str| json!({ "path": path, "line": 1, "kind": "text", "role": "document", "live": "current" });
     let reply = |results: Value, total: u64, dropped: u64, limit: Option<&str>| {
         let mut value = json!({
             "schema": FIND_SCHEMA,
@@ -454,22 +617,83 @@ fn incomplete_search_replies_refuse() {
         value
     };
     let results = json!([hit("docs/a.md"), hit("docs/b.md")]);
-    assert_eq!(indexed_markdown(&reply(results.clone(), 2, 0, None), SVG).unwrap(), ["docs/a.md", "docs/b.md"]);
+    let mut scoped = reply(results.clone(), 2, 0, None);
+    scoped["read_scope"] = json!("working_folder");
+    scoped["request_id"] = json!("synthetic-request");
+    scoped["scope_observation"] = json!({"mismatches": []});
+    assert_eq!(
+        indexed_markdown(scoped, SVG, MAX_SOURCES, &budget()).unwrap(),
+        ["docs/a.md", "docs/b.md"]
+    );
     for reply in [
         reply(results.clone(), 7, 0, None),
         reply(results.clone(), 2, 1, None),
         reply(results.clone(), 2, 0, Some("size")),
         json!({ "results": results, "total": 2, "dropped": 0 }),
     ] {
-        assert!(indexed_markdown(&reply, SVG).is_none(), "{reply}");
+        assert!(indexed_markdown(reply, SVG, MAX_SOURCES, &budget()).is_none());
     }
 }
 
 // The dispatcher holds only a box, so this case cannot grow the shared future.
 #[test]
+fn svg_title_never_licenses_a_raw_or_split_text_fallback() {
+    for svg in [
+        "<svg><title>Cost</title><foreignObject><text>40% faster</text></foreignObject></svg>",
+        "<svg><title><text>40% faster</text></title></svg>",
+        "<svg><title>Cost</title><text>not<tspan>40% faster</tspan></text></svg>",
+        "<svg><title>Cost</title><text>n&#111;t 40% faster</text></svg>",
+    ] {
+        let tree = worktree();
+        put(tree.path(), SVG, svg);
+        assert!(run(tree.path(), &[whole(SVG, svg)], &[PERF.to_owned()]).is_none());
+    }
+}
+
+#[test]
+fn markdown_cannot_join_a_direction_across_a_comment() {
+    let tree = worktree();
+    let caption =
+        "# Brief\n\nCalls are **40% fast<!-- historical note -->er**. [Metrics](docs/perf.md).\n";
+    put(tree.path(), README, caption);
+    assert!(run(tree.path(), &[whole(README, caption)], &[]).is_none());
+}
+
+#[test]
+fn hidden_image_links_are_not_embeddings() {
+    for page in [
+        "# Measurements\n\n<!-- ![Plot](images/perf.svg) -->\n\nMean per call: 40%.\n",
+        "# Measurements\n\n<div hidden><img src=\"images/perf.svg\"></div>\n\nMean per call: 40%.\n",
+        "# Measurements\n\n![Plot](images/perf.svg)\n\n<head><base href=\"other/\"></head>\n\nMean per call: 40%.\n",
+    ] {
+        let tree = worktree();
+        put(tree.path(), PERF, page);
+        assert!(run(tree.path(), &[whole(SVG, SVG_SOURCE)], &[PERF.to_owned()]).is_none());
+    }
+}
+
+#[test]
+fn a_long_live_line_cannot_exhaust_the_match_budget_silently() {
+    static ACTIVE: AtomicBool = AtomicBool::new(false);
+    let scan = ScanBudget::new(
+        StopToken::new(&ACTIVE, None),
+        ScanLimits {
+            matches: 4,
+            bytes: 1024,
+        },
+    );
+    assert!(links("00000000000000000![Plot](p.svg)", &scan).is_none());
+}
+
+#[test]
 fn n38_keeps_its_hook_future_out_of_the_shared_stack_frame() {
-    fn inline_bytes<F: std::future::Future>(_: impl FnOnce(&'static Context<'static>) -> F) -> usize {
+    fn inline_bytes<F: std::future::Future>(
+        _: impl FnOnce(&'static Context<'static>) -> F,
+    ) -> usize {
         std::mem::size_of::<F>()
     }
-    assert_eq!(inline_bytes(|cx| after_read(cx, "", "", &[], Instant::now())), std::mem::size_of::<usize>());
+    assert_eq!(
+        inline_bytes(|cx| after_read(cx, "", "", &[], Instant::now())),
+        std::mem::size_of::<usize>()
+    );
 }

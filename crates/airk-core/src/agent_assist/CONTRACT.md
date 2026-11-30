@@ -2421,10 +2421,9 @@ foundation. Owners are `prompt.rs`, `session.rs`, `settings.rs` and
 - **Claim.** A completed read of a Markdown or SVG file returns matching line
   fingerprints. On the returned lines, a claim is a percentage or multiplier
   (bounded to nine integer and six fraction digits) with a closed direction
-  word. Visible text is a Markdown line with HTML comments removed, or the
-  `<text>` and `<tspan>` contents of an SVG; titles and `aria-label` values
-  are not visible, and an SVG with a hidden, invisible or transparent element
-  refuses. A Markdown caption is exactly one claim line; an SVG chart is one
+  word. Evidence comes from an uninterrupted live Markdown line or a live
+  span in a supported SVG text element. Comments, hidden markup and metadata
+  cannot supply or join evidence. Ambiguous SVG visibility refuses. A Markdown caption is exactly one claim line; an SVG chart is one
   caption of at most four claim lines that share one direction word.
 - **Source.** A Markdown file linked (not as an image) from the claim line,
   or, for an SVG, a Markdown file that embeds it as an image and that a text

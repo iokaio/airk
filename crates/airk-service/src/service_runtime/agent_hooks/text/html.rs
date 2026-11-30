@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A strict markup subset for attribute visibility and balanced inert subtrees.
 
-use super::{MAX_DEPTH, Reader, Result, TextError};
+use super::{MAX_DEPTH, MarkupAttribute, MarkupSpan, Reader, Result, TextError};
+use crate::service_runtime::agent_hooks::budget::ScanBudget;
+use std::str;
 
 const MAX_TAG_BYTES: usize = 1024;
 const VOID: &[&[u8]] = &[
@@ -53,6 +55,9 @@ impl<'s> Markup<'s> {
             return Ok(true);
         }
         if reader.see(b"<!--") {
+            if reader.capture_markup {
+                reader.spans.markup_comments = true;
+            }
             reader.skip(4)?;
             reader.skip_through(b"-->")?;
             return Ok(true);
@@ -95,51 +100,74 @@ impl<'s> Markup<'s> {
     }
 
     fn tag(&mut self, reader: &mut Reader<'s, '_, '_>) -> Result<()> {
-        let tag = Tag::parse(tag_bytes(reader)?)?;
+        let (offset, line) = (reader.at, reader.line);
+        let syntax = tag_bytes(reader)?;
+        let capture = reader.capture_markup;
+        let tag = Tag::parse(syntax, reader.budget, capture)?;
+        let inherited_hidden = self.hidden();
         let xml = self.stack.last().map_or(self.xml, |parent| parent.xml);
-        if tag.closing {
+        let raw = name_in(tag.name, &[b"script", b"style"]);
+        let hidden = tag.hidden
+            || inherited_hidden
+            || raw
+            || name_in(tag.name, &[b"template", b"noscript", b"head"]);
+        let (depth, empty) = if tag.closing {
             let parent = self.stack.pop().ok_or(TextError::Unsupported)?;
             let matches = if parent.xml {
                 tag.name == parent.name
             } else {
                 tag.name.eq_ignore_ascii_case(parent.name)
             };
-            return if matches {
-                Ok(())
-            } else {
-                Err(TextError::Unsupported)
-            };
+            if !matches {
+                return Err(TextError::Unsupported);
+            }
+            (self.stack.len(), false)
+        } else {
+            let xml = xml || tag.name.eq_ignore_ascii_case(b"svg");
+            if xml
+                && ((!self.xml
+                    && !capture
+                    && name_in(tag.name, &[b"foreignobject", b"desc", b"title"]))
+                    || (capture && tag.name.eq_ignore_ascii_case(b"foreignobject")))
+            {
+                return Err(TextError::Unsupported);
+            }
+            let void = !xml && name_in(tag.name, VOID);
+            // HTML ignores a self-closing slash on ordinary and raw-text elements.
+            if !xml && !void && tag.empty {
+                return Err(TextError::Unsupported);
+            }
+            let empty = void || tag.empty;
+            let depth = self.stack.len();
+            if !empty {
+                if depth == MAX_DEPTH {
+                    return Err(TextError::Limit);
+                }
+                self.stack.push(Element {
+                    name: tag.name,
+                    hidden,
+                    raw: !xml && raw,
+                    xml,
+                });
+            }
+            (depth, empty)
+        };
+        if capture {
+            if reader.spans.markup.len() == 2048 {
+                return Err(TextError::Limit);
+            }
+            reader.budget.charge_matches(1)?;
+            reader.spans.markup.push(MarkupSpan {
+                line,
+                offset,
+                name: str::from_utf8(tag.name).map_err(|_| TextError::Encoding)?,
+                depth,
+                closing: tag.closing,
+                empty,
+                hidden,
+                attributes: tag.attributes,
+            });
         }
-        let xml = xml || tag.name.eq_ignore_ascii_case(b"svg");
-        if xml && !self.xml && name_in(tag.name, &[b"foreignobject", b"desc", b"title"]) {
-            return Err(TextError::Unsupported);
-        }
-        if !xml && name_in(tag.name, VOID) {
-            return Ok(());
-        }
-        if tag.empty {
-            // HTML ignores a self-closing slash on ordinary elements. In particular, treating
-            // a raw-text opener as empty could expose its body as a visible span.
-            return if xml {
-                Ok(())
-            } else {
-                Err(TextError::Unsupported)
-            };
-        }
-        if self.stack.len() == MAX_DEPTH {
-            return Err(TextError::Limit);
-        }
-        let raw_tag = name_in(tag.name, &[b"script", b"style"]);
-        let hidden = tag.hidden
-            || self.hidden()
-            || raw_tag
-            || name_in(tag.name, &[b"template", b"noscript", b"head"]);
-        self.stack.push(Element {
-            name: tag.name,
-            hidden,
-            raw: !xml && raw_tag,
-            xml,
-        });
         Ok(())
     }
 }
@@ -193,10 +221,11 @@ struct Tag<'s> {
     closing: bool,
     empty: bool,
     hidden: bool,
+    attributes: Vec<MarkupAttribute<'s>>,
 }
 
 impl<'s> Tag<'s> {
-    fn parse(mut text: &'s [u8]) -> Result<Self> {
+    fn parse(mut text: &'s [u8], budget: &ScanBudget<'_>, capture: bool) -> Result<Self> {
         let closing = text.first() == Some(&b'/');
         if closing {
             text = &text[1..];
@@ -214,12 +243,35 @@ impl<'s> Tag<'s> {
             b"style",
         ];
         let mut attributes = [None; ATTRIBUTES.len()];
+        let mut operands: Vec<MarkupAttribute<'s>> = Vec::new();
         while !text.is_empty() && text != b"/" {
+            budget.checkpoint()?;
             let (key, tail) = word(text)?;
             text = tail.trim_ascii_start();
             let mut value: &[u8] = b"";
-            if let Some(after) = text.strip_prefix(b"=") {
-                (value, text) = attr_value(after.trim_ascii_start())?;
+            let assigned = text.strip_prefix(b"=").map(|tail| tail.trim_ascii_start());
+            if let Some(after) = assigned {
+                (value, text) = attr_value(after)?;
+            }
+            if capture {
+                if operands.len() == 32 {
+                    return Err(TextError::Limit);
+                }
+                let name = str::from_utf8(key).map_err(|_| TextError::Encoding)?;
+                for previous in budget.iter(&operands) {
+                    if previous?.name.eq_ignore_ascii_case(name) {
+                        return Err(TextError::Unsupported);
+                    }
+                }
+                budget.charge_matches(1)?;
+                operands.push(MarkupAttribute {
+                    name,
+                    value: assigned
+                        .map(|_| str::from_utf8(value))
+                        .transpose()
+                        .map_err(|_| TextError::Encoding)?,
+                    quoted: assigned.is_some_and(|raw| matches!(raw.first(), Some(b'\'' | b'"'))),
+                });
             }
             if let Some(index) = ATTRIBUTES
                 .iter()
@@ -235,6 +287,7 @@ impl<'s> Tag<'s> {
             closing,
             empty: text == b"/",
             hidden,
+            attributes: operands,
         })
     }
 }
