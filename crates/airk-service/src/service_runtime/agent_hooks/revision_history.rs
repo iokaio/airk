@@ -9,6 +9,7 @@ mod release_notes;
 mod store;
 mod tutorial;
 mod upgrade;
+mod verified;
 
 pub(super) use upgrade::after_read as upgrade_after_read;
 
@@ -22,6 +23,7 @@ use airk_core::{
     identity::framed_digest,
 };
 pub(super) use handoff::after_read as handoff_after_read;
+pub(super) use release_notes::after_read as release_notes_after_read;
 pub(super) use store::VerifiedCommitId;
 use std::{
     path::{Path, PathBuf},
@@ -36,54 +38,6 @@ const FALLBACK: Duration = Duration::from_millis(100);
 pub(super) fn resolution_deadline(now: Instant, deadline: Instant) -> Option<Instant> {
     let cutoff = deadline.checked_sub(FALLBACK)?.min(now + RESOLUTION);
     (now < cutoff).then_some(cutoff)
-}
-
-pub(super) async fn release_notes_after_read(
-    cx: &Context<'_>,
-    index: &str,
-    root: &str,
-    returned: &[Observation],
-    deadline: Instant,
-) -> Option<anyhow::Result<HookReply>> {
-    let ticket = cx.ticket.as_ref()?;
-    let (request, gate) = {
-        let hooks = cx.state.agent_hooks.lock().ok()?;
-        (
-            release_notes::request_for(
-                cx.s.fact_release_notes,
-                &hooks.sessions,
-                cx.key,
-                root,
-                ticket,
-            )?,
-            hooks.generated.clone(),
-        )
-    };
-    let anchor = returned
-        .iter()
-        .find(|item| release_notes::eligible(&item.path))?
-        .clone();
-    let cutoff = resolution_deadline(Instant::now(), deadline)?;
-    let root_path = PathBuf::from(root);
-    let resolve = request.clone();
-    let max_bytes = cx.wording.max_bytes;
-    let outcome = generated::run(&gate, format!("{:?}", cx.key), cutoff, move |cancel| {
-        release_notes::prepare(&root_path, &resolve, &anchor, cancel, cutoff, max_bytes).ok()
-    })
-    .await;
-    let generated::Run::Done(Some(fact)) = outcome else {
-        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    };
-    let id = fact.id(index, root);
-    let reply = admit_legacy_after_read(cx, &id, fact.text, cutoff, |sessions| {
-        request.still_requested(sessions, cx.key, root)
-    });
-    let reply = if reply.reason == HookReason::Late {
-        HookReply::nothing(HookReason::NothingToAdd)
-    } else {
-        reply
-    };
-    Some(Ok(reply))
 }
 
 /// A22 history view for N1's bounded roster of index-nominated paths.

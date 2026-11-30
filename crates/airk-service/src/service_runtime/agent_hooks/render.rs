@@ -214,6 +214,10 @@ impl FactText {
         }
     }
 
+    pub(super) fn remaining_bytes(&self) -> usize {
+        self.limit.saturating_sub(self.text.len())
+    }
+
     pub(super) fn literal(&mut self, text: &'static str) -> Option<()> {
         self.append(text)
     }

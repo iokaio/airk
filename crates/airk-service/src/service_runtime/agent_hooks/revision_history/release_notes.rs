@@ -1,52 +1,116 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bearing N12. Report tagged history after an observed release-document read.
+//! Bearing N12. Report rooted, tagged history without quoting commit messages.
 
 use super::{
-    Observation, Path, SessionKey, Sessions, Ticket, framed_digest,
-    recognizers::{normalized, read_anchor},
-    store::{self, Error, Range, Ref, Store},
+    RESOLUTION,
+    recognizers::normalized,
+    stable_version,
+    store::{Error, Id, Ref, Store},
+    verified::{Markdown, load_evidence, push_commit, witnessed},
 };
-use airk_core::agent_assist::{secret_marker, valid_history_path};
-use std::{fmt::Write, sync::atomic::AtomicBool};
+use crate::service_runtime::agent_hooks::{
+    Context, HookReason, HookReply, Wording, admit_after_read,
+    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits},
+    evidence::{Evidence, ReadLimits},
+    render::{
+        CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+    },
+};
+use airk_core::{
+    agent_assist::{
+        hook::Observation,
+        session::{
+            ReleaseNotesRequest, SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket,
+        },
+        valid_history_path,
+    },
+    identity::{Sha256Digest, framed_digest},
+};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+};
 use tokio::time::Instant;
 
-const MAX_SUBJECTS: usize = 32;
-const MAX_SUBJECT_BYTES: usize = 160;
+const COMMITS_SHOWN: usize = 32;
+const DOCUMENT_BYTES: u64 = 256 * 1024;
+const SCAN_LIMITS: ScanLimits = ScanLimits {
+    matches: 32 * 1024,
+    bytes: 2 * DOCUMENT_BYTES as usize + 8 * 1024,
+};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Tags {
-    pub(super) release: String,
-    pub(super) previous: Option<String>,
-}
-
-impl Tags {
-    pub(super) fn still_requested(
-        &self,
-        sessions: &Sessions,
-        key: &SessionKey,
-        root: &str,
-    ) -> bool {
-        sessions.release_notes(key, root) == Some((&self.release, self.previous.as_deref()))
-    }
-}
-
-pub(super) fn request_for(
+fn request_for<'a>(
     enabled: bool,
-    sessions: &Sessions,
+    sessions: &'a Sessions,
     key: &SessionKey,
     root: &str,
     ticket: &Ticket,
-) -> Option<Tags> {
+) -> Option<(TaskId, &'a ReleaseNotesRequest)> {
     if !enabled || sessions.ticket(key).as_ref() != Some(ticket) {
         return None;
     }
-    let (release, previous) = sessions.release_notes(key, root)?;
-    Some(Tags {
-        release: release.to_owned(),
-        previous: previous.map(str::to_owned),
-    })
+    let slot = sessions.task_slot(key, TaskKind::ReleaseNotes, root)?;
+    let TaskPayload::ReleaseNotes(request) = slot.payload else {
+        return None;
+    };
+    Some((slot.id, request))
 }
 
+pub(in crate::service_runtime::agent_hooks) async fn after_read(
+    cx: &Context<'_>,
+    index: &str,
+    root: &str,
+    returned: &[Observation],
+    deadline: Instant,
+) -> Option<anyhow::Result<HookReply>> {
+    let ticket = cx.ticket.as_ref()?;
+    let (slot_id, request, gate) = {
+        let hooks = cx.state.agent_hooks.lock().ok()?;
+        let (slot, request) = request_for(
+            cx.s.fact_release_notes,
+            &hooks.sessions,
+            cx.key,
+            root,
+            ticket,
+        )?;
+        (slot, request.clone(), hooks.generated.clone())
+    };
+    let mut anchors = returned.iter().filter(|item| release_document(&item.path));
+    let anchor = anchors.next()?.clone();
+    if anchors.any(|item| item.path != anchor.path) {
+        return None;
+    }
+    let ordinary = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    let deadline = deadline.min(Instant::now() + RESOLUTION + FALLBACK_RESERVE);
+    let Ok(mut resolution) =
+        Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE)
+    else {
+        return ordinary();
+    };
+    let cutoff = resolution.deadline();
+    let root_path = PathBuf::from(root);
+    let wording = cx.wording;
+    let Ok(Some(fact)) = resolution
+        .blocking(SCAN_LIMITS, move |scan| {
+            prepare(&root_path, &request, &anchor, scan, cutoff, wording)
+        })
+        .await
+    else {
+        return ordinary();
+    };
+    let reply = admit_after_read(cx, &fact.id(index, root), fact.text, cutoff, |sessions| {
+        sessions
+            .task_slot(cx.key, TaskKind::ReleaseNotes, root)
+            .is_some_and(|slot| slot.id == slot_id)
+    });
+    if reply.reason == HookReason::Late {
+        ordinary()
+    } else {
+        Some(Ok(reply))
+    }
+}
+
+/// Keep the existing filename classification used by N13's upgrade guide.
 pub(super) fn eligible(path: &str) -> bool {
     if !valid_history_path(path) {
         return false;
@@ -72,28 +136,123 @@ pub(super) fn eligible(path: &str) -> bool {
         || parts.starts_with(&["change", "log"])
 }
 
-pub(super) struct Fact {
-    previous: store::Id,
-    release: store::Id,
-    pub(super) text: String,
+fn release_document(path: &str) -> bool {
+    if !valid_history_path(path) {
+        return false;
+    }
+    let mut parts = path.rsplit('/');
+    let Some(name) = parts.next() else {
+        return false;
+    };
+    if parts.any(|part| {
+        [
+            "vendor",
+            "vendored",
+            "third_party",
+            "third-party",
+            "node_modules",
+        ]
+        .iter()
+        .any(|excluded| part.eq_ignore_ascii_case(excluded))
+    }) {
+        return false;
+    }
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "changelog.md"
+            | "change-log.md"
+            | "changes.md"
+            | "releases.md"
+            | "release-notes.md"
+            | "release-guide.md"
+    )
+}
+
+fn heading_matches(line: &str, tag: &str) -> bool {
+    let marks = line.bytes().take_while(|&byte| byte == b'#').count();
+    if !(1..=6).contains(&marks) || !line[marks..].starts_with([' ', '\t']) {
+        return false;
+    }
+    let mut words = line[marks..].split_ascii_whitespace();
+    let Some(mut first) = words.next() else {
+        return false;
+    };
+    if first.eq_ignore_ascii_case("release") {
+        let Some(value) = words.next() else {
+            return false;
+        };
+        first = value;
+    }
+    let label = first
+        .split_once("](")
+        .map_or(first, |(label, _)| label)
+        .trim_matches(['[', ']', '\x60', ':']);
+    label == tag
+        || stable_version(label)
+            .zip(stable_version(tag))
+            .is_some_and(|(label, tag)| label == tag)
+}
+
+fn section_line(text: &str, tag: &str, scan: &ScanBudget<'_>) -> Option<u64> {
+    let mut markdown = Markdown::default();
+    let mut line = None;
+    for item in scan.iter(text.lines().enumerate()) {
+        let (index, source) = item.ok()?;
+        if markdown
+            .visible(source)?
+            .is_some_and(|heading| heading_matches(heading, tag))
+        {
+            if line.is_some() {
+                return None;
+            }
+            line = Some(index as u64 + 1);
+        }
+    }
+    line
+}
+
+fn previous_tag(
+    store: &mut Store<'_>,
+    request: &ReleaseNotesRequest,
+    release: &Ref,
+    tags: &BTreeMap<String, Id>,
+) -> Option<Ref> {
+    if let Some(tag) = &request.previous {
+        return store.release_tag(tag, tags).ok();
+    }
+    let version = stable_version(release.tag_name())?;
+    store
+        .previous_tag_matching(release, tags, |tag| {
+            stable_version(tag).is_some_and(|candidate| candidate < version)
+        })
+        .ok()
+}
+
+struct Fact {
+    key: Sha256Digest,
+    text: VerifiedFact,
 }
 
 impl Fact {
-    pub(super) fn id(&self, index: &str, root: &str) -> String {
+    fn id(&self, index: &str, root: &str) -> String {
         format!(
             "n12:{}",
             framed_digest(
-                b"airk.bearing.n12/1",
-                &[
-                    index.as_bytes(),
-                    root.as_bytes(),
-                    &self.previous,
-                    &self.release,
-                    self.text.as_bytes()
-                ],
+                b"airk.bearing.n12/2",
+                &[index.as_bytes(), root.as_bytes(), self.key.as_bytes()]
             )
         )
     }
+}
+
+fn push_value(text: &mut FactText, value: &str) -> Option<()> {
+    text.push(&render_token(TokenKind::Value, value)?)
+}
+
+fn push_count(text: &mut FactText, count: usize) -> Option<()> {
+    push_value(text, &count.to_string())?;
+    text.literal(if count == 1 { " commit" } else { " commits" })
 }
 
 fn document_status(
@@ -101,164 +260,196 @@ fn document_status(
     release: &Ref,
     path: &str,
     live: &str,
-) -> Result<&'static str, Error> {
+    scan: &ScanBudget<'_>,
+) -> Option<&'static str> {
     match store.handoff_blob(release.commit, path) {
-        Ok(Some(blob)) => match normalized(&blob) {
-            Some(at_tag) if at_tag == live => Ok("matches tag (same_normalized_text)"),
-            Some(_) => Ok("differs from tag (blob_mismatch)"),
-            None => Ok("unverified at tag (non_utf8_blob)"),
-        },
-        Ok(None) => Ok("absent at tag (missing_path)"),
-        Err(Error::Late) => Err(Error::Late),
-        Err(Error::Limit) => Ok("unverified at tag (object_limit)"),
-        Err(_) => Ok("unverified at tag (invalid_blob)"),
-    }
-}
-
-fn head_relation(store: &mut Store<'_>, release: &Ref, head: &Ref) -> Result<String, Error> {
-    if release.commit == head.commit {
-        return Ok("HEAD is at the release tag.".into());
-    }
-    let detail = match store.count_after(release, head) {
-        Ok(count) => {
-            let unit = if count == 1 { "commit" } else { "commits" };
-            format!("HEAD is {count} {unit} after the tag.")
+        Ok(Some(blob)) => {
+            scan.charge_bytes(blob.len()).ok()?;
+            let tagged = normalized(&blob)?;
+            if tagged == live.replace("\r\n", "\n") {
+                Some("matches tag (same_normalized_text)")
+            } else {
+                // A different document must still identify the same release.
+                section_line(&tagged, release.tag_name(), scan)?;
+                Some("differs from tag (blob_mismatch)")
+            }
         }
-        Err(Error::NonAncestor) => "HEAD does not descend from the tag (non_ancestor).".into(),
-        Err(Error::Limit) => "HEAD distance is unverified (range_limit).".into(),
-        Err(err) => return Err(err),
-    };
-    Ok(format!(
-        "{detail} Changes after the tag are outside this release."
-    ))
-}
-
-fn safe_subject(subject: &str) -> bool {
-    subject.len() <= MAX_SUBJECT_BYTES
-        && !secret_marker(subject)
-        && !subject.chars().any(|ch| {
-            ch.is_control()
-                || matches!(ch, '<' | '>' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
-        })
-        && !subject
-            .split(|ch: char| !ch.is_ascii_alphanumeric())
-            .any(|token| token.len() >= 24 && token.bytes().any(|byte| byte.is_ascii_digit()))
-}
-
-fn append_subjects(
-    store: &mut Store<'_>,
-    ids: &[store::Id],
-    text: &mut String,
-    max_bytes: usize,
-) -> Result<(), Error> {
-    // Reserve room for the longest possible omission note before adding details.
-    let footer_reserve = format!("\n{} subject entries omitted by bounds.", ids.len()).len();
-    let mut shown = 0;
-    for &id in ids.iter().take(MAX_SUBJECTS) {
-        store.tick()?;
-        let subject = store.subject(id)?;
-        let detail = match subject.as_deref() {
-            Some(subject) if safe_subject(subject) => format!("{subject:?}"),
-            Some(_) => "(subject withheld)".into(),
-            None => "(subject unavailable)".into(),
-        };
-        let short = store::hex(id);
-        let line = format!("\n- {} {detail}", &short[..12]);
-        let last = shown + 1 == ids.len();
-        if text.len() + line.len() + if last { 0 } else { footer_reserve } > max_bytes {
-            break;
-        }
-        text.push_str(&line);
-        shown += 1;
+        Ok(None) => Some("absent at tag (missing_path)"),
+        Err(_) => None,
     }
-    if ids.len() > shown {
-        let _ = write!(
-            text,
-            "\n{} subject entries omitted by bounds.",
-            ids.len() - shown
-        );
-    }
-    Ok(())
 }
 
-fn render(
+fn head_relation(
+    text: &mut FactText,
     store: &mut Store<'_>,
     release: &Ref,
-    previous: &Ref,
-    anchor: &Observation,
-    live: &str,
-    inferred: bool,
-    max_bytes: usize,
-) -> Result<(String, Option<Ref>), Error> {
-    let Range { commits, .. } = match store.range(previous, release) {
-        Ok(range) => range,
-        Err(Error::NonAncestor) => return Ok(("Release range: non_ancestor.".into(), None)),
-        Err(err) => return Err(err),
-    };
-    let count = commits.len();
-    let date = store.release_date(release)?;
-    let head = store.resolve("HEAD")?;
-    let relation = head_relation(store, release, &head)?;
-    let line = anchor.first_line.ok_or(Error::IncompleteHistory)?;
-    let status = document_status(store, release, &anchor.path, live)?;
-    let inferred = if inferred { " (inferred)" } else { "" };
-    let unit = if count == 1 { "commit" } else { "commits" };
-    let mut text = format!(
-        "Release {} at {} ({date} UTC).\nPrevious tag {} at {}{inferred} is an ancestor.\nTagged range: {count} {unit}.\n{relation}\n{}:{line} {status}.\nCommit subjects are history evidence. Verify feature state and artifact availability before claiming shipment.",
-        release.tag_name(),
-        store::hex(release.commit),
-        previous.tag_name(),
-        store::hex(previous.commit),
-        anchor.path,
-    );
-    append_subjects(store, &commits, &mut text, max_bytes)?;
-    Ok((text, Some(head)))
+    head: &Ref,
+) -> Option<()> {
+    if release.commit == head.commit {
+        return text.literal("HEAD is at the release tag.");
+    }
+    match store.count_after(release, head) {
+        Ok(count) => {
+            text.literal("HEAD is ")?;
+            push_count(text, count)?;
+            text.literal(" after the tag.")?;
+        }
+        Err(Error::NonAncestor) => {
+            text.literal("HEAD does not descend from the tag (non_ancestor).")?
+        }
+        Err(Error::Limit) => text.literal("HEAD distance is unverified (range_limit).")?,
+        Err(_) => return None,
+    }
+    text.literal(" Changes after the tag are outside this release.")
 }
 
-pub(super) fn prepare(
-    root: &Path,
-    request: &Tags,
-    anchor: &Observation,
-    cancel: &AtomicBool,
-    deadline: Instant,
-    max_bytes: usize,
-) -> Result<Fact, Error> {
-    if !eligible(&anchor.path) {
-        return Err(Error::IncompleteHistory);
+fn append_commits(
+    text: &mut FactText,
+    store: &Store<'_>,
+    ids: &[Id],
+    scan: &ScanBudget<'_>,
+) -> Option<()> {
+    const PREFIX: &str = "\nCommit IDs:";
+    const ENTRY: usize = 1 + 40;
+    const FOOTER: usize = 40;
+    let shown = ids
+        .len()
+        .min(COMMITS_SHOWN)
+        .min(text.remaining_bytes().saturating_sub(PREFIX.len() + FOOTER) / ENTRY);
+    if shown != 0 {
+        text.literal(PREFIX)?;
+        for id in scan.iter(ids.iter().copied().take(shown)) {
+            text.literal(" ")?;
+            push_commit(text, store, id.ok()?)?;
+        }
     }
-    let mut store = Store::open(root, cancel, deadline)?;
-    let live = read_anchor(&mut store, anchor).ok_or(Error::IncompleteHistory)?;
-    let tags = store.tags()?;
-    let release = store.release_tag(&request.release, &tags)?;
-    let previous = match &request.previous {
-        Some(tag) => store.release_tag(tag, &tags)?,
-        None => store.previous_tag(&release, &tags)?,
-    };
-    let (text, head) = render(
-        &mut store,
-        &release,
-        &previous,
-        anchor,
-        &live,
-        request.previous.is_none(),
-        max_bytes,
-    )?;
-    if text.len() > max_bytes
-        || !store.same_root(root)?
-        || read_anchor(&mut store, anchor).as_ref() != Some(&live)
-        || tags != store.tags()?
-    {
-        return Err(Error::IncompleteHistory);
+    if ids.len() > shown {
+        text.literal("\n")?;
+        push_value(text, &(ids.len() - shown).to_string())?;
+        text.literal(" commit IDs omitted by bounds.")?;
     }
-    if let Some(head) = head
-        && head != store.resolve("HEAD")?
-    {
-        return Err(Error::IncompleteHistory);
-    }
-    store.tick()?;
-    Ok(Fact {
-        previous: previous.commit,
-        release: release.commit,
-        text,
-    })
+    Some(())
 }
+
+fn prepare(
+    root: &Path,
+    request: &ReleaseNotesRequest,
+    anchor: &Observation,
+    scan: &ScanBudget<'_>,
+    deadline: Instant,
+    wording: Wording,
+) -> Option<Fact> {
+    if !release_document(&anchor.path) {
+        return None;
+    }
+    let token = scan.token();
+    let mut evidence = Evidence::open(
+        root,
+        token,
+        ReadLimits {
+            files: 1,
+            file_bytes: DOCUMENT_BYTES,
+            total_bytes: DOCUMENT_BYTES,
+        },
+    )
+    .ok()?;
+    let live = load_evidence(&mut evidence, scan, &anchor.path)?;
+    witnessed(&live, anchor, scan)?;
+
+    let mut store = Store::open_verified(root, token.flag(), deadline).ok()?;
+    let tags = store.tags().ok()?;
+    let mut folded = BTreeSet::new();
+    for tag in scan.iter(tags.keys()) {
+        if !folded.insert(tag.ok()?.to_ascii_lowercase()) {
+            return None;
+        }
+    }
+    let release = store.release_tag(&request.release, &tags).ok()?;
+    let previous = previous_tag(&mut store, request, &release, &tags)?;
+    let line = section_line(&live, release.tag_name(), scan)?;
+    let mut text = FactText::new(wording.max_bytes);
+    let mut head = None;
+    let status = match store.range(&previous, &release) {
+        Err(Error::NonAncestor) => {
+            text.literal("Release range: non_ancestor.")?;
+            "non_ancestor"
+        }
+        Err(_) => return None,
+        Ok(range) => {
+            let date = store.release_date(&release).ok()?.to_string();
+            let selected_head = store.resolve("HEAD").ok()?;
+            let status = document_status(&mut store, &release, &anchor.path, &live, scan)?;
+            text.literal("Release ")?;
+            push_value(&mut text, release.tag_name())?;
+            text.literal(" at ")?;
+            push_commit(&mut text, &store, release.commit)?;
+            text.literal(if release.is_annotated() {
+                " (tagger date "
+            } else {
+                " (commit date "
+            })?;
+            push_value(&mut text, &date)?;
+            text.literal(" UTC).\nPrevious tag ")?;
+            push_value(&mut text, previous.tag_name())?;
+            text.literal(" at ")?;
+            push_commit(&mut text, &store, previous.commit)?;
+            if request.previous.is_none() {
+                text.literal(" (inferred)")?;
+            }
+            text.literal(" is an ancestor.\nTagged range: ")?;
+            push_count(&mut text, range.commits.len())?;
+            text.literal(".\n")?;
+            head_relation(&mut text, &mut store, &release, &selected_head)?;
+            text.literal("\n")?;
+            let style = if wording.wiki {
+                CitationStyle::Wiki
+            } else {
+                CitationStyle::Plain
+            };
+            text.push(&render_citation(
+                &anchor.path,
+                Some(LineAnchor {
+                    first: line,
+                    through: None,
+                    outside: false,
+                }),
+                style,
+            )?)?;
+            text.literal(" ")?;
+            text.literal(status)?;
+            text.literal(".\nCommit IDs identify the changes for review. Verify feature state and artifact availability before claiming shipment.")?;
+            append_commits(&mut text, &store, &range.commits, scan)?;
+            head = Some(selected_head);
+            status
+        }
+    };
+
+    if !store.same_root(root).ok()? || tags != store.tags().ok()? {
+        return None;
+    }
+    if let Some(head) = &head
+        && store.resolve("HEAD").ok()?.ne(head)
+    {
+        return None;
+    }
+    let key = framed_digest(
+        b"airk.bearing.n12.evidence/1",
+        &[
+            &release.commit,
+            release.tag_name().as_bytes(),
+            &previous.commit,
+            previous.tag_name().as_bytes(),
+            head.as_ref().map_or(&[][..], |head| &head.commit),
+            anchor.path.as_bytes(),
+            &line.to_le_bytes(),
+            status.as_bytes(),
+            &[u8::from(request.previous.is_none())],
+        ],
+    );
+    let text = text.finish(evidence.verify_cited(root)?)?;
+    scan.charge_bytes(text.text().len()).ok()?;
+    Some(Fact { key, text })
+}
+
+#[cfg(test)]
+mod tests;

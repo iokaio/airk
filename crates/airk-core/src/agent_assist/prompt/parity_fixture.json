@@ -1553,6 +1553,13 @@
       ]
     },
     {
+      "id": "bearing/N12/stable-tagged-range/positive",
+      "prompt": "Draft release notes for v3.1.0 since v3.0.0.",
+      "expected": [["v3.1.0", "v3.0.0"], {"identifiers": ["v3.1.0", "v3.0.0"]}],
+      "allowed_intent": "draft_release_notes",
+      "enabled_identifiers": ["v3.1.0", "v3.0.0"]
+    },
+    {
       "id": "bearing/N12/munarium-server-tagged-release/positive",
       "prompt": "Draft release notes for munarium Server v1.4.0, covering what changed since v1.3.0. Base them on the repository, and keep to what users of that release can actually get.",
       "expected": [

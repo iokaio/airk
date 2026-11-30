@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Verify a committed range and rooted handoff evidence for Bearing N32.
 
-use super::{RESOLUTION, recognizers, store};
+use super::{
+    RESOLUTION, recognizers, store,
+    verified::{Markdown, load_evidence, push_commit, witnessed},
+};
 use crate::service_runtime::agent_hooks::{
     Context, HookReason, HookReply, Wording, admit_after_read,
     budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits},
@@ -13,7 +16,7 @@ use crate::service_runtime::agent_hooks::{
 use airk_core::{
     agent_assist::{
         history_receipt_selector,
-        hook::{Observation, line_sha256},
+        hook::Observation,
         session::{HandoffRequest, SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
         valid_history_path,
     },
@@ -127,67 +130,6 @@ fn eligible(path: &str, request: &HandoffRequest) -> bool {
     }
 }
 
-fn load(evidence: &mut Evidence<'_>, scan: &ScanBudget<'_>, path: &str) -> Option<String> {
-    let text = evidence.load(path).ok()??;
-    scan.charge_bytes(text.len()).ok()?;
-    Some(text)
-}
-
-fn witnessed(text: &str, anchor: &Observation, scan: &ScanBudget<'_>) -> Option<()> {
-    let (first, last) = (anchor.first_line?, anchor.last_line?);
-    if !anchor.valid() || anchor.line_sha256.is_empty() {
-        return None;
-    }
-    let mut hashes = anchor.line_sha256.iter();
-    for item in scan.iter(text.split('\n').enumerate().take(last as usize)) {
-        let (index, line) = item.ok()?;
-        if index + 1 >= first as usize && line_sha256(line) != *hashes.next()? {
-            return None;
-        }
-    }
-    hashes.next().is_none().then_some(())
-}
-
-#[derive(Default)]
-struct Markdown {
-    fence: Option<(u8, usize)>,
-    comment: bool,
-}
-
-impl Markdown {
-    fn visible<'a>(&mut self, line: &'a str) -> Option<Option<&'a str>> {
-        let trimmed = line.trim_start_matches(' ');
-        let indent = line.len() - trimmed.len();
-        if self.comment {
-            self.comment = !trimmed.contains("-->");
-            return Some(None);
-        }
-        if let Some((fence, length)) = self.fence {
-            let run = trimmed.bytes().take_while(|&byte| byte == fence).count();
-            if indent <= 3 && run >= length && trimmed[run..].trim().is_empty() {
-                self.fence = None;
-            }
-            return Some(None);
-        }
-        if indent > 3 || trimmed.starts_with(['\t', '>']) {
-            return Some(None);
-        }
-        if let Some(mark @ (b'\x60' | b'~')) = trimmed.bytes().next() {
-            let run = trimmed.bytes().take_while(|&byte| byte == mark).count();
-            if run >= 3 {
-                self.fence = Some((mark, run));
-                return Some(None);
-            }
-        }
-        if let Some((_, after_open)) = trimmed.split_once("<!--") {
-            self.comment = !after_open.contains("-->");
-            return Some(None);
-        }
-        // Other HTML can conceal headings across lines. Decline the document.
-        (!trimmed.starts_with('<')).then_some((indent == 0).then(|| trimmed.trim_end()))
-    }
-}
-
 fn pending_lines(text: &str, scan: &ScanBudget<'_>) -> Option<Vec<u64>> {
     let mut markdown = Markdown::default();
     let mut pending_section = false;
@@ -262,14 +204,6 @@ fn markdown_receipt(
     None
 }
 
-fn push_commit(text: &mut FactText, store: &store::Store<'_>, id: store::Id) -> Option<()> {
-    let hex = store::hex(id);
-    text.push(&render_token(
-        TokenKind::GitCommit(store.commit_proof(id)?),
-        &hex,
-    )?)
-}
-
 pub(super) fn prepare(
     root: &Path,
     request: &HandoffRequest,
@@ -296,7 +230,7 @@ pub(super) fn prepare(
     let base = store.resolve(&request.base).ok()?;
     let head = store.resolve(&request.head).ok()?;
     let range = store.range(&base, &head).ok()?;
-    let anchor_text = load(&mut evidence, scan, &anchor.path)?;
+    let anchor_text = load_evidence(&mut evidence, scan, &anchor.path)?;
     witnessed(&anchor_text, anchor, scan)?;
     let head_id = store::hex(range.head);
     if anchor.path.ends_with(".diff") {
@@ -319,7 +253,7 @@ pub(super) fn prepare(
     let handoff = if handoff_path == anchor.path {
         &anchor_text
     } else {
-        separate = load(&mut evidence, scan, handoff_path)?;
+        separate = load_evidence(&mut evidence, scan, handoff_path)?;
         &separate
     };
     let pending = pending_lines(handoff, scan)?;
@@ -370,7 +304,7 @@ pub(super) fn prepare(
         let source = if path == anchor.path {
             &anchor_text
         } else {
-            separate = load(&mut evidence, scan, path)?;
+            separate = load_evidence(&mut evidence, scan, path)?;
             &separate
         };
         let state = if path.ends_with(".json") {

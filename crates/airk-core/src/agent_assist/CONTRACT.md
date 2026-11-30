@@ -1120,8 +1120,9 @@ activate the named-test prompt path.
   Incomplete, ambiguous, corrupt, unsupported, late or oversized range
   evidence leaves the ordinary hook path available.
 - Readers check zlib integrity, type, size and index/pack consistency.
-  N32 also recomputes the Git SHA-1 framing digest of every resolved object
-  before using it. The other A22 readers retain the original SHA-1 exception.
+  N32 and N12 also recompute the Git SHA-1 framing digest of every resolved
+  object before using it. Readers in the original mode retain the SHA-1
+  exception.
   Linked worktrees,
   alternates, grafts, replace refs, shallow histories, commit graphs,
   multi-pack indexes and SHA-256 repositories are outside its support.
@@ -1177,25 +1178,29 @@ head selectors. The public replay remains open with its original request.
 - **hooks.facts.releaseNotes** defaults off and enters the A14 settings
   digest. Adding it changes the default digest from `61b55576c66b9c8d` to
   `4c81d15278a3335a` (re-pinned to `48f7bb3fbfb0b2cd` once A27 merged). The hook starts after a returned changelog, release-notes or
-  release-guide read whose line fingerprints match the live file. It uses
-  the A22 reader, deadline and job gate and the A23 turn and admission checks.
-  Tag enumeration allows up to 128 names and eight loose path components.
-  The hook resolves names in the tag namespace. An omitted previous tag
-  selects the unique tagged strict ancestor at the shortest parent-edge
-  distance from the release commit. A tie leaves ordinary hook handling
-  available. The hook rechecks the worktree, tag catalog, document and
-  applicable HEAD before admission.
-- Report the release tag, peeled commit and UTC date from the annotated
-  tagger or lightweight tag's commit, and identify the previous tag and
-  whether it was inferred. A verified non-ancestor previous tag yields
-  only the typed non_ancestor result. Otherwise give the exact commit count
-  within the A22 limit and up to 32 subject lines. Disclose omitted entries
-  and withhold subjects with sensitive markers, opaque values, controls or
-  more than 160 bytes. Commit bodies and document excerpts are excluded.
-- Cite the live release document and report whether the tag contains
-  matching UTF-8 text after newline normalization, different text,
-  no such path, or insufficient evidence with its typed reason. Reuse
-  the A22 single-path limit. A verified descendant HEAD adds the exact
+  release-guide read whose line fingerprints match the live file. Accept
+  recognized Markdown document names outside vendored paths and require one
+  explicit heading naming the requested release. The A64 permit, shared
+  resolution, verified evidence and atomic admission bind delivery to the
+  current root and turn. Use the SHA-1-verifying A22 reader. Tag enumeration
+  allows up to 128 names and eight loose path components. The hook resolves
+  exact tag names and refuses a catalog with case-folded duplicates. To infer
+  an omitted previous tag, require an older stable numeric version and the
+  unique matching strict ancestor at the shortest parent-edge distance.
+  An explicit previous tag may name a prerelease or a non-version tag.
+  The hook rechecks the worktree, tag catalog, document and applicable HEAD
+  before admission.
+- Report the release tag, verified peeled commit and UTC tagger date for
+  annotated tags or committer date for lightweight tags. The date records
+  Git metadata. Identify the previous tag and whether it was inferred. A
+  verified non-ancestor previous tag yields only the typed non_ancestor
+  result. Otherwise give the exact commit count within the A22 limit and
+  up to 32 verified commit IDs, disclosing omitted entries. Commit subjects,
+  bodies and document excerpts are excluded under A64.
+- Cite the live release heading and report whether the tag contains
+  matching UTF-8 text after newline normalization, different text naming
+  the same release, or no such path. Ambiguous or unusable evidence leaves
+  ordinary hook handling available. Reuse the A22 single-path limit. A verified descendant HEAD adds the exact
   number of later commits within the A22 commit-visit limit. Changes after the
   tag are outside the release. The agent still needs artifact availability
   and feature state evidence before claiming shipment. The disabled-feature

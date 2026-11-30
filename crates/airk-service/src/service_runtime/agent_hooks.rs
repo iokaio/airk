@@ -506,7 +506,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             hooks.sessions.task_boundary(&key, TaskBoundary::Edit);
         }
         hooks.sessions.close_configuration_launch(&key);
-        hooks.sessions.close_release_notes(&key);
         hooks.sessions.close_release_readiness(&key);
         hooks.sessions.close_diagnose_root(&key);
     }
@@ -755,6 +754,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::Accessibility,
                         });
                     }
+                    if s.fact_release_notes
+                        && let Some(payload) = TaskPayload::release_notes(clues)
+                    {
+                        install.push(TaskInstall { root, payload });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -771,11 +775,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
                 let current_prompt = finish == PromptFinish::Tasks;
-                if current_prompt && s.fact_release_notes
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_release_notes(&key, root, clues);
-                }
                 if hooks.sessions.take_readiness(&key, readiness_permit)
                     && current_prompt && s.fact_release_readiness
                     && let Some((_, root)) = &prompt_folder

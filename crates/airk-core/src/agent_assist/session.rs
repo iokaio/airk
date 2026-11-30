@@ -93,9 +93,6 @@ pub struct Working {
     pub clues: PromptClues,
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
     receipt_test: Option<String>,
-    /// N32's ordered selectors and authorized working root for the current prompt.
-    /// N12 tag selectors for the authorized root and current prompt.
-    release_notes: Option<(String, PromptClues)>,
     release_readiness: Option<(String, PromptClues)>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
@@ -170,6 +167,7 @@ pub enum TaskKind {
     ExpectationUpdate,
     /// N13 (A43): an explicit upgrade-guide request.
     UpgradeGuide,
+    ReleaseNotes,
     ReviewChange,
     ReportReconciliation,
     DataHandling,
@@ -219,6 +217,7 @@ pub enum TaskPayload {
     /// The one Markdown file the prompt names for the rewrite.
     ProseEdit(String),
     UpgradeGuide { from: String, to: String },
+    ReleaseNotes(ReleaseNotesRequest),
     ReviewChange { base: String, head: String },
     ReportReconciliation(Option<HeldReport>),
     /// N5's one named field (`Type.field` or a snake_case name), decision A37.
@@ -233,6 +232,12 @@ pub enum TaskPayload {
     ApiDeclaration { field: String, tag: Option<String> },
     MeasureCaption,
     Accessibility,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseNotesRequest {
+    pub release: String,
+    pub previous: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,6 +266,14 @@ impl TaskPayload {
         }))
     }
 
+    pub fn release_notes(clues: &PromptClues) -> Option<Self> {
+        let (release, previous) = clues.release_notes()?;
+        Some(Self::ReleaseNotes(ReleaseNotesRequest {
+            release: release.to_owned(),
+            previous: previous.map(str::to_owned),
+        }))
+    }
+
     fn kind(&self) -> TaskKind {
         match self {
             Self::ConfigurationLaunch(_) => TaskKind::ConfigurationLaunch,
@@ -271,6 +284,7 @@ impl TaskPayload {
             Self::ProfileConditionals(_) => TaskKind::ProfileConditionals,
             Self::ExpectationUpdate => TaskKind::ExpectationUpdate,
             Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,
+            Self::ReleaseNotes(_) => TaskKind::ReleaseNotes,
             Self::ReviewChange { .. } => TaskKind::ReviewChange,
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
             Self::DataHandling(_) => TaskKind::DataHandling,
@@ -603,7 +617,6 @@ impl Sessions {
             if let Some(working) = record.working.as_mut() {
                 working.clues = PromptClues::default();
                 working.receipt_test = None;
-                working.release_notes = None;
             }
         }
     }
@@ -790,25 +803,6 @@ impl Sessions {
         self.records.get(key)?.working.as_ref()?.receipt_test.as_deref()
     }
 
-    pub fn set_release_notes(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if clues.release_notes().is_some()
-            && let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
-        {
-            working.release_notes = Some((root.to_owned(), clues.clone()));
-        }
-    }
-
-    pub fn release_notes(&self, key: &SessionKey, root: &str) -> Option<(&str, Option<&str>)> {
-        let (bound, clues) = self.records.get(key)?.working.as_ref()?.release_notes.as_ref()?;
-        (bound == root).then(|| clues.release_notes()).flatten()
-    }
-
-    pub fn close_release_notes(&mut self, key: &SessionKey) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.release_notes = None;
-        }
-    }
-
     /// A pending lookup cannot install a readiness request after its first edit.
     pub fn reserve_readiness(&mut self, key: &SessionKey, capacity: usize) -> Option<u64> {
         if capacity == 0 {
@@ -894,7 +888,6 @@ impl Sessions {
             }
         }
         self.close_configuration_launch(key);
-        self.close_release_notes(key);
         self.close_release_readiness(key);
         self.close_diagnose_root(key);
     }

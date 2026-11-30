@@ -126,6 +126,10 @@ impl Ref {
     pub(super) fn tag_name(&self) -> &str {
         self.name.strip_prefix("refs/tags/").unwrap_or(&self.name)
     }
+
+    pub(super) fn is_annotated(&self) -> bool {
+        self.raw != self.commit
+    }
 }
 
 #[derive(Debug)]
@@ -759,14 +763,6 @@ impl<'a> Store<'a> {
         self.peel(format!("refs/tags/{tag}"), raw)
     }
 
-    pub(super) fn previous_tag(
-        &mut self,
-        release: &Ref,
-        tags: &BTreeMap<String, Id>,
-    ) -> Result<Ref> {
-        self.previous_tag_matching(release, tags, |_| true)
-    }
-
     pub(super) fn previous_tag_matching(
         &mut self,
         release: &Ref,
@@ -835,21 +831,6 @@ impl<'a> Store<'a> {
         time::OffsetDateTime::from_unix_timestamp(seconds)
             .map(|instant| instant.date())
             .map_err(|_| Error::Corrupt)
-    }
-
-    pub(super) fn subject(&mut self, id: Id) -> Result<Option<String>> {
-        let object = self.object(id, &mut Vec::new())?;
-        if object.kind != Kind::Commit {
-            return Err(Error::Corrupt);
-        }
-        let offset = header(&object.body)?.len() + 2;
-        let subject = object.body[offset..]
-            .split(|&byte| byte == b'\n')
-            .map(<[u8]>::trim_ascii)
-            .find(|line| !line.is_empty());
-        Ok(subject
-            .and_then(|line| std::str::from_utf8(line).ok())
-            .map(str::to_owned))
     }
 
     fn remember(&mut self, id: Id, body: &[u8]) -> Result<()> {
