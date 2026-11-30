@@ -15,6 +15,9 @@ receipts remain separate inputs/outputs; they are not a substitute for source.
 - [Native process helpers](cuda-native-execution/README.md): maintained owned
   execution primitives used by CUDA and model checks.
 - [Local build workflow](local-build-README.md): application build and packaging.
+- [Bearing actor study](bearing-study/README.md): arm profiles, sealed task
+  loading and schedule, exposure extraction and harm sheets for the integrated
+  actor comparison.
 
 Each workflow README states prerequisites, commands, output locations and limits.
 A source migration or passing lightweight test is not model or release qualification.
