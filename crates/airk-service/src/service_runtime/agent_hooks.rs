@@ -19,6 +19,7 @@ mod proposals;
 mod obligations;
 mod contention;
 mod prose;
+mod diagnostic;
 mod generated;
 mod receipts;
 mod regression;
@@ -417,6 +418,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_contention_scope(&key);
         hooks.sessions.close_review_change(&key);
         hooks.sessions.close_release_readiness(&key);
+        hooks.sessions.close_diagnose_root(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -539,6 +541,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_release_readiness(&key, root, clues);
                 }
+                if current_prompt && s.fact_diagnostic_branches
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_diagnose_root(&key, root, clues);
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -646,6 +653,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         HookEventKind::PostToolUse { tool, paths } => {
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
             let mut returned = Vec::new();
+            let mut diagnostic = Vec::new();
             if !event.observations.is_empty() || *tool == ToolKind::Edit {
                 let mut hooks = state
                     .agent_hooks
@@ -661,6 +669,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     {
                         let mut item = item.clone();
                         item.path = path;
+                        if matches!(*tool, ToolKind::Read | ToolKind::Search)
+                            && !item.line_sha256.is_empty()
+                        {
+                            diagnostic.push(item.clone());
+                        }
                         if *tool == ToolKind::Read && !item.line_sha256.is_empty() {
                             returned.push(item.clone());
                         }
@@ -676,7 +689,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             {
                 reply
             } else {
-                after_tool(&cx, *tool, &folder, &inside, &returned).await?
+                after_tool(&cx, *tool, &folder, &inside, &returned, &diagnostic).await?
             }
         }
         _ => HookReply::nothing(HookReason::Observed),
@@ -850,6 +863,7 @@ async fn after_tool(
     folder: &locate::Located,
     inside: &[String],
     returned: &[Observation],
+    diagnostic: &[Observation],
 ) -> anyhow::Result<HookReply> {
     let s = cx.s;
     match tool {
@@ -924,6 +938,24 @@ async fn after_tool(
                 && let Some(outcome) = claims::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // C7 reads only the files this search or read already named (decision A19).
+            if matches!(tool, ToolKind::Read | ToolKind::Search)
+                && s.fact_diagnostic_branches
+                && !diagnostic.is_empty()
+                && let Some(outcome) = diagnostic::after_read(
+                    cx,
+                    &folder.index,
+                    &folder.root,
+                    diagnostic,
+                    deadline,
+                )
+                .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {

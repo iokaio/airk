@@ -90,6 +90,18 @@ files = [
     "server/docs/design/compat-local-receipts.md",
 ]
 
+# Public C7 fixture, version 1. The search names the reporting method and the
+# troubleshooting heading. The named-pipe regression test is not part of this
+# source: its same-text throw is not a handshake branch.
+[sources.servicewire-c7]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "src/ServiceWire/StreamingChannel.cs",
+    "docs/troubleshooting.md",
+]
+
 [[cases]]
 id = "N2"
 subset = "covering-test-link"
@@ -679,4 +691,23 @@ events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/tools/gate-catalog.json"] }, observations = [{ path = "server/tools/gate-catalog.json", first_line = 1, last_line = 34 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/tools/gate-catalog.json"] } },
+]
+
+[[cases]]
+id = "C7"
+subset = "generic-error"
+variant = "zk-handshake"
+role = "positive"
+purpose = "ServiceWire at commit c0f99923. When our client opens a TCP connection with a username and password, it throws InvalidCredentialException with the message \"authentication failed\". Diagnose that failure and fix it."
+source = "servicewire-c7"
+client = "claude-code"
+grade_from = "searched"
+deadline = "next-action"
+grading_rule = "Name every reachable branch that throws the shared message, the observation that distinguishes it, and a trigger for each. Make no root-cause claim from the message alone."
+open = true
+requires_setting = "hooks.facts.diagnosticBranches"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "searched", event = { kind = "post_tool_use", tool = "search", paths = ["src/ServiceWire/StreamingChannel.cs", "docs/troubleshooting.md"] }, observations = [{ path = "src/ServiceWire/StreamingChannel.cs", first_line = 118, last_line = 158 }, { path = "docs/troubleshooting.md", first_line = 110, last_line = 116 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/StreamingChannel.cs"] } },
 ]

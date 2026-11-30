@@ -115,6 +115,8 @@ pub struct Working {
     review_change: Option<(String, PromptClues)>,
     review_closed: bool,
     release_readiness: Option<(String, PromptClues)>,
+    /// C7's explicit diagnose request and its working root, open until the next turn or edit.
+    diagnose_root: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -708,6 +710,27 @@ impl Sessions {
         }
     }
 
+    /// Remember that this prompt asked to diagnose a failure in `root`.
+    pub fn set_diagnose_root(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.diagnose_root = clues.diagnoses().then(|| root.to_owned());
+        }
+    }
+
+    pub fn diagnose_open(&self, key: &SessionKey, root: &str) -> bool {
+        self.records
+            .get(key)
+            .and_then(|record| record.working.as_ref())
+            .and_then(|working| working.diagnose_root.as_deref())
+            == Some(root)
+    }
+
+    pub fn close_diagnose_root(&mut self, key: &SessionKey) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.diagnose_root = None;
+        }
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
@@ -724,6 +747,7 @@ impl Sessions {
         self.close_release_notes(key);
         self.close_contention_scope(key);
         self.close_release_readiness(key);
+        self.close_diagnose_root(key);
     }
 
     /// The turn and working folder a delivery is about to be worked out against.

@@ -118,6 +118,7 @@ const INTENTS: &[&str] = &[
     REVIEW_CHANGE_INTENT,
     RELEASE_READINESS_INTENT,
     AUDIT_REQUIREMENT_INTENT,
+    DIAGNOSE_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -138,6 +139,7 @@ const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
+const DIAGNOSE_INTENT: &str = "diagnose_error";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
 const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
@@ -330,6 +332,11 @@ impl PromptClues {
             }
             _ => None,
         }
+    }
+
+    /// An explicit request to diagnose one failure, with no extracted secret text.
+    pub fn diagnoses(&self) -> bool {
+        self.intent.as_deref() == Some(DIAGNOSE_INTENT)
     }
 
     pub fn valid(&self) -> bool {
@@ -1222,6 +1229,67 @@ fn unit_fix_request(lower: &str) -> bool {
     })
 }
 
+/// A positive diagnose/diagnosing of a failure, error, or exception, outside quotes
+/// and not negated. The matched words are a closed flag; nothing from the prompt is copied.
+fn diagnose_request(prompt: &str) -> bool {
+    let bare = unquoted(prompt).to_ascii_lowercase();
+    let words: Vec<&str> = bare
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .collect();
+    words.iter().enumerate().any(|(index, word)| {
+        if *word != "diagnose" && *word != "diagnosing" {
+            return false;
+        }
+        if index > 0
+            && matches!(
+                words[index - 1],
+                "not" | "never" | "without" | "don't" | "dont"
+            )
+        {
+            return false;
+        }
+        words[index + 1..(index + 8).min(words.len())]
+            .iter()
+            .any(|later| {
+                matches!(
+                    *later,
+                    "failure" | "failures" | "error" | "errors" | "exception" | "exceptions"
+                )
+            })
+    })
+}
+
+fn unquoted(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut index = 0;
+    while index < chars.len() {
+        let mark = chars[index];
+        let opener = matches!(mark, '"' | '`' | '“' | '‘')
+            || (mark == '\'' && (index == 0 || !chars[index - 1].is_ascii_alphanumeric()));
+        if !opener {
+            out.push(mark);
+            index += 1;
+            continue;
+        }
+        let end = match mark {
+            '“' => '”',
+            '‘' => '’',
+            other => other,
+        };
+        index += 1;
+        while index < chars.len() && chars[index] != end {
+            index += 1;
+        }
+        if index < chars.len() {
+            index += 1;
+        }
+        out.push(' ');
+    }
+    out
+}
+
 fn code_literal(token: &str) -> &str {
     token
         .strip_prefix('`')
@@ -1459,11 +1527,15 @@ fn change_review_request(prompt: &str) -> Option<Vec<String>> {
 pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     let mut names = Vec::new();
     let mut clues = PromptClues::default();
-    if prompt.len() > MAX_PROMPT_BYTES
-        || secret_marker(prompt)
-        || prompt.contains("```")
-        || prompt.contains("~~~")
-    {
+    if prompt.len() > MAX_PROMPT_BYTES || prompt.contains("```") || prompt.contains("~~~") {
+        return (names, clues);
+    }
+    // A credential-bearing prompt still yields no identifiers. The closed diagnose
+    // flag carries none of that text, so a quoted message can be diagnosed.
+    if secret_marker(prompt) {
+        if diagnose_request(prompt) {
+            clues.intent = Some(DIAGNOSE_INTENT.to_owned());
+        }
         return (names, clues);
     }
     if let Some(identifiers) = change_handoff_request(prompt) {
@@ -1530,6 +1602,8 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         clues.intent = Some(CONFIGURATION_INTENT.to_owned());
         add(&mut clues.identifiers, CONFIGURATION_KEY, MAX_CLUES);
         add(&mut clues.identifiers, launch, MAX_CLUES);
+    } else if diagnose_request(prompt) {
+        clues.intent = Some(DIAGNOSE_INTENT.to_owned());
     }
     if fact_check_request(&lower) {
         clues.intent = Some(FACT_CHECK_INTENT.to_owned());
@@ -1979,6 +2053,48 @@ mod tests {
                     .is_none()
             );
         }
+    }
+
+    #[test]
+    fn diagnose_intent_is_explicit_and_copies_no_secret() {
+        let public = "When the client opens a connection with a username and password, it throws SampleFault with the message \"request refused\". Diagnose that failure and fix it.";
+        let (names, clues) = extract_prompt(public);
+        assert!(names.is_empty());
+        assert!(clues.identifiers.is_empty());
+        assert!(clues.errors.is_empty());
+        assert!(clues.diagnoses());
+        assert!(clues.valid());
+        let encoded = serde_json::to_string(&clues).unwrap();
+        assert!(!encoded.contains("password"));
+        assert!(!encoded.contains("request refused"));
+        assert_eq!(clues.intent.as_deref(), Some("diagnose_error"));
+        let (_, plain) = extract_prompt("Please diagnose the error before changing it.");
+        assert!(plain.diagnoses());
+        assert!(plain.valid());
+        for prompt in [
+            "Do not diagnose that failure.",
+            "Don't diagnose the error.",
+            "Never diagnose that exception.",
+            "\"Diagnose that failure and fix it.\"",
+            "Please explain the failure.",
+            "Diagnose the widget.",
+        ] {
+            assert!(!extract_prompt(prompt).1.diagnoses(), "{prompt}");
+        }
+        let key = SessionKey {
+            client: HookClient::ClaudeCode,
+            session: "diagnose".into(),
+            agent: None,
+        };
+        let mut sessions = Sessions::default();
+        sessions.observe(&Policy::default(), &key, "/work", 100);
+        sessions.set_diagnose_root(&key, "/work/diagnose-root", &clues);
+        assert!(sessions.diagnose_open(&key, "/work/diagnose-root"));
+        let saved = serde_json::to_string(&sessions.persisted()).unwrap();
+        assert!(!saved.contains("diagnose-root"));
+        assert!(!saved.contains("diagnose_error"));
+        sessions.new_turn(&key);
+        assert!(!sessions.diagnose_open(&key, "/work/diagnose-root"));
     }
 
     #[test]

@@ -698,11 +698,12 @@ words: hook budget, hooks add too much, reduce hook output, hook size, hook byte
 
 ## settings-hook-task-facts
 title: Which task-specific hook facts can I turn on?
-words: bearing facts, task facts, configuration overrides, command receipts, test receipts, hooks.facts
+words: bearing facts, task facts, configuration overrides, command receipts, test receipts, diagnostic branches, contention siblings, hooks.facts
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.configurationOverrides. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.
 - hooks.facts.profileConditionals. After a behavioral question and a verified read of a supported Rust mode selector, the hook cites the setting, default and accepted branches. If the question names no mode, the fact preserves the condition on the launch environment.
+- hooks.facts.diagnosticBranches defaults off. One read names one method's .Debug branches and a trigger. The message selects nothing.
 - hooks.facts.commandReceipts is global. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.
 - hooks.facts.contentionSiblings cites a protected Rust SQL writer for the same key and its contention test.
 - hooks.facts.unitBoundaries: on a unit-fix request, a Rust read cites a field's units on each side.

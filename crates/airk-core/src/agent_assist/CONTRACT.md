@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 145 keys in 19 groups as of A33. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 146 keys in 19 groups as of A33. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -901,6 +901,50 @@ branch and error locations. The owner is
 - **Settings.** `hooks.facts.profileConditionals` defaults off and enters
   the A14 digest normally. The event, reply and persisted session shapes
   are unchanged.
+
+## Decision A19: branches of one generic error (Bearing C7)
+
+Recorded 29 November 2026 from the user's accepted Bearing decisions. Owners
+are `prompt.rs`, `settings.rs`, and
+`airk-service/src/service_runtime/agent_hooks/diagnostic.rs`. The recognizer
+reads only the files a completed search or read already named.
+
+- **When.** The prompt explicitly asks to diagnose a failure, error, or
+  exception. A negation, or a request that appears only inside quotes, does
+  not. `diagnose_error` is one closed A14 intent and carries no prompt text.
+  An older service rejects the value and the hook fails open, with no retry.
+  A completed read or search then returns line fingerprints for the files it
+  named. The scope is that prompt and its worktree until the next prompt, an
+  edit, compaction, or a cleared session.
+- **Evidence and wording.** A reporting method is one method with two or more
+  `throw new Type("same literal")` sites. Every one of those lines must be
+  inside the returned ranges, and every returned line hash must match the
+  file. Exactly one such method is reported. A single same-text throw in
+  another method, including an unrelated test, is not a branch. A heading in
+  a non-source file is not a branch. Each branch names its throw as
+  `path:line` and the nearest preceding distinct C# `.Debug(` call. The
+  message and that Debug text are short quoted literals from the file. When
+  the call is written only when a boolean assigned in the same method is
+  true, the hint names that call. The hint states that the message alone
+  cannot select a branch, and it gives a trigger for each branch taken from
+  the condition in the named file. It does not claim one root cause. Files
+  are bounded to 8 paths, 128 KiB each and 512 KiB total. A source file whose
+  strings the scanner cannot track is refused. Secrets and raw excerpts stay
+  out of the hint; only a short Debug literal that passes the secret check
+  is quoted.
+- **Admission.** C7 follows C2 and C3 inside the same after-tool deadline and
+  uses the same bounded background gate and atomic session admission. The
+  turn ticket is taken at admission and checked again before delivery. The
+  fact ID is a digest of the index, worktree, message identity and rendered
+  text. Only a complete hint spends the existing prompt, session and byte
+  budgets. A disabled switch, a missing request, a stale hash, an over-bound
+  read, or any other incomplete result leaves the ordinary path available.
+- **Settings.** `hooks.facts.diagnosticBranches` defaults off and is
+  repository/profile scoped. The catalog is 146 keys in 19 groups. The key is
+  a normal digest input. Adding it changed the default digest from
+  `8ec7a74ff85c53fc` to `5f0e25daeddd6ef2`. The diagnose scope stays in
+  working memory and is not part of the persisted session. The event and
+  reply fields are unchanged.
 
 ## Decision A20: fact-checking documentation against versioned source (Bearing N8)
 
