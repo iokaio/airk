@@ -1220,3 +1220,5 @@ Attempt 2 (`N20-impl-codex2-2`, `ctx_290212603714`) keeps the switch, A18, the p
 - a test asserting that the module contains no literal from the evaluation repositories.
 
 **Rule applied to all producers from now on:** service code may contain no case literals. Reviews check for them.
+
+**A22 slice 1 widened for N32 (coordinator decision, at Codex3's request).** N32 needs the head commit to establish the handoff document; a parent walk alone cannot. Slice 1 may now walk the tree entries along the one named handoff path, from the head's root tree down to its blob, and read that blob. Bounds: 8 path components, 256 entries per tree, and the existing per-object decompression limit. If the blob differs from the live read, or is missing, or a bound is hit, the step is labelled "unverified at head" with a typed reason. General tree traversal and revert verification stay deferred.
