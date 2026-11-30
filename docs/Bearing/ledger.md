@@ -789,3 +789,12 @@ The coordinator confirmed that `server/Cargo.lock` pins tantivy 0.22.1. The key 
 
 - **keys-grok-3:** Grok seals N12, N13, N29, N35 and C5 (dispatch `ctx_32ccb5bffad6`).
 - **N16-fixture-copilot-1:** Copilot builds the onboarding fixture, covering the entry point, pinned tools, working directory, a hidden prerequisite, and docs-versus-CI mismatches (dispatch `ctx_7c55f7815792`).
+
+**N16-fixture-copilot-1 returned → verified.** munarium onboarding.
+
+- **Entry point:** `server/gates.ps1` and `test.ps1` (`CONTRIBUTING.md:47`).
+- **Pinned tools:** Rust 1.98.0 in `server/rust-toolchain.toml`, while CI uses toolchain `stable`. PowerShell 7 and `py` are also required.
+- **Hidden prerequisites:** Docker Compose with pg16/pgvector, and a separate Rust 1.92.0 MSRV toolchain for the embedded-datastore gate (`embedded-datastore.ps1:81-89`).
+- **Control:** the `-Enterprise` docs mismatch is already fixed at this commit by an alias.
+
+The coordinator checked `rust-toolchain.toml`. Report: `artifacts/bearing/returns/N16-fixture-copilot-1.report.md` (`87C50E9F…`).

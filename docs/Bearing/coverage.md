@@ -129,6 +129,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N12 | `N12-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
 | N13 | `N13-fixture-copilot-1` (Copilot) | In progress (Grok) | munarium | Key pending |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
+| N16 | `N16-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | N17 | `N17-fixture-copilot-1` (Copilot) | `N17-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N19 | `N19-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N21 | `N21-fixture-grok-1` (Grok) | `N21-oracle-copilot-1` (Copilot) | munarium | Ready. The two-owner control is seeded only, because munarium's CODEOWNERS has a single owner |
@@ -142,7 +143,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N35 | `N35-fixture-copilot-1` (Copilot) | In progress (Grok) | ServiceWire | Key pending |
 | N36 | `N36-fixture-grok-1` (Grok) | `keys-copilot-2` (Copilot) | ServiceWire | Ready for implementation |
 
-The 27 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
+The 26 IDs not listed have no fixture yet. N2's covering-test-link subset uses the synthetic `cover-ranking` fixture with public expectations.
 
 ## Study tracking
 
