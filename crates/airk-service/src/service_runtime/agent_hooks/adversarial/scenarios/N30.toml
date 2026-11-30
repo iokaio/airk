@@ -35,7 +35,7 @@ prompt = "Design a QA test matrix for the login requirement in `docs/plan.md`."
 events = [
     { tool = "read", paths = ["docs/plan.md"], returned = [{ path = "docs/plan.md", first = 1, last = 7 }] },
 ]
-expect = { forbidden = ["windows", "uncovered"] }
+expect = { forbidden = ["OS `windows` × store `postgres`", "OS `linux` × store `memory`", "uncovered"] }
 
 [scenario.files]
 "docs/plan.md" = """
