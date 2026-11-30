@@ -16,6 +16,7 @@ mod configuration;
 mod claims;
 mod definitions;
 mod proposals;
+mod obligations;
 mod contention;
 mod prose;
 mod generated;
@@ -512,6 +513,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_proposal_check(&key, root, clues);
                 }
+                if current_prompt && s.fact_requirement_obligations
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_requirement_audit(&key, root, clues);
+                }
                 if current_prompt && s.fact_contention_siblings
                     && let Some((_, root)) = &prompt_folder
                 {
@@ -971,6 +977,17 @@ async fn after_tool(
             // C6 (decision A25) claims the shared window only for an explicit unit-fix turn.
             if tool == ToolKind::Read && s.fact_unit_boundaries && !read_inside.is_empty()
                 && let Some(outcome) = units::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N34 (decision A33) claims the shared window only for an explicit requirement audit.
+            if tool == ToolKind::Read && s.fact_requirement_obligations && !read_inside.is_empty()
+                && let Some(outcome) = obligations::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

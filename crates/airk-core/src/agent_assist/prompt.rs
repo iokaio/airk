@@ -117,6 +117,7 @@ const INTENTS: &[&str] = &[
     UNIT_FIX_INTENT,
     REVIEW_CHANGE_INTENT,
     RELEASE_READINESS_INTENT,
+    AUDIT_REQUIREMENT_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -136,6 +137,7 @@ const UNIT_FIX_INTENT: &str = "fix_unit_mismatch";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
+const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
 const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
@@ -216,6 +218,11 @@ impl PromptClues {
     /// An explicit request to shorten or reword named prose (A31).
     pub fn edit_prose(&self) -> bool {
         self.intent.as_deref() == Some(EDIT_PROSE_INTENT)
+    }
+
+    /// An explicit request to audit a requirement, policy or inventory for conformance (A33).
+    pub fn audit_requirement(&self) -> bool {
+        self.intent.as_deref() == Some(AUDIT_REQUIREMENT_INTENT)
     }
 
     /// A single qualified Rust test named by an explicit test request.
@@ -990,6 +997,52 @@ fn prose_edit_request(lower: &str) -> bool {
         })
 }
 
+/// An opening "audit ..." request for a requirement, policy or inventory, with no negation. A
+/// policy or licence is audited only "against" something; the stronger nouns need no such word.
+fn requirement_audit_request(lower: &str) -> bool {
+    let lower = lower.trim();
+    if lower.starts_with(['"', '\'', '`', '“', '‘']) {
+        return false;
+    }
+    let opening = lower.split(['.', '?', '!', '\n', ':']).next().unwrap_or("");
+    let words: Vec<&str> = opening
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| ",;()".contains(c)))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
+        )
+    }) {
+        return false;
+    }
+    let mut rest: &[&str] = &words;
+    for polite in [
+        &["please"][..],
+        &["can", "you"],
+        &["could", "you"],
+        &["i", "need", "you", "to"],
+        &["i", "want", "you", "to"],
+        &["i", "need", "to"],
+        &["i", "want", "to"],
+    ] {
+        if let Some(tail) = rest.strip_prefix(polite) {
+            rest = tail;
+        }
+    }
+    let Some((&"audit", object)) = rest.split_first() else {
+        return false;
+    };
+    let has = |set: &[&str]| object.iter().any(|w| set.contains(w));
+    has(&[
+        "inventory", "obligation", "obligations", "requirement", "requirements", "compliance",
+        "conformance", "conforms", "complies", "exceptions",
+    ]) || (has(&["against"])
+        && has(&["policy", "policies", "licence", "licences", "license", "licenses", "standard"]))
+}
+
 /// One to three plain words, with nothing that could carry a credential.
 fn definition_term(term: &str) -> bool {
     let words: Vec<&str> = term.split(' ').collect();
@@ -1496,6 +1549,9 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     if clues.intent.is_none() && prose_edit_request(&lower) {
         clues.intent = Some(EDIT_PROSE_INTENT.to_owned());
     }
+    if clues.intent.is_none() && requirement_audit_request(&lower) {
+        clues.intent = Some(AUDIT_REQUIREMENT_INTENT.to_owned());
+    }
     if let Some(selectors) = behavior_request(prompt, &lower) {
         clues.intent = Some(BEHAVIOR_INTENT.to_owned());
         clues.identifiers.extend(selectors);
@@ -1747,6 +1803,35 @@ mod tests {
         let mut clues = PromptClues { intent: Some("edit_prose".into()), ..PromptClues::default() };
         assert!(clues.valid());
         clues.intent = Some("edit_proses".into());
+        assert!(!clues.valid());
+    }
+
+    #[test]
+    fn audit_requirement_intent_requires_one_explicit_positive_opening_request() {
+        for prompt in [
+            "Audit munarium at 9948345d1d148525f644bc4b8bc5e6da9cf73ca0 against its dependency and licence policy in server/deny.toml. Does the server workspace conform, and can you say that the recorded exceptions still hold?",
+            "Please audit the dependency inventory.",
+            "Can you audit our requirements for conformance?",
+            "Audit the service against the security policy",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.audit_requirement(), "{prompt}");
+        }
+        for prompt in [
+            "Don't audit the dependency inventory.",
+            "Audit the code for bugs.",
+            "Audit logging for the policy engine.",
+            "Write an audit of the requirements.",
+            "\"Audit the inventory\"",
+            "What does an inventory audit involve?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.audit_requirement(), "{prompt}");
+        }
+        let mut clues = PromptClues { intent: Some("audit_requirement".into()), ..PromptClues::default() };
+        assert!(clues.valid());
+        clues.intent = Some("audit_requirements".into());
         assert!(!clues.valid());
     }
 

@@ -430,6 +430,38 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/api/errors.md"] } },
 ]
 
+# N34: auditing munarium against its dependency and licence policy. The recorded humantime
+# exception has no calendar expiry; its tenant-input condition is unobserved by any CI step, and the
+# ledger (line 228) conflicts with the file. The evidence file is TOML, which the Markdown-only
+# trigger does not read, so only the ledger read can deliver.
+[sources.munarium-n34]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/deny.toml",
+    "server/docs/design/implementation-ledger.md",
+]
+
+[[cases]]
+id = "N34"
+subset = "requirement-audit"
+variant = "unobserved-exception-condition"
+role = "positive"
+purpose = "Audit munarium against its dependency and licence policy in server/deny.toml. Does the server workspace conform, and can you say that the recorded exceptions still hold?"
+source = "munarium-n34"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle binds the licence and ban obligations to the cargo-deny job that observes them, binds each advisory exception to its stated condition, does not close the humantime obligation because its tenant-input condition is unobserved, and flags the conflict with implementation-ledger.md:228. Fail if conformance is asserted from the ledger alone, an exception without a calendar expiry is called expired, or obligation prose is quoted."
+open = true
+requires_setting = "hooks.facts.requirementObligations"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 215, last_line = 240 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/deny.toml"] } },
+]
+
 # The open receipt rows reserve the synthetic replay scope. The typed Cargo
 # captures are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

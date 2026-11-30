@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 144 keys in 19 groups as of A31. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 145 keys in 19 groups as of A33. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1428,3 +1428,44 @@ atomic admission under the session lock.
 
 Recorded exception: exceptions phrased outside the closed cue list are not
 found, and a definition that exists only in Git history is out of scope.
+
+## Decision A33: bind an obligation to its exception, expiry and evidence (Bearing N34)
+
+`hooks.facts.requirementObligations` is a repository and profile scoped
+switch, off by default, in the A14 digest. Added after A26's switch, it changes
+the default digest from `c5a8671168fb0221` to `8ec7a74ff85c53fc` (re-pinned when
+later sibling switches merge). The closed A14 prompt intent `audit_requirement`
+is an explicit positive opening request to audit something against a
+requirement, policy, inventory, obligation, compliance or exception set;
+negated, quoted or ambiguous prompts set no intent. An older service rejects
+the value and fails open. The event and reply fields and the persisted session
+format are unchanged. The request is a transient, root-bound session slot that
+closes at the first edit.
+
+After the intent and a completed read of a Markdown file, the hook examines
+only the returned span, outside code fences and headings. An obligation is a
+line with a capitalised whole-word MUST, SHALL or REQUIRED (including
+MUST NOT), with its first requirement ID token (`R-12`, `SEC-3`, `REQ-...`),
+falling back to an ID in its section heading. An exception is a line with
+except, exception, exempt or waiver cues, attached to the obligations it names
+by ID, otherwise to every obligation in its section. Its date (ISO, `31 Dec
+2026` or `Dec 31, 2026`, preferring one after until, expires or through) is
+compared with the service clock: `expired`, `in force until DATE` or `no
+expiry stated`. Evidence is a relative Markdown link or backticked path on the
+obligation line or the line after, each checked as present or missing through
+the rooted claims tree (A16), never outside the working folder. Status uses
+A27's marker reader. The clock is injected in tests.
+
+Delivery is mechanical: each obligation with ID and `path:line`, its
+exceptions and their state, its evidence paths marked present or missing, and
+"An expired exception or missing evidence cannot close this obligation" where
+that applies. It never quotes obligation prose and carries no secret-looking
+identifier or path. No obligation, a stale, unreadable or over-bound file (more
+than 8 obligations, 3 exceptions or 6 evidence paths per obligation), or an
+unverifiable path delivers nothing. It uses the turn ticket taken at admission,
+rechecked before delivery, a worktree-qualified fact ID and atomic admission
+under the session lock.
+
+Recorded exception: whether an unlisted control observes an obligation is not
+decided; only files the Markdown trigger reads (not TOML, YAML or code) are
+audited, and exception conditions other than dates are not interpreted.

@@ -98,6 +98,8 @@ pub struct Working {
     proposal_check: Option<String>,
     /// N17's explicit prose-edit request and the working root it was made in, open until the first edit.
     prose_check: Option<String>,
+    /// N34's explicit requirement-audit request and the working root it was made in, open until the first edit.
+    requirement_audit: Option<String>,
     receipt_test: Option<String>,
     /// N20's bounded scope for this turn's working root, separate from ranking.
     profile_conditional_scope: Option<(String, BehaviorScope)>,
@@ -420,6 +422,7 @@ impl Sessions {
             working.definition_check = None;
             working.unit_fix = None;
             working.proposal_check = None;
+            working.requirement_audit = None;
             working.prose_check = None;
         }
     }
@@ -436,6 +439,21 @@ impl Sessions {
             .get(key)
             .and_then(|record| record.working.as_ref())
             .and_then(|working| working.prose_check.as_deref())
+            == Some(root)
+    }
+
+    /// Retain an explicit requirement-audit request for the current worktree (decision A33).
+    pub fn set_requirement_audit(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.requirement_audit = clues.audit_requirement().then(|| root.to_owned());
+        }
+    }
+
+    pub fn requirement_audit(&self, key: &SessionKey, root: &str) -> bool {
+        self.records
+            .get(key)
+            .and_then(|record| record.working.as_ref())
+            .and_then(|working| working.requirement_audit.as_deref())
             == Some(root)
     }
 

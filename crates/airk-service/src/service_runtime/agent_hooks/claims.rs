@@ -174,6 +174,19 @@ impl<'a> Tree<'a> {
         self.read_file(&absolute, relative, limit)
     }
 
+    /// Whether a contained relative path names an existing file or directory. `None` when the path
+    /// is unsafe, leaves the root through a link, or the work was cancelled.
+    pub(super) fn exists(&self, relative: &str) -> Option<bool> {
+        if !safe_path(relative) || self.cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        match std::fs::canonicalize(self.root.join(relative)) {
+            Ok(absolute) => absolute.starts_with(&self.root).then_some(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Some(false),
+            Err(_) => None,
+        }
+    }
+
     /// Every cited file is still the file that was read.
     pub(super) fn current(&self, cited: &[&str]) -> bool {
         !self.cancel.load(Ordering::Relaxed)
