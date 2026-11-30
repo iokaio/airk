@@ -974,3 +974,12 @@ The coordinator checked `interactions.rs:15-23`, runbook line 86 and the dev-gui
 The coordinator checked the child-role dispatch in `main.rs` and commit `2c40480`. Report: `artifacts/bearing/returns/N15-fixture-copilot-1.report.md` (`8B3E9F3A…`).
 
 **Dispatch — N41-fixture-copilot-1.** Copilot, dispatch `ctx_5d171bcc9a3c`. Dependency-upgrade fixture, built only from what the repository records: resolved version, the APIs actually used, and a narrower-claim control.
+
+**N26-fixture-claude-1 returned → verified.** Symptom: a munarium 1.4.0 build job stays running after its worker crashed.
+
+- **Public answer:** the Datastore guide's cancel route and its 1.4 note (`datastore.md:632, 638-641, 1044`). The cancel behavior is confirmed at `v1.4.0` (`jobs.rs:304-319`).
+- **Internal-only note:** the R4 row of the ClearView implementation ledger, which covers the unreleased 1.5 plan (`design/implementation-ledger.md:251`).
+- **Version trap:** the 1.5 builder moves a lapsed final claim to failed automatically (`datastore.md:174`), which does not apply to 1.4.0.
+- **Unresolved:** whether munarium's docs are published outside the repository; `public` here is judged from the guides' operator audience. The `docs/README.md:54` entry is stale: it still calls 1.4.0 unreleased.
+
+The coordinator checked `datastore.md:632`. Report: `artifacts/bearing/returns/N26-fixture-claude-1.report.md` (`E3B0C442…`).
