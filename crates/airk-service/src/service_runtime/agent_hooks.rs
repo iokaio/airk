@@ -575,6 +575,17 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::ConfigurationLaunch(launch),
                         });
                     }
+                    if s.fact_upgrade_path
+                        && let Some((from, to)) = clues.upgrade_guide()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::UpgradeGuide {
+                                from: from.to_owned(),
+                                to: to.to_owned(),
+                            },
+                        });
+                    }
                     if s.fact_unit_boundaries && clues.unit_fix() {
                         install.push(TaskInstall {
                             root,
@@ -1228,6 +1239,18 @@ async fn after_tool(
                 && let Some(outcome) = revision_history::readiness_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read
+                && s.fact_upgrade_path
+                && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(revision_history::upgrade_after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {

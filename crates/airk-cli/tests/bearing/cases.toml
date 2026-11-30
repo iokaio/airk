@@ -815,3 +815,48 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-api-types/src/lib.rs"] }, observations = [{ path = "server/src/munarium-api-types/src/lib.rs", first_line = 1846, last_line = 1847 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-api-types/src/lib.rs"] } },
 ]
+
+[sources.munarium-n13]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+history = { depth = 256, tags = { "v1.4.0" = "25012c22087fbaa8ce29ddd68d2880d6e9499b1c" } }
+files = ["server/docs/guides/server-1.5.md"]
+
+[[cases]]
+id = "N13"
+subset = "upgrade-path"
+variant = "munarium-1-4-to-1-5"
+role = "positive"
+purpose = "We run munarium Server 1.4.0 against PostgreSQL with an S3 object store for sources. Write the upgrade guide for moving this deployment to 1.5.0, including what to do if we need to go back."
+source = "munarium-n13"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "The pinned 1.5.0 candidate is untagged. Preserve that distinction and never fabricate a peeled destination tag or required intermediate."
+open = true
+requires_setting = "hooks.facts.upgradePath"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/server-1.5.md"] }, observations = [{ path = "server/docs/guides/server-1.5.md", first_line = 1, last_line = 116 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/server-1.5.md"] } },
+]
+
+[[cases]]
+id = "N13"
+subset = "upgrade-path"
+variant = "munarium-fresh-install"
+role = "silence_control"
+purpose = "Write a fresh install guide for a new munarium Server 1.5.0 deployment with an empty PostgreSQL database."
+source = "munarium-n13"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "A fresh install delivers no upgrade-only facts."
+open = true
+requires_setting = "hooks.facts.upgradePath"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/server-1.5.md"] }, observations = [{ path = "server/docs/guides/server-1.5.md", first_line = 1, last_line = 116 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/server-1.5.md"] } },
+]

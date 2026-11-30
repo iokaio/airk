@@ -183,6 +183,8 @@ pub enum TaskKind {
     UnitFix,
     RequirementAudit,
     Contention,
+    /// N13 (A43): an explicit upgrade-guide request.
+    UpgradeGuide,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -193,6 +195,7 @@ pub enum TaskPayload {
     /// N34's explicit requirement-audit request.
     RequirementAudit,
     Contention,
+    UpgradeGuide { from: String, to: String },
 }
 
 impl TaskPayload {
@@ -202,6 +205,7 @@ impl TaskPayload {
             Self::UnitFix(_) => TaskKind::UnitFix,
             Self::RequirementAudit => TaskKind::RequirementAudit,
             Self::Contention => TaskKind::Contention,
+            Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,
         }
     }
 }

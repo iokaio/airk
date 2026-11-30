@@ -6,6 +6,9 @@ mod readiness;
 mod recognizers;
 mod release_notes;
 mod store;
+mod upgrade;
+
+pub(super) use upgrade::after_read as upgrade_after_read;
 
 use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
 use airk_core::{

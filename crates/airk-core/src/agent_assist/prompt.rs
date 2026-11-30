@@ -133,6 +133,7 @@ const INTENTS: &[&str] = &[
     DOCUMENT_API_INTENT,
     UPDATE_EXPECTATION_INTENT,
     WRITE_TUTORIAL_INTENT,
+    UPGRADE_GUIDE_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -145,6 +146,7 @@ const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const ENCODING_INTENT: &str = "change_encoding";
 const DOCUMENT_API_INTENT: &str = "document_api";
 const WRITE_TUTORIAL_INTENT: &str = "write_tutorial";
+const UPGRADE_GUIDE_INTENT: &str = "write_upgrade_guide";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -198,6 +200,7 @@ impl PromptClues {
                             | RELEASE_READINESS_INTENT
                             | DOCUMENT_API_INTENT
                             | WRITE_TUTORIAL_INTENT
+                            | UPGRADE_GUIDE_INTENT
                     )
                 )
             })
@@ -392,6 +395,19 @@ impl PromptClues {
             .then_some(tag.as_str())
     }
 
+    /// Source and destination version selectors, in prompt order.
+    pub fn upgrade_guide(&self) -> Option<(&str, &str)> {
+        let [from, to] = self.identifiers.as_slice() else {
+            return None;
+        };
+        (self.intent.as_deref() == Some(UPGRADE_GUIDE_INTENT)
+            && [from, to]
+                .into_iter()
+                .all(|tag| valid_release_tag(tag) && version_tag(tag))
+            && from != to)
+            .then_some((from, to))
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -413,6 +429,8 @@ impl PromptClues {
                 self.review_change().is_some()
             } else if self.intent.as_deref() == Some(WRITE_TUTORIAL_INTENT) {
                 self.tutorial_release().is_some()
+            } else if self.intent.as_deref() == Some(UPGRADE_GUIDE_INTENT) {
+                self.upgrade_guide().is_some()
             } else {
                 self.identifiers.iter().enumerate().all(|(index, s)| {
                     code_name(s)
@@ -642,7 +660,7 @@ pub fn valid_release_tag(value: &str) -> bool {
         && !(value.len() >= 7 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
 }
 
-fn version_tag(tag: &str) -> bool {
+pub fn version_tag(tag: &str) -> bool {
     let tag = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
     let core = tag.split('-').next().unwrap_or_default();
     core.contains('.')
@@ -1910,6 +1928,7 @@ pub enum PromptDetector {
     ReleaseReadiness,
     ApiDeclaration,
     ReleaseNotes,
+    UpgradeGuide,
     Tutorial,
     ReviewChange,
     Contention,
@@ -1933,6 +1952,7 @@ impl PromptDetector {
         Self::ReleaseReadiness,
         Self::ApiDeclaration,
         Self::ReleaseNotes,
+        Self::UpgradeGuide,
         Self::Tutorial,
         Self::ReviewChange,
         Self::Contention,
@@ -1960,6 +1980,7 @@ impl PromptDetector {
             Self::ReleaseReadiness => settings.fact_release_readiness,
             Self::ApiDeclaration => settings.fact_api_declarations,
             Self::ReleaseNotes => settings.fact_release_notes,
+            Self::UpgradeGuide => settings.fact_upgrade_path,
             Self::Tutorial => false,
             Self::ReviewChange => settings.fact_caller_regressions,
             Self::Contention => settings.fact_contention_siblings,
@@ -2033,6 +2054,10 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     (PromptDetector::ReleaseNotes, |in_| {
         release_notes_request(in_.view.selectors())
             .map(|args| exclusive(RELEASE_NOTES_INTENT, args))
+    }),
+    (PromptDetector::UpgradeGuide, |in_| {
+        request::upgrade_guide_request(in_.view.selectors())
+            .map(|args| exclusive(UPGRADE_GUIDE_INTENT, args.into()))
     }),
     (PromptDetector::Tutorial, |in_| {
         tutorial_request(in_.view.selectors())
@@ -2309,6 +2334,45 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn upgrade_guide_intent_requires_an_explicit_upgrade_and_two_versions() {
+        for (prompt, tags) in [
+            (
+                "We run Server 1.4.0 against a database. Write the upgrade guide for moving this deployment to 1.5.0, including rollback.",
+                ("1.4.0", "1.5.0"),
+            ),
+            (
+                "Please draft an upgrade guide from `v2.0.0` to `v2.2.0`.",
+                ("v2.0.0", "v2.2.0"),
+            ),
+            (
+                "Draft an upgrade guide from tag v2.0.0 to `refs/tags/v2.2.0`.",
+                ("v2.0.0", "v2.2.0"),
+            ),
+            (
+                "Could you write a migration guide from V2.0.0 to V2.2.0-Preview?",
+                ("V2.0.0", "V2.2.0-Preview"),
+            ),
+        ] {
+            let (_, clues) = super::extract_prompt_with_detectors(prompt, &[super::PromptDetector::UpgradeGuide]);
+            assert_eq!(clues.upgrade_guide(), Some(tags), "{prompt}");
+            assert!(clues.valid(), "{prompt}");
+        }
+        for prompt in [
+            "Write a fresh install guide for 2.2.0.",
+            "The note says 'write an upgrade guide from 2.0.0 to 2.2.0'. Explain the note.",
+            "Do not write an upgrade guide from 2.0.0 to 2.2.0.",
+            "Write an upgrade guide to 2.2.0.",
+            "Write an upgrade guide from 2.0.0 to 2.2.0 through 2.1.0.",
+            "Write an upgrade guide from v2.0.0 to 2.0.0.",
+        ] {
+            assert!(
+                super::extract_prompt_with_detectors(prompt, &[super::PromptDetector::UpgradeGuide]).1.upgrade_guide().is_none(),
+                "{prompt}"
+            );
+        }
+    }
+
     #[test]
     fn encoding_intent_requires_a_positive_change_request() {
         for request in [

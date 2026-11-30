@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{MAX_PROMPT_BYTES, quoted_spans};
+use super::{MAX_PROMPT_BYTES, quoted_spans, sentences, valid_release_tag, version_tag};
 
 const OPAQUE: &str = " airk-opaque-request-text ";
 
@@ -165,6 +165,97 @@ fn reported(clause: &str) -> bool {
 fn quote_opener(prompt: &str, at: usize, ch: char) -> bool {
     matches!(ch, '`' | '"' | '“' | '‘')
         || (ch == '\'' && !prompt[..at].ends_with(char::is_alphanumeric))
+}
+
+pub(super) fn upgrade_guide_request(prompt: &str) -> Option<[String; 2]> {
+    // A version in a code span is a selector. Other quoted spans do not direct work.
+    let mut plain = String::with_capacity(prompt.len());
+    let mut from = 0;
+    for (open, close, value) in quoted_spans(prompt) {
+        plain.push_str(&prompt[from..open]);
+        plain.push(' ');
+        let value = value.strip_prefix("refs/tags/").unwrap_or(value);
+        if prompt.as_bytes()[open] == b'`' && valid_release_tag(value) && version_tag(value) {
+            plain.push_str(value);
+            plain.push(' ');
+        }
+        from = close;
+    }
+    plain.push_str(&prompt[from..]);
+    if plain.contains(['"', '“', '‘', '`']) {
+        return None;
+    }
+    let mut existing = None;
+    let mut request = None;
+    for sentence in sentences(&plain) {
+        let original: Vec<_> = sentence
+            .split_whitespace()
+            .map(|word| word.trim_matches([',', ';', '(', ')', '.']))
+            .map(|word| word.strip_prefix("refs/tags/").unwrap_or(word))
+            .collect();
+        let lower: Vec<_> = original
+            .iter()
+            .map(|word| word.to_ascii_lowercase())
+            .collect();
+        let words: Vec<_> = lower.iter().map(String::as_str).collect();
+        let versions: Vec<_> = original
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| valid_release_tag(word) && version_tag(word))
+            .collect();
+        if let [(_, current)] = versions.as_slice()
+            && (words.starts_with(&["we", "run"]) || words.starts_with(&["we", "currently", "run"]))
+            && existing.replace(**current).is_some()
+        {
+            return None;
+        }
+        let leading = [&["can", "you"][..], &["could", "you"], &["would", "you"]]
+            .into_iter()
+            .find_map(|prefix| words.strip_prefix(prefix))
+            .unwrap_or(&words);
+        let leading = leading.strip_prefix(&["please"]).unwrap_or(leading);
+        let (&verb, rest) = leading.split_first().unwrap_or((&"", &[]));
+        let rest = if matches!(rest.first(), Some(&("the" | "an" | "a"))) {
+            &rest[1..]
+        } else {
+            rest
+        };
+        if !matches!(verb, "write" | "draft" | "prepare")
+            || !matches!(rest, ["upgrade" | "migration", "guide", ..])
+        {
+            continue;
+        }
+        if rest
+            .iter()
+            .any(|word| matches!(*word, "not" | "never" | "instead" | "don't"))
+            || rest.windows(4).any(|pair| {
+                matches!(
+                    pair,
+                    ["for", "a", "fresh" | "new", "install" | "installation"]
+                )
+            })
+        {
+            return None;
+        }
+        let before = |position: usize| position.checked_sub(1).and_then(|i| words.get(i)).copied();
+        let bound = |position: usize, direction: &str| {
+            before(position) == Some(direction)
+                || matches!(before(position), Some("tag" | "version"))
+                    && before(position - 1) == Some(direction)
+        };
+        let [from, to] = match versions.as_slice() {
+            [(a, from), (b, to)] if bound(*a, "from") && bound(*b, "to") => [**from, **to],
+            [(b, to)] if bound(*b, "to") => [existing?, **to],
+            _ => return None,
+        };
+        if from.trim_start_matches(['v', 'V']) == to.trim_start_matches(['v', 'V'])
+            || request.is_some()
+        {
+            return None;
+        }
+        request = Some([from.to_owned(), to.to_owned()]);
+    }
+    request
 }
 
 #[cfg(test)]

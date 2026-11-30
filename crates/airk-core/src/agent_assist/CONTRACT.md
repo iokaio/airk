@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 149 keys in 19 groups as of A35. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 150 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1653,6 +1653,43 @@ lock.
 
 Recorded exception: only Rust and C# assertions are read, and same-source
 detection follows direct calls one level deep.
+
+## Decision A43: cite a tagged upgrade path (Bearing N13)
+
+`hooks.facts.upgradePath` defaults off. An explicit upgrade-guide request
+with both versions adds the closed `write_upgrade_guide` intent and retains
+its two selectors in an A64 typed task slot for the current turn and
+working root. An edit, new prompt or compaction closes the request. Older receivers reject the new
+intent and follow ordinary hook handling.
+
+A completed read must fingerprint a changelog, a release or upgrade guide,
+or a migration directory's saved listing. Reuse A22 rooted Git reads, A24
+tag peeling and ancestry, and N33's changed-tree migration inventory. Both
+selectors must resolve to version tags and the source must be an ancestor
+of the destination. Bare versions may select their unique tag spelling.
+Intermediates are the version tags on a single verified ancestry path
+between the endpoints. A competing path, missing tag or limit leaves the
+ordinary hook path available.
+
+The destination tag must contain the observed document and each cited
+migration. Their bounded live bytes must match the tagged blobs. Only
+fingerprinted lines in the destination section or the named listing can
+cite recovery cues and standalone required-intermediate directives. Cite up to 32 added forward SQL
+migrations by file entry, using N33's naming and same-directory reverse
+pairing. An unpaired file is irreversible by file evidence. The result
+reports that upgrade-only steps do not apply to fresh installs. It says
+the destination runs all migrations from empty when the returned
+destination text explicitly describes that behavior.
+
+Delivery names the verified tag path after peeling, migration counts and
+path:line locations. The peeled commit IDs establish ancestry in the Git
+reader and stay inside it. The fact never orders operator steps, emits
+excerpts or claims a
+version shipped. A64 provides one resolution, guarded rendering, live-file
+verification and verified admission. The resolver rechecks the rooted
+Git tag map and the hook rechecks the slot and turn. The pinned public
+fixture names an untagged destination and stays open under this tagged
+contract.
 
 ## Decision A64: shared Bearing hook foundations
 

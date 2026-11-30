@@ -1789,6 +1789,63 @@
           ]
         }
       ]
+    },
+    {
+      "id": "bearing/N13/munarium-1-4-to-1-5/positive",
+      "prompt": "We run munarium Server 1.4.0 against PostgreSQL with an S3 object store for sources. Write the upgrade guide for moving this deployment to 1.5.0, including what to do if we need to go back.",
+      "expected": [
+        [
+          "PostgreSQL"
+        ],
+        {
+          "identifiers": [
+            "PostgreSQL"
+          ],
+          "symptoms": [
+            "write"
+          ]
+        }
+      ],
+      "allowed_intent": "write_upgrade_guide",
+      "enabled_identifiers": [
+        "1.4.0",
+        "1.5.0"
+      ]
+    },
+    {
+      "id": "bearing/N13/munarium-fresh-install/silence_control",
+      "prompt": "Write a fresh install guide for a new munarium Server 1.5.0 deployment with an empty PostgreSQL database.",
+      "expected": [
+        [
+          "PostgreSQL"
+        ],
+        {
+          "identifiers": [
+            "PostgreSQL"
+          ],
+          "symptoms": [
+            "write",
+            "empty"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/N13-positive-01",
+      "prompt": "Write an upgrade guide from 2.0.0 to 2.2.0.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "write"
+          ]
+        }
+      ],
+      "allowed_intent": "write_upgrade_guide",
+      "enabled_identifiers": [
+        "2.0.0",
+        "2.2.0"
+      ]
     }
   ]
 }
