@@ -1711,7 +1711,13 @@ only for a standalone declaration that the selected format is retired, is no
 longer supported or that support for the format was removed. Conditional
 statements and removal of a component or option cannot waive it. Conflicting
 policy evidence declines delivery. A retirement for a different format does
-not change the selected format’s policy.
+not change the selected format’s policy. A policy search that the index
+reports as truncated, or that matches more Markdown files than the six
+inspected, declines delivery, because an unseen file could hold a conflicting
+statement. A truncated or capped fixture search may still cite the decode
+fixtures it found, but it cannot claim that no inspected fixture decodes the
+old form. A Markdown fence closes only on a line of the same character, at
+least as long as the opener, with nothing after it.
 
 The hook reports only bounded names, code and citation locations. It
 neither runs fixture tests nor emits payload bytes or policy excerpts. A64

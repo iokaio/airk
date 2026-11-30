@@ -21,6 +21,7 @@ use airk_core::identity::framed_digest;
 use sha2::{Digest, Sha256};
 use std::io;
 use std::path::Path;
+#[cfg(test)]
 use std::sync::atomic::AtomicBool;
 use tokio::time::Instant;
 
@@ -211,13 +212,6 @@ fn knowledge_recipe(text: &str) -> Option<Vec<&'static str>> {
 pub(in crate::service_runtime::agent_hooks) struct Files<'a>(Evidence<'a>);
 
 impl<'a> Files<'a> {
-    pub(in crate::service_runtime::agent_hooks) fn open(
-        root: &Path,
-        cancel: &'a AtomicBool,
-    ) -> io::Result<Self> {
-        Self::with_token(root, StopToken::new(cancel, None))
-    }
-
     fn with_token(root: &Path, token: StopToken<'a>) -> io::Result<Self> {
         Evidence::open(
             root,
@@ -236,15 +230,6 @@ impl<'a> Files<'a> {
         path: &str,
     ) -> std::result::Result<Option<String>, ()> {
         self.0.load(path).map_err(|_| ())
-    }
-
-    pub(in crate::service_runtime::agent_hooks) fn verified_worktree(
-        &self,
-        root: &Path,
-    ) -> Option<std::path::PathBuf> {
-        self.0
-            .verify_cited(root)
-            .map(|verified| verified.root().to_owned())
     }
 }
 

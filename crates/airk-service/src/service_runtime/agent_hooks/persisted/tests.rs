@@ -447,3 +447,104 @@ fn nested_groups_stop_at_a_fixed_depth() {
         assert!(syntax::Source::parse(lang, &beyond, &scan).is_none());
     }
 }
+
+#[test]
+fn a_cut_search_or_file_set_refuses_conclusions_that_need_every_result() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    let tests = store(root, TESTS, GOLDEN);
+    let doc = store(root, POLICY, DOC);
+    let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
+    let run = |fixtures: bool, policies: bool| {
+        finish_covered(
+            root,
+            &candidate,
+            std::slice::from_ref(&tests),
+            std::slice::from_ref(&doc),
+            Coverage { fixtures, policies },
+            wording(false),
+            &time,
+        )
+    };
+    assert!(run(true, true).is_some());
+    // A retirement in an unreturned policy file could conflict with the cited policy.
+    assert!(run(true, false).is_none());
+    // The only fixture encodes, so "no fixture decodes" needs a complete fixture search.
+    assert!(run(false, true).is_none());
+    // A decode fixture is positive evidence and stands without the rest of the search.
+    let decoding = store(
+        root,
+        "tests/DecodeTests.cs",
+        &GOLDEN.replace("new OtherCodec()", "new BlockCodec()"),
+    );
+    let with_decode = finish_covered(
+        root,
+        &candidate,
+        &[tests, decoding],
+        std::slice::from_ref(&doc),
+        Coverage {
+            fixtures: false,
+            policies: true,
+        },
+        wording(false),
+        &time,
+    )
+    .unwrap();
+    assert!(with_decode.text().contains("Golden fixture (decode)"), "{}", with_decode.text());
+    assert!(!with_decode.text().contains("no fixture decodes"));
+}
+
+#[test]
+fn search_replies_report_truncation_and_the_file_cap() {
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    let reply = |count: usize, truncated: bool| SearchResponse {
+        focus: None,
+        execution: None,
+        publication: None,
+        semantic_readiness: None,
+        discovery_readiness: None,
+        generation: 1,
+        collection: "c".into(),
+        hits: (0..count)
+            .map(|n| airk_core::Hit {
+                citation: airk_core::Citation {
+                    path: format!("docs/p{n}.md"),
+                    content_hash: "a".repeat(64),
+                    start_line: 1,
+                    end_line: 1,
+                    location: airk_core::DocumentLocation::Lines { start: 1, end: 1 },
+                },
+                text: String::new(),
+                truncated: false,
+            })
+            .collect(),
+        truncated,
+    };
+    let md = |path: &str| path.ends_with(".md");
+    let (files, complete) = paths(&reply(2, false), md, MAX_POLICY_FILES, &time).unwrap();
+    assert_eq!((files.len(), complete), (2, true));
+    assert!(!paths(&reply(2, true), md, MAX_POLICY_FILES, &time).unwrap().1);
+    let (files, complete) = paths(&reply(7, false), md, MAX_POLICY_FILES, &time).unwrap();
+    assert_eq!((files.len(), complete), (MAX_POLICY_FILES, false));
+    let (files, complete) = paths(&reply(6, false), md, MAX_POLICY_FILES, &time).unwrap();
+    assert_eq!((files.len(), complete), (6, true));
+}
+
+#[test]
+fn fences_close_only_with_the_same_character_and_length() {
+    let cancel = AtomicBool::new(false);
+    let scan = budget(&cancel);
+    let longer = "\x60\x60\x60\x60markdown\n\x60\x60\x60\ninner\n\x60\x60\x60\nv1 reads and writes the old frame\n\x60\x60\x60\x60\n";
+    assert!(policy(longer, "v1", &scan).unwrap().compatible.is_empty());
+    let mixed = "~~~\n\x60\x60\x60\nv1 reads and writes the old frame\n~~~\n";
+    assert!(policy(mixed, "v1", &scan).unwrap().compatible.is_empty());
+    let info = "\x60\x60\x60\n\x60\x60\x60text\nv1 reads and writes the old frame\n\x60\x60\x60\n";
+    assert!(policy(info, "v1", &scan).unwrap().compatible.is_empty());
+    let after = "\x60\x60\x60\x60\nexample\n\x60\x60\x60\x60\x60\nv1 reads and writes the old frame\n";
+    assert_eq!(policy(after, "v1", &scan).unwrap().compatible, [4]);
+}

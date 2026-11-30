@@ -321,12 +321,15 @@ fn search_reply(response: ControlResponse) -> Option<SearchResponse> {
     parse(serde_json::from_str(text).ok()?)
 }
 
+/// The allowed files of one search reply, and whether they are all of them: false when
+/// the index reported truncation or more allowed files matched than `limit`.
 fn paths(
     reply: &SearchResponse,
     allowed: impl Fn(&str) -> bool,
     limit: usize,
     budget: &ScanBudget<'_>,
-) -> Option<Vec<IndexedFile>> {
+) -> Option<(Vec<IndexedFile>, bool)> {
+    let mut complete = !reply.truncated;
     let mut out: Vec<IndexedFile> = Vec::new();
     for hit in budget.iter(&reply.hits) {
         let hit = hit.ok()?;
@@ -345,6 +348,7 @@ fn paths(
             continue;
         }
         if out.len() == limit {
+            complete = false;
             break;
         }
         budget.charge_matches(1).ok()?;
@@ -353,7 +357,14 @@ fn paths(
             hash: hash.clone(),
         });
     }
-    Some(out)
+    Some((out, complete))
+}
+
+/// Whether each search returned every matching file within its cap.
+#[derive(Clone, Copy)]
+struct Coverage {
+    fixtures: bool,
+    policies: bool,
 }
 
 async fn search(
@@ -433,24 +444,26 @@ fn policy(text: &str, format: &str, budget: &ScanBudget<'_>) -> Option<Policy> {
     let format = format.to_ascii_lowercase();
     let mut policy = Policy::default();
     let mut headings: Vec<(usize, bool)> = Vec::new();
-    let mut fence = None;
+    let mut fence: Option<(u8, usize)> = None;
     let mut comment = false;
     for item in budget.iter(text.lines().enumerate()) {
         let (i, line) = item.ok()?;
         let indented = line.starts_with('\t') || line.starts_with("    ");
         let line = line.trim_start();
-        if let Some(marker) = fence {
-            if line.starts_with(marker) {
+        if let Some((mark, length)) = fence {
+            let run = line.bytes().take_while(|&b| b == mark).count();
+            if run >= length && line[run..].trim().is_empty() {
                 fence = None;
             }
             continue;
         }
-        if let Some(marker) = ["\x60\x60\x60", "~~~"]
-            .into_iter()
-            .find(|marker| line.starts_with(marker))
+        if let Some(mark) = line.as_bytes().first().copied().filter(|b| b"\x60~".contains(b))
         {
-            fence = Some(marker);
-            continue;
+            let run = line.bytes().take_while(|&b| b == mark).count();
+            if run >= 3 {
+                fence = Some((mark, run));
+                continue;
+            }
         }
         if comment || line.contains("<!--") {
             comment = !line.contains("-->");
@@ -531,6 +544,7 @@ fn citation(path: &str, line: u32, style: CitationStyle) -> Option<super::render
     )
 }
 
+#[cfg(test)]
 fn finish(
     root: &Path,
     candidate: &Candidate,
@@ -539,7 +553,28 @@ fn finish(
     wording: Wording,
     budget: &ScanBudget<'_>,
 ) -> Option<VerifiedFact> {
-    if fixture_files.len() > MAX_FIXTURE_FILES || policy_files.len() > MAX_POLICY_FILES {
+    let complete = Coverage {
+        fixtures: true,
+        policies: true,
+    };
+    finish_covered(root, candidate, fixture_files, policy_files, complete, wording, budget)
+}
+
+fn finish_covered(
+    root: &Path,
+    candidate: &Candidate,
+    fixture_files: &[IndexedFile],
+    policy_files: &[IndexedFile],
+    coverage: Coverage,
+    wording: Wording,
+    budget: &ScanBudget<'_>,
+) -> Option<VerifiedFact> {
+    // Every policy conclusion, compatible or retired, depends on having seen any
+    // conflicting statement, so a cut policy search refuses the fact.
+    if !coverage.policies
+        || fixture_files.len() > MAX_FIXTURE_FILES
+        || policy_files.len() > MAX_POLICY_FILES
+    {
         return None;
     }
     let mut files = Evidence::open(root, budget.token(), READ_LIMITS).ok()?;
@@ -644,6 +679,10 @@ fn finish(
             text.literal(".")?;
         }
         if !decoding {
+            // An absent decode fixture is claimed only from a complete fixture search.
+            if !coverage.fixtures {
+                return None;
+            }
             text.literal("\n- Among the inspected golden fixtures, no fixture decodes the old form: add a decode test before changing it.")?;
         }
     }
@@ -733,23 +772,27 @@ async fn resolve_after_read(
         let wording = cx.wording;
         let fact = job
             .blocking(SCAN_LIMITS, move |budget| {
-                let fixture_files = paths(
+                let (fixture_files, fixtures_complete) = paths(
                     &fixtures,
                     |path| path != candidate.path && fixture_path(path, candidate.lang),
                     MAX_FIXTURE_FILES,
                     budget,
                 )?;
-                let policy_files = paths(
+                let (policy_files, policies_complete) = paths(
                     &policies,
                     |path| path.ends_with(".md"),
                     MAX_POLICY_FILES,
                     budget,
                 )?;
-                finish(
+                finish_covered(
                     &root_path,
                     &candidate,
                     &fixture_files,
                     &policy_files,
+                    Coverage {
+                        fixtures: fixtures_complete,
+                        policies: policies_complete,
+                    },
                     wording,
                     budget,
                 )
