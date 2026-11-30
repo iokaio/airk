@@ -2116,9 +2116,11 @@ weakened.
 The request installs an A64 task slot for the turn and working root. After a
 completed read of a Markdown or text file with hash-verified returned lines (at
 most 400 lines of at most 4 KiB, a file of at most 256 KiB, read through A64's
-rooted evidence reader and reverified before admission), the hook scans the
-returned lines outside code fences (a closer must match the opener's marker and
-length) for turns: `[Label] ...`, and `**Label**: ...` or `Label: ...` only when
+rooted evidence reader and reverified before admission), the hook scans one contiguous returned span
+outside code fences (a closer must match the opener's marker and length) for
+turns. Front matter and HTML markup that can hide text decline the fact. Task
+markers and quoted or indented blocks do not establish speaker turns. The
+recognized forms are `[Label] ...`, and `**Label**: ...` or `Label: ...` only when
 that label recurs in the lines read. A label is one to four words outside a
 closed list of field words, each word a guarded A64 value, and never
 credential-like. More than 64 turns deliver nothing.
@@ -2140,8 +2142,9 @@ Turns are classed from closed cues, and nothing is inferred from adjacency:
   retraction (`withdrawn`, `retracted`) applies only when it names exactly one
   earlier `line N` that is a turn of the same speaker; a retracted turn is
   reported as withdrawn and loses its decision or assignment, an amended turn
-  keeps its kind without owner or date, two corrections of one line apply
-  neither, and an unlinked correction is listed as not applied.
+  keeps its kind without owner or date, competing corrections of one line
+  decline the fact, and an unlinked correction is listed as not applied.
+  Signed targets and ranges do not bind a line.
 
 Delivery names only speaker labels (word by word), dates and `path:line`,
 statements grouped by speaker, and similar labels kept distinct. It closes with

@@ -331,6 +331,99 @@ fn credential_looking_text_never_appears() {
 }
 
 #[test]
+fn lower_bounds_and_repeated_dates_leave_the_deadline_unclear() {
+    for note in [
+        "[Ada] I will deploy later than Friday.",
+        "[Ada] I will stage before Monday and deliver after Monday.",
+    ] {
+        let text = delivered(note).unwrap();
+        assert!(text.contains("no single valid due date stated"), "{text}");
+    }
+    let text = delivered("[Ada] I will deploy no later than Friday.").unwrap();
+    assert!(text.contains("due Friday"), "{text}");
+}
+
+#[test]
+fn negated_commitments_and_task_markers_do_not_establish_assignments() {
+    for note in [
+        "[Ada] I will definitely   not deploy by Friday.",
+        "[Ada] I will deploy, but not by Friday.",
+        "- [x] Decision: move the cache.",
+        "- [X] Decision: move the cache.",
+        "> [Ada] Decision: move the cache.",
+        "[Ada] \"Decision: move the cache.\"",
+        "    [Ada] Decision: move the cache.",
+        "---\n[Ada] Decision: move the cache.\n---",
+        "<!--\n[Ada] Decision: move the cache.\n-->",
+    ] {
+        assert!(delivered(note).is_none(), "{note}");
+    }
+}
+
+#[test]
+fn corrections_cannot_name_a_signed_target_or_range() {
+    for target in ["line -1", "line 1-4", "line 1 through 4", "line 1, 4"] {
+        let notes = format!(
+            "[Ada] I will deploy by Friday.\n[Ada] Correction: {target} needs renumbering."
+        );
+        let text = delivered(&notes).unwrap();
+        assert!(text.contains("owner \x60Ada\x60, due Friday"), "{text}");
+        assert!(!text.contains("changed by"), "{text}");
+    }
+}
+
+#[test]
+fn competing_corrections_and_unobserved_gaps_decline_the_fact() {
+    let notes = concat!(
+        "[Ada] I will deploy by Friday.\n",
+        "[Ada] Correction: line 1 moves the deadline.\n",
+        "[Ada] Withdrawn: the commitment at line 1.\n",
+    );
+    assert!(delivered(notes).is_none());
+    let notes = concat!(
+        "[Ada] I will deploy by Friday.\n",
+        "[Ada] Withdrawn: the commitment at line 1.\n",
+        "[Lee] Decision: keep the branch.\n",
+    );
+    let text = delivered(notes).unwrap();
+    assert!(text.contains("withdrawn by its speaker"), "{text}");
+    assert!(
+        run_with(
+            notes,
+            &[lines(notes, 1, 1), lines(notes, 3, 3)],
+            &AtomicBool::new(false),
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn context_and_pair_scans_consume_the_shared_budget() {
+    let cancel = AtomicBool::new(false);
+    let token = StopToken::new(&cancel, None);
+    let budget = ScanBudget::new(
+        token,
+        ScanLimits {
+            matches: 20,
+            bytes: 32,
+        },
+    );
+    let doc =
+        "An unobserved fence prelude longer than the remaining byte budget.\n[Ada] Decision: go.";
+    assert!(scan(DOC, doc, &[2], &budget).is_none());
+
+    let budget = ScanBudget::new(
+        token,
+        ScanLimits {
+            matches: 2,
+            bytes: 1024,
+        },
+    );
+    let doc = "[Ada Lane] Decision: go.\n[Ada Lanez] I will deploy.";
+    assert!(scan(DOC, doc, &[1, 2], &budget).is_none());
+}
+
+#[test]
 fn module_source_has_no_evaluation_repository_literals() {
     let source = include_str!("../attribution.rs");
     for word in [

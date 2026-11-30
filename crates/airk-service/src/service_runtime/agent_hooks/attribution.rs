@@ -276,7 +276,11 @@ fn speaker_line(raw: &str) -> Option<(String, Form, &str)> {
     if let Some(rest) = t.strip_prefix('[') {
         let end = rest.find(']')?;
         let after = &rest[end + 1..];
-        if after.starts_with('(') || rest.starts_with('^') || !after.starts_with([' ', ':']) {
+        if matches!(rest[..end].trim(), "x" | "X")
+            || after.starts_with('(')
+            || rest.starts_with('^')
+            || !after.starts_with([' ', ':'])
+        {
             return None;
         }
         return Some((
@@ -397,7 +401,7 @@ fn due(text: &str) -> Due {
                 .to_owned()
         })
         .collect();
-    let mut dates = Vec::new();
+    let mut first_date = None;
     let mut cued = false;
     for at in 0..words.len() {
         let Some(found) = date_at(&words[at..]) else {
@@ -405,39 +409,59 @@ fn due(text: &str) -> Due {
         };
         let Ok(date) = found else { return Due::Unclear };
         let before = |n: usize| at.checked_sub(n).map(|i| words[i].to_ascii_lowercase());
-        cued |= matches!(before(1).as_deref(), Some("by" | "before" | "due"))
-            || (before(1).as_deref() == Some("than") && before(2).as_deref() == Some("later"));
-        if !dates.contains(&date) {
-            dates.push(date);
+        cued = (matches!(before(1).as_deref(), Some("by" | "before" | "due"))
+            && !matches!(before(2).as_deref(), Some("not" | "never" | "except")))
+            || (before(1).as_deref() == Some("than")
+                && before(2).as_deref() == Some("later")
+                && before(3).as_deref() == Some("no"));
+        if first_date.replace(date).is_some() {
+            return Due::Unclear;
         }
     }
-    match (dates.as_slice(), cued) {
-        ([], _) => Due::None,
-        ([one], true) => Due::One(*one),
+    match (first_date, cued) {
+        (None, _) => Due::None,
+        (Some(one), true) => Due::One(one),
         _ => Due::Unclear,
     }
 }
 
 /// The explicit earlier line a correction names, as `line N`.
 fn named_line(text: &str) -> Option<u32> {
-    let lower = text.to_ascii_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| !w.is_empty())
-        .collect();
-    let mut found = words
-        .windows(2)
-        .filter(|w| w[0] == "line")
-        .filter_map(|w| w[1].parse::<u32>().ok());
-    let first = found.next()?;
-    found.next().is_none().then_some(first)
+    let mut words = text.split_whitespace();
+    let mut found = None;
+    while let Some(word) = words.next() {
+        if !word.eq_ignore_ascii_case("line") {
+            continue;
+        }
+        let raw = words.next()?;
+        let number = raw.strip_suffix(['.', ',', ':', ';']).unwrap_or(raw);
+        if !number.bytes().all(|b| b.is_ascii_digit()) || found.is_some() {
+            return None;
+        }
+        let line = number.parse::<u32>().ok()?;
+        if line == 0 {
+            return None;
+        }
+        found = Some(line);
+        if words.clone().next().is_some_and(|next| {
+            next.starts_with(['-', '–', '—', '.'])
+                || next.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                || matches!(next, "to" | "through" | "till" | "or" | "and" | "&")
+        }) {
+            return None;
+        }
+    }
+    found
 }
 
 fn classify(utterance: &str) -> Kind {
     let lower = utterance
         .trim()
-        .trim_start_matches(['*', '_', '"', '\u{201c}'])
+        .trim_start_matches(['*', '_'])
         .to_lowercase();
+    if lower.starts_with(['"', '\'', '`', '\u{2018}', '\u{201c}']) {
+        return Kind::Statement;
+    }
     let first = lower
         .split(|c: char| !c.is_alphanumeric())
         .next()
@@ -461,10 +485,15 @@ fn classify(utterance: &str) -> Kind {
         return Kind::Decision;
     }
     if let Some(cue) = COMMITMENTS.iter().find(|cue| lower.starts_with(*cue)) {
-        let negated = lower[cue.len()..]
+        let tail = lower[cue.len()..].replace('\u{2019}', "'");
+        let words: Vec<_> = tail
             .split(|c: char| !c.is_alphanumeric() && c != '\'')
-            .take(3)
-            .any(|w| NEGATIONS.contains(&w));
+            .filter(|w| !w.is_empty())
+            .take(5)
+            .collect();
+        let negated = words.iter().take(3).enumerate().any(|(at, word)| {
+            NEGATIONS.contains(word) && !words[at..].starts_with(&["no", "later", "than"])
+        });
         if !negated {
             return Kind::Commitment(due(utterance));
         }
@@ -501,29 +530,13 @@ fn similar(a: &str, b: &str) -> bool {
 
 /// A fence opener or closer: its marker character, length and whether it carries no info string.
 fn fence_marker(line: &str) -> Option<(char, usize, bool)> {
+    if line.starts_with("    ") || line.starts_with('\t') {
+        return None;
+    }
     let line = line.trim_start();
     let marker = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let length = line.chars().take_while(|c| *c == marker).count();
     (length >= 3).then(|| (marker, length, line[length..].trim().is_empty()))
-}
-
-fn fenced(lines: &[&str]) -> Vec<bool> {
-    let mut open: Option<(char, usize)> = None;
-    lines
-        .iter()
-        .map(|raw| match (open, fence_marker(raw)) {
-            (None, Some((marker, length, _))) => {
-                open = Some((marker, length));
-                true
-            }
-            (Some((marker, length)), Some((m, l, bare))) if m == marker && l >= length && bare => {
-                open = None;
-                true
-            }
-            (Some(_), _) => true,
-            (None, None) => false,
-        })
-        .collect()
 }
 
 #[derive(Debug, PartialEq)]
@@ -533,24 +546,49 @@ enum Scanned {
 }
 
 fn scan(path: &str, text: &str, numbers: &[u32], budget: &ScanBudget<'_>) -> Option<Scanned> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    if numbers.len() > MAX_SPAN_LINES
-        || numbers.iter().any(|n| {
-            lines
-                .get(*n as usize - 1)
-                .is_none_or(|l| l.len() > MAX_LINE_BYTES)
-        })
-    {
+    let first = *numbers.first()?;
+    let last = *numbers.last()?;
+    if numbers.len() > MAX_SPAN_LINES {
         return Some(Scanned::Over);
     }
-    let fences = fenced(&lines);
+    if first == 0 || last.checked_sub(first)? as usize + 1 != numbers.len() {
+        return None;
+    }
+    let mut open: Option<(char, usize)> = None;
     let mut candidates: Vec<(u32, String, Form, Kind)> = Vec::new();
-    for number in budget.iter(numbers) {
-        let number = *number.ok()?;
-        let index = number as usize - 1;
-        let raw = lines[index].trim_end_matches('\r');
+    for (index, raw) in text.split('\n').take(last as usize).enumerate() {
+        let number = index as u32 + 1;
         budget.charge_bytes(raw.len()).ok()?;
-        if fences[index] {
+        let raw = raw.trim_end_matches('\r');
+        let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+        if (index == 0 && matches!(trimmed.trim_end(), "---" | "+++"))
+            || raw.contains("<!--")
+            || raw.contains("-->")
+            || trimmed.starts_with('<')
+        {
+            return None;
+        }
+        let outside = match (open, fence_marker(raw)) {
+            (None, Some((marker, length, _))) => {
+                open = Some((marker, length));
+                false
+            }
+            (Some((marker, length)), Some((m, l, bare))) if m == marker && l >= length && bare => {
+                open = None;
+                false
+            }
+            (Some(_), _) => false,
+            (None, None) => true,
+        };
+        if number < first {
+            continue;
+        }
+        budget.charge_matches(1).ok()?;
+        if raw.len() > MAX_LINE_BYTES {
+            return Some(Scanned::Over);
+        }
+        if !outside || raw.starts_with("    ") || raw.starts_with('\t') || trimmed.starts_with('>')
+        {
             continue;
         }
         if let Some((speaker, form, rest)) = speaker_line(raw) {
@@ -598,9 +636,7 @@ fn scan(path: &str, text: &str, numbers: &[u32], budget: &ScanBudget<'_>) -> Opt
         .collect();
     for (at, line, retract) in links {
         if turns[at].changed.is_some() {
-            // Two corrections of one line: neither is applied.
-            turns[at].changed = Some((0, false));
-            continue;
+            return None;
         }
         turns[at].changed = Some((line, retract));
     }
@@ -611,16 +647,20 @@ fn scan(path: &str, text: &str, numbers: &[u32], budget: &ScanBudget<'_>) -> Opt
         }
     }
     let mut pairs = Vec::new();
-    for (at, a) in speakers.iter().enumerate() {
-        for b in &speakers[at + 1..] {
-            if similar(a, b) && pairs.len() < MAX_SIMILAR {
+    'pairs: for (at, a) in speakers.iter().enumerate() {
+        for b in budget.iter(&speakers[at + 1..]) {
+            let b = b.ok()?;
+            if similar(a, b) {
                 pairs.push(((*a).to_owned(), (*b).to_owned()));
+                if pairs.len() == MAX_SIMILAR {
+                    break 'pairs;
+                }
             }
         }
     }
     Some(Scanned::Turns(Found {
         path: path.to_owned(),
-        span: (*numbers.first()?, *numbers.last()?),
+        span: (first, last),
         turns,
         similar: pairs,
     }))
@@ -709,9 +749,8 @@ fn render(found: &Found, style: Style) -> Option<FactText> {
     text.literal(":")?;
     let mut statements: Vec<(&str, Vec<u32>)> = Vec::new();
     for turn in &found.turns {
-        let retracted = matches!(turn.changed, Some((line, true)) if line > 0);
-        let amended = matches!(turn.changed, Some((line, false)) if line > 0);
-        let contested = matches!(turn.changed, Some((0, _)));
+        let retracted = matches!(turn.changed, Some((_, true)));
+        let amended = matches!(turn.changed, Some((_, false)));
         match turn.kind {
             Kind::Statement if turn.changed.is_none() => {
                 match statements
@@ -753,12 +792,9 @@ fn render(found: &Found, style: Style) -> Option<FactText> {
             text.literal(", so it is not a decision or assignment")?;
             continue;
         }
-        if amended || contested {
-            text.literal(": changed by a later correction")?;
-            if amended {
-                text.literal(" at ")?;
-                cite(&mut text, turn.changed?.0)?;
-            }
+        if amended {
+            text.literal(": changed by a later correction at ")?;
+            cite(&mut text, turn.changed?.0)?;
             text.literal(", so its owner and date are not repeated")?;
             continue;
         }
@@ -902,7 +938,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let Ok(Some(Some(fact))) = job
         .blocking(
             ScanLimits {
-                matches: MAX_SPAN_LINES,
+                matches: MAX_SPAN_LINES + MAX_TURNS * (MAX_TURNS - 1) / 2,
                 bytes: MAX_FILE_BYTES as usize,
             },
             move |budget| prepare(&root_path, &doc, &observed, style, budget),
