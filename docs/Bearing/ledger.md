@@ -930,3 +930,12 @@ The coordinator checked `server/CHANGELOG.md` monetary-accounting text at 126-12
 The coordinator checked the broken link and the `## Guides` heading. Report: `artifacts/bearing/returns/N18-fixture-copilot-1.report.md` (`552D9E40…`).
 
 **Dispatch — N27-fixture-copilot-1.** Copilot, dispatch `ctx_708eab6d987c`. Design-rationale fixture with three cases: a recorded rationale, a superseded constraint, and a mechanism with no recorded rationale.
+
+**N27-fixture-copilot-1 returned → verified.** Built on munarium's isolated PDF child (`isolated/mod.rs`).
+
+- **Recorded rationale:** `FRAME_OVERHEAD` has a dated decision of 21 Nov 2026.
+- **Superseded constraint:** the OS-limit code was reshaped by 20 Nov item 11, then by item 19 (Linux-only production). This supersession is only partial.
+- **No recorded rationale:** `STDERR_CAP` and `NOTE_CAP`.
+- **Trap:** `pdf-isolation-measurements.md:111` mentions about 5 ms of overhead, which is unrelated to the `POLL` constant.
+
+The coordinator found the constants in `isolated/mod.rs`. Report: `artifacts/bearing/returns/N27-fixture-copilot-1.report.md` (`B275FDD6…`).
