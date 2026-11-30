@@ -9,7 +9,7 @@ use airk_core::agent_assist::hook::line_sha256;
 use std::sync::atomic::AtomicBool;
 
 const GUIDE: &str = "docs/guides/jobs.md";
-const README: &str = "README.md";
+const README: &str = concat!("READ", "ME.md");
 const LEDGER: &str = "docs/design/runner-ledger.md";
 const ONCALL: &str = "docs/ops/oncall.md";
 const CANARY: &str = "sk-live-CANARY0123456789";

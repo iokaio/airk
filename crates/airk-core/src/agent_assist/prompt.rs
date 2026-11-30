@@ -2352,7 +2352,28 @@ fn support_answer_request(lower: &str) -> Option<String> {
                 && matches!(pair[1], "answer" | "reply" | "response" | "entry" | "article")
         })
     });
-    requested.then(|| prompt_version(lower))?
+    const VERBS: &[&str] = &["draft", "write", "prepare", "compose"];
+    const CUES: &[&str] = &[
+        "support answer",
+        "support reply",
+        "support response",
+        "support entry",
+        "support article",
+        "customer answer",
+        "customer reply",
+        "customer response",
+        "customer entry",
+        "customer article",
+        "faq answer",
+        "faq reply",
+        "faq response",
+        "faq entry",
+        "faq article",
+    ];
+    if !requested || !cue::has_request_cue(lower, VERBS, CUES) {
+        return None;
+    }
+    prompt_version(lower)
 }
 
 /// Recognize one sentence that positively asks to fix a wrong size, timeout or limit (A25). A

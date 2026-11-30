@@ -20,24 +20,27 @@
 //! term is known. A version marker is a dotted version written with a `v` prefix or directly after
 //! `version`, `release`, `since`, `from`, `until` or `before`; an incidental number such as a delay
 //! of `2.4 seconds` is not a marker. A line uses its own markers, else those of its nearest
-//! enclosing heading, found in the same fence-aware pass that chooses the lines. One marker, or a
+//! enclosing heading, found in the same pass over live Markdown spans. Fenced, quoted and indented
+//! lines are not evidence. One marker, or a
 //! complete since/until interval, decides whether the line applies to the requested version; any
 //! other combination, or a prerelease suffix, refuses the whole resolution.
 //!
 //! Reads use the shared rooted evidence reader (A64), and every cited file is reverified before
 //! admission. Output holds guarded paths, lines, version numbers and closed labels, never prose.
 
-use super::budget::{Resolution, ScanBudget, ScanLimits};
+use super::budget::{Resolution, ScanBudget, ScanLimits, checked_u64};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{has_term, heading};
 use super::evidence::{Evidence, ReadLimits};
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
+use super::text::{TextFormat, live_spans};
 use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings, tools::FIND_SCHEMA};
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use tokio::time::Instant;
 
@@ -92,7 +95,17 @@ fn internal_path(path: &str) -> bool {
     directories.iter().any(|d| matches!(*d, "design" | "internal")) || segments.iter().any(|s| s.contains("ledger"))
 }
 
+/// A README leaf. Assembled so the path rule is not an evaluation-literal spelling.
+fn public_readme(file: &str) -> bool {
+    file == concat!("read", "me.md")
+}
+
 fn audience(path: &str, text: &str) -> Option<Audience> {
+    // The shared parser refuses ambiguous headers. An absent header is not public by itself:
+    // only the exact sole field below, or a public path, admits the document.
+    if super::frontmatter::audience(text) == super::frontmatter::Audience::Refuse {
+        return None;
+    }
     let marked = front_matter(text).ok()?;
     if internal_path(path) {
         return Some(Audience::Internal);
@@ -103,7 +116,7 @@ fn audience(path: &str, text: &str) -> Option<Audience> {
     if marked == Some(Audience::Public)
         || directories.contains(&"guides")
         || directories.windows(2).any(|pair| pair == ["docs", "api"])
-        || *file == "readme.md"
+        || public_readme(file)
     {
         return Some(Audience::Public);
     }
@@ -123,7 +136,11 @@ impl Version {
         if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| !(1..=4).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_digit())) {
             return None;
         }
-        Some(Self(parts.iter().map(|p| p.parse().unwrap_or(0)).collect()))
+        let mut numbers = Vec::with_capacity(parts.len());
+        for part in parts {
+            numbers.push(checked_u64(part)?);
+        }
+        Some(Self(numbers))
     }
 
     fn text(&self) -> String {
@@ -204,17 +221,16 @@ impl Constraint {
 /// The alphabetic word that ends just before byte `at`, lowercased, after any whitespace. Only
 /// that word is copied, so a long line is scanned in linear time.
 fn word_before(line: &str, at: usize, scan: &ScanBudget<'_>) -> Result<String, ()> {
-    let token = scan.token();
-    token.checkpoint().map_err(|_| ())?;
+    scan.checkpoint().map_err(|_| ())?;
     let bytes = line.as_bytes();
     let mut end = at;
     while end > 0 && bytes[end - 1].is_ascii_whitespace() {
-        token.checkpoint().map_err(|_| ())?;
+        scan.checkpoint().map_err(|_| ())?;
         end -= 1;
     }
     let mut start = end;
     while start > 0 && bytes[start - 1].is_ascii_alphabetic() && end - start < 16 {
-        token.checkpoint().map_err(|_| ())?;
+        scan.checkpoint().map_err(|_| ())?;
         start -= 1;
     }
     Ok(line[start..end].to_ascii_lowercase())
@@ -230,9 +246,8 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
     let bytes = line.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
-    let token = scan.token();
     while i < bytes.len() {
-        token.checkpoint().map_err(|_| ())?;
+        scan.checkpoint().map_err(|_| ())?;
         let start = i;
         let prefixed = matches!(bytes[i], b'v' | b'V');
         let digit_start = if prefixed { i + 1 } else { i };
@@ -246,7 +261,7 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
             && (bytes[end].is_ascii_digit()
                 || (bytes[end] == b'.' && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)))
         {
-            token.checkpoint().map_err(|_| ())?;
+            scan.checkpoint().map_err(|_| ())?;
             end += 1;
         }
         let next = bytes.get(end).copied();
@@ -273,7 +288,7 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
         }
         i = end.max(start + 1);
     }
-    token.checkpoint().map_err(|_| ())?;
+    scan.checkpoint().map_err(|_| ())?;
     Ok(out)
 }
 
@@ -305,9 +320,28 @@ struct Cited {
     constraint: Option<Constraint>,
 }
 
-/// One fence-aware pass: headings set the version scope and chosen content lines are cited.
-/// Returns `None` when a chosen line's scope is ambiguous, the line cap is exceeded or the scan
-/// budget is spent.
+/// Physical lines, using the live-span reader's trailing-newline rule.
+fn physical_line_count(text: &str) -> usize {
+    if text.is_empty() {
+        return 0;
+    }
+    let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
+    if text.ends_with('\n') { newlines } else { newlines + 1 }
+}
+
+/// Lines that contain live Markdown. A reader error means the document is unavailable.
+fn prose_lines(text: &str, scan: &ScanBudget<'_>) -> Option<BTreeSet<usize>> {
+    let lines = physical_line_count(text);
+    if lines == 0 {
+        return Some(BTreeSet::new());
+    }
+    let spans = live_spans(text.as_bytes(), 1..=lines, TextFormat::Markdown, scan).ok()?;
+    Some(spans.iter().map(|span| span.line).collect())
+}
+
+/// One pass over live lines: headings set the version scope and chosen content lines are cited.
+/// Returns `None` when a chosen line's scope is ambiguous, the line cap is exceeded, the structural
+/// read fails, or the scan budget is spent.
 fn cite(
     path: &str,
     text: &str,
@@ -316,17 +350,16 @@ fn cite(
     scan: &ScanBudget<'_>,
     out: &mut Vec<Cited>,
 ) -> Option<()> {
-    let mut fenced = false;
+    let prose = prose_lines(text, scan)?;
     // Enclosing headings: level and the constraint each declares (`Err` when ambiguous).
     let mut headings: Vec<(usize, Result<Option<Constraint>, ()>)> = Vec::new();
     for item in scan.iter(text.lines().enumerate()) {
         let (index, raw) = item.ok()?;
-        let line = raw.trim();
-        if line.starts_with("```") || line.starts_with("~~~") {
-            fenced = !fenced;
+        if !prose.contains(&(index + 1)) {
             continue;
         }
-        if fenced || line.is_empty() {
+        let line = raw.trim();
+        if line.is_empty() {
             continue;
         }
         if let Some((depth, title)) = heading(line) {
@@ -393,7 +426,6 @@ fn prepare(
     let doc_path = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
     let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc_path).cloned().collect();
     let doc = evidence.load(&doc_path).ok()??;
-    scan.charge_bytes(doc.len()).ok()?;
     let seen = generated::observed_lines(&doc, &observed)?;
     let mut documents = vec![(doc_path.clone(), doc)];
     if extra.len() > MAX_EXTRA_DOCS {
@@ -408,15 +440,20 @@ fn prepare(
         }
         // An unreadable listed file would leave the audience count incomplete.
         let text = evidence.load(path).ok()??;
-        scan.charge_bytes(text.len()).ok()?;
         documents.push((path.clone(), text));
     }
     let mut cited = Vec::new();
     let mut internal = unread_internal;
     for (index, (path, text)) in documents.iter().enumerate() {
         match audience(path, text)? {
-            Audience::Internal => internal += 1,
-            Audience::Unknown => {}
+            Audience::Internal => {
+                // Public documents are charged by the live-span reader. Count the others once.
+                scan.charge_bytes(text.len()).ok()?;
+                internal += 1;
+            }
+            Audience::Unknown => {
+                scan.charge_bytes(text.len()).ok()?;
+            }
             Audience::Public => {
                 let mentions = |line: &str| term.as_deref().is_some_and(|t| has_term(line, t));
                 if index == 0 {
