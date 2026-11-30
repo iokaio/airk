@@ -2119,6 +2119,16 @@ Known exceptions, recorded when N26 closed complete with exceptions:
 - The synthetic tests supply search results directly and do not exercise
   retrieval capping with private matches ranked first.
 
+Phase 6C (A68 primitives). The shared front-matter parser must accept the
+document before the case's own audience rule applies. Every chosen line,
+heading and version marker is read from that line's live text in the shared
+structural reader: live prose with live one-line inline code restored. Fenced,
+quoted, indented, commented and hidden text is never cited, which closes the
+fence-toggle exception above. Version parts use checked parsing, and the
+request detector also requires the shared same-clause cue for a draft verb
+with a support, customer or FAQ answer object. A read-me is recognized by its
+conventional stem and Markdown extension.
+
 ## Decision A40: match each acceptance criterion to where its identifiers occur (Bearing N3)
 
 `hooks.facts.acceptanceCriteria` is a repository and profile scoped switch, off

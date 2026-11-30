@@ -33,14 +33,14 @@ use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{has_term, heading};
 use super::evidence::{Evidence, ReadLimits};
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
-use super::text::{TextFormat, live_spans};
+use super::text::{OperandKind, TextFormat, structural_spans};
 use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings, tools::FIND_SCHEMA};
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use tokio::time::Instant;
 
@@ -95,9 +95,9 @@ fn internal_path(path: &str) -> bool {
     directories.iter().any(|d| matches!(*d, "design" | "internal")) || segments.iter().any(|s| s.contains("ledger"))
 }
 
-/// A README leaf. Assembled so the path rule is not an evaluation-literal spelling.
+/// A read-me leaf, by its conventional stem and Markdown extension.
 fn public_readme(file: &str) -> bool {
-    file == concat!("read", "me.md")
+    file.rsplit_once('.').is_some_and(|(stem, extension)| stem == "readme" && extension == "md")
 }
 
 fn audience(path: &str, text: &str) -> Option<Audience> {
@@ -320,23 +320,38 @@ struct Cited {
     constraint: Option<Constraint>,
 }
 
-/// Physical lines, using the live-span reader's trailing-newline rule.
-fn physical_line_count(text: &str) -> usize {
-    if text.is_empty() {
-        return 0;
+/// Each line's live text from the shared structural reader: live prose with each live one-line
+/// inline code operand restored between backticks, in source order. Fenced, quoted, indented,
+/// commented and hidden text is absent. A reader error means the document is unavailable.
+fn live_lines(text: &str, scan: &ScanBudget<'_>) -> Option<BTreeMap<usize, String>> {
+    let bytes = text.as_bytes();
+    let read = structural_spans(bytes, TextFormat::Markdown, scan).ok()?;
+    let base = bytes.as_ptr() as usize;
+    let mut pieces: Vec<(usize, usize, &str, bool)> = Vec::new();
+    for span in scan.iter(&read.live) {
+        let span = span.ok()?;
+        pieces.push((span.text.as_ptr() as usize - base, span.line, span.text, false));
     }
-    let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
-    if text.ends_with('\n') { newlines } else { newlines + 1 }
-}
-
-/// Lines that contain live Markdown. A reader error means the document is unavailable.
-fn prose_lines(text: &str, scan: &ScanBudget<'_>) -> Option<BTreeSet<usize>> {
-    let lines = physical_line_count(text);
-    if lines == 0 {
-        return Some(BTreeSet::new());
+    for operand in scan.iter(&read.operands) {
+        let operand = operand.ok()?;
+        if operand.kind == OperandKind::InlineCode && !operand.text.contains('\n') {
+            pieces.push((operand.text.as_ptr() as usize - base, operand.line, operand.text, true));
+        }
     }
-    let spans = live_spans(text.as_bytes(), 1..=lines, TextFormat::Markdown, scan).ok()?;
-    Some(spans.iter().map(|span| span.line).collect())
+    pieces.sort_unstable_by_key(|piece| piece.0);
+    let mut lines: BTreeMap<usize, String> = BTreeMap::new();
+    for piece in scan.iter(&pieces) {
+        let (_, line, text, code) = *piece.ok()?;
+        let slot = lines.entry(line).or_default();
+        if code {
+            slot.push('\x60');
+            slot.push_str(text);
+            slot.push('\x60');
+        } else {
+            slot.push_str(text);
+        }
+    }
+    Some(lines)
 }
 
 /// One pass over live lines: headings set the version scope and chosen content lines are cited.
@@ -350,14 +365,13 @@ fn cite(
     scan: &ScanBudget<'_>,
     out: &mut Vec<Cited>,
 ) -> Option<()> {
-    let prose = prose_lines(text, scan)?;
+    let live = live_lines(text, scan)?;
     // Enclosing headings: level and the constraint each declares (`Err` when ambiguous).
     let mut headings: Vec<(usize, Result<Option<Constraint>, ()>)> = Vec::new();
-    for item in scan.iter(text.lines().enumerate()) {
-        let (index, raw) = item.ok()?;
-        if !prose.contains(&(index + 1)) {
-            continue;
-        }
+    for item in scan.iter(&live) {
+        let (&number, raw) = item.ok()?;
+        let index = number.checked_sub(1)?;
+        let raw = raw.as_str();
         let line = raw.trim();
         if line.is_empty() {
             continue;
