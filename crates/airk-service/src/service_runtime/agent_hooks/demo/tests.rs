@@ -10,7 +10,7 @@ const STYLE: Style = Style {
     prefix: true,
     max_bytes: 1_600,
 };
-const LAB: &str = "docs/lab/README.md";
+const LAB: &str = "docs/example/session.md";
 const GUIDE: &str = "docs/guides/escalation.md";
 
 /// A keyless lab: prerequisites under a heading, pinned and unpinned installs, visible outcomes.
@@ -30,7 +30,7 @@ const LAB_TEXT: &str = concat!(
     "```console\n",
     "pip install requests==2.32.3\n",
     "dotnet add package Example.Client\n",
-    "docker pull example/server@sha256:e19bbe4c0123456789abcdef0123\n",
+    "docker pull example/server:1.27\n",
     "curl -s http://127.0.0.1:8080/readyz\n",
     "```\n",
     "\n",
@@ -45,7 +45,7 @@ const LAB_TEXT: &str = concat!(
 const GUIDE_TEXT: &str = concat!(
     "# Escalation path\n",
     "\n",
-    "A hosted analyzer bills per page, roughly $1.50 per 1,000 pages, on a cloud account.\n",
+    "A hosted analyzer requires a cloud account.\n",
     "It requires a GPU with 48 GB of memory.\n",
     "Windows only: run it from the workstation.\n",
 );
@@ -144,7 +144,7 @@ fn the_keyless_lab_lists_prerequisites_pins_and_visible_outcomes() {
             at(LAB, 15)
         ),
         format!(
-            "- install of `example/server` at {} pins `sha256:e19bbe4c0123\u{2026}`",
+            "- the install at {} is unpinned: a floating restore does not reproduce this revision (`example/server`)",
             at(LAB, 16)
         ),
         format!(
@@ -362,6 +362,7 @@ fn credential_looking_text_never_appears() {
 fn install_commands_are_pinned_only_to_exact_versions() {
     let got = |command: &str| -> Vec<(String, Option<String>)> {
         installs(1, command)
+            .unwrap_or_default()
             .into_iter()
             .map(|i| (i.package, i.version))
             .collect()
@@ -376,7 +377,7 @@ fn install_commands_are_pinned_only_to_exact_versions() {
         got("dotnet add src/App.csproj package Example.Client"),
         [floating("Example.Client")]
     );
-    assert_eq!(got("$ cargo add serde@1.0.200"), [pin("serde", "1.0.200")]);
+    assert_eq!(got("$ cargo add serde@1.0.200"), [floating("serde")]);
     assert_eq!(
         got("cargo install ripgrep --version 14.1.0"),
         [pin("ripgrep", "14.1.0")]
@@ -399,8 +400,112 @@ fn install_commands_are_pinned_only_to_exact_versions() {
     );
     assert_eq!(got("gem install rails -v 7.1.0"), [pin("rails", "7.1.0")]);
     assert_eq!(got("docker pull nginx:latest"), [floating("nginx")]);
-    assert_eq!(got("docker pull nginx:1.27"), [pin("nginx", "1.27")]);
+    assert_eq!(got("docker pull nginx:1.27"), [floating("nginx")]);
     assert!(got("docker compose up -d").is_empty() && got("npm install").is_empty());
+}
+
+#[test]
+fn optional_negated_and_unrelated_clauses_do_not_prove_conflicts() {
+    let doc = concat!(
+        "A GPU is not required.\n",
+        "A cloud account is optional.\n",
+        "A local account is required. Cloud deployments are also supported.\n",
+        "You should see a result.\n",
+    );
+    let text = delivered(LAB, doc, &["no-cloud-account", "no-gpu"]).unwrap();
+    assert!(text.contains("optional"), "{text}");
+    assert!(!text.contains("conflicts"), "{text}");
+}
+
+#[test]
+fn malformed_and_unguarded_digest_prefixes_stay_out_of_output() {
+    let short = "0123456789abcdefedcba9876543210abcdefabcd";
+    let full = "fedcba98765432100123456789abcdef1234567890abcdefabcdef0123456789";
+    assert_eq!(full.len(), 64);
+    assert!(render_token(TokenKind::Value, &format!("sha256:{full}")).is_none());
+    let doc = format!(
+        "\x60\x60\x60console\ndocker pull example/first@sha256:{short}\ndocker pull example/second@sha256:{full}\npip install demo==1.2.3\n\x60\x60\x60"
+    );
+    let text = delivered(LAB, &doc, &["linux"]).unwrap();
+    assert!(text.contains("install of \x60demo\x60"), "{text}");
+    assert!(
+        !text.contains(&short[..12]) && !text.contains(&full[..12]),
+        "{text}"
+    );
+    assert!(
+        !text.contains("example/first") && !text.contains("example/second"),
+        "{text}"
+    );
+}
+
+#[test]
+fn command_option_values_and_markup_examples_do_not_supply_installs_or_outcomes() {
+    for doc in [
+        "\x60\x60\x60console\npip install --timeout 60 demo==1.2.3\n\x60\x60\x60",
+        "\x60\x60\x60\x60markdown\n\x60\x60\x60console\npip install demo==1.2.3\n\x60\x60\x60\n\x60\x60\x60\x60",
+        "Never copy the words 'expected output' into the handout.",
+        "The phrase \"expected output\" appears in the handout.",
+        "> You should see a result.",
+        "    \x60pip install demo==1.2.3\x60",
+        "\x60pip install demo==1.2.3",
+        "<!--\nYou should see a result.\n-->",
+        "---\nYou should see a result.\n---",
+    ] {
+        assert!(delivered(LAB, doc, &["linux"]).is_none(), "{doc}");
+    }
+}
+
+#[test]
+fn a_gapped_read_and_an_over_budget_prelude_do_not_supply_evidence() {
+    let doc = "# Demo\n## Prerequisites\n- Configuration file.\nYou should see a result.";
+    let root = worktree(LAB, doc);
+    let cancel = AtomicBool::new(false);
+    assert!(
+        run(
+            root.path(),
+            LAB,
+            &[lines(LAB, doc, 1, 1), lines(LAB, doc, 3, 3)],
+            &["linux"],
+            STYLE,
+            &cancel,
+        )
+        .is_none()
+    );
+    let text = run(
+        root.path(),
+        LAB,
+        &[lines(LAB, doc, 3, 4)],
+        &["linux"],
+        STYLE,
+        &cancel,
+    )
+    .flatten()
+    .unwrap();
+    assert!(!text.contains("prerequisites"), "{text}");
+
+    let budget = ScanBudget::new(
+        StopToken::new(&cancel, None),
+        ScanLimits {
+            matches: 20,
+            bytes: 32,
+        },
+    );
+    let doc =
+        "An unobserved prelude longer than the remaining byte budget.\nYou should see a result.";
+    assert!(scan(LAB, doc, &[2], &audience(&["linux"]), &budget).is_none());
+}
+
+#[test]
+fn excess_visible_outcomes_are_counted() {
+    let doc: String = (1..=9)
+        .map(|step| format!("You should see result {step}.\n"))
+        .collect();
+    let text = delivered(LAB, &doc, &["linux"]).unwrap();
+    assert!(
+        text.contains(&at(LAB, 8)) && !text.contains(&at(LAB, 9)),
+        "{text}"
+    );
+    assert!(text.contains(", and 1 more"), "{text}");
 }
 
 #[test]

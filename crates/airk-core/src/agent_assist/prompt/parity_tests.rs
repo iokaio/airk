@@ -178,3 +178,19 @@ fn one_switch_enriches_only_its_reviewed_requests() {
     }
     assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
 }
+
+#[test]
+fn demo_request_refuses_unbound_and_negated_audiences() {
+    for prompt in [
+        "Plan a workshop. Not everyone lacks a GPU.",
+        "Prepare lunch for the workshop on Linux.",
+        "Prepare the room. Workshop on Linux.",
+        "Do not prepare a workshop for Linux.",
+    ] {
+        assert_eq!(super::demo_request(prompt), None, "{prompt}");
+    }
+    assert_eq!(
+        super::demo_request("Prepare a workshop for Linux without a GPU."),
+        Some(vec!["linux".to_owned(), "no-gpu".to_owned()]),
+    );
+}

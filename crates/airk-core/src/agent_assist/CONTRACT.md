@@ -2354,10 +2354,10 @@ required.
 default, in the A14 digest; with it the default digest is `a3241d6f0bfa2367`
 (re-pinned when sibling switches merge). The closed A14 intent `prepare_demo`
 is the `demo_checkpoints` detector of the A64 registry, after the existing
-detectors, and needs an empty ordinary intent. It accepts a direct request to
-prepare, plan, pick, run or teach a demo, demonstration, workshop, training,
-lab, tutorial or walkthrough (no negation in the three words before the verb)
-that states at least one closed audience constraint: `audience.no-cloud-account`
+detectors, and needs an empty ordinary intent. A positive clause opening with
+a request to prepare, plan, pick, run or teach a demo, workshop, lab or similar
+must state at least one closed audience constraint in the same clause. The
+supported constraints are `audience.no-cloud-account`
 (a negated `cloud account`), `audience.no-gpu` (a negated `GPU`),
 `audience.linux` or `audience.minutes-N` (1 to 600). The codes are the
 detector's selectors, validated by A14 and kept out of ranking terms; reported
@@ -2369,28 +2369,31 @@ The request installs an A64 task slot holding its audience codes for the turn
 and working root. After a completed read of a Markdown or text document with
 hash-verified returned lines (at most 400 lines of at most 4 KiB, a file of at
 most 256 KiB, read through A64's rooted evidence reader and reverified before
-admission), only the returned lines are reported:
+admission), only one contiguous span of returned lines can supply facts.
+Front matter and HTML markup that can hide text decline the fact. Blockquotes,
+indented examples and unknown command contexts supply no evidence.
 
 - prerequisites: prose lines with a closed cue (`requires`, `required`,
   `prerequisite`, `you need`, `needs`, `subscription`, `account`, `billing`,
-  `GPU`, `CUDA`, `Windows only`, `Linux`, `macOS`, `SDK`, `API key`) that no
-  negation precedes within four words, and list items under a prerequisites
-  heading, each marked optional when it says so;
+  `GPU`, `CUDA`, `Windows only`, `Linux`, `macOS`, `SDK`, `API key`) on
+  unnegated lines, and bullet items under an observed prerequisites heading.
+  An explicit optional marker withholds a conflict;
 - version pins: `dotnet add package`, `dotnet tool install`, `pip install`,
   `npm install`, `yarn add`, `pnpm add`, `cargo add`, `cargo install`, `go get`,
-  `gem install` and `docker pull` commands in fenced blocks or inline code, each
-  pinned to an exact version or digest, or unpinned (no version, a range,
-  `latest`); only package names and versions that are guarded A64 values are
-  shown, and a digest shows its algorithm and first twelve hex digits;
+  `gem install` and `docker pull` commands in shell fences or paired inline
+  code. Only closed option shapes and recognized version forms are reported.
+  Image tags are floating. A SHA-256 digest must have 64 lowercase hex digits,
+  and A64 must approve the full value before the output can show its first
+  twelve digits;
 - learner-visible outcomes: an `output`, `text`, `stdout`, `log`, `plaintext`
   or `result` fence opener, or a prose line with `you should see`, `should
   print`, `should report`, `should return`, `prints`, `expected output`, `ends
   with` or a similar closed cue.
 
 Fences are tracked by marker and length, so a fence shown inside a longer fence
-is not an opener. Conflicts come only from a closed table: an affirmed account,
-subscription or billing word with a cloud-provider word against `no cloud
-account`, `Windows only` against `Linux`, and `GPU` or `CUDA` against `no GPU`.
+is not an opener. The conflict table applies only to an explicit, unnegated
+requirement in a single clause. It pairs a cloud account with `no cloud
+account`, `Windows only` with `Linux`, and `GPU` or `CUDA` with `no GPU`.
 Delivery is fixed text, closed cue and audience labels, guarded package names
 and versions, and citations: the prerequisites, "prerequisite <x> at path:line
 conflicts with the stated audience constraint <y>", "install of <p> at path:line
@@ -2403,10 +2406,12 @@ findings of one kind, a fact over `hooks.addition.maxBytes`, a document without
 any finding, and any stale, unreadable, redirected or over-bound file deliver
 nothing. No Git metadata is read.
 
-Recorded exceptions: the documented product version is not compared with the
-repository's version; time budgets are echoed, not checked against step lengths;
-the start state is not exercised; a command's output comment inside a console
-block is not an outcome; facts are per document.
+Recorded exceptions include product version comparison, time estimates,
+execution from the stated start state, output comments in console blocks and
+facts requiring multiple documents. Unsupported option forms, ambiguous prose
+and digests refused by A64 are omitted. The public replay observes only a
+subset of the verified example, omitting the image declaration and later
+checkpoints.
 
 ## Decision A64: shared Bearing hook foundations
 

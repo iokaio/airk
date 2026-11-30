@@ -49,8 +49,6 @@ const MAX_PREREQUISITES: usize = 10;
 const MAX_INSTALLS: usize = 12;
 const MAX_OUTCOMES: usize = 8;
 const MAX_TOKEN_CHARS: usize = 80;
-/// How many words before a cue a negation cancels it.
-const NEGATION_REACH: usize = 4;
 const NEGATIONS: [&str; 10] = [
     "no", "not", "without", "never", "keyless", "none", "don't", "doesn't", "isn't", "cpu-only",
 ];
@@ -162,34 +160,47 @@ fn words(lower: &str) -> Vec<&str> {
         .collect()
 }
 
-/// Where `cue` (one or more words) occurs in `words` with no negation just before it.
-fn affirmed(words: &[&str], cue: &str) -> bool {
+fn contains_cue(words: &[&str], cue: &str) -> bool {
     let cue: Vec<&str> = cue.split(' ').collect();
-    words.windows(cue.len()).enumerate().any(|(at, window)| {
-        window == cue.as_slice()
-            && !words[at.saturating_sub(NEGATION_REACH)..at]
-                .iter()
-                .any(|w| NEGATIONS.contains(w))
-    })
+    words
+        .windows(cue.len())
+        .any(|window| window == cue.as_slice())
 }
 
 /// The closed cues of one prose line and its closed-table conflicts with the audience.
 fn prerequisite(line: u32, text: &str, listed: bool, audience: &[String]) -> Option<Prerequisite> {
     let lower = text.to_lowercase();
+    let lower = lower.replace('\u{2019}', "'");
     let w = words(&lower);
+    if w.iter().any(|word| NEGATIONS.contains(word)) {
+        return None;
+    }
     let mut cues: Vec<&'static str> = Vec::new();
     for (cue, label) in PREREQUISITE_CUES {
-        if affirmed(&w, cue) && !cues.contains(&label) {
+        if contains_cue(&w, cue) && !cues.contains(&label) {
             cues.push(label);
         }
     }
     if cues.is_empty() && !listed {
         return None;
     }
-    let has = |code: &str| audience.iter().any(|c| c == code);
+    let optional = w.contains(&"optional");
+    let mandatory = !optional
+        && ![". ", ", ", ";", " but ", " or ", " and "]
+            .iter()
+            .any(|separator| lower.contains(separator))
+        && (cues.iter().any(|cue| {
+            matches!(
+                *cue,
+                "requires" | "required" | "prerequisite" | "you need" | "needs"
+            )
+        }) || w.starts_with(&["windows", "only"])
+            || w.starts_with(&["windows-only"])
+            || w.starts_with(&["only", "on", "windows"]));
+    let has = |code: &str| mandatory && audience.iter().any(|c| c == code);
     let mut conflicts = Vec::new();
     if has("no-cloud-account")
-        && ACCOUNT_WORDS.iter().any(|word| affirmed(&w, word))
+        && ACCOUNT_WORDS.iter().any(|word| w.contains(word))
         && PROVIDER_WORDS.iter().any(|word| w.contains(word))
     {
         conflicts.push(("cloud account", "no cloud account"));
@@ -200,10 +211,6 @@ fn prerequisite(line: u32, text: &str, listed: bool, audience: &[String]) -> Opt
     if has("no-gpu") && (cues.contains(&"GPU") || cues.contains(&"CUDA")) {
         conflicts.push(("GPU", "no GPU"));
     }
-    let optional = lower
-        .trim_start_matches(['-', '*', ' '])
-        .starts_with("optional")
-        || lower.contains("(optional)");
     Some(Prerequisite {
         line,
         cues,
@@ -223,21 +230,22 @@ fn token(text: &str) -> Option<String> {
     .then(|| text.to_owned())
 }
 
-/// An exact version, not a range, a tag such as `latest` or a wildcard.
+/// The narrow supported version spelling uses one to three numeric components.
 fn exact(version: &str) -> bool {
-    version
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_digit() || c == 'v')
-        && version.chars().any(|c| c.is_ascii_digit())
-        && !version.contains(['*', '<', '>', '^', '~', ','])
+    let version = version.strip_prefix('v').unwrap_or(version);
+    (1..=3).contains(&version.split('.').count())
+        && version
+            .split('.')
+            .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-fn short(version: &str) -> String {
-    match version.strip_prefix("sha256:") {
-        Some(hex) if hex.len() > 12 => format!("sha256:{}\u{2026}", &hex[..12]),
-        _ => version.to_owned(),
-    }
+fn sha256(version: &str) -> Option<&str> {
+    let hex = version.strip_prefix("sha256:")?;
+    (hex.len() == 64
+        && hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)))
+    .then_some(hex)
 }
 
 /// The value after `flag` in `args`, as in `--version 1.2.3`.
@@ -251,43 +259,64 @@ fn flag_value<'a>(args: &[&'a str], flags: &[&str]) -> Option<&'a str> {
         })
 }
 
-/// Positional arguments: not a flag and not a flag's value.
-fn positional<'a>(args: &[&'a str], valued: &[&str]) -> Vec<&'a str> {
+/// Extract positionals only when all options have a known arity.
+fn positional<'a>(args: &[&'a str], valued: &[&str]) -> Option<Vec<&'a str>> {
     let mut found = Vec::new();
-    let mut skip = false;
-    for arg in args {
-        if skip {
-            skip = false;
+    let mut args = args.iter().copied();
+    while let Some(arg) = args.next() {
+        if !arg.starts_with('-') {
+            found.push(arg);
             continue;
         }
-        if arg.starts_with('-') {
-            skip = valued.contains(arg);
-            continue;
+        let (flag, inline) = arg
+            .split_once('=')
+            .map_or((arg, None), |(flag, value)| (flag, Some(value)));
+        if !valued.contains(&flag) {
+            return None;
         }
-        found.push(*arg);
+        let value = inline.or_else(|| args.next())?;
+        if value.is_empty() || value.starts_with('-') {
+            return None;
+        }
     }
-    found
+    Some(found)
 }
 
 /// The package installs of one command line, each with its exact pin if any.
-fn installs(line: u32, command: &str) -> Vec<Install> {
+fn installs(line: u32, command: &str) -> Option<Vec<Install>> {
     let command = command
         .trim()
         .trim_start_matches("$ ")
         .trim_start_matches("> ")
         .trim_start_matches("PS> ")
         .trim_start_matches("sudo ");
+    if command.contains([';', '|', '&', '$', '\\', '(', ')']) {
+        return None;
+    }
     let parts: Vec<&str> = command
         .split_whitespace()
         .take_while(|p| !matches!(*p, "&&" | "||" | "|" | ";" | "#"))
         .collect();
+    let pip_command = matches!(
+        parts.first(),
+        Some(&("pip" | "pip3" | "python" | "python3" | "py" | "uv"))
+    );
+    let image_command = matches!(parts.first(), Some(&("docker" | "podman")));
     let mut found = Vec::new();
     let mut push = |package: &str, version: Option<&str>| {
         if let Some(package) = token(package) {
-            let version = version
-                .filter(|v| exact(v.trim_start_matches("sha256:")) || v.starts_with("sha256:"))
-                .and_then(token)
-                .map(|v| short(&v));
+            let version = match version {
+                None | Some("latest") => None,
+                Some(value) if value.contains(['*', '<', '>', '^', '~', ',']) => None,
+                Some(value)
+                    if (image_command && sha256(value).is_some())
+                        || (exact(value) && (value.split('.').count() == 3 || pip_command)) =>
+                {
+                    let Some(value) = token(value) else { return };
+                    Some(value)
+                }
+                Some(_) => return,
+            };
             found.push(Install {
                 line,
                 package,
@@ -305,25 +334,26 @@ fn installs(line: u32, command: &str) -> Vec<Install> {
     };
     match parts.as_slice() {
         ["dotnet", "add", rest @ ..] => {
-            let rest = rest.strip_prefix(&["package"][..]).or_else(|| {
-                rest.iter()
-                    .position(|p| *p == "package")
-                    .map(|at| &rest[at + 1..])
-            });
-            if let Some(rest) = rest
-                && let Some(package) = rest.first()
-            {
-                push(package, flag_value(rest, &["--version", "-v"]));
+            let args = match rest {
+                ["package", args @ ..] => args,
+                [project, "package", args @ ..] if project.ends_with(".csproj") => args,
+                _ => return None,
+            };
+            let packages = positional(args, &["--version", "-v"])?;
+            if let [package] = packages.as_slice() {
+                push(package, flag_value(args, &["--version", "-v"]));
             }
         }
         ["dotnet", "tool", "install", rest @ ..] | ["cargo", "install", rest @ ..] => {
-            let valued = ["--version", "--vers", "-v", "--tool-path", "--root"];
-            for package in positional(rest, &valued) {
+            let valued = ["--version", "--vers", "--tool-path", "--root"];
+            let packages = positional(rest, &valued)?;
+            if let [package] = packages.as_slice() {
                 push(package, flag_value(rest, &["--version", "--vers"]));
             }
         }
         ["gem", "install", rest @ ..] => {
-            for package in positional(rest, &["-v", "--version"]) {
+            let packages = positional(rest, &["-v", "--version"])?;
+            if let [package] = packages.as_slice() {
                 push(package, flag_value(rest, &["-v", "--version"]));
             }
         }
@@ -331,23 +361,28 @@ fn installs(line: u32, command: &str) -> Vec<Install> {
         | ["yarn" | "pnpm", "add", rest @ ..]
         | ["cargo", "add", rest @ ..]
         | ["go", "get" | "install", rest @ ..] => {
-            for spec in positional(rest, &["--registry", "--features", "-F"]) {
+            for spec in positional(rest, &["--registry", "--features", "-F"])? {
                 // `name@version`, keeping a leading scope such as `@org/name`.
                 let (scope, body) = spec.strip_prefix('@').map_or(("", spec), |b| ("@", b));
                 match body.split_once('@') {
-                    Some((name, version)) => push(&format!("{scope}{name}"), Some(version)),
+                    Some((name, version)) => push(
+                        &format!("{scope}{name}"),
+                        (parts[0] != "cargo").then_some(version),
+                    ),
                     None => push(spec, None),
                 }
             }
         }
         ["docker" | "podman", "pull", rest @ ..] => {
-            if let Some(image) = positional(rest, &["--platform"]).first() {
+            let images = positional(rest, &["--platform"])?;
+            if let [image] = images.as_slice() {
                 if let Some((name, digest)) = image.split_once('@') {
+                    sha256(digest)?;
                     push(name, Some(digest));
                 } else if let Some((name, tag)) = image.rsplit_once(':')
                     && !tag.contains('/')
                 {
-                    push(name, Some(tag).filter(|t| *t != "latest"));
+                    push(name, None);
                 } else {
                     push(image, None);
                 }
@@ -355,7 +390,7 @@ fn installs(line: u32, command: &str) -> Vec<Install> {
         }
         p if pip(p).is_some() => {
             let rest = &p[pip(p).unwrap_or(p.len())..];
-            for spec in positional(rest, &["-r", "-c", "-e", "--index-url", "-i", "--target"]) {
+            for spec in positional(rest, &["-r", "-c", "-e", "--index-url", "-i", "--target"])? {
                 if spec.contains('/') || spec.starts_with('.') {
                     continue;
                 }
@@ -373,54 +408,83 @@ fn installs(line: u32, command: &str) -> Vec<Install> {
         }
         _ => {}
     }
-    found
+    Some(found)
 }
 
-fn inline_code(line: &str) -> Vec<&str> {
-    line.split('`').skip(1).step_by(2).collect()
+fn inline_code(line: &str) -> impl Iterator<Item = &str> {
+    let mut after = line.split('`');
+    after.next();
+    std::iter::from_fn(move || {
+        let code = after.next()?;
+        after.next()?;
+        (!code.is_empty()).then_some(code)
+    })
 }
 
 fn heading(line: &str) -> Option<String> {
     let line = line.trim_start();
-    line.starts_with('#')
-        .then(|| line.trim_start_matches('#').trim().to_lowercase())
+    let rest = line.trim_start_matches('#');
+    let markers = line.len() - rest.len();
+    ((1..=6).contains(&markers) && rest.starts_with([' ', '\t']))
+        .then(|| rest.trim().to_lowercase())
 }
 
 /// A fence opener or closer: its marker character, length and whether it carries no info string.
 fn fence_marker(line: &str) -> Option<(char, usize, bool)> {
+    if line.starts_with("    ") || line.starts_with('\t') {
+        return None;
+    }
     let line = line.trim_start();
     let marker = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let length = line.chars().take_while(|c| *c == marker).count();
     (length >= 3).then(|| (marker, length, line[length..].trim().is_empty()))
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Fence {
-    Open,
-    Inside,
-    Close,
+#[derive(Clone, Copy)]
+enum LineRole {
     Prose,
+    Command,
+    OutputOpening,
+    Inert,
 }
 
-/// Each line's fence role. A closer must use the opener's marker, be at least as long and carry no
-/// info string.
-fn fences(lines: &[&str]) -> Vec<Fence> {
-    let mut open: Option<(char, usize)> = None;
-    lines
-        .iter()
-        .map(|raw| match (open, fence_marker(raw)) {
+#[derive(Default)]
+struct Fences {
+    open: Option<(char, usize, LineRole)>,
+}
+
+impl Fences {
+    fn advance(&mut self, raw: &str) -> LineRole {
+        match (self.open, fence_marker(raw)) {
             (None, Some((marker, length, _))) => {
-                open = Some((marker, length));
-                Fence::Open
+                let info = raw.trim_start()[length..].trim_start();
+                let lang = info.split([' ', ',', '{']).next().unwrap_or("");
+                let commands = matches!(
+                    lang,
+                    "console" | "shell" | "sh" | "bash" | "powershell" | "pwsh" | "ps1" | "zsh"
+                );
+                let kind = if commands {
+                    LineRole::Command
+                } else {
+                    LineRole::Inert
+                };
+                self.open = Some((marker, length, kind));
+                if OUTPUT_FENCES.contains(&lang) {
+                    LineRole::OutputOpening
+                } else {
+                    LineRole::Inert
+                }
             }
-            (Some((marker, length)), Some((m, l, bare))) if m == marker && l >= length && bare => {
-                open = None;
-                Fence::Close
+            (Some((marker, length, _)), Some((m, l, bare)))
+                if m == marker && l >= length && bare =>
+            {
+                self.open = None;
+                LineRole::Inert
             }
-            (Some(_), _) => Fence::Inside,
-            (None, None) => Fence::Prose,
-        })
-        .collect()
+            (Some((_, _, kind)), _) => kind,
+            (None, None) => LineRole::Prose,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -436,73 +500,83 @@ fn scan(
     audience: &[String],
     budget: &ScanBudget<'_>,
 ) -> Option<Scanned> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    if numbers.len() > MAX_SPAN_LINES
-        || numbers.iter().any(|n| {
-            lines
-                .get(*n as usize - 1)
-                .is_none_or(|l| l.len() > MAX_LINE_BYTES)
-        })
-    {
+    let first = *numbers.first()?;
+    let last = *numbers.last()?;
+    if numbers.len() > MAX_SPAN_LINES {
         return Some(Scanned::Over);
     }
-    let roles = fences(&lines);
-    // Prerequisite sections over the whole file, so a returned range that starts inside a section
-    // is read correctly.
-    let mut listed = vec![false; lines.len()];
-    let mut section = false;
-    for (index, raw) in lines.iter().enumerate() {
-        if roles[index] != Fence::Prose {
-            continue;
-        }
-        if let Some(title) = heading(raw) {
-            section = PREREQUISITE_HEADINGS.iter().any(|h| title.contains(h));
-            continue;
-        }
-        let item = raw.trim_start();
-        listed[index] = section
-            && (item.starts_with(['-', '*', '+'])
-                || item.chars().next().is_some_and(|c| c.is_ascii_digit()));
+    if first == 0 || last.checked_sub(first)? as usize + 1 != numbers.len() {
+        return None;
     }
     let mut found = Found {
         path: path.to_owned(),
-        span: (*numbers.first()?, *numbers.last()?),
+        span: (first, last),
         audience: audience.to_vec(),
         prerequisites: Vec::new(),
         installs: Vec::new(),
         outcomes: Vec::new(),
     };
-    for number in budget.iter(numbers) {
-        let number = *number.ok()?;
-        let index = number as usize - 1;
-        let raw = lines[index].trim_end_matches('\r');
+    let mut fences = Fences::default();
+    let mut section = false;
+    for (index, raw) in text.split('\n').take(last as usize).enumerate() {
+        let number = index as u32 + 1;
         budget.charge_bytes(raw.len()).ok()?;
-        match roles[index] {
-            Fence::Open => {
-                let info = raw
-                    .trim()
-                    .trim_start_matches(['`', '~'])
-                    .trim()
-                    .to_lowercase();
-                let kind = info.split([' ', ',', '{']).next().unwrap_or("");
-                if OUTPUT_FENCES.contains(&kind) {
-                    found.outcomes.push(number);
-                }
-            }
-            Fence::Inside => found.installs.extend(installs(number, raw)),
-            Fence::Close => {}
-            Fence::Prose => {
-                if heading(raw).is_some() {
+        let raw = raw.trim_end_matches('\r');
+        let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
+        if (index == 0 && matches!(trimmed.trim_end(), "---" | "+++"))
+            || raw.contains("<!--")
+            || raw.contains("-->")
+            || trimmed.starts_with('<')
+        {
+            return None;
+        }
+        let role = fences.advance(raw);
+        if number < first {
+            continue;
+        }
+        budget.charge_matches(1).ok()?;
+        if raw.len() > MAX_LINE_BYTES {
+            return Some(Scanned::Over);
+        }
+        match role {
+            LineRole::OutputOpening => found.outcomes.push(number),
+            LineRole::Command => found
+                .installs
+                .extend(installs(number, raw).unwrap_or_default()),
+            LineRole::Inert => {}
+            LineRole::Prose => {
+                if raw.starts_with("    ") || raw.starts_with('\t') || trimmed.starts_with('>') {
                     continue;
                 }
-                for code in inline_code(raw) {
-                    found.installs.extend(installs(number, code));
+                if let Some(title) = heading(raw) {
+                    section = PREREQUISITE_HEADINGS
+                        .iter()
+                        .any(|tag| title.trim_end_matches(['s', ':']) == *tag);
+                    continue;
                 }
-                let lower = raw.to_lowercase();
-                if OUTCOME_CUES.iter().any(|cue| lower.contains(cue)) {
+                if !raw.contains("``") {
+                    for code in inline_code(raw) {
+                        budget.token().checkpoint().ok()?;
+                        found
+                            .installs
+                            .extend(installs(number, code).unwrap_or_default());
+                    }
+                }
+                let prose = raw
+                    .split(['`', '"', '\u{201c}', '\u{201d}'])
+                    .next()?
+                    .to_lowercase();
+                let w = words(&prose);
+                if !w.iter().any(|word| NEGATIONS.contains(word))
+                    && OUTCOME_CUES.iter().any(|cue| contains_cue(&w, cue))
+                {
                     found.outcomes.push(number);
                 }
-                if let Some(item) = prerequisite(number, raw, listed[index], audience) {
+                let listed = section
+                    && ["- ", "* ", "+ "]
+                        .iter()
+                        .any(|prefix| trimmed.starts_with(prefix));
+                if let Some(item) = prerequisite(number, &prose, listed, audience) {
                     found.prerequisites.push(item);
                 }
             }
@@ -543,17 +617,13 @@ fn push_audience(text: &mut FactText, code: &str) -> Option<()> {
 /// An install's version: a digest as its algorithm and first twelve hex digits, otherwise the
 /// version itself as a guarded value.
 fn push_version(text: &mut FactText, version: &str) -> Option<()> {
-    match version.strip_prefix("sha256:") {
-        Some(hex) => {
-            let short: String = hex.chars().take(12).collect();
-            if short.len() < 12 || !short.bytes().all(|b| b.is_ascii_hexdigit()) {
-                return None;
-            }
-            text.literal("sha256:")?;
-            text.push(&render_token(TokenKind::Value, &short)?)?;
-            text.literal("\u{2026}")
-        }
-        None => text.push(&render_token(TokenKind::Value, version)?),
+    let guarded = render_token(TokenKind::Value, version)?;
+    if let Some(hex) = sha256(version) {
+        text.literal("sha256:")?;
+        text.push(&render_token(TokenKind::Value, &hex[..12])?)?;
+        text.literal("\u{2026}")
+    } else {
+        text.push(&guarded)
     }
 }
 
@@ -563,7 +633,7 @@ fn renderable(install: &Install) -> bool {
         && install
             .version
             .as_deref()
-            .is_none_or(|v| v.starts_with("sha256:") || render_token(TokenKind::Value, v).is_some())
+            .is_none_or(|value| render_token(TokenKind::Value, value).is_some())
 }
 
 fn render(found: &Found, style: Style) -> Option<FactText> {
@@ -711,6 +781,12 @@ fn render(found: &Found, style: Style) -> Option<FactText> {
                 text.literal(", ")?;
             }
             cite(&mut text, *line)?;
+        }
+        let more = found.outcomes.len().saturating_sub(MAX_OUTCOMES);
+        if more > 0 {
+            text.literal(", and ")?;
+            count(&mut text, more)?;
+            text.literal(" more")?;
         }
     }
     text.literal("\nThese are the document's stated facts; choosing the example is left to you.")?;

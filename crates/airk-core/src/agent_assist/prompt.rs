@@ -1347,55 +1347,98 @@ fn audience_code(code: &str) -> bool {
 /// or a length in minutes. Reported and quoted text is opaque here.
 fn demo_request(keywords: &str) -> Option<Vec<String>> {
     let lower = keywords.to_ascii_lowercase();
-    let words: Vec<&str> = lower
-        .split(|c: char| c.is_whitespace() || matches!(c, ',' | ';' | '.' | '?' | '!' | '(' | ')'))
-        .filter(|w| !w.is_empty())
-        .collect();
-    let negation = |w: &&str| {
-        matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "no" | "nobody" | "none" | "lacks")
-    };
-    let object = |w: &str| {
-        matches!(
-            w,
-            "demo" | "demos" | "demonstration" | "workshop" | "training" | "lab" | "tutorial"
-                | "walkthrough"
-        )
-    };
-    let requested = words.iter().enumerate().any(|(at, w)| {
-        let verb = matches!(
-            *w,
-            "prepare" | "plan" | "build" | "design" | "draft" | "pick" | "choose" | "create"
-                | "running" | "run" | "giving" | "give" | "teaching" | "teach" | "hosting"
-        );
-        verb && !words[at.saturating_sub(3)..at].iter().any(negation)
-            && words[at + 1..].iter().take(8).any(|w| object(w))
-    });
-    if !requested {
-        return None;
-    }
-    let negated_before = |at: usize| words[at.saturating_sub(4)..at].iter().any(negation);
-    let mut codes = Vec::new();
-    for (at, w) in words.iter().enumerate() {
-        let code = match *w {
-            "account" | "accounts" if at > 0 && words[at - 1] == "cloud" && negated_before(at - 1) => {
-                Some("no-cloud-account".to_owned())
+    for clause in lower.split(['.', '?', '!', ';', '\n']) {
+        if clause.contains("airk-opaque-request-text") {
+            continue;
+        }
+        let words: Vec<&str> = clause
+            .split(|c: char| c.is_whitespace() || matches!(c, ',' | '(' | ')'))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let mut request = words.as_slice();
+        for prefix in [
+            &["please"][..],
+            &["can", "you"],
+            &["could", "you"],
+            &["please"],
+        ] {
+            if let Some(rest) = request.strip_prefix(prefix) {
+                request = rest;
             }
-            "gpu" | "gpus" if negated_before(at) => Some("no-gpu".to_owned()),
-            "linux" if !negated_before(at) => Some("linux".to_owned()),
-            _ => w
-                .strip_suffix("-minute")
-                .or_else(|| w.strip_suffix("-minutes"))
-                .or_else(|| matches!(words.get(at + 1), Some(&"minute" | &"minutes")).then_some(*w))
-                .filter(|n| n.parse::<u32>().is_ok())
-                .map(|n| format!("minutes-{}", n.trim_start_matches('0'))),
+        }
+        let [
+            "prepare" | "plan" | "build" | "design" | "draft" | "pick" | "choose" | "create"
+            | "run" | "give" | "teach" | "host",
+            rest @ ..,
+        ] = request
+        else {
+            continue;
         };
-        if let Some(code) = code.filter(|c| audience_code(c))
-            && !codes.contains(&code)
-        {
-            codes.push(code);
+        let rest = match rest {
+            ["a" | "an" | "the", rest @ ..] => rest,
+            rest => rest,
+        };
+        let object = rest.iter().skip_while(|word| {
+            matches!(**word, "brief" | "short" | "hands-on" | "linux")
+                || word
+                    .strip_suffix("-minute")
+                    .is_some_and(|n| n.parse::<u32>().is_ok())
+        });
+        if !object.take(1).any(|word| {
+            matches!(
+                *word,
+                "demo"
+                    | "demonstration"
+                    | "workshop"
+                    | "training"
+                    | "lab"
+                    | "tutorial"
+                    | "walkthrough"
+            )
+        }) || words.iter().any(|word| {
+            matches!(
+                *word,
+                "not" | "don't" | "dont" | "never" | "lacks" | "unless" | "instead"
+            )
+        }) {
+            continue;
+        }
+
+        let mut codes = Vec::new();
+        for (at, w) in words.iter().enumerate() {
+            let before = |n: usize| at.checked_sub(n).map(|i| words[i]);
+            let modifier = |n: usize| {
+                matches!(before(n), Some("no" | "without"))
+                    || (matches!(before(n), Some("a" | "an")) && before(n + 1) == Some("without"))
+            };
+            let code = match *w {
+                "account" | "accounts" if before(1) == Some("cloud") && modifier(2) => {
+                    Some("no-cloud-account".to_owned())
+                }
+                "gpu" | "gpus" if modifier(1) => Some("no-gpu".to_owned()),
+                "linux" if matches!(before(1), Some("for" | "on" | "a" | "the")) => {
+                    Some("linux".to_owned())
+                }
+                _ => w
+                    .strip_suffix("-minute")
+                    .or_else(|| w.strip_suffix("-minutes"))
+                    .or_else(|| {
+                        matches!(words.get(at + 1), Some(&"minute" | &"minutes")).then_some(*w)
+                    })
+                    .filter(|n| n.parse::<u32>().is_ok())
+                    .map(|n| format!("minutes-{}", n.trim_start_matches('0'))),
+            };
+            if let Some(code) = code.filter(|c| audience_code(c))
+                && !codes.contains(&code)
+            {
+                codes.push(code);
+            }
+        }
+        if !codes.is_empty() {
+            return Some(codes);
         }
     }
-    (!codes.is_empty()).then_some(codes)
+    None
 }
 
 fn prose_edit_request(lower: &str) -> bool {
