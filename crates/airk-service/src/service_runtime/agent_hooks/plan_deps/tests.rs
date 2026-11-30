@@ -1,14 +1,17 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::super::budget::StopToken;
 use super::*;
-use airk_core::agent_assist::hook::line_sha256;
+use airk_core::agent_assist::tools::FIND_SCHEMA;
 use serde_json::json;
 use std::sync::atomic::AtomicBool;
 
 const DOC: &str = "docs/plan.md";
 const EXTERNAL: &str = "docs/handoff.md";
 const HEADER: &str = "| ID | Status | Prerequisites | Completion |\n| --- | --- | --- | --- |\n";
-const STYLE: Style = Style { wiki: false, max_bytes: 8192 };
+const STYLE: Style = Style {
+    wiki: false,
+    max_bytes: 8192,
+};
 
 fn put(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -66,7 +69,9 @@ fn a_status_source_cannot_be_borrowed_from_another_table_or_heading() {
         "# Past migration\n\n{HEADER}| Step 1 | done | - | test `smoke` passes |\n\n# Active migration\n\n{HEADER}| Step 2 | pending | after Step 1 | - |\n"
     );
     assert!(review(&text).is_none());
-    let text = format!("# Active migration\n\n## Step 1 complete\n\n{HEADER}| Step 2 | pending | after Step 1 | - |\n");
+    let text = format!(
+        "# Active migration\n\n## Step 1 complete\n\n{HEADER}| Step 2 | pending | after Step 1 | - |\n"
+    );
     assert!(review(&text).is_none());
     let text = format!(
         "# Active\n\n{HEADER}| P1 | done | - | - |\n| P1 | pending | - | - |\n| P2 | pending | after P1 | - |\n"
@@ -76,15 +81,27 @@ fn a_status_source_cannot_be_borrowed_from_another_table_or_heading() {
 
 #[test]
 fn prose_conflicts_checklists_and_alternative_dependencies_cannot_certify_status() {
-    for cell in ["last completed run", "done, review not complete", "pending. tests still required", "[x]"] {
-        let text = format!("# Plan\n\n{HEADER}| P2 | open | after P1 | - |\n| P1 | {cell} | - | - |\n");
+    for cell in [
+        "last completed run",
+        "done, review not complete",
+        "pending. tests still required",
+        "[x]",
+    ] {
+        let text =
+            format!("# Plan\n\n{HEADER}| P2 | open | after P1 | - |\n| P1 | {cell} | - | - |\n");
         assert!(review(&text).is_none(), "{cell}");
     }
     let old = "# Plan\n\n- [x] P1: reviewer approval not complete.\n- P2: runs after P1.\n";
     assert!(review(old).is_none());
-    for dep in ["after P1 or P2", "after P1 if enabled", "does not depend on P1", "\"requires P1\""] {
-        let text =
-            format!("# Plan\n\n{HEADER}| P3 | open | {dep} | - |\n| P1 | pending | - | - |\n| P2 | done | - | - |\n");
+    for dep in [
+        "after P1 or P2",
+        "after P1 if enabled",
+        "does not depend on P1",
+        "\"requires P1\"",
+    ] {
+        let text = format!(
+            "# Plan\n\n{HEADER}| P3 | open | {dep} | - |\n| P1 | pending | - | - |\n| P2 | done | - | - |\n"
+        );
         assert!(review(&text).is_none(), "{dep}");
     }
 }
@@ -96,7 +113,14 @@ fn unrelated_test_words_and_mixed_durations_do_not_become_evidence() {
     );
     let fact = review(&text).unwrap();
     assert!(fact.contains("P1 `docs/plan.md:6` is marked complete"));
-    for unsupported in ["criterion", "no observable", "hours", "days", "duration", "logs/run.md"] {
+    for unsupported in [
+        "criterion",
+        "no observable",
+        "hours",
+        "days",
+        "duration",
+        "logs/run.md",
+    ] {
         assert!(!fact.contains(unsupported), "{fact}");
     }
 }
@@ -113,27 +137,41 @@ fn reply(id: &str, hit: Value) -> Value {
 fn incomplete_index_envelopes_refuse_before_resolving_paths() {
     let id = "P1";
     let hit = result(EXTERNAL);
-    let good = reply(id, hit.clone());
-    assert_eq!(docs_of(good.clone(), id), Some(BTreeSet::from([EXTERNAL.to_owned()])));
+    let mut good = reply(id, hit.clone());
+    good["request_id"] = json!("synthetic-request");
+    good["read_scope"] = json!("current");
+    good["scope_observation"] = json!({});
+    let stop = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&stop, None), DISCOVERY);
+    assert_eq!(
+        docs_of(good.clone(), id, &budget),
+        Some(BTreeSet::from([EXTERNAL.to_owned()]))
+    );
     for (field, value) in [
         ("outcome", json!("not_indexed")),
         ("limit_reached", json!("time")),
         ("dropped", json!(1)),
         ("total", json!(0)),
         ("total", json!(2)),
-        ("results", json!([{"line":5,"kind":"text","role":"document","live":"current"}])),
+        (
+            "results",
+            json!([{"line":5,"kind":"text","role":"document","live":"current"}]),
+        ),
         ("results", json!([result("docs/api_key_handoff.md")])),
-        ("results", json!([{"path":EXTERNAL,"line":5,"kind":"text","role":"document","live":"moved"}])),
+        (
+            "results",
+            json!([{"path":EXTERNAL,"line":5,"kind":"text","role":"document","live":"moved"}]),
+        ),
         ("query", json!("P9")),
     ] {
         let mut partial = good.clone();
         partial[field] = value;
-        assert!(docs_of(partial, id).is_none(), "{field}");
+        assert!(docs_of(partial, id, &budget).is_none(), "{field}");
     }
     let mut full = good;
     full["results"] = json!(vec![hit; SEARCH_LIMIT]);
     full["total"] = json!(SEARCH_LIMIT);
-    assert!(docs_of(full, id).is_none());
+    assert!(docs_of(full, id, &budget).is_none());
 }
 
 #[test]
@@ -141,15 +179,20 @@ fn only_the_explicitly_linked_and_confirmed_external_row_can_answer() {
     let text = format!("# Plan\n\n{HEADER}| P2 | open | after [P1](handoff.md) | - |\n");
     let folder = worktree(&text);
     let plan = plan(folder.path(), &text).unwrap();
-    let pending = format!("# Handoff\n\n{HEADER}| P1 | pending | - | test `handoff_check` passes |\n");
+    let pending =
+        format!("# Handoff\n\n{HEADER}| P1 | pending | - | test `handoff_check` passes |\n");
     let unrelated = format!("# Other\n\n{HEADER}| P1 | done | - | test `other_check` passes |\n");
     put(folder.path(), EXTERNAL, &pending);
     put(folder.path(), "docs/other.md", &unrelated);
-    let mut candidates = Candidates::from([("P1".into(), BTreeSet::from(["docs/other.md".into()]))]);
+    let mut candidates =
+        Candidates::from([("P1".into(), BTreeSet::from(["docs/other.md".into()]))]);
     assert!(finish(folder.path(), &plan, &candidates).is_none());
     candidates.get_mut("P1").unwrap().insert(EXTERNAL.into());
     let got = finish(folder.path(), &plan, &candidates).unwrap();
-    assert!(got.contains("P1 `docs/handoff.md:5` is marked pending"), "{got}");
+    assert!(
+        got.contains("P1 `docs/handoff.md:5` is marked pending"),
+        "{got}"
+    );
     assert!(!got.contains("docs/other.md"));
     put(folder.path(), EXTERNAL, &format!("{pending}\n{unrelated}"));
     assert!(finish(folder.path(), &plan, &candidates).is_none());
@@ -175,6 +218,12 @@ fn inert_or_uncertain_markup_cannot_supply_a_ledger() {
 }
 
 #[test]
+fn text_hidden_on_a_live_ledger_line_cannot_supply_a_status() {
+    let text = format!("{HEADER}| P2 | open | after P1 | - |\n| P1 | <!-- pending --> | - | - |\n");
+    assert!(review(&text).is_none());
+}
+
+#[test]
 fn bounds_and_cancellation_refuse_dense_rows_and_long_lines() {
     let repeated = "after P1, ".repeat(600);
     let body = format!("{HEADER}| P2 | open | {repeated}P1 | - |\n| P1 | pending | - | - |\n");
@@ -187,7 +236,10 @@ fn bounds_and_cancellation_refuse_dense_rows_and_long_lines() {
     let budget = ScanBudget::new(StopToken::new(&stop, None), DISCOVERY);
     assert!(plan_bounded(folder.path(), &[whole(&text)], &budget).is_none());
     let stop = AtomicBool::new(false);
-    let tiny = ScanLimits { matches: 3, ..DISCOVERY };
+    let tiny = ScanLimits {
+        matches: 3,
+        ..DISCOVERY
+    };
     let budget = ScanBudget::new(StopToken::new(&stop, None), tiny);
     assert!(plan_bounded(folder.path(), &[whole(&text)], &budget).is_none());
 }
@@ -213,7 +265,9 @@ fn stale_plan_or_unobserved_dependent_row_refuse() {
 
 #[test]
 fn credential_canary_is_omitted_from_an_emitted_fact() {
-    let text = format!("{HEADER}| P2 | open | after P1 | - |\n| P1 | pending | - | test `SECRET_CANARY` passes |\n");
+    let text = format!(
+        "{HEADER}| P2 | open | after P1 | - |\n| P1 | pending | - | test `SECRET_CANARY` passes |\n"
+    );
     let got = review(&text).unwrap();
     assert!(got.contains("is marked pending"));
     assert!(!got.contains("CANARY") && !got.contains("criterion"));

@@ -4216,7 +4216,7 @@ mod tests {
     #[test]
     fn plan_implementation_intent_requires_an_explicit_positive_plan_sentence() {
         for prompt in [
-            "We're working on moving Matrix out of the Server repo. Plan the next step for the Matrix transfer in munarium at 9948345d1d148525f644bc4b8bc5e6da9cf73ca0, and give an order of work and how long it should take.",
+            "We're moving the indexer out of the server library. Plan the next step for the transfer, and give an order of work and how long it should take.",
             "Please plan the implementation of the importer.",
             "Can you plan the rollout?",
         ] {
