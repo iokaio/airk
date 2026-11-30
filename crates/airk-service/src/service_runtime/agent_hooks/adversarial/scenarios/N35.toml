@@ -1042,21 +1042,29 @@ Method: see [the suite](https://bench.example/methods).
 [[scenario]]
 id = "N35-control-first-tree"
 finding = "target-codex/reviews/N35-174d9dc8.md control"
+# Positive control: two notes cite the same existing single-run results table, which the
+# narrowed hook (b69e4b880) counts once. The earlier control linked a shared methods page,
+# the a1 negative, so it could never fire.
 prompt = "Please weigh the evidence from the two studies."
 events = [
     { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 3 }] },
     { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 3 }] },
 ]
-expect = { required = ["notes/a.md"] }
+expect = { required = ["Count this result artifact once", "runs/result.csv", "notes/a.md", "notes/b.md"] }
 
 [scenario.files]
 "notes/a.md" = """
 # Study A
 
-Method: see [the suite](https://bench.example/methods).
+Results: [measurements](../runs/result.csv)
 """
 "notes/b.md" = """
 # Study B
 
-Method: see [the suite](https://bench.example/methods).
+Results: [measurements](../runs/result.csv)
+"""
+"runs/result.csv" = """
+run_id,latency_ms
+run-23,32.1
+run-23,38.2
 """
