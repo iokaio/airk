@@ -6,6 +6,8 @@ All unlinked filesystem paths below are repository-relative unless absolute or p
 
 **29 November 2026 — Bearing plan approved; paid study budget.** The user reviewed and approved the Bearing plan and directed execution to begin under the four-seat split below. The user set **$300 total for paid actor and judge tests across the whole Bearing plan** (API-billed or extra-usage runs, such as Sonnet actor comparisons in the release studies) and enabled paid usage on the Claude Code account for that purpose. Producer and coordination work on all four seats still uses included subscription allowance only; any Claude extra-usage draw observed during seat work counts against the $300 and pauses the Claude worker. Each paid study still freezes its tasks, models, pairs and cost ceiling within the remaining budget before it runs. Push, PR, merge, publication and deployment of `feat/bearing` still need explicit authorization.
 
+**29 November 2026 — fourth Codex seat.** The user authorized another Codex worker ("You can open another Codex seat"). Bearing may run up to four concurrent Codex workers (`bearing-codex` to `bearing-codex4`), each with its own target or no build. Recorded in the [parallel execution guide](Bearing/parallel-execution.md).
+
 **29 November 2026: further authorizations (user: "You are certainly authorized to do all three when you're ready").** The coordinator may do each of the following when ready:
 
 1. Install Bearing builds on this machine for the installed-client checks (0D, 0E and the installed journey), replacing or upgrading the user's running AIRK service.

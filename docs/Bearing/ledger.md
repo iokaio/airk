@@ -1587,3 +1587,11 @@ Following the user's standing guidance, a third failed review closes C6 complete
 - `N11-impl-codex2-1` (`ctx_f8b520fd6288`, A32).
 
 The common packet rules now include the full help regeneration chain: `content.json`, the UI-pilot snapshot plus a hand patch of `native_reads.json`, and the help manifest, followed by the UI tests.
+
+**Fourth Codex seat authorized** (user, 29 Nov 2026: "You can open another Codex seat"). It is `bearing-codex4`, with target `artifacts/bearing/target-codex4` when it builds. D: had 1,138,207,973,376 bytes free, against the 200 GiB floor. Its first assignment is the C6 third review, which moves the review off Codex's N1 queue so that it runs at once.
+
+**C6 attempt 3:** the Claude worker's `bb33efa5` refuses rather than resolves, across eight narrowing items. The public munarium case is now silent: its writer is inside `format!`, and a shadowed `run_child` binding drops the consumer. The help manifest and the UI Node tests were not run in that worktree, which has no `node_modules`. The coordinator runs them at integration.
+
+**Catalog sentence corrected.** CONTRACT.md has said "22 groups" since A16, but the settings macro has 19 groups. Grok found the discrepancy, and the coordinator confirmed it from the macro: 132 keys and 19 groups at `3677cef6`, 140 keys with C9. The sentence is corrected in the C9 merge.
+
+**Dispatched:** the `2c-live-claude-1` live check, which asks whether Claude Code surfaces `additionalContext` from `PostToolUseFailure` (`ctx_334163a9021c`).
