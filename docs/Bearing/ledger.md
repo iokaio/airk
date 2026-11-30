@@ -1064,3 +1064,5 @@ Report: `artifacts/bearing/returns/N39-fixture-claude-1.report.md` (`5B5D4B82…
 - **Side finding:** `server/README.md:200` still has the old 10/30 CPU and timeout defaults. This is the same stale row as in N8.
 
 The coordinator checked the argv handoff. Report: `artifacts/bearing/returns/C6-fixture-claude-1.report.md` (`AB568050…`).
+
+**Dispatch — C9-fixture-claude-1.** Claude worker, dispatch `ctx_8b2801e76962`. Contended-write fixture: the target writer, a sibling writer that handles contention, a contention witness, and a different-key control.
