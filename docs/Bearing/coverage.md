@@ -123,7 +123,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | C6 | `C6-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | Complete with exceptions (A25, `hooks.facts.unitBoundaries`, default off; 7 exceptions; public case silent) |
 | C7 | `C7-public-v1` (Grok) | `C7-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
 | C8 | `C8-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Ready for implementation |
-| C9 | `C9-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | Integrated, screened only — independent review pending (A26, `hooks.facts.contentionSiblings`, default off); positive case synthetic only |
+| C9 | `C9-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | **Reviewed: accepted with follow-ups.** Migrated onto A64 (`9d0a2614`). Claude3's deep review is `target-claude3/reviews/C9-9d0a2614.md`. Follow-ups: an ignored or env-gated test still counts as the witness; the choice among protection kinds depends on order. A26, `hooks.facts.contentionSiblings`, default off; the positive case is synthetic only, and the public row is verbatim as a silence control |
 | N1 | `N1-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | ServiceWire | **Reviewed: accepted with follow-ups.** Migrated onto A64 (`cef6fbc5`). Claude3's deep review is `target-claude3/reviews/N1-cef6fbc5.md`: each commit proof is bound to the reviewed root's store and to the user's two selectors, rechecked before delivery. Follow-ups: tests for named-ref and moved-ref selectors; SHA-1 without collision detection remains a documented limit. The public row is pending the fidelity correction. Behavior observed by running base and head |
 | N3 | `N3-fixture-copilot-1` (Copilot) | `N3-oracle-grok-1` (Grok) | munarium | Ready for implementation |
 | N37 | `N37-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Ready for implementation |
@@ -139,7 +139,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N11 | `N11-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Ready for implementation |
 | N12 | `N12-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Integrated, screened only — independent review pending (A24, `hooks.facts.releaseNotes`, default off); replay needs history source |
-| N13 | `N13-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
+| N13 | `N13-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Integrated, screened only: built on A64 (`3da715b0`, A43, `hooks.facts.upgradePath`). Independent review pending; the public row is verbatim and open (untagged destination) |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
 | N15 | `N15-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
 | N16 | `N16-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
