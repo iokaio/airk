@@ -1752,3 +1752,49 @@ All four are now ready for implementation.
 | `N22-impl-grok2-1` | Grok2 | — | A45 |
 
 **Seat change:** Grok2 now implements in `target-grok2` and never implements a case whose key it sealed.
+
+**Integration train started** (Codex5). Its first merged commit is N1, as `de03cb1d` on `tylerje/bearing-codex5` over C6 `1e43e0be`. Queued inputs, in order:
+
+| # | Case | Commit | Producer | Notes |
+| --- | --- | --- | --- | --- |
+| 1 | N1 | `90b43665` | Codex | merged on the train branch |
+| 2 | N33 | `1b29aacc` | Codex3 | |
+| 3 | N34 | `9462a031` | Copilot2 | |
+| 4 | C7 | `16deb2c7` | Grok | |
+| 5 | C5 | `1b34057c` | Codex4 | |
+| 6 | N11 | `46d21a21` | Codex2 | |
+| 7 | C8 | `97d6a3c9` | Copilot | |
+| 8 | N10 | `b071f8e1` | Codex | after N1 |
+| 9 | N27 | `deee905d` | Codex3 | after N33 |
+| 10 | N3 | `e96a278b` | Copilot2 | cherry-pick only this commit, after N34 |
+| 11 | N30 | `bf067165` | Copilot | after C8 |
+| 12 | N13 | `881b9a2e` | Codex4 | after C5 and N33; check for a duplicate migration inventory |
+
+All of these passed coordinator review: generic recognizers with no fixture literals.
+
+**Accepted gaps, recorded per case:**
+- N1: the public ServiceWire rows stay open.
+- N30: the public LOGIN1 case is prose without a dimension table, so it is silent.
+- N13: the pinned munarium destination is untagged.
+- N5: the public request names no field, and the active sink is middleware raw-body capture, which a syntactic field-read slice cannot reach, so it is silent.
+
+**Claude-worker code awaiting Codex review before the train:**
+- N26 `78bb50f2`, reviewed by Codex3;
+- N5 `6377f6f0`, reviewed by Codex2. It edited `docs/Bearing/coverage.md`; that hunk is dropped.
+
+**False alarm closed:** the Claude worker reported another session building in `target-claude`. Write times show that Claude2 built only in `target-claude2`. A process command line does not show which target it uses.
+
+**Process error, corrected:** the N21 and N22 packets attached the original fixture *request* files from `packets/` as their "public fixture". The ledger hash column records the request packet, and Grok's reports live in its session history. Both seats were sent the coordinator-verified fixture summaries from this ledger.
+
+**Dispatched:**
+
+| Packet | Seat | Decision |
+| --- | --- | --- |
+| `N10-impl-codex-1` | Codex | A36, done |
+| `N23-impl-codex-1` | Codex | A47 |
+| `C4-impl-codex2-1` | Codex2 | A46 |
+| `N38-impl-claude-1` | Claude worker | A48 |
+| `N29-impl-copilot2-1` | Copilot2 | A49 |
+| `N35-impl-copilot-1` | Copilot | A50 |
+| `N16-impl-codex4-1` | Codex4 | A51 |
+| `N25-impl-claude2-1` | Claude2 | A52 |
