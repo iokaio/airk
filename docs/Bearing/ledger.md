@@ -1244,3 +1244,35 @@ Attempt 2 (`N20-impl-codex2-2`, `ctx_290212603714`) keeps the switch, A18, the p
 - **Not gating:** the repository is not rustfmt-clean in existing files such as `hook.rs` and `map.rs`, so formatting is not used as a gate.
 
 **Keys sealed: `keys-copilot-4`** (Copilot, dispatch `ctx_e8ff43a5abf5`), with three held-out controls each for C6, C9, N1 and N39. The first worker_done carried an empty final message, so the keys were requested again (`ctx_bd82fe582a83`) and stored in `artifacts/bearing/sealed/keys-copilot-4.report.md` (`63D5B474…`). The N39 rendered observations are derived from reading. Copilot reports a second real N1 difference, through the unchanged `TcpZkEndPoint` constructor.
+
+**0E live capture and the C3 client proof.** Packet `0E-capture-claude-1` (Claude worker, dispatch `ctx_fd01e50e52f7`). Evidence is in `artifacts/bearing/target-claude/0e-evidence/` and `c3-evidence/`.
+
+The setup was Claude Code 2.1.330 on Windows, headless, with a byte-for-byte stdin capture hook on Bash PostToolUse. The coordinator verified each statement below against the payload files.
+
+**Observed payloads:**
+
+| Case | What Claude Code sends |
+| --- | --- |
+| Passing run | `PostToolUse` with `tool_response` holding `stdout`, `stderr`, `interrupted`, `isImage` and `noOutputExpected`. There is no exit field. `stderr` is always empty, because the output is merged into `stdout`. |
+| Failing run (R2) | A separate **`PostToolUseFailure`** event with `error: "Exit code 101\n<merged output>"` and `is_interrupt`. There is no `tool_response`. |
+| Output over the limit | `stdout` is cut to its first 30,000 characters, with no in-band marker. The only signals are `persistedOutputPath` and `persistedOutputSize` (116,369 in the capture). The libtest summary is lost. |
+| Bash timeout | `interrupted: false`, plus `timedOutAfterMs` (20,000) and `backgroundTaskId`. The command keeps running, and the output ends before the summary. |
+| Attribution | Only `session_id`, `cwd`, `tool_use_id` and `duration_ms`. Nothing names a process. |
+
+**Mismatches with the 2a adapter (`crates/airkctl/src/hook/command_result.rs`).**
+- The adapter reads only `PostToolUse`, and `airkctl` does not register `PostToolUseFailure` (`agents/config/hooks.rs`). Failing runs therefore never produce a receipt. This is safe, but R2 cannot be observed.
+- Truncation and timeout are not read from their explicit fields. The parser's missing summary already makes such runs incomplete, so nothing false is reported.
+
+**Follow-up:** 1A part 2c, adapter conformance to the observed surface, goes to Codex after 2b is integrated.
+
+**C3 client proof (roadmap 2D):** with the switch on, `c3-evidence/run-on.jsonl` shows these events in order:
+
+| Line | Event |
+| --- | --- |
+| 39 | The Read of `Program.cs`. |
+| 48 | The `PostToolUse:Read` addition: "`Knowledge:AllowLocalHttp` takes effect as true from Compose environment at `deploy/compose.knowledge.yaml:4`". |
+| 81 | The first Edit, on that Compose file. |
+
+With the switch off, no addition was made. The private service `631574f4` was stopped, and no process remains.
+
+**Known C3 exception (recorded under the new no-literals rule):** C3's resolver carries one allowlisted setting name, `Knowledge:AllowLocalHttp`, which comes from the askthefiles fixture. It was accepted under A17 before the rule existed. Deferred follow-up: replace the single-name allowlist with a generic boolean-setting recognizer before C3 can be enabled by default.
