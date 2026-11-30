@@ -160,6 +160,28 @@ The [coverage register](coverage.md) assigns each requirement to one primary imp
 - [ ] **5B · Integrate by shared implementation.** Once a group’s inputs are stable, land one coherent change, run its focused integrations and the entire inexpensive suite, and update every affected row. Select the next group by dependency, risk and ready fixtures.
 - [ ] **5C · Assemble the release candidate.** Pin the combined inputs, verify interactions and reuse still-valid installed/client evidence within its original scope. The release owner runs the integrated held-out comparison under the stopping rules below. Track incomplete subsets and the next repair by ID.
 
+### Phase 6 — Harvest the cases that closed with exceptions
+
+About 25 cases failed two cross-vendor deep reviews and closed complete with exceptions. Their review findings cluster into six recurring defect classes: lookalike tokens, negated or inert text treated as live, absence claims from incomplete searches, overstated certainty or safety, uncancellable or unbounded inner work, and test or fixture integrity. The user decided on 30 November 2026 to harvest them into shared protections now and to defer per-case decisions. 6A and 6B run in parallel with the integration queue; 6C follows 6B.
+
+- [ ] **6A · Adversarial regression suite.** Turn the concrete failure scenarios in the deep-review reports into one synthetic negative suite. Each scenario names the case, a synthetic input, the prompt, and the required behaviour: silence or a refusal reason. Run it against every case with its switch on, on every change to a case or shared primitive. It is a permanent regression net and measures which recorded exceptions later changes close. Synthetic inputs only, with no evaluation-repository literals and nothing from sealed keys.
+- [ ] **6B · Shared primitives that make the recurring defects hard to write.** Extend the A64 foundation with a new contract decision:
+  - a `CompleteSearch` proof, constructible only from a complete find reply, required for any absence, "not found" or "unmeasured" claim;
+  - one structural text reader that yields only live text spans (fences matched by character and length, comments, indented code, hidden markup and front matter excluded), from which cases must extract;
+  - one same-clause, unnegated request-cue check and whole-token matching helpers;
+  - one refuse-by-default front-matter audience parser;
+  - a restricted rendering vocabulary in which protective or equivalence claims (redacted, protected, same period or unit) require a typed proof;
+  - line-level cancellation and checked arithmetic in the shared scanner;
+  - a repository-wide test that fails on evaluation-repository literals in case code and tests.
+- [ ] **6C · Migration sweep, after 6B.** Move the affected cases onto the new primitives mechanically, then rerun 6A and record which exceptions close. No new case features.
+- [ ] **6D · Per-case decision (deferred).** After the graded replay and the integrated actor comparison, rank the cases closed with exceptions by measured value. For each, the user chooses one of three: rebuild on the 6B primitives with one more review; keep it default-off with recorded exceptions; or retire it, removing its code and switch. Retiring a case changes the settings catalog, so it needs the user's decision.
+- [ ] **6E · Process lessons review (deferred to the same review point).** Decide which lessons become standing rules:
+  - review against the checklist before integration;
+  - shared primitives before fan-out;
+  - verbatim public replay rows;
+  - sealed key content never in committed documents;
+  - closer scrutiny for one producer's output.
+
 ## Qualification, handoff and stopping rules
 
 **One release standard.** Each supported row needs passing positive and control replays and scoped integration evidence for its resolver and actual client delivery path. The combined candidate needs an installed journey, rollback and the integrated actor comparison. Report the sampled work’s outcome and cost at release scope. Record a direct case-level benefit only where that decision was actually observed and graded. A missing source or unsupported event stays open on that surface. Existing permissions and hook preferences continue to apply.
