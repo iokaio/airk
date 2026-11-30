@@ -77,6 +77,50 @@ up to 64 files, at most 2 MiB per blob and 8 MiB per fixture. Working tree
 changes in the evaluation repositories have no effect. With no external
 root configured, only synthetic fixture bytes are available.
 
+### Git history sources
+
+Use `kind = "external_history"` for history-group scenarios such as N32
+and N12. Keep the ordinary `repository`, `commit` and `files` fields.
+Add a `history` table with `depth` and at least one pin in `refs` or
+`tags`. Keys are names relative to `refs/heads/` or `refs/tags/`.
+Values are full SHA-1 commit IDs. For annotated tags, pin the commit
+the tag peels to.
+
+```toml
+[sources.release-history]
+kind = "external_history"
+repository = "munarium"
+commit = "0123456789abcdef0123456789abcdef01234567"
+files = ["CHANGELOG.md", "Cargo.toml"]
+history = { depth = 256, refs = { "release/example" = "0123456789abcdef0123456789abcdef01234567" }, tags = { "example-v1" = "abcdef0123456789abcdef0123456789abcdef01" } }
+```
+
+Replace the illustrative pins and paths with the scenario's commit,
+actual refs and observed files. The runner verifies each named ref at
+the source and again in the fixture. It copies only the Git objects
+reachable from the pinned checkout and declared refs, including tag
+objects. The fixture has a detached HEAD at `commit` and complete
+ancestry. `depth` limits the total number of reachable commits across
+the pins, so a larger history fails without producing a shallow clone.
+Only the declared blobs are written into the fixture worktree. Other
+files remain accessible through Git history.
+
+The caps are 16 pins, 1,024 commits, 16,384 objects, 256 MiB of
+expanded objects, and 32 MiB of packed data. Set `history.max_objects`
+or `history.max_bytes` to impose a lower count or expanded-byte limit.
+The same per-blob and fixture-worktree caps apply. A missing evaluation
+repository is unavailable. A named ref that is missing, a mismatching
+pin, or a limit failure fails the scenario. Git reads the source without
+fetching from the network. Each history scenario has a private fixture
+under the test target, removed when the case finishes.
+
+Run the runner self-tests without embedded inference or access to the
+evaluation repositories.
+
+```text
+cargo nextest run --profile ci -p airk-cli --no-default-features --locked --timings --test bearing_replay -E 'test(bearing::)'
+```
+
 ## Grade replies
 
 Public expectations belong beside the case and support local development.

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-use super::fixture::Tree;
+use super::fixture::{self, Tree};
 use super::format::{
     self, Case, CaseBook, EXPECTATION_SCHEMA, Expectation, ExpectationBook, Outcome, ids,
 };
@@ -195,26 +195,13 @@ pub(crate) fn run() -> Result<()> {
                 println!("{key} unavailable (reviewed fixture requires embedded inference)");
                 Status::Unavailable
             } else if let Some(expectation) = expectation {
-                let result = fixtures.entry(case.source.as_str()).or_insert_with(|| {
-                    Fixture::open(&book.sources[&case.source], repository_root.as_deref())
-                });
-                match result {
-                    Ok(Some(fixture)) => match fixture.run(case, expectation) {
-                        Ok(Some(())) => {
-                            println!("{key} pass");
-                            Status::Pass
-                        }
-                        Ok(None) => {
-                            println!("{key} unavailable (observed input missing)");
-                            Status::Unavailable
-                        }
-                        Err(error) => report_failure(&key, expectation, &error),
-                    },
-                    Ok(None) => {
-                        println!("{key} unavailable (fixture source missing)");
-                        Status::Unavailable
-                    }
-                    Err(error) => report_failure(&key, expectation, error),
+                let source = &book.sources[&case.source];
+                let open = || Fixture::open(source, repository_root.as_deref());
+                if matches!(source, format::Source::ExternalHistory { .. }) {
+                    fixture_status(&open(), case, expectation)
+                } else {
+                    let result = fixtures.entry(case.source.as_str()).or_insert_with(open);
+                    fixture_status(result, case, expectation)
                 }
             } else {
                 println!("{key} unavailable (expectation missing)");
@@ -249,6 +236,32 @@ fn supports(key: &str) -> bool {
     settings::specs().iter().any(|entry| entry.key == key)
 }
 
+fn fixture_status(
+    result: &Result<Option<Fixture>>,
+    case: &Case,
+    expectation: &Expectation,
+) -> Status {
+    let key = case.key();
+    match result {
+        Ok(Some(fixture)) => match fixture.run(case, expectation) {
+            Ok(Some(())) => {
+                println!("{key} pass");
+                Status::Pass
+            }
+            Ok(None) => {
+                println!("{key} unavailable (observed input missing)");
+                Status::Unavailable
+            }
+            Err(error) => report_failure(&key, expectation, &error),
+        },
+        Ok(None) => {
+            println!("{key} unavailable (fixture source missing)");
+            Status::Unavailable
+        }
+        Err(error) => report_failure(&key, expectation, error),
+    }
+}
+
 fn report_failure(key: &str, expectation: &Expectation, error: &anyhow::Error) -> Status {
     let regression = if expectation.previously_passing {
         " (regression)"
@@ -270,11 +283,11 @@ struct Fixture {
 
 impl Fixture {
     fn open(source: &format::Source, repositories: Option<&Path>) -> Result<Option<Self>> {
-        let Some(tree) = Tree::load(source, repositories) else {
+        let root = fixture::directory()?;
+        let Some(tree) = Tree::load(source, repositories, root.path())? else {
             return Ok(None);
         };
-        let root = tempfile::tempdir()?;
-        let state = tempfile::tempdir()?;
+        let state = fixture::directory()?;
         tree.write(root.path())?;
         let service = std::panic::catch_unwind(|| {
             common::Service::reviewed(root.path(), state.path(), COLLECTION)

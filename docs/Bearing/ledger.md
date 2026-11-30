@@ -1519,3 +1519,36 @@ It touches every case module. It is scheduled as one change after the in-flight 
 **Help-change rule from now on:** regenerate `content.json`, the UI-pilot help snapshot and `native_reads.json` by hand-patching only its topic list, then this manifest, and run the UI help tests.
 
 **N6 returned:** Copilot, local commit `522b1360`, stacked on N19 `5c47e184`. Decision A28, `hooks.facts.proposalDecisions`, intent `review_proposal`. It adds the `settings-hook-review-facts` topic; feat/bearing already created that topic at N12. Copilot notes that the public ledger numbers decisions as list items, so the ADR/Decision-label slice may deliver nothing on the public case. It is pending coordinator review.
+
+**Replay runner history sources integrated.** Codex, local commit `6b58d285`, cherry-picked cleanly onto `6f0b0fe9`.
+
+**What it adds:**
+- `external_history` sources in `crates/airk-cli/tests/bearing/fixture/history.rs`, with tests.
+- The pinned refs and tags are packed from the external repository with read-only `rev-list`, `cat-file` and `pack-objects --stdout`, then installed with `init`, `index-pack --strict` and `update-ref` in the fixture folder only.
+- Every ref's object and commit are verified. Bounds apply to the number of objects, their bytes, and a 32 MiB pack.
+- A missing or mismatched ref, or an over-bound history, fails the case and names the ref.
+- The N32 public row now uses the history source and stays open.
+
+**Coordinator review:** the external repositories stay read-only.
+
+**Checks, target `target/`:**
+- CLI Clippy `-D warnings`: pass, 84 s.
+- Native `agent_hooks` and `bearing_replay`: 31/31, 156 s, including the history self-tests.
+- Log: `artifacts/bearing/returns/replay-history-integration.log`.
+
+**C6 attempt 2: revise again** (Codex second review, `artifacts/bearing/target-codex/c6-review-attempt2.md`).
+- **Resolved:** findings 6 and 7.
+- **Still failing:** findings 1–5 and 8.
+- **New:** competing producers of one setting, and credential-like factor names.
+
+Attempt 3 (`C6-impl-claude-3`, `ctx_df2694e27aec`) narrows the case instead of extending it:
+- one connected sender and receiver only;
+- standard `Duration` only;
+- the double-conversion warning only for a single multiplication;
+- refusal inside macros;
+- test pairing removed;
+- a single producer site;
+- the name guard applied to every identifier;
+- one gate for the whole resolution.
+
+Following the user's standing guidance, a third failed review closes C6 complete with exceptions.

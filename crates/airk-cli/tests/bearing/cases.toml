@@ -62,9 +62,10 @@ commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
 files = ["server/CHANGELOG.md"]
 
 [sources.munarium-n32]
-kind = "external"
+kind = "external_history"
 repository = "munarium"
 commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+history = { depth = 256, refs = { "feat/clearview" = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0" } }
 files = [
     "server/docs/design/handoff-128.md",
     "server/docs/design/implementation-ledger.md",

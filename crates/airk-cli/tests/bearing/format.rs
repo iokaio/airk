@@ -28,6 +28,81 @@ pub(super) enum Source {
         commit: String,
         files: Vec<String>,
     },
+    ExternalHistory {
+        repository: Repository,
+        commit: String,
+        files: Vec<String>,
+        history: History,
+    },
+}
+
+const MAX_HISTORY_COMMITS: usize = 1_024;
+const MAX_HISTORY_OBJECTS: usize = 16_384;
+const MAX_HISTORY_BYTES: usize = 256 * 1024 * 1024;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct History {
+    pub depth: usize,
+    #[serde(default)]
+    pub refs: BTreeMap<String, String>,
+    #[serde(default)]
+    pub tags: BTreeMap<String, String>,
+    #[serde(default = "history_objects")]
+    pub max_objects: usize,
+    #[serde(default = "history_bytes")]
+    pub max_bytes: usize,
+}
+
+fn history_objects() -> usize {
+    MAX_HISTORY_OBJECTS
+}
+
+fn history_bytes() -> usize {
+    MAX_HISTORY_BYTES
+}
+
+impl History {
+    pub fn validate(&self) -> Result<()> {
+        ensure!(
+            (1..=MAX_HISTORY_COMMITS).contains(&self.depth)
+                && (1..=MAX_HISTORY_OBJECTS).contains(&self.max_objects)
+                && (1..=MAX_HISTORY_BYTES).contains(&self.max_bytes),
+            "history limits must be positive and within the runner caps"
+        );
+        ensure!(
+            (1..=16).contains(&(self.refs.len() + self.tags.len())),
+            "history must declare 1–16 branch or tag pins"
+        );
+        for (namespace, pins) in [("heads", &self.refs), ("tags", &self.tags)] {
+            let mut names = BTreeSet::new();
+            for (name, commit) in pins {
+                ensure!(
+                    name.len() <= 128
+                        && fixture_path(name)
+                        && !name.contains("..")
+                        && name.split('/').all(|part| {
+                            !part.starts_with(['.', '-'])
+                                && !part.to_ascii_lowercase().ends_with(".lock")
+                        }),
+                    "invalid history ref refs/{namespace}/{name}"
+                );
+                ensure!(
+                    names.insert(name.to_ascii_lowercase()) && sha1(commit),
+                    "expected a distinct history ref with a full SHA-1 pin: refs/{namespace}/{name}"
+                );
+            }
+        }
+        Ok(())
+    }
+}
+
+pub(super) fn sha1(id: &str) -> bool {
+    id.len() == 40 && object_id(id)
+}
+
+fn object_id(id: &str) -> bool {
+    id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 #[derive(Deserialize)]
@@ -135,9 +210,9 @@ pub(super) fn ids() -> impl Iterator<Item = String> {
 fn identifier(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
-        && value
-            .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_'))
+        && value.bytes().all(|byte| {
+            byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_')
+        })
 }
 
 pub(super) fn fixture_path(path: &str) -> bool {
@@ -165,23 +240,33 @@ impl CaseBook {
     pub fn validate(&self) -> Result<()> {
         ensure!(self.schema == CASE_SCHEMA, "unsupported case schema");
         for source in self.sources.values() {
-            if let Source::External { commit, files, .. } = source {
-                ensure!(
-                    matches!(commit.len(), 40 | 64)
-                        && commit
-                            .bytes()
-                            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
-                    "external source must name a complete commit hash"
-                );
-                let unique: BTreeSet<_> =
-                    files.iter().map(|path| path.to_ascii_lowercase()).collect();
-                ensure!(
-                    (1..=64).contains(&files.len())
-                        && unique.len() == files.len()
-                        && files.iter().all(|path| fixture_path(path)),
-                    "external source must name 1–64 distinct portable fixture paths"
-                );
-            }
+            let files = match source {
+                Source::Synthetic { .. } => continue,
+                Source::External { commit, files, .. } => {
+                    ensure!(
+                        matches!(commit.len(), 40 | 64) && object_id(commit),
+                        "external source must name a complete commit hash"
+                    );
+                    files
+                }
+                Source::ExternalHistory {
+                    commit,
+                    files,
+                    history,
+                    ..
+                } => {
+                    ensure!(sha1(commit), "history source must name a full SHA-1 commit");
+                    history.validate()?;
+                    files
+                }
+            };
+            let unique: BTreeSet<_> = files.iter().map(|path| path.to_ascii_lowercase()).collect();
+            ensure!(
+                (1..=64).contains(&files.len())
+                    && unique.len() == files.len()
+                    && files.iter().all(|path| fixture_path(path)),
+                "external source must name 1–64 distinct portable fixture paths"
+            );
         }
         let ids: BTreeSet<_> = ids().collect();
         let mut keys = BTreeSet::new();
