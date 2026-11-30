@@ -118,7 +118,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | --- | --- | --- | --- | --- |
 | C2 | `C2-public-v1` (Copilot) | `C2-controls-v1` (Copilot) | munarium | Integrated `996aa255` (default off); complete with exceptions |
 | C3 | `C3-public-v1` (Copilot) | `C3-controls-v1` (Copilot) | askthefiles | Wired `30efa549`, switch off by default; installed and real-launch evidence open |
-| C4 | `C4-fixture-copilot-1` (Copilot) | `keys-grok2-1` (Grok2) | munarium | Ready for implementation |
+| C4 | `C4-fixture-copilot-1` (Copilot) | `keys-grok2-1` (Grok2) | munarium | **Reviewed: accepted with follow-ups** (A46, `e2c4db68`, train input M28; Claude3's deep review). F1, the dispatcher window, is fixed during integration. F2–F5 (test-module use sites, derived-receiver label, global "do not" refusal, `None` decline) |
 | C5 | `C5-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | ServiceWire | Ready for implementation |
 | C6 | `C6-fixture-claude-1` (Claude worker) | `keys-copilot-4` (Copilot) | munarium | Complete with exceptions (A25, `hooks.facts.unitBoundaries`, default off; 7 exceptions; public case silent) |
 | C7 | `C7-public-v1` (Grok) | `C7-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
