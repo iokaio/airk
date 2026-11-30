@@ -99,6 +99,23 @@ fn check(repo: &Repo, request: &FindingReviewRequest, witness: &str) -> Option<V
 }
 
 #[test]
+fn the_witness_prefix_counts_toward_the_scan_limit() {
+    let mut returned = observation(WITNESS);
+    returned.first_line = Some(9);
+    returned.last_line = Some(9);
+    let live = format!("{}{WITNESS}", "\n".repeat(8));
+    let cancel = AtomicBool::new(false);
+    let scan = ScanBudget::new(
+        StopToken::new(&cancel, None),
+        ScanLimits {
+            matches: 8,
+            bytes: 4096,
+        },
+    );
+    assert!(observed_witness(&live, PATH, &[returned], &scan).is_none());
+}
+
+#[test]
 fn the_original_witness_can_support_resolution_after_source_moves() {
     let repo = Repo::new();
     let (base, head) = case(&repo, true, false);

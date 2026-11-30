@@ -142,12 +142,11 @@ fn observed_witness(
         let first = u64::from(item.first_line?);
         let last = u64::from(item.last_line?);
         let mut fingerprints = item.line_sha256.iter();
-        for line in scan.iter(
-            live.split('\n')
-                .skip(first as usize - 1)
-                .take((last - first + 1) as usize),
-        ) {
-            let line = line.ok()?;
+        for line in scan.iter(live.split('\n').enumerate().take(last as usize)) {
+            let (offset, line) = line.ok()?;
+            if offset + 1 < first as usize {
+                continue;
+            }
             if line.len() > MAX_LINE_BYTES || line_sha256(line) != *fingerprints.next()? {
                 return None;
             }
