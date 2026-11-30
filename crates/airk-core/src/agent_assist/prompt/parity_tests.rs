@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 179);
+    assert_eq!(fixture.prompts.len(), 180);
     let ids = fixture
         .prompts
         .iter()
@@ -85,6 +85,7 @@ fn intent(detector: PromptDetector) -> &'static str {
         PromptDetector::ReleaseReadiness => "assess_release_readiness",
         PromptDetector::RequirementAudit => "audit_requirement",
         PromptDetector::ReviewChange => "review_change",
+        PromptDetector::Reproduction => "write_repro",
         PromptDetector::TestReceipt => "test",
         PromptDetector::Tutorial => "write_tutorial",
         PromptDetector::UnitFix => "fix_unit_mismatch",
@@ -123,6 +124,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
         PromptDetector::ReleaseReadiness => settings.fact_release_readiness = true,
         PromptDetector::RequirementAudit => settings.fact_requirement_obligations = true,
         PromptDetector::ReviewChange => settings.fact_caller_regressions = true,
+        PromptDetector::Reproduction => settings.fact_repro_steps = true,
         PromptDetector::TestReceipt => settings.fact_command_receipts = true,
         PromptDetector::Tutorial => settings.fact_release_parameters = true,
         PromptDetector::UnitFix => settings.fact_unit_boundaries = true,

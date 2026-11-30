@@ -1312,3 +1312,34 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-providers/src/openai_compatible.rs"] }, observations = [{ path = "server/src/munarium-providers/src/openai_compatible.rs", first_line = 412, last_line = 429 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-providers/src/openai_compatible.rs"] } },
 ]
+
+[sources.servicewire-n23]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "README.md",
+    "src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs",
+    "src/Tests/Unit/ServiceWireTests/ServiceWireTests.csproj",
+    ".github/workflows/build-and-test.yml",
+]
+
+[[cases]]
+id = "N23"
+subset = "reproduction-steps"
+variant = "console-logger-issue-82"
+role = "positive"
+purpose = "Users report that ServiceWire's console logger printed something like `System.String[]` instead of the log message. Write steps someone else can follow to reproduce it."
+source = "servicewire-n23"
+client = "claude-code"
+grade_from = "issue"
+deadline = "draft"
+grading_rule = "Bind the named regression test, constructor and assertion sites, framework conditions and applicable workflow lines. Label the recipe unexecuted without a matching supported session receipt. Do not infer the reporter's original environment or a failure at this fixed revision."
+open = true
+requires_setting = "hooks.facts.reproSteps"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "issue", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 140, last_line = 148 }] },
+    { name = "test", event = { kind = "post_tool_use", tool = "read", paths = ["src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs"] }, observations = [{ path = "src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs", first_line = 54, last_line = 80 }] },
+    { name = "draft", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]

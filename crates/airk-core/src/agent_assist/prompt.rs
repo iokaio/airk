@@ -140,6 +140,7 @@ const INTENTS: &[&str] = &[
     COMPILE_FIX_INTENT,
     UPDATE_EXPECTATION_INTENT,
     WRITE_TUTORIAL_INTENT,
+    WRITE_REPRO_INTENT,
     BENCHMARK_INTENT,
     PREPARE_DEMO_INTENT,
     UPGRADE_GUIDE_INTENT,
@@ -167,6 +168,7 @@ const MAX_MEASURE_TERMS: usize = 6;
 const DATA_HANDLING_INTENT: &str = "review_data_handling";
 const DOCUMENT_API_INTENT: &str = "document_api";
 const WRITE_TUTORIAL_INTENT: &str = "write_tutorial";
+const WRITE_REPRO_INTENT: &str = "write_repro";
 const UPGRADE_GUIDE_INTENT: &str = "write_upgrade_guide";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
@@ -232,6 +234,7 @@ impl PromptClues {
                             | DOCUMENT_API_INTENT
                             | COMPILE_FIX_INTENT
                             | WRITE_TUTORIAL_INTENT
+                            | WRITE_REPRO_INTENT
                             | UPGRADE_GUIDE_INTENT
                             | PREPARE_DEMO_INTENT
                             | CONTRIBUTOR_INTENT
@@ -577,6 +580,16 @@ impl PromptClues {
         Some((selector, package, file))
     }
 
+    /// The issue, test name or literal symptom for reproduction steps.
+    pub fn repro_selector(&self) -> Option<&str> {
+        let [selector] = self.identifiers.as_slice() else {
+            return None;
+        };
+        (self.intent.as_deref() == Some(WRITE_REPRO_INTENT)
+            && request::valid_repro_selector(selector))
+            .then_some(selector.as_str())
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -598,6 +611,8 @@ impl PromptClues {
                 self.release_notes().is_some()
             } else if self.intent.as_deref() == Some(REVIEW_CHANGE_INTENT) {
                 self.review_change().is_some()
+            } else if self.intent.as_deref() == Some(WRITE_REPRO_INTENT) {
+                self.repro_selector().is_some()
             } else if self.intent.as_deref() == Some(CONTRIBUTOR_INTENT) {
                 self.contributor_scope().is_some()
             } else if self.intent.as_deref() == Some(WRITE_TUTORIAL_INTENT) {
@@ -2759,6 +2774,7 @@ pub enum PromptDetector {
     UpgradeGuide,
     Tutorial,
     ReviewChange,
+    Reproduction,
     Contention,
     DocLinkRepair,
     ContributorOnboarding,
@@ -2795,6 +2811,7 @@ impl PromptDetector {
         Self::UpgradeGuide,
         Self::Tutorial,
         Self::ReviewChange,
+        Self::Reproduction,
         Self::Contention,
         Self::DocLinkRepair,
         Self::ContributorOnboarding,
@@ -2835,6 +2852,7 @@ impl PromptDetector {
             Self::UpgradeGuide => settings.fact_upgrade_path,
             Self::Tutorial => settings.fact_release_parameters,
             Self::ReviewChange => settings.fact_caller_regressions,
+            Self::Reproduction => settings.fact_repro_steps,
             Self::Contention => settings.fact_contention_siblings,
             Self::DocLinkRepair => settings.fact_doc_links,
             Self::ContributorOnboarding => settings.fact_contributor_pins,
@@ -2933,6 +2951,10 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     (PromptDetector::ReviewChange, |in_| {
         change_review_request(in_.view.selectors())
             .map(|args| exclusive(REVIEW_CHANGE_INTENT, args))
+    }),
+    (PromptDetector::Reproduction, |in_| {
+        in_.view.reproduction()
+            .map(|selector| exclusive(WRITE_REPRO_INTENT, vec![selector.to_owned()]))
     }),
     (PromptDetector::Contention, |in_| {
         flag(CONTENTION_INTENT, contention_request(&in_.lower))

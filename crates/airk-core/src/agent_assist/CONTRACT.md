@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 163 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 164 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2149,6 +2149,44 @@ The hook never runs Cargo or queries a registry.
 
 `hooks.facts.dependencyTargets` defaults off and enters the settings digest.
 Event, reply and persisted session shapes are unchanged.
+
+## Decision A47: reproduction recipes and observed executions (Bearing N23)
+
+The repository and profile switch `hooks.facts.reproSteps` defaults off and
+enters the A14 digest. The A64 request view accepts an explicit direct request
+for reproduction steps with an issue, test name or literal symptom. A direct
+closing request can take one backticked symptom from a preceding report.
+The A64 prompt permit installs a transient slot for the current worktree and
+turn. An edit, compaction, new prompt or session closure clears it.
+
+A completed fingerprinted read anchors one literal xUnit Fact or Rust libtest
+function. An issue-document read must witness the named issue or exact symptom
+and can nominate one test file through the index. Cites cover the declaration,
+assertions, bounded setup tokens, guard declarations and one adjacent project
+manifest. String literal sites omit their values. Two bounded index searches
+can nominate one test file and up to three workflow paths. A saturated search
+declines the recipe. Literal CI command sites must name the verified project
+or Cargo target. Conditional workflows, matrix exclusions and commands with
+filters or other unsupported arguments supply no CI citation. The hook reports
+the declared recipe. It neither runs the commands nor infers the reporter's
+environment.
+
+One A64 resolution covers the searches and scans. Evidence reads at most six
+paths, with 128 KiB per file and 512 KiB total. The guarded fact is admitted
+after all dependencies are reopened and the turn and worktree are checked.
+
+An A21 receipt can attest an exact attributable pass, failure or ignored test
+in the current session. A reconciled failed lib suite can attest an exact
+failure when the captured invocation names the package and lib target.
+A read-only lookup checks actor, session generation, worktree identity,
+manifest directory, target, exact test name and invocation lifetime.
+An ignored row records selection without execution. The receipt is checked
+again by its cache serial during atomic admission. Candidate revision remains
+unverified. Without an attributable receipt, the addition is a recorded
+recipe. The public replay input stays byte-identical and remains open.
+
+The default digest on this base changes from `5e86f1617f9df63a` to
+`e9c6ebfbb80e68f0`. The hook event, reply and persisted formats are unchanged.
 
 ## Decision A48: a caption's measure against its cited source (Bearing N38)
 

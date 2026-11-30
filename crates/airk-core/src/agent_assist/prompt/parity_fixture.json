@@ -2190,6 +2190,22 @@
         "AlphaCall",
         "BetaCall"
       ]
+    },
+    {
+      "id": "bearing/N23/console-logger-issue-82/positive",
+      "prompt": "Users report that ServiceWire's console logger printed something like `System.String[]` instead of the log message. Write steps someone else can follow to reproduce it.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "write"
+          ]
+        }
+      ],
+      "allowed_intent": "write_repro",
+      "enabled_identifiers": [
+        "System.String[]"
+      ]
     }
   ]
 }

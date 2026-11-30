@@ -36,6 +36,7 @@ mod diagnostic;
 mod persisted;
 mod generated;
 mod receipts;
+mod repro;
 mod reconcile;
 mod regression;
 mod revision_history;
@@ -640,6 +641,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                                 script: None,
                                 guide: None,
                             }),
+                        });
+                    }
+                    if s.fact_repro_steps && let Some(selector) = clues.repro_selector() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::Reproduction(selector.to_owned()),
                         });
                     }
                     if s.fact_unit_boundaries && clues.unit_fix() {
@@ -1386,6 +1393,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_release_parameters && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::tutorial_after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_repro_steps && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(repro::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

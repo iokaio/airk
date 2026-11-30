@@ -6,7 +6,7 @@ use airk_core::{
         hook::{HookClient, HookEventKind, HookReply, StartSource, ToolKind},
         locate::{self, Located},
         receipt::{
-            CaptureState, CommandResultExtension, CommandResultObservation, Completion, Coverage,
+            CaptureState, CargoTargetSelector, CommandResultExtension, CommandResultObservation, Completion, Coverage,
             ExecutionDirectory, Selection, TargetRow, TestOutcome,
         },
         session::SessionKey,
@@ -27,10 +27,20 @@ const MAX_ACTOR: usize = 16;
 const MAX_ALL: usize = 256;
 
 #[derive(Clone, PartialEq, Eq)]
-struct Scope {
+pub(super) struct Scope {
     index: String,
     root: String,
     identity: ObjectIdentity,
+}
+
+/// A Cargo test accounted for by a matched source declaration and manifest.
+#[derive(Clone)]
+pub(super) struct ReproTest {
+    pub(super) package: String,
+    pub(super) target: String,
+    pub(super) name: String,
+    pub(super) directory: String,
+    pub(super) lib: bool,
 }
 
 struct Receipt {
@@ -55,6 +65,12 @@ struct Entry {
     edited: bool,
     delivered: bool,
     conflict: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct ReproObservation {
+    serial: u64,
+    pub(super) outcome: TestOutcome,
 }
 
 pub(super) struct DeliveryToken {
@@ -204,6 +220,41 @@ impl Cache {
         ))
     }
 
+    /// An unambiguous named execution attributed by A21 to this actor and worktree.
+    /// This read has no effect on A21 delivery, including already supplied receipts.
+    pub(super) fn repro_outcome(
+        &self,
+        key: &SessionKey,
+        generation: u64,
+        scope: &Scope,
+        test: &ReproTest,
+        now: Instant,
+    ) -> Option<ReproObservation> {
+        let expected = if test.directory.is_empty() {
+            scope.root.clone()
+        } else {
+            locate::normalize(&format!("{}/{}", scope.root.trim_end_matches('/'), test.directory), case_insensitive())
+        };
+        let mut candidates = self.entries.iter().filter(|entry| {
+            let receipt = &entry.receipt;
+            &receipt.actor == key
+                && receipt.generation == generation
+                && &receipt.scope == scope
+                && receipt.directory.to_str().is_some_and(|path| locate::normalize(path, case_insensitive()) == expected)
+                && now.saturating_duration_since(entry.added) < TTL
+        }).flat_map(|entry| {
+            let result = &entry.receipt.invocation;
+            result.targets.iter().filter_map(move |row| {
+                repro_row(result, row, test).map(|outcome| (entry, outcome))
+            })
+        });
+        let (entry, outcome) = candidates.next()?;
+        (candidates.next().is_none() && !entry.conflict && !entry.edited).then_some(ReproObservation {
+            serial: entry.serial,
+            outcome,
+        })
+    }
+
     pub(super) fn pending(&mut self, token: &DeliveryToken, now: Instant) -> Option<&mut bool> {
         self.prune(now);
         let position = self.entries.iter().position(|entry| {
@@ -270,6 +321,10 @@ fn resolve_scope(
     ))
 }
 
+pub(super) fn repro_scope(index: &str, root: &Path, cwd: &Path) -> Option<Scope> {
+    resolve_scope(index.to_owned(), root, cwd, None).map(|(scope, _)| scope)
+}
+
 fn observed(extension: &CommandResultExtension) -> Option<&CommandResultObservation> {
     let CommandResultExtension::Observed(result) = extension else {
         return None;
@@ -320,6 +375,37 @@ fn incomplete_cause(result: &CommandResultObservation) -> Option<&'static str> {
         }
         Completion::FinishedTests => None,
     }
+}
+
+fn repro_row(result: &CommandResultObservation, row: &TargetRow, test: &ReproTest) -> Option<TestOutcome> {
+    let Selection::Known(selection) = &result.selection else { return None };
+    let target_matches = match selection.targets.as_slice() {
+        [CargoTargetSelector::Lib] => test.lib,
+        [CargoTargetSelector::Test { name }] => !test.lib && *name == test.target,
+        _ => false,
+    };
+    if !target_matches || row.identity.target != test.target || row.coverage != Coverage::Complete {
+        return None;
+    }
+    let outcome = exact_in(row, &test.name)?;
+    let attributed = row.identity.package == test.package && incomplete_cause(result).is_none();
+    // The live adapter cannot pin the whole executable roster. A21's checked
+    // failed lib suite can still attest one exact failure with an explicit package.
+    let overflow = result.capture.overflow;
+    let hook_failure = test.lib
+        && row.identity.package == "unknown"
+        && selection.packages.as_slice() == [test.package.as_str()]
+        && row.identity.executable.starts_with("reported/")
+        && result.completion == Completion::FinishedTests
+        && result.target_coverage == Coverage::Partial
+        && result.capture.state == CaptureState::Unknown
+        && !overflow.bytes
+        && !overflow.counts
+        && !overflow.rows
+        && !overflow.strings
+        && outcome == TestOutcome::Failed;
+    (attributed || hook_failure)
+        .then_some(outcome)
 }
 
 fn render(result: &CommandResultObservation, name: &str, edited: bool) -> String {

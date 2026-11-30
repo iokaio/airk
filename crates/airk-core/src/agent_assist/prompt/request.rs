@@ -14,6 +14,7 @@ pub(super) struct RequestView {
     keywords: String,
     selectors: String,
     definition: String,
+    reproduction: Option<String>,
 }
 
 impl RequestView {
@@ -21,12 +22,14 @@ impl RequestView {
         if prompt.len() > MAX_PROMPT_BYTES {
             return None;
         }
+        let clauses = direct_clauses(prompt);
         let mut view = Self {
             keywords: String::with_capacity(prompt.len()),
             selectors: String::with_capacity(prompt.len()),
             definition: String::with_capacity(prompt.len()),
+            reproduction: reproduction_request(&clauses),
         };
-        for clause in direct_clauses(prompt) {
+        for clause in clauses {
             if reported(clause) {
                 view.push_opaque();
                 view.push_literal(clause_boundary(clause));
@@ -43,6 +46,10 @@ impl RequestView {
 
     pub(super) fn selectors(&self) -> &str {
         &self.selectors
+    }
+
+    pub(super) fn reproduction(&self) -> Option<&str> {
+        self.reproduction.as_deref()
     }
 
     pub(super) fn definition(&self) -> &str {
@@ -169,6 +176,72 @@ fn reported(clause: &str) -> bool {
 fn quote_opener(prompt: &str, at: usize, ch: char) -> bool {
     matches!(ch, '`' | '"' | '“' | '‘')
         || (ch == '\'' && !prompt[..at].ends_with(char::is_alphanumeric))
+}
+
+pub(super) fn valid_repro_selector(word: &str) -> bool {
+    (3..=64).contains(&word.len())
+        && word.starts_with(|ch: char| ch.is_ascii_alphabetic())
+        && word.bytes().all(|b| b.is_ascii_alphanumeric() || b"._:[]".contains(&b))
+        && !super::secret_marker(word)
+        && !(word.len() >= 24 && word.bytes().all(|b| b.is_ascii_alphanumeric())
+            && word.bytes().any(|b| b.is_ascii_digit()))
+}
+
+fn explicit_repro_selector(text: &str) -> Option<String> {
+    let words: Vec<_> = text.trim_end_matches(['.', '!', '?']).split_whitespace().take(3).collect();
+    let issue = match words.as_slice() {
+        [number] if number.starts_with('#') => Some(*number),
+        [kind, number] if kind.eq_ignore_ascii_case("issue") => Some(*number),
+        _ => None,
+    };
+    if let Some(number) = issue {
+        let number = number.strip_prefix('#').unwrap_or(number);
+        return ((1..=9).contains(&number.len()) && number.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| format!("Issue{number}"));
+    }
+    let (code, named) = match words.as_slice() {
+        [code] => (*code, false),
+        [noun, code] if noun.eq_ignore_ascii_case("test") || noun.eq_ignore_ascii_case("symptom") => (*code, true),
+        _ => return None,
+    };
+    let value = code.strip_prefix('\x60').and_then(|x| x.strip_suffix('\x60')).unwrap_or(code);
+    (valid_repro_selector(value)
+        && (named || value != code || value.contains(['_', '.', ':', '['])
+            || value.starts_with("Issue") && value[5..].starts_with(|c: char| c.is_ascii_digit())))
+        .then(|| value.to_owned())
+}
+
+fn reproduction_request(clauses: &[&str]) -> Option<String> {
+    let parts: Vec<_> = clauses.iter().map(|part| part.trim()).filter(|part| !part.is_empty()).take(3).collect();
+    match parts.as_slice() {
+        [request] if !reported(request) => {
+            let lower = request.to_ascii_lowercase();
+            let direct = lower.strip_prefix("please ").unwrap_or(&lower);
+            for prefix in ["write reproduction steps for ", "write steps to reproduce ", "draft reproduction steps for "] {
+                if direct.starts_with(prefix) {
+                    return explicit_repro_selector(&request[lower.len() - direct.len() + prefix.len()..]);
+                }
+            }
+            None
+        }
+        [context, action] => {
+            let action = action.trim_end_matches(['.', '!', '?']).to_ascii_lowercase();
+            if !matches!(action.as_str(), "write steps to reproduce it" | "write steps someone else can follow to reproduce it" | "write reproduction steps") {
+                return None;
+            }
+            let lower = context.to_ascii_lowercase();
+            if !["users report ", "the report says ", "the symptom is "].iter().any(|prefix| lower.starts_with(prefix)) {
+                return None;
+            }
+            // The direct closing clause owns the purpose. The earlier report
+            // can supply one typed literal operand and no request words.
+            let spans = quoted_spans(context);
+            let [(open, _, literal)] = spans.as_slice() else { return None };
+            (context.as_bytes()[*open] == b'\x60' && valid_repro_selector(literal))
+                .then(|| (*literal).to_owned())
+        }
+        _ => None,
+    }
 }
 
 pub(super) fn upgrade_guide_request(prompt: &str) -> Option<[String; 2]> {

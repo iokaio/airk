@@ -352,3 +352,111 @@ fn receipt_conflict_actor_limits_and_lifetime_clearing() {
     cache.note_event(&actor, &HookEventKind::SessionEnd, "C:/fixture");
     assert!(cache.entries.is_empty());
 }
+
+
+#[test]
+fn repro_receipt_lookup_requires_a_current_named_execution_and_never_consumes_it() {
+    let fixture = Fixture::new();
+    let actor = actor();
+    let scope = scope();
+    let now = Instant::now();
+    let mut cache = Cache::default();
+    let mut input = fixture.input("repro-cargo", GOOD);
+    input.argv = &["cargo", "test", "-p", "fixture", "--lib", NAME, "--", "--exact"];
+    cache.insert(receipt(&actor, &scope, result(input)), now, 0);
+    let mut test = ReproTest {
+        package: "fixture".into(),
+        target: "fixture".into(),
+        name: NAME.into(),
+        directory: String::new(),
+        lib: true,
+    };
+    assert_eq!(cache.repro_outcome(&actor, 1, &scope, &test, now).map(|entry| entry.outcome), Some(TestOutcome::Passed));
+    assert!(!cache.entries[0].delivered);
+    cache.entries[0].delivered = true;
+    assert_eq!(cache.repro_outcome(&actor, 1, &scope, &test, now).map(|entry| entry.outcome), Some(TestOutcome::Passed));
+    let mut sibling = actor.clone();
+    sibling.agent = Some("child".into());
+    assert_eq!(cache.repro_outcome(&sibling, 1, &scope, &test, now), None);
+    assert_eq!(cache.repro_outcome(&actor, 2, &scope, &test, now), None);
+    assert_eq!(cache.repro_outcome(&actor, 1, &scope, &test, now + TTL), None);
+    test.name += "_later";
+    assert_eq!(cache.repro_outcome(&actor, 1, &scope, &test, now), None);
+    test.name = NAME.into();
+    test.lib = false;
+    assert_eq!(cache.repro_outcome(&actor, 1, &scope, &test, now), None);
+    test.lib = true;
+    cache.entries[0].edited = true;
+    assert_eq!(cache.repro_outcome(&actor, 1, &scope, &test, now), None);
+}
+
+#[test]
+fn repro_receipt_accepts_only_an_attributed_failure_in_the_pinned_live_shape() {
+    use airk_core::agent_assist::receipt::{CargoHookCapture, parse_cargo_hook_capture};
+
+    let output = concat!(
+        "    Finished \x60test\x60 profile [unoptimized + debuginfo] target(s) in 0.01s\n",
+        "     Running unittests src\\lib.rs (D:/fake-output\\debug\\deps\\fixture-56494abcd1234a20.exe)\n",
+        "\nrunning 1 test\ntest tests::reopens ... FAILED\n",
+        "\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n",
+        "\nerror: test failed, to rerun pass \x60--lib\x60",
+    );
+    let extension = parse_cargo_hook_capture(CargoHookCapture {
+        argv: &["cargo", "test", "-p", "fixture", "--lib", NAME, "--", "--exact"],
+        session_id: "synthetic-hook-session",
+        tool_use_id: "synthetic-tool-call",
+        termination: Termination::Exit { code: 101 },
+        capture: CaptureState::Unknown,
+        merged_output: output,
+    }).into();
+    let actor = actor();
+    let scope = scope();
+    let now = Instant::now();
+    let mut cache = Cache::default();
+    let invocation = observed(&extension).unwrap().clone().into();
+    cache.insert(receipt(&actor, &scope, invocation), now, 0);
+    let mut test = ReproTest {
+        package: "fixture".into(),
+        target: "fixture".into(),
+        name: NAME.into(),
+        directory: String::new(),
+        lib: true,
+    };
+    assert_eq!(cache.repro_outcome(&actor, 1, &scope, &test, now).map(|entry| entry.outcome), Some(TestOutcome::Failed));
+    test.directory = "another-package".into();
+    assert_eq!(cache.repro_outcome(&actor, 1, &scope, &test, now), None);
+}
+
+#[test]
+fn repro_receipt_distinguishes_ignored_selection_and_replaced_invocations() {
+    let fixture = Fixture::new();
+    let actor = actor();
+    let scope = scope();
+    let now = Instant::now();
+    let mut cache = Cache::default();
+    let test = ReproTest {
+        package: "fixture".into(),
+        target: "fixture".into(),
+        name: NAME.into(),
+        directory: String::new(),
+        lib: true,
+    };
+    let input = |id, output| CommandResultInput {
+        argv: &["cargo", "test", "-p", "fixture", "--lib", NAME, "--", "--exact"],
+        ..fixture.input(id, output)
+    };
+    cache.insert(receipt(&actor, &scope, result(input("old-invocation", GOOD))), now, 0);
+    let old = cache.repro_outcome(&actor, 1, &scope, &test, now).unwrap();
+    cache.entries.clear();
+    cache.insert(receipt(&actor, &scope, result(input("replacement", GOOD))), now, 0);
+    let replacement = cache.repro_outcome(&actor, 1, &scope, &test, now).unwrap();
+    assert_eq!(old.outcome, replacement.outcome);
+    assert_ne!(old, replacement);
+
+    cache.entries.clear();
+    cache.insert(receipt(&actor, &scope, result(input("ignored", IGNORED))), now, 0);
+    assert_eq!(
+        cache.repro_outcome(&actor, 1, &scope, &test, now).map(|entry| entry.outcome),
+        Some(TestOutcome::Ignored)
+    );
+}

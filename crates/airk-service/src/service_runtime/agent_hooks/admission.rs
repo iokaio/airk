@@ -5,12 +5,13 @@
 mod tests;
 
 use super::{
-    Context, HookReason, HookReply, Hooks, Policy, Sessions, receipts, render::VerifiedFact,
+    Context, HookReason, HookReply, Hooks, Policy, Sessions, receipts, render::VerifiedFact, repro,
     settings,
 };
 
 enum AfterReadFact<'a> {
     Persistent(&'a str),
+    Reproduction(&'a str, &'a repro::Delivery),
     Receipt(&'a receipts::DeliveryToken),
 }
 
@@ -25,6 +26,24 @@ pub(super) fn admit_after_read(
     admit_after_read_fact(
         cx,
         AfterReadFact::Persistent(fact),
+        evidence,
+        deadline,
+        still_relevant,
+    )
+}
+
+/// Admit a rooted recipe only while its optional receipt still identifies the same invocation.
+pub(super) fn admit_repro_after_read(
+    cx: &Context<'_>,
+    fact: &str,
+    evidence: VerifiedFact,
+    invocation: &repro::Delivery,
+    deadline: tokio::time::Instant,
+    still_relevant: impl FnOnce(&Sessions) -> bool,
+) -> HookReply {
+    admit_after_read_fact(
+        cx,
+        AfterReadFact::Reproduction(fact, invocation),
         evidence,
         deadline,
         still_relevant,
@@ -102,8 +121,13 @@ fn apply_after_read(
         return HookReply::nothing(HookReason::NothingToAdd);
     }
     let max_prompt_bytes = settings::usize_of(cx.s.addition_max_bytes_per_prompt);
+    if let AfterReadFact::Reproduction(_, delivery) = &fact
+        && !delivery.current(&hooks.receipts, cx.key, ticket)
+    {
+        return HookReply::nothing(HookReason::NothingToAdd);
+    }
     let admission = match fact {
-        AfterReadFact::Persistent(fact) => {
+        AfterReadFact::Persistent(fact) | AfterReadFact::Reproduction(fact, _) => {
             let result = hooks.sessions.admit(
                 &policy,
                 cx.key,
