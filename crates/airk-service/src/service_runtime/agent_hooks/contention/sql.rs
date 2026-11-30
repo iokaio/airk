@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A closed SQL subset for table identity, bound columns and lock shapes.
 
-use super::super::budget::ScanBudget;
+use super::super::budget::{ScanBudget, checked_i64, checked_usize};
 use std::collections::BTreeSet;
 
 const MAX_TOKENS: usize = 2_048;
@@ -44,6 +44,7 @@ fn lex<'a>(source: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> {
                 .get(i)
                 .is_some_and(|c| c.is_ascii_alphanumeric() || *c == b'_')
             {
+                scan.checkpoint().ok()?;
                 i += 1;
             }
             if i - start > 63 {
@@ -52,6 +53,7 @@ fn lex<'a>(source: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> {
             Part::Word(source[start..i].to_ascii_lowercase())
         } else if c == b'\'' {
             loop {
+                scan.checkpoint().ok()?;
                 if *bytes.get(i)? == b'\'' {
                     if bytes.get(i + 1) == Some(&b'\'') {
                         i += 2;
@@ -70,12 +72,13 @@ fn lex<'a>(source: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> {
             || c == b'-' && bytes.get(i).is_some_and(u8::is_ascii_digit)
         {
             while bytes.get(i).is_some_and(u8::is_ascii_digit) {
+                scan.checkpoint().ok()?;
                 i += 1;
             }
             if c == b'$' {
-                Part::Bind(source[start + 1..i].parse::<usize>().ok()?.checked_sub(1)?)
+                Part::Bind(checked_usize(&source[start + 1..i])?.checked_sub(1)?)
             } else {
-                Part::Number(source[start..i].parse().ok()?)
+                Part::Number(checked_i64(&source[start..i])?)
             }
         } else if b"(),.=<>+-*/;|:".contains(&c) {
             if matches!(

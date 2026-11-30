@@ -1,12 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Rust syntax needed to connect SQL literals to an executor and tests.
 
-use super::super::budget::ScanBudget;
+use super::super::{behavior::syntax, budget::ScanBudget};
 use std::collections::BTreeMap;
 use std::ops::Range;
 
-const MAX_TOKENS: usize = 48_000;
-const MAX_NESTING: usize = 72;
 const MAX_FUNCTIONS: usize = 512;
 const MAX_WORD_BYTES: usize = 128;
 
@@ -40,30 +38,16 @@ fn raw_head(source: &[u8]) -> Option<(usize, usize, bool)> {
             false,
         )
     };
-    let hashes = rest.iter().take_while(|&&byte| byte == b'#').count();
+    let hashes = rest
+        .iter()
+        .take(256)
+        .take_while(|&&byte| byte == b'#')
+        .count();
     (hashes <= 255 && rest.get(hashes) == Some(&b'"')).then_some((
         source.len() - rest.len() + hashes + 1,
         hashes,
         plain,
     ))
-}
-
-fn char_end(source: &str, quote: usize) -> Option<usize> {
-    let rest = source.get(quote + 1..)?;
-    let first = rest.chars().next()?;
-    if first == '\n' || first == '\'' {
-        return None;
-    }
-    let width = if first != '\\' {
-        first.len_utf8()
-    } else if rest.starts_with("\\u{") {
-        rest.find('}')? + 1
-    } else if rest.starts_with("\\x") {
-        4
-    } else {
-        2
-    };
-    (rest.as_bytes().get(width) == Some(&b'\'')).then_some(quote + width + 2)
 }
 
 pub(super) struct Source<'a> {
@@ -75,124 +59,37 @@ pub(super) struct Source<'a> {
 
 impl<'a> Source<'a> {
     pub(super) fn parse(source: &'a str, scan: &'a ScanBudget<'a>) -> Option<Self> {
-        let bytes = source.as_bytes();
         let mut tokens: Vec<Token<'a>> = Vec::new();
-        let mut opens: Vec<usize> = Vec::new();
-        let (mut i, mut line) = (0, 1);
-        while i < bytes.len() {
-            scan.charge_matches(1).ok()?;
-            if tokens.len() >= MAX_TOKENS {
-                return None;
-            }
-            let start = i;
-            let first_line = line;
-            let rest = &bytes[i..];
-            if rest[0].is_ascii_whitespace() {
-                line += u32::from(rest[0] == b'\n');
-                i += 1;
-                continue;
-            }
-            if rest.starts_with(b"//") {
-                i += rest
-                    .iter()
-                    .position(|&byte| byte == b'\n')
-                    .unwrap_or(rest.len());
-                continue;
-            }
-            if rest.starts_with(b"/*") {
-                i += 2;
-                let mut depth = 1;
-                while depth != 0 {
-                    scan.token().checkpoint().ok()?;
-                    match bytes.get(i..i + 2)? {
-                        b"/*" => {
-                            depth += 1;
-                            if depth > MAX_NESTING {
-                                return None;
-                            }
-                            i += 2;
-                        }
-                        b"*/" => {
-                            depth -= 1;
-                            i += 2;
-                        }
-                        _ => {
-                            line += u32::from(bytes[i] == b'\n');
-                            i += 1;
-                        }
+        for item in scan.iter(syntax::lex_live(source, scan)?) {
+            let token = item.ok()?;
+            let (kind, value) = match token.kind {
+                syntax::Kind::Word if token.text.len() <= MAX_WORD_BYTES => {
+                    (Kind::Word, token.text)
+                }
+                syntax::Kind::Word => return None,
+                syntax::Kind::Punct => (Kind::Symbol, token.text),
+                syntax::Kind::Literal => (Kind::Literal, token.text),
+                syntax::Kind::Opaque => {
+                    if let Some((prefix, hashes, true)) = raw_head(token.raw.as_bytes()) {
+                        let end = token.raw.len().checked_sub(hashes + 1)?;
+                        (Kind::Literal, token.raw.get(prefix..end)?)
+                    } else {
+                        (Kind::Opaque, "")
                     }
                 }
-                continue;
-            }
-            let (kind, value) = if let Some((prefix, hashes, plain)) = raw_head(rest) {
-                i += prefix;
-                let begin = i;
-                loop {
-                    scan.token().checkpoint().ok()?;
-                    let byte = *bytes.get(i)?;
-                    line += u32::from(byte == b'\n');
-                    i += 1;
-                    if byte == b'"'
-                        && bytes
-                            .get(i..i + hashes)
-                            .is_some_and(|suffix| suffix.iter().all(|&b| b == b'#'))
-                    {
-                        let end = i - 1;
-                        i += hashes;
-                        break if plain {
-                            (Kind::Literal, &source[begin..end])
-                        } else {
-                            (Kind::Opaque, "")
-                        };
-                    }
-                }
-            } else if rest[0] == b'"' || rest.starts_with(b"b\"") || rest.starts_with(b"c\"") {
-                let mut plain = rest[0] == b'"';
-                i += if plain { 1 } else { 2 };
-                let begin = i;
-                while *bytes.get(i)? != b'"' {
-                    scan.token().checkpoint().ok()?;
-                    if bytes[i] == b'\\' {
-                        plain = false;
-                        i += 1;
-                    }
-                    line += u32::from(*bytes.get(i)? == b'\n');
-                    i += 1;
-                }
-                let value = &source[begin..i];
-                i += 1;
-                if plain {
-                    (Kind::Literal, value)
-                } else {
-                    (Kind::Opaque, "")
-                }
-            } else if (rest[0] == b'\'' || rest.starts_with(b"b'"))
-                && let Some(end) = char_end(source, i + usize::from(rest[0] == b'b'))
-            {
-                i = end;
-                (Kind::Opaque, "")
-            } else if rest[0].is_ascii_alphanumeric() || rest[0] == b'_' || !rest[0].is_ascii() {
-                i += source[i..]
-                    .char_indices()
-                    .find_map(|(j, ch)| {
-                        (!(ch.is_alphanumeric() || ch == '_' || !ch.is_ascii())).then_some(j)
-                    })
-                    .unwrap_or(rest.len());
-                if i - start > MAX_WORD_BYTES {
-                    return None;
-                }
-                (Kind::Word, &source[start..i])
-            } else {
-                i += if rest.starts_with(b"::") || rest.starts_with(b"->") {
-                    2
-                } else {
-                    1
-                };
-                (Kind::Symbol, &source[start..i])
             };
-            let parent = opens.last().copied();
+            let last_line = if kind == Kind::Literal {
+                let mut last = token.line;
+                for line in scan.iter(value.split('\n').skip(1)) {
+                    line.ok()?;
+                    last = last.checked_add(1)?;
+                }
+                last
+            } else {
+                token.line
+            };
             let pos = tokens.len();
-            let opaque = parent.is_some_and(|p| tokens[p].opaque)
+            let opaque = token.parent.is_some_and(|p| tokens[p].opaque)
                 || matches!(value, "{" | "(" | "[")
                     && (tokens.last().is_some_and(|prev| {
                         prev.value == "!"
@@ -202,38 +99,17 @@ impl<'a> Source<'a> {
                     }) || pos >= 3
                         && tokens[pos - 3].value == "macro_rules"
                         && tokens[pos - 2].value == "!");
-            let group = if kind == Kind::Symbol && matches!(value, ")" | "]" | "}") {
-                let open = opens.pop()?;
-                if !matches!(
-                    (tokens[open].value, value),
-                    ("(", ")") | ("[", "]") | ("{", "}")
-                ) {
-                    return None;
-                }
-                tokens[open].group = pos;
-                open
-            } else {
-                if kind == Kind::Symbol && matches!(value, "(" | "[" | "{") {
-                    if opens.len() >= MAX_NESTING {
-                        return None;
-                    }
-                    opens.push(pos);
-                }
-                pos
-            };
             tokens.push(Token {
                 value,
                 kind,
-                line: first_line,
-                last_line: line,
-                group,
-                parent,
+                line: token.line,
+                last_line,
+                group: token.close,
+                parent: token.parent,
                 opaque,
             });
         }
-        if !opens.is_empty() {
-            return None;
-        }
+
         let mut parsed = Self {
             tokens,
             functions: Vec::new(),

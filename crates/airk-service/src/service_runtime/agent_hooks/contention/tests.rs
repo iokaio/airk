@@ -146,10 +146,10 @@ fn contention_matches_the_scope_lock_and_witness_with_a_different_key_warning() 
     )
     .unwrap();
     assert!(result.contains("Writer `place` at engine/src/quota.rs:7 writes `credit_reservations` on key `org_id, plan`."));
-    assert!(result.contains("shows no matching pg_advisory_xact_lock"));
+    assert!(!result.contains("shows no matching"));
     assert!(result.contains("Same-key sibling `adjust`"));
     assert!(result.contains("Advisory seed: 0."));
-    assert!(result.contains("Contention witness `persisted_quota_is_bounded_after_concurrent_allocation` at engine/tests/storage.rs:3."));
+    assert!(result.contains("Contention test declaration `persisted_quota_is_bounded_after_concurrent_allocation` at engine/tests/storage.rs:3."));
     assert!(
         result.contains("lock at engine/src/pricing.rs:5 keys on `org_id`, not this writer's key")
     );

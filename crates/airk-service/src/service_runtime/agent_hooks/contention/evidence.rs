@@ -151,7 +151,9 @@ fn column_for(
     lock: &Statement<'_>,
     table: &str,
     bind: usize,
+    scan: &ScanBudget<'_>,
 ) -> Option<String> {
+    scan.charge_matches(statements.len()).ok()?;
     let expression = lock.query.binds.get(bind)?;
     if let rust::Bind::Column { receiver, column } = expression {
         let mut reads = statements.iter().filter(|statement| {
@@ -186,12 +188,13 @@ fn advisory(
     statement: &Statement<'_>,
     table: &str,
     lock: &sql::Lock,
+    scan: &ScanBudget<'_>,
 ) -> Option<Advisory> {
     let scope = LockScope {
         columns: lock
             .binds
             .iter()
-            .map(|&bind| column_for(statements, statement, table, bind))
+            .map(|&bind| column_for(statements, statement, table, bind, scan))
             .collect::<Option<Vec<_>>>()?,
         seed: lock.seed,
         hashed: lock.hashed,
@@ -209,7 +212,9 @@ fn writer_key(
     write: &sql::Write,
     statement: &Statement<'_>,
     statements: &[&Statement<'_>],
+    scan: &ScanBudget<'_>,
 ) -> Option<Key> {
+    scan.charge_matches(statements.len()).ok()?;
     if let Some(scope) = &write.scope {
         let filtered = scope
             .iter()
@@ -253,7 +258,9 @@ fn writer(
     write: &sql::Write,
     statements: &[Statement<'_>],
     aliases: &[String],
+    scan: &ScanBudget<'_>,
 ) -> Option<Writer> {
+    scan.charge_matches(statements.len()).ok()?;
     let owner = source.owner(function, &statement.query.executor)?;
     if !statement.query.checked || !source.in_function_body(function, statement.query.start) {
         return None;
@@ -273,7 +280,7 @@ fn writer(
     if source.has_unresolved_protection(function, &checked) {
         return None;
     }
-    let key = writer_key(write, statement, &same_owner)?;
+    let key = writer_key(write, statement, &same_owner, scan)?;
     let aggregation = same_owner
         .iter()
         .filter(|stmt| {
@@ -294,7 +301,8 @@ fn writer(
     if write.fence {
         protections.push((key.clone(), Protection::Fence(statement.query.line)));
     }
-    for entry in &same_owner {
+    for entry in scan.iter(&same_owner) {
+        let entry = entry.ok()?;
         if entry.query.start >= aggregation || !owner.transaction() {
             continue;
         }
@@ -303,16 +311,17 @@ fn writer(
         }
         match &entry.sql {
             sql::Statement::Lock(lock) if lock.kind != sql::LockKind::Release => {
-                let advisory = advisory(&same_owner, entry, &write.table, lock)?;
+                let advisory = advisory(&same_owner, entry, &write.table, lock, scan)?;
                 let lock_key = advisory.scope.key()?;
                 if lock.kind == sql::LockKind::Session {
+                    scan.charge_matches(same_owner.len()).ok()?;
                     let released = same_owner.iter().any(|later| {
                         later.query.start > statement.query.start
                             && later.query.checked
                             && source.in_function_body(function, later.query.start)
                             && matches!(&later.sql, sql::Statement::Lock(release)
                                 if release.kind == sql::LockKind::Release
-                                  && self::advisory(&same_owner, later, &write.table, release)
+                                  && self::advisory(&same_owner, later, &write.table, release, scan)
                                       .is_some_and(|release| release.scope == advisory.scope))
                     });
                     if !released {
@@ -384,11 +393,19 @@ pub(super) fn writers(source: &rust::Source<'_>, scan: &ScanBudget<'_>) -> Optio
             }
         }
         for (statement, write) in writes {
+            scan.charge_matches(statements.len()).ok()?;
             if statements.iter().filter(|entry| matches!(&entry.sql, sql::Statement::Write(other) if other.table == write.table)).count() != 1 {
                 continue;
             }
-            if let Some(writer) = writer(source, function, statement, write, &statements, &aliases)
-            {
+            if let Some(writer) = writer(
+                source,
+                function,
+                statement,
+                write,
+                &statements,
+                &aliases,
+                scan,
+            ) {
                 out.push(writer);
                 if out.len() == 128 {
                     return None;
@@ -396,6 +413,7 @@ pub(super) fn writers(source: &rust::Source<'_>, scan: &ScanBudget<'_>) -> Optio
             }
         }
     }
+    scan.checkpoint().ok()?;
     Some(out)
 }
 
@@ -529,8 +547,6 @@ pub(super) fn render(
     identifier(&mut text, &target.table)?;
     text.literal(" on key ")?;
     columns(&mut text, &target.key.columns)?;
-    text.literal(". The completed read shows no matching ")?;
-    text.literal(label)?;
     text.literal(".\nSame-key sibling ")?;
     identifier(&mut text, &sibling.name)?;
     text.literal(" at ")?;
@@ -547,7 +563,7 @@ pub(super) fn render(
         text.push(&render_token(TokenKind::Value, &seed.to_string())?)?;
         text.literal(".\n")?;
     }
-    text.literal("Contention witness ")?;
+    text.literal("Contention test declaration ")?;
     identifier(&mut text, &witness.1.name)?;
     text.literal(" at ")?;
     cite(&mut text, witness.0, witness.1.line, style)?;

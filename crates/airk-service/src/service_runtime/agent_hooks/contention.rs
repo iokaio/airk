@@ -108,14 +108,14 @@ fn prepare(root: &Path, returned: &[Observation], scan: &ScanBudget<'_>) -> Opti
     let mut files = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
     let (crate_root, followups) = crate_scope(&first.path, &mut files, scan)?;
     let text = files.load(&first.path).ok()??;
-    scan.charge_bytes(text.len()).ok()?;
-    let observed = generated::observed_lines(
+    let observed = generated::observed_lines_bounded(
         &text,
         &returned
             .iter()
             .filter(|item| item.path == first.path)
             .cloned()
             .collect::<Vec<_>>(),
+        scan,
     )?;
     let source = rust::Source::parse(&text, scan)?;
     let (writer, _) = evidence::target(&source, &observed, scan)?;
@@ -256,7 +256,6 @@ fn finish(
         return None;
     }
     let text = files.load(&candidate.path).ok()??;
-    scan.charge_bytes(text.len()).ok()?;
     let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
     if digest != candidate.content {
         return None;
@@ -285,7 +284,6 @@ fn finish(
             continue;
         }
         let text = files.load(path).ok()??;
-        scan.charge_bytes(text.len()).ok()?;
         let source = rust::Source::parse(&text, scan)?;
         if witness.is_none() {
             witness = evidence::witness(&source, &target, scan)?.map(|item| (path.clone(), item));
