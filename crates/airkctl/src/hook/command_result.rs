@@ -7,6 +7,7 @@ use airk_core::agent_assist::{
         parse_cargo_hook_capture,
     },
 };
+use airk_core::identity::Incarnation;
 use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
@@ -143,26 +144,42 @@ pub(super) fn request_hook(control: &Path, event: HookEvent, version: &str) -> O
 /// The extension and any permitted fallback share the original deadline.
 pub(super) async fn request_with_capability(
     control: &Path,
-    mut event: HookEvent,
+    event: HookEvent,
     version: &str,
     deadline: Instant,
 ) -> Option<ControlResponse> {
+    request_with_probe(control, event, version, deadline, async |probe_deadline| {
+        let response = airk_ipc::control::request_once_before(
+            control,
+            ControlMethod::AgentHookCapabilities {},
+            version,
+            None,
+            probe_deadline,
+        )
+        .await;
+        match response {
+            Ok(ControlResponse::AgentHookCapabilities {
+                instance,
+                command_result: true,
+            }) => Some((instance, Instant::now())),
+            _ => None,
+        }
+    })
+    .await
+}
+
+/// Negotiate the fence using the probe's observed completion time.
+async fn request_with_probe(
+    control: &Path,
+    mut event: HookEvent,
+    version: &str,
+    deadline: Instant,
+    probe: impl AsyncFnOnce(Instant) -> Option<(Incarnation, Instant)>,
+) -> Option<ControlResponse> {
     let extension = event.command_result.take()?;
     let probe_deadline = deadline.min(Instant::now() + PROBE_BUDGET);
-    let probe = airk_ipc::control::request_once_before(
-        control,
-        ControlMethod::AgentHookCapabilities {},
-        version,
-        None,
-        probe_deadline,
-    )
-    .await;
-
-    if let Ok(ControlResponse::AgentHookCapabilities {
-        instance,
-        command_result: true,
-    }) = probe
-        && Instant::now() < probe_deadline
+    if let Some((instance, observed_at)) = probe(probe_deadline).await
+        && observed_at < probe_deadline
     {
         let mut extended = event.clone();
         extended.command_result = Some(extension);

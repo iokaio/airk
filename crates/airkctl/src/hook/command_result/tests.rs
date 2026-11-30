@@ -323,24 +323,34 @@ async fn hook_adapter_old_service_disconnect_gets_one_ordinary_request() -> anyh
 }
 
 #[tokio::test]
+async fn hook_adapter_probe_reply_at_deadline_gets_one_ordinary_request() -> anyhow::Result<()> {
+    let (_temporary, root, mut listener) = test_endpoint()?;
+    let serve = async {
+        let (mut stream, request) = receive(&mut listener).await?;
+        assert_ordinary(&request);
+        write_message(&mut stream, &ordinary_reply(), TEST_WAIT).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let call = request_with_probe(
+        &root,
+        eligible_event(),
+        VERSION,
+        Instant::now() + TEST_WAIT,
+        async |cutoff| Some((Incarnation::from_bytes([8; 16]), cutoff)),
+    );
+    let (reply, served) = tokio::join!(call, serve);
+    served?;
+    assert!(matches!(reply, Some(ControlResponse::AgentHook { .. })));
+    Ok(())
+}
+
+#[tokio::test]
 async fn hook_adapter_instance_refusal_retries_but_uncertain_send_does_not() -> anyhow::Result<()> {
     for definite_refusal in [true, false] {
         let (_temporary, root, mut listener) = test_endpoint()?;
         let instance = Incarnation::from_bytes([8; 16]);
+        let (finished, completion) = tokio::sync::oneshot::channel();
         let serve = async {
-            let (mut probe, request) = receive(&mut listener).await?;
-            assert_eq!(request["method"], json!({"agent_hook_capabilities":{}}));
-            write_message(
-                &mut probe,
-                &ControlResponse::AgentHookCapabilities {
-                    instance,
-                    command_result: true,
-                },
-                TEST_WAIT,
-            )
-            .await?;
-            drop(probe);
-
             let (mut stream, request) = receive(&mut listener).await?;
             assert_eq!(
                 request["expected_instance"],
@@ -366,17 +376,29 @@ async fn hook_adapter_instance_refusal_retries_but_uncertain_send_does_not() -> 
                 assert_ordinary(&request);
                 write_message(&mut stream, &ordinary_reply(), TEST_WAIT).await?;
             } else {
-                assert!(
-                    tokio::time::timeout(Duration::from_millis(150), listener.accept())
-                        .await
-                        .is_err(),
-                    "an uncertain extended send must not produce a second hook"
-                );
+                tokio::select! {
+                    biased;
+                    second = listener.accept() => {
+                        second?;
+                        anyhow::bail!("an uncertain extended send must not produce a second hook");
+                    }
+                    done = completion => done?,
+                }
             }
             Ok::<_, anyhow::Error>(())
         };
-        let call =
-            request_with_capability(&root, eligible_event(), VERSION, Instant::now() + TEST_WAIT);
+        let call = async {
+            let reply = request_with_probe(
+                &root,
+                eligible_event(),
+                VERSION,
+                Instant::now() + TEST_WAIT,
+                async |cutoff| Some((instance, cutoff - Duration::from_millis(1))),
+            )
+            .await;
+            let _ = finished.send(());
+            reply
+        };
         let (reply, served) = tokio::join!(call, serve);
         served?;
         if definite_refusal {
