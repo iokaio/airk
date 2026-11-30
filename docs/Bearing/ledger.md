@@ -2206,3 +2206,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
 - **N38 6C landed** (Codex; Grok adopt-ok; train: 837/837, native 36/36, adversarial 10/10, UI assertions 10/10 with the teardown defect open; literals 165 to 163).
 - **N6 second round** (Codex4 revise): a decision link parsed from a closing bracket without an opener, and a smaller effective line-count budget; final round sent to Claude3. The leading-newline cue item is a deferred follow-up.
 - **N18 final round revise** (Codex4 r3): not landed, 6C complete with exceptions, findings to 6D. N24 lands from Claude's restack. N4 (new case, whole chain) is with Grok.
+- **User, 30 November 2026:** keep 6C going to completion rather than stopping it at a fixed point. **N4** (Claude; whole chain; Grok adopt-ok): default off; hidden-gap splits refuse; the cue exception stands (the shared cue's boundary drops the verbatim public request).
