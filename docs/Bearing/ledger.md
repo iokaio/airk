@@ -928,3 +928,5 @@ The coordinator checked `server/CHANGELOG.md` monetary-accounting text at 126-12
 - **Limitation:** no real file move was found.
 
 The coordinator checked the broken link and the `## Guides` heading. Report: `artifacts/bearing/returns/N18-fixture-copilot-1.report.md` (`552D9E40…`).
+
+**Dispatch — N27-fixture-copilot-1.** Copilot, dispatch `ctx_708eab6d987c`. Design-rationale fixture with three cases: a recorded rationale, a superseded constraint, and a mechanism with no recorded rationale.
