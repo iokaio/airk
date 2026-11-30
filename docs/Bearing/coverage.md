@@ -141,15 +141,15 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N12 | `N12-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Integrated (A24, `hooks.facts.releaseNotes`, default off); replay needs history source |
 | N13 | `N13-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
-| N15 | `N15-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
-| N16 | `N16-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
+| N15 | `N15-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
+| N16 | `N16-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
 | N17 | `N17-fixture-copilot-1` (Copilot) | `N17-oracle-grok-1` (Grok) | munarium | Integrated (A31, `hooks.facts.proseInvariants`, default off) |
-| N18 | `N18-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
+| N18 | `N18-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
 | N19 | `N19-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Integrated (A27, `hooks.facts.termDefinitions`, default off); ready for grading |
 | N20 | `N20-fixture-copilot-1` (Copilot) | `keys-grok-5` (Grok) | munarium | Integrated (A18, `hooks.facts.profileConditionals`, default off); ready for grading |
 | N21 | `N21-fixture-grok-1` (Grok) | `N21-oracle-copilot-1` (Copilot) | munarium | Ready. The two-owner control is seeded only, because munarium's CODEOWNERS has a single owner |
 | N22 | `N22-fixture-grok-1` (Grok) | `N22-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
-| N23 | `N23-fixture-copilot-1` (Copilot) | Not started (Grok) | ServiceWire | Key pending |
+| N23 | `N23-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | ServiceWire | Ready for implementation |
 | N24 | `N24-fixture-grok-1` (Grok) | `N24-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N25 | `N25-fixture-claude-1` (Claude worker) | `keys-grok-2` (Grok) | ServiceWire | Ready for implementation |
 | N26 | `N26-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Ready for implementation |

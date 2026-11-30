@@ -1734,3 +1734,21 @@ All four are now ready for implementation.
 **Seats opened** (user authorization, 29 Nov 2026):
 - **`bearing-claude3`:** N40, `N40-impl-claude3-1`, `ctx_6136114b8f1f`, decision A38.
 - **`bearing-codex5`:** the **integration train**, `train-codex5-1`, `ctx_08ef4035cba2`, target `target-codex5`. It takes reviewed producer commits in order, merges them onto `feat/bearing` with unions, digest re-pins and help regeneration, and runs the full check set including native. The coordinator reviews its commits and commits them. Its first inputs are N1 (`90b43665`) and N33 (`1b29aacc`, accepted after Codex3's structural gate-catalog fix and its move to the `external_history` replay).
+
+**Keys sealed: `keys-grok2-2`** (Grok2, `ctx_f75d18a7ecd7`), three held-out controls each for N15, N16, N18 and N23. Stored in `artifacts/bearing/sealed/keys-grok2-2.report.md` (`F9673EF8`) and in the session copy `grok2-chat-history-keys-grok2-2.jsonl`. **The register now has no case marked "key pending"**: every fixtured case has a sealed held-out key. The only gaps left are the cases without fixtures: C1, N28, and N2's other subsets.
+
+**Integration train inputs so far:** N1 `90b43665`, N33 `1b29aacc`, N34 `9462a031`, C7 `16deb2c7`, C5 `1b34057c`, and C8 (Copilot, being committed).
+
+**Dispatched:**
+
+| Packet | Seat | Dispatch | Decision |
+| --- | --- | --- | --- |
+| `N21-impl-grok-1` | Grok | — | A41 |
+| `N27-impl-codex3-1` | Codex3 | — | A42 |
+| `N13-impl-codex4-1` | Codex4 | — | A43 |
+| `N30-impl-copilot-1` | Copilot | — | A44 |
+| `N26-impl-claude-1` | Claude worker | `ctx_fd7e8148279e` | A39 |
+| `N3-impl-copilot2-1` | Copilot2 | — | A40 |
+| `N22-impl-grok2-1` | Grok2 | — | A45 |
+
+**Seat change:** Grok2 now implements in `target-grok2` and never implements a case whose key it sealed.
