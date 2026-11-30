@@ -1997,3 +1997,9 @@ C2 and C3 are migrated.
 - **N29** `728be936`: the grading rule is rewritten from the fixture. The implementation-shaped rule was a release blocker. The detector's limitation is recorded in A49. It is train input M15. N20 `80defac0` (Codex2) is M16, and N40 is replaced by `67c75450` (Claude3, rebased, native 31/31).
 - **N1** `a29619d8` uses N32's `GitCommit(VerifiedCommitId)` and replaces M6, after M14. Native 31/31.
 - **Copilot2 has also run out of quota** and has been stopped. N31 moves to Codex2 after C4. `parallel-execution.md` records both reassignments.
+
+**Migration batch 3 on feat/bearing:** N13 (`3da715b0`, train `52a96f3d`, Codex4) and N32 (`529416ac`, train `ce6635cb`, Codex3, which adds `TokenKind::GitCommit(VerifiedCommitId)`). The coordinator's check in `target/` passed: Clippy, CLI Clippy, Nextest 413/413, UI 10/10, native 31/31 (1 skipped), 510 s in total (`target/coord-m13m14.log`).
+- Train queue: M6 (N1 `a29619d8`), M8 (N40 `67c75450`), M9 (N5), M11 (N3), M12 (N17), M16 (N20), M17 (C8, with a baseline parity check), M18 (N26), M19 (N16), M20 (N37 `5d56c0f3`), M21 (N11 `37910db4`).
+- Held: M3 (C5, Grok2), M7 and M10 (N8/N19, N6) and M15 (N29), which use pre-`35a15166` `Prose`/`Role` calls (Claude2 is adapting them).
+- N41 waits on C4's migration (Codex2, next). Codex4 is doing N18 first.
+- Known gap: N37's verbatim public prompt does not activate, because A14's secret guard drops the clues on "shared-credential" (recorded in A53; the guard is unchanged).
