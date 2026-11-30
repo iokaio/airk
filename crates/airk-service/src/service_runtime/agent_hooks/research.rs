@@ -149,7 +149,10 @@ fn add_source(
         if line.is_empty() {
             continue;
         }
-        if opening && (matches!(line, "---" | "+++") || line.starts_with('{')) {
+        // Front matter opens at column 0 of the first nonblank line. An indented first line is
+        // a Markdown code block, which the shared reader marks inert, so it is not metadata.
+        let head = raw.trim_start_matches('\u{feff}').trim_end();
+        if opening && (matches!(head, "---" | "+++") || head.starts_with('{')) {
             return None;
         }
         opening = false;

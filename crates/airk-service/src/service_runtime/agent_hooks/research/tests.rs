@@ -137,6 +137,17 @@ fn markup_inside_a_closed_fence_does_not_veto_a_later_citation() {
 }
 
 #[test]
+fn an_indented_opening_example_is_not_front_matter() {
+    // Codex4 6C-N35 r2: an indented first line is an inert code block, not metadata.
+    let indented = format!("    {{sample}}\n\n{LINK}");
+    let got = synthesize(&indented, LINK, Some(TABLE)).unwrap();
+    assert!(got.contains("Citations: `notes/a.md:3`, `notes/b.md:1`."), "{got}");
+    for opening in [format!("{{sample}}\n\n{LINK}"), format!("---\n{LINK}---\n")] {
+        assert!(synthesize(&opening, LINK, Some(TABLE)).is_none(), "{opening}");
+    }
+}
+
+#[test]
 fn measurements_are_finite_decimals_read_by_the_checked_parsers() {
     for value in ["40", "32.1", "-4", "+0.5", "0.99999999999999999999", "18446744073709551615.5"] {
         assert!(measurement(value), "{value}");

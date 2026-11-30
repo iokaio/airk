@@ -2514,7 +2514,9 @@ reader, so a link there nominates nothing; the rest of the document can still
 cite. The physical line is used only to verify the observed fingerprints, to
 refuse front matter and, on a line with live text, to refuse markup (`<`, `>`)
 or template syntax. Markup inside a fence or other inert block cannot veto a
-later citation. Source lines follow the reader's 1 KiB line bound.
+later citation. Front matter (`---`, `+++` or `{`) is recognized only at column
+0 of the first nonblank line; an indented first line is an inert code block.
+Source lines follow the reader's 1 KiB line bound.
 Measurements are finite decimals: an optional sign, an integer part read by the
 shared checked parser (at most 20 digits and no larger than `u64::MAX`) and an
 optional fraction of 1 to 20 ASCII digits that is never given an integer value;
