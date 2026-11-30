@@ -1919,3 +1919,5 @@ C2 and C3 migrate as the reference adopters. All the queued attempt-2 reworks ar
 **Merged so far: 18 cases plus the 1A path.** None is enabled by default, but the parsing regression affects ordinary prompts today.
 
 **No push has happened.** `feat/bearing` is local only, ahead of origin, so nothing regressed is published.
+
+**Public fixtures regenerated (Codex4)** for N21, N22, N24 and N36, from the pinned source. They are stored as a standalone public file: `artifacts/bearing/returns/N21-N22-N24-N36-public-v2.md` (`E2FAD940`). N22 now records the exact WARN records emitted. N24 maps attempts to generations. N36 states the limits of native grouping. These replace the implementer-composed replay rows during each case's rework. The grading prerequisite in the fidelity-gap entry is met.
