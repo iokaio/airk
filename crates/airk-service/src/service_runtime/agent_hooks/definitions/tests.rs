@@ -358,6 +358,33 @@ fn hidden_markdown_is_not_read() {
 }
 
 #[test]
+fn a_comment_sharing_a_live_line_supplies_no_marker_or_site() {
+    let text = "# T
+
+<!-- Status: Accepted --> Notes follow.
+
+**widget**: a unit.
+
+See below. <!-- **widget**: hidden. -->
+
+## Two
+
+Status: Draft
+
+**widget**: two.
+";
+    let tree = worktree(text);
+    let got = check(tree.path(), text, &[]).unwrap();
+    let (first, hidden) = (line(text, "a unit"), line(text, "hidden"));
+    assert!(
+        got.contains(&format!("`{DOC}:{first}` no status marker")),
+        "{got}"
+    );
+    assert!(!got.contains(&format!("`{DOC}:{hidden}`")), "{got}");
+    assert!(!got.contains("Accepted: "), "{got}");
+}
+
+#[test]
 fn indented_or_quoted_examples_cannot_supply_an_accepted_definition() {
     for inert in [
         "    ## Widget\n    Status: Accepted\n    **widget**: example.\n",
@@ -481,7 +508,7 @@ fn line_chunks_and_scoped_markers_spend_the_shared_budget() {
     let text = "# T\nStatus: Accepted\nStatus: Accepted\n**widget**: one.\n";
     let setup = ScanBudget::new(live, limits);
     let lines = bounded_lines(text, &setup).unwrap();
-    let scan = scan_until(&lines, "widget", &setup, 8).unwrap();
+    let scan = scan_until(&lines, "widget", &setup, 8, None).unwrap();
     let small = ScanBudget::new(
         live,
         ScanLimits {
@@ -493,12 +520,12 @@ fn line_chunks_and_scoped_markers_spend_the_shared_budget() {
     assert_eq!(scan.scoped(4, &setup), Some(Some((3, Status::Accepted))));
     idle.store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(scan.scoped(4, &setup).is_none());
-    assert!(scan_until(&lines, "widget", &setup, 8).is_none());
+    assert!(scan_until(&lines, "widget", &setup, 8, None).is_none());
 
     let stop = AtomicBool::new(false);
     let active = ScanBudget::new(StopToken::new(&stop, None), limits);
     let lines = ["**widget**: one.", "**widget**: two."];
-    assert!(scan_until(&lines, "widget", &active, 1).is_none());
+    assert!(scan_until(&lines, "widget", &active, 1, None).is_none());
 }
 
 #[test]
@@ -529,10 +556,10 @@ fn a_term_outside_the_prose_token_shape_delivers_nothing() {
 fn module_source_has_no_evaluation_repository_literals() {
     let source = include_str!("../definitions.rs");
     for word in [
-        "munarium",
-        "MUNARIUM",
-        "askthefiles",
-        "ServiceWire",
+        concat!("muna", "rium"),
+        concat!("MUNA", "RIUM"),
+        concat!("askthe", "files"),
+        concat!("Service", "Wire"),
         "artifact-damage",
     ] {
         assert!(!source.contains(word), "{word}");

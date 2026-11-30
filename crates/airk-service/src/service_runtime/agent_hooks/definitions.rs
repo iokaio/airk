@@ -15,13 +15,15 @@ use super::evidence::{Evidence, ReadLimits};
 use super::render::{
     CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
 };
+use super::search::{SearchCompleteness, classify, decode_reply};
+use super::text::{TextFormat, live_spans};
 use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within, tool_reply};
 use airk_core::agent_assist::{
     hook::{Observation, line_sha256},
     secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FIND_SCHEMA, FindKind, FindReply, Outcome},
+    tools::{FIND_SCHEMA, FindKind, Outcome},
 };
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
@@ -412,8 +414,81 @@ fn scan(text: &str, term: &str) -> Scan {
         },
     );
     bounded_lines(text, &budget)
-        .and_then(|lines| scan_until(&lines, term, &budget, MAX_SITES))
+        .and_then(|lines| scan_until(&lines, term, &budget, MAX_SITES, None))
         .unwrap_or_default()
+}
+
+/// Each physical line's visible text, from the shared Markdown reader (A68): its live spans in
+/// order, plus any gap between them that is exactly one inline code span (a backtick run, text
+/// without that run, the same run). Inline code is visible prose here; every other inert gap, such
+/// as an HTML comment sharing the line, is dropped. A line with no live span is empty. Every claim,
+/// header and selector check reads this text, never the raw line. A document the reader cannot
+/// scan completely yields nothing.
+fn visible_lines(doc: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
+    let raw: Vec<&str> = doc.lines().collect();
+    if raw.is_empty() {
+        return Some(Vec::new());
+    }
+    let spans = live_spans(doc.as_bytes(), 1..=raw.len(), TextFormat::Markdown, budget).ok()?;
+    let mut by_line: Vec<Vec<(usize, &str)>> = vec![Vec::new(); raw.len()];
+    for span in budget.iter(spans) {
+        let span = span.ok()?;
+        let line = raw.get(span.line.checked_sub(1)?)?;
+        let offset = (span.text.as_ptr() as usize).checked_sub(line.as_ptr() as usize)?;
+        (offset + span.text.len() <= line.len()).then_some(())?;
+        by_line[span.line - 1].push((offset, span.text));
+    }
+    let mut out = Vec::with_capacity(raw.len());
+    for entry in budget.iter(by_line.into_iter().enumerate()) {
+        let (index, mut parts) = entry.ok()?;
+        let line = raw[index];
+        parts.sort_by_key(|(offset, _)| *offset);
+        let mut text = String::new();
+        let mut at = None;
+        for (offset, part) in parts {
+            if let Some(end) = at
+                && offset > end
+                && let Some(code) = inline_code(&line[end..offset])
+            {
+                text.push_str(code);
+            }
+            text.push_str(part);
+            at = Some(offset + part.len());
+        }
+        out.push(text);
+    }
+    Some(out)
+}
+
+/// A gap that is exactly one inline code span, returned whole with its backticks.
+fn inline_code(gap: &str) -> Option<&str> {
+    let run = gap.bytes().take_while(|b| *b == b'`').count();
+    if run == 0 || gap.len() < 2 * run + 1 {
+        return None;
+    }
+    let close = &gap[gap.len() - run..];
+    let inner = &gap[run..gap.len() - run];
+    (close.bytes().all(|b| b == b'`')
+        && !inner.contains(&gap[..run])
+        && !inner.starts_with('`')
+        && !inner.ends_with('`'))
+    .then_some(gap)
+}
+
+/// Scan a document's visible text (A68): the shared Markdown reader's live spans plus exact
+/// inline code, per physical line. A document the reader cannot scan completely, or whose line
+/// split disagrees with the bounded lines, yields nothing.
+fn scan_visible(
+    text: &str,
+    lines: &[&str],
+    term: &str,
+    budget: &ScanBudget<'_>,
+    max_sites: usize,
+) -> Option<Scan> {
+    let visible = visible_lines(text, budget)?;
+    let visible: Vec<&str> = visible.iter().map(String::as_str).collect();
+    (visible.len() == lines.len()).then_some(())?;
+    scan_until(&visible, term, budget, max_sites, Some(lines))
 }
 
 /// Scan bounded lines and retain only definition sites and their scope boundaries.
@@ -422,6 +497,7 @@ fn scan_until(
     term: &str,
     budget: &ScanBudget<'_>,
     max_sites: usize,
+    physical: Option<&[&str]>,
 ) -> Option<Scan> {
     let mut found = Scan::default();
     let mut fenced: Option<(char, usize)> = None;
@@ -429,10 +505,31 @@ fn scan_until(
     let mut quoted_paragraph = false;
     let mut leading = true;
     let mut open: Option<(usize, u32)> = None;
+    // With `physical`, `lines` are the visible texts from the shared Markdown reader (A68): sites,
+    // markers and headings are matched on that text only. Fences, indented code and comments are
+    // already resolved there. The physical lines serve only to refuse hidden or uncertain markup
+    // and front matter.
     for entry in budget.iter(lines.iter().enumerate()) {
         let (index, raw) = entry.ok()?;
         let number = index as u32 + 1;
         let line = raw.trim();
+        if let Some(physical) = physical {
+            let source = physical.get(index).copied().unwrap_or("");
+            let source_text = source.trim();
+            if leading && !source_text.is_empty() {
+                if matches!(source_text.trim_start_matches('\u{feff}'), "---" | "+++") {
+                    return None;
+                }
+                leading = false;
+            }
+            if unsupported_markup(source) {
+                return None;
+            }
+            if line.is_empty() {
+                quoted_paragraph = false;
+                continue;
+            }
+        }
         let indent = raw.len() - raw.trim_start_matches([' ', '\t']).len();
         let indented = indent >= 4 || raw[..indent].contains('\t');
         if leading && !line.is_empty() {
@@ -441,7 +538,9 @@ fn scan_until(
             }
             leading = false;
         }
-        if let Some((ch, len)) = fenced {
+        if physical.is_none()
+            && let Some((ch, len)) = fenced
+        {
             if !indented
                 && fence_run(raw)
                     .is_some_and(|(c, n, rest)| c == ch && n >= len && rest.trim().is_empty())
@@ -450,7 +549,7 @@ fn scan_until(
             }
             continue;
         }
-        if comment {
+        if physical.is_none() && comment {
             commented(line, &mut comment, budget)?;
             continue;
         }
@@ -458,7 +557,7 @@ fn scan_until(
             quoted_paragraph = false;
             continue;
         }
-        if indented {
+        if physical.is_none() && indented {
             // A multiline tag can put its visibility attribute on an indented line.
             if line.to_ascii_lowercase().starts_with("aria-hidden") {
                 return None;
@@ -560,9 +659,12 @@ pub(super) type Markers = Vec<(u32, Status)>;
 /// charged to the caller's budget, so it stops with its work. `None` when the budget stops or the
 /// reader declines the document (front matter or an overlong line), so the caller refuses instead
 /// of reading the document as having no markers.
-pub(super) fn statuses_within(text: &str, budget: &ScanBudget<'_>) -> Option<(Markers, Vec<(u32, u32)>)> {
+pub(super) fn statuses_within(
+    text: &str,
+    budget: &ScanBudget<'_>,
+) -> Option<(Markers, Vec<(u32, u32)>)> {
     let lines = bounded_lines(text, budget)?;
-    let found = scan_until(&lines, "\u{1}", budget, MAX_SITES)?;
+    let found = scan_until(&lines, "\u{1}", budget, MAX_SITES, None)?;
     let mut markers = Vec::new();
     for each in budget.iter(found.markers) {
         if let (at, DeclaredStatus::Clear(status)) = each.ok()? {
@@ -627,7 +729,7 @@ fn prepare(
     let doc = files.load(&doc_path).ok()??;
     let lines = bounded_lines(&doc, budget)?;
     observations_match(&lines, &observed, budget)?;
-    let first = scan_until(&lines, &term, budget, MAX_SITES)?;
+    let first = scan_visible(&doc, &lines, &term, budget, MAX_SITES)?;
     let mut total = first.sites.len();
     let mut scanned = vec![(doc_path.clone(), first)];
     let mut seen = BTreeSet::from([doc_path.clone()]);
@@ -642,7 +744,7 @@ fn prepare(
         // A listed file that cannot be read would leave the set of definitions incomplete.
         let text = files.load(path).ok()??;
         let lines = bounded_lines(&text, budget)?;
-        let found = scan_until(&lines, &term, budget, MAX_SITES - total)?;
+        let found = scan_visible(&text, &lines, &term, budget, MAX_SITES - total)?;
         total += found.sites.len();
         scanned.push((path.clone(), found));
     }
@@ -787,27 +889,21 @@ fn render(rows: &[Row], term: &str, shown: &Settings) -> Option<FactText> {
 /// The Markdown files, other than the one read, that a complete text search of the index returned;
 /// none when the reply is capped or partial, or names a path that may not be shown or read.
 fn indexed_markdown(value: Value, read: &str, term: &str, limit: usize) -> Option<Vec<String>> {
-    if value.get("results")?.as_array()?.len() >= limit {
+    let reply = decode_reply(value)?;
+    let SearchCompleteness::Complete(complete) = classify(&reply, limit) else {
         return None;
-    }
-    let reply: FindReply = serde_json::from_value(value).ok()?;
+    };
+    let reply = complete.reply();
     let consistent = matches!(
         (reply.outcome, reply.results.is_empty()),
         (Outcome::Found, false) | (Outcome::NothingFound, true)
     );
-    if reply.schema != FIND_SCHEMA
-        || reply.query != term
-        || reply.kind != Some(FindKind::Text)
-        || !consistent
-        || reply.dropped != 0
-        || reply.limit_reached.is_some()
-        || reply.total != reply.results.len()
-    {
+    if reply.query != term || reply.kind != Some(FindKind::Text) || !consistent {
         return None;
     }
     let mut found = Vec::new();
-    for item in reply.results {
-        let path = item.path;
+    for item in &reply.results {
+        let path = item.path.clone();
         if item.kind != FindKind::Text || item.line == 0 || !safe_path(&path) {
             return None;
         }
@@ -880,7 +976,13 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     arguments.insert("assist_hook".into(), json!(false));
     let remaining = cutoff.saturating_duration_since(Instant::now());
     let Ok(Some(response)) = job
-        .search(Box::pin(read_within(cx, index, "airk_find_code", arguments, remaining)))
+        .search(Box::pin(read_within(
+            cx,
+            index,
+            "airk_find_code",
+            arguments,
+            remaining,
+        )))
         .await
     else {
         return nothing();
