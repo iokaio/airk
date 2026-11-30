@@ -1027,4 +1027,13 @@ The coordinator checked ledger line 18. Report: `artifacts/bearing/returns/N37-f
 - **Invalid example:** the Azure document-intelligence escalation, plus the cluster-qualification workstation path as a secondary case.
 - **Trap:** the lab pins the 1.1.1 image while the pin is the unreleased 1.5.0 candidate.
 
-The coordinator checked the 1.1.1 pin in `docs/lab`. Report: `artifacts/bearing/returns/N42-fixture-copilot-1.report.md` (`E3B0C442…`).
+The coordinator checked the 1.1.1 pin in `docs/lab`. Report: `artifacts/bearing/returns/N42-fixture-copilot-1.report.md` (`C3AB25DB…`).
+
+**N38-fixture-claude-1 returned → verified.**
+
+- **Headline:** ServiceWire `README.md:103`: 43–70% faster than 6.0.1 on named pipes.
+- **Qualifications in the source:** `docs/performance.md:11` (mean microseconds per call, one Windows 11 Threadripper workstation, BenchmarkDotNet 0.15.8, a single day, v2-wire defaults); `:15-28` (the minimum and maximum over 18 cells); `:37`/`:41` (named-pipe connection setup is 0.1–0.2 ms **slower** in 7.0.0).
+- **Caveats lost when rendered:** the chart's aria-label "7.0.0 is faster in every one" (`performance.svg:1`), the alt text, and the README summary, which never mentions the slower pipe setup.
+- **Internal-only number:** `+920%`, which exists only in the pre-release commit `ce5fa96`. That commit measured a configuration that never shipped, with a different denominator. Stage 9 (`e5f8e69`) removed it, and it is absent at the pin.
+
+The coordinator confirmed `ce5fa96` and that `920` is absent from `README.md` at the pin. Report: `artifacts/bearing/returns/N38-fixture-claude-1.report.md` (`DB5E5C94…`).
