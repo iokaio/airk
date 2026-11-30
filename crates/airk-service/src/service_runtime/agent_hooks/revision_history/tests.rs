@@ -388,6 +388,8 @@ fn history_module_contains_no_evaluation_repository_names() {
         include_str!("release_notes.rs"),
         include_str!("release_notes/tests.rs"),
         include_str!("verified.rs"),
+        include_str!("revert.rs"),
+        include_str!("revert/tests.rs"),
         include_str!("store.rs"),
         include_str!("tests.rs"),
     ]

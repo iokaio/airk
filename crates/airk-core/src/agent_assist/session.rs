@@ -240,6 +240,7 @@ pub enum TaskKind {
     Timeline,
     /// N35 (A50): an explicit research-synthesis request.
     Research,
+    RestoreReverted,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -286,6 +287,7 @@ pub enum TaskPayload {
     DataHandling(String),
     /// N3's explicit request to review a change against its requirement.
     AcceptanceReview,
+    RestoreReverted(String),
     PersistedEncoding(Vec<String>),
     /// The requested product version and the first search term.
     SupportAnswer { version: String, term: Option<String> },
@@ -376,6 +378,7 @@ impl TaskPayload {
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
             Self::TestReceipt(_) => TaskKind::TestReceipt,
             Self::OptionEvidence(_) => TaskKind::OptionEvidence,
+            Self::RestoreReverted(_) => TaskKind::RestoreReverted,
             Self::DataHandling(_) => TaskKind::DataHandling,
             Self::AcceptanceReview => TaskKind::AcceptanceReview,
             Self::ClaimCheck => TaskKind::ClaimCheck,

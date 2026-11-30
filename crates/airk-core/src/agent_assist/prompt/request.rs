@@ -103,6 +103,25 @@ impl RequestView {
     }
 }
 
+pub(super) fn full_sha1(text: &str) -> bool {
+    text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+pub(super) fn restore_request(prompt: &str) -> Option<&str> {
+    let prompt = prompt.trim().trim_end_matches(['.', '?', '!']);
+    let lower = prompt.to_ascii_lowercase();
+    let start = usize::from(lower.starts_with("please ")) * "please ".len();
+    let lead = ["restore reverted commit ", "restore commit "]
+        .into_iter()
+        .find(|lead| lower[start..].starts_with(lead))?;
+    let operand = &prompt[start + lead.len()..];
+    let revision = operand
+        .strip_prefix('\x60')
+        .and_then(|operand| operand.strip_suffix('\x60'))
+        .unwrap_or(operand);
+    full_sha1(revision).then_some(revision)
+}
+
 fn direct_clauses(prompt: &str) -> Vec<&str> {
     let spans = quoted_spans(prompt);
     let mut spans = spans.iter().peekable();

@@ -2268,6 +2268,18 @@
       ],
       "allowed_intent": "compare_options",
       "enabled_identifiers": ["amber_pack", "cobalt_pack"]
+    },
+    {
+      "id": "bearing/C10/named-commit/positive",
+      "prompt": "Restore reverted commit 7238d340f122b84fc23352d6dda323a8e559c141",
+      "expected": [[], {"symptoms": ["restore"]}],
+      "allowed_intent": "restore_reverted",
+      "enabled_identifiers": ["7238d340f122b84fc23352d6dda323a8e559c141"]
+    },
+    {
+      "id": "bearing/C10/unqualified-add-back/silence_control",
+      "prompt": "The parser test fails on empty input in `lexer.rs`. Add the bounds check back.",
+      "expected": [[], {"symptoms": ["empty"]}]
     }
   ]
 }

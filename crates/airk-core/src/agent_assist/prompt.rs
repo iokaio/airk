@@ -134,6 +134,7 @@ const INTENTS: &[&str] = &[
     ACCESSIBILITY_INTENT,
     REVIEW_CHANGE_INTENT,
     RELEASE_READINESS_INTENT,
+    RESTORE_REVERTED_INTENT,
     AUDIT_REQUIREMENT_INTENT,
     REVIEW_ACCEPTANCE_INTENT,
     DIAGNOSE_INTENT,
@@ -163,6 +164,7 @@ const DOC_LINK_INTENT: &str = "repair_doc_link";
 const CONTRIBUTOR_INTENT: &str = "onboard_contributor";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
+const RESTORE_REVERTED_INTENT: &str = "restore_reverted";
 const ENCODING_INTENT: &str = "change_encoding";
 const OPTIONS_INTENT: &str = "compare_options";
 const COMPILE_FIX_INTENT: &str = "fix_compile_error";
@@ -620,6 +622,13 @@ impl PromptClues {
             .then_some(&self.identifiers)
     }
 
+    pub fn restore_reverted(&self) -> Option<&str> {
+        let revision = self.identifiers.first()?;
+        (self.intent.as_deref() == Some(RESTORE_REVERTED_INTENT)
+            && request::full_sha1(revision))
+            .then_some(revision)
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -654,7 +663,8 @@ impl PromptClues {
             } else {
                 self.identifiers.iter().enumerate().all(|(index, s)| {
                     code_name(s)
-                        || (index == 0 && self.define_term() == Some(s))
+                        || (index == 0 && (self.define_term() == Some(s)
+                            || self.restore_reverted() == Some(s)))
                         || (self.intent.as_deref() == Some(PREPARE_DEMO_INTENT)
                             && s.strip_prefix(DEMO_AUDIENCE).is_some_and(audience_code))
                         || (self.intent.as_deref() == Some(BEHAVIOR_INTENT)
@@ -680,6 +690,8 @@ impl PromptClues {
                 .is_none_or(|intent| INTENTS.contains(&intent))
             && (self.intent.as_deref() != Some(CONFIGURATION_INTENT)
                 || self.configuration_launch().is_some())
+            && (self.intent.as_deref() != Some(RESTORE_REVERTED_INTENT)
+                || self.restore_reverted().is_some())
             && (self.intent.as_deref() != Some(BEHAVIOR_INTENT)
                 || self.profile_conditional_scope().is_some())
     }
@@ -2953,6 +2965,7 @@ pub enum PromptDetector {
     SpeakerAttribution,
     DemoCheckpoints,
     Benchmark,
+    RestoreReverted,
 }
 
 impl PromptDetector {
@@ -2987,6 +3000,7 @@ impl PromptDetector {
         Self::Encoding,
         Self::TestMatrix,
         Self::ReportReconciliation,
+        Self::RestoreReverted,
         Self::DataHandling,
         Self::AcceptanceReview,
         Self::Timeline,
@@ -3004,6 +3018,7 @@ impl PromptDetector {
         match self {
             Self::ChangeHandoff => settings.fact_change_handoff,
             Self::ReleaseReadiness => settings.fact_release_readiness,
+            Self::RestoreReverted => settings.fact_reverted_change,
             Self::ApiDeclaration => settings.fact_api_declarations,
             Self::OptionEvidence => settings.fact_option_evidence,
             Self::DependencyTarget => settings.fact_dependency_targets,
@@ -3087,6 +3102,10 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     (PromptDetector::ChangeHandoff, |in_| {
         change_handoff_request(in_.view.selectors())
             .map(|args| exclusive(CHANGE_HANDOFF_INTENT, args))
+    }),
+    (PromptDetector::RestoreReverted, |in_| {
+        request::restore_request(in_.view.selectors())
+            .map(|revision| supplemental(RESTORE_REVERTED_INTENT, vec![revision.to_owned()]))
     }),
     (PromptDetector::ReleaseReadiness, |in_| {
         readiness_request(in_.view.selectors())

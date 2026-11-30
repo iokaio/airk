@@ -620,6 +620,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::ConfigurationLaunch(launch.to_owned()),
                         });
                     }
+                    if s.fact_reverted_change && let Some(revision) = clues.restore_reverted() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::RestoreReverted(revision.to_owned()),
+                        });
+                    }
                     if s.fact_upgrade_path
                         && let Some((from, to)) = clues.upgrade_guide()
                     {
@@ -1487,6 +1493,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_api_declarations && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(api_docs::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_reverted_change && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(revision_history::revert_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

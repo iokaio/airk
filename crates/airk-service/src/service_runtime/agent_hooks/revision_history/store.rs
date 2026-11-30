@@ -826,6 +826,27 @@ impl<'a> Store<'a> {
             .map_err(|_| Error::Corrupt)
     }
 
+    /// A bounded commit record on one linear segment. Merge histories are outside C10.
+    pub(super) fn linear_revision(&mut self, id: Id) -> Result<(Option<Id>, String)> {
+        const MAX_MESSAGE: usize = 16 * 1024;
+        let object = self.object(id, &mut Vec::new())?;
+        if object.kind != Kind::Commit {
+            return Err(Error::Corrupt);
+        }
+        self.remember(id, &object.body)?;
+        let parent = match self.parents[&id].as_slice() {
+            [] => None,
+            [parent] => Some(*parent),
+            _ => return Err(Error::Unsupported),
+        };
+        let offset = header(&object.body)?.len() + 2;
+        let message = &object.body[offset..];
+        if message.len() > MAX_MESSAGE {
+            return Err(Error::Limit);
+        }
+        Ok((parent, text(message)?.to_owned()))
+    }
+
     fn remember(&mut self, id: Id, body: &[u8]) -> Result<()> {
         if self.parents.contains_key(&id) {
             return Ok(());

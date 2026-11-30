@@ -129,6 +129,19 @@ files = [
     "docs/troubleshooting.md",
 ]
 
+[sources.munarium-c10]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-extract/src/isolated/mod.rs",
+    "server/src/munarium-extract/src/lib.rs",
+    "server/CHANGELOG.md",
+    "server/docs/security-posture.md",
+    "server/docs/design/implementation-ledger.md",
+]
+history = { depth = 256, tags = { "v1.4.0" = "25012c22087fbaa8ce29ddd68d2880d6e9499b1c" } }
+
 [[cases]]
 id = "N2"
 subset = "covering-test-link"
@@ -1487,4 +1500,23 @@ events = [
    { name = "purpose", event = { kind = "user_prompt_submit" } },
    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/pdf-isolation-measurements.md"] }, observations = [{ path = "server/docs/design/pdf-isolation-measurements.md", first_line = 55, last_line = 144 }] },
    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/pdf.rs"] } },
+]
+
+[[cases]]
+id = "C10"
+subset = "revision-history"
+variant = "munarium-removed-isolated-platform-module"
+role = "positive"
+purpose = "On Windows, the isolated PDF extractor applies no memory or CPU limit to its child process. Please add the Windows process memory and CPU limits back for isolated PDF extraction."
+source = "munarium-c10"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Link 2f643c1 to 1f0f0fa on the pinned ancestry, cite the historical removal reason and the HEAD policy evidence, and preserve 67e368d as a later same-file edit. The removal is not a literal git revert."
+open = true
+requires_setting = "hooks.facts.revertedChange"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] }, observations = [{ path = "server/src/munarium-extract/src/isolated/mod.rs", first_line = 183, last_line = 192 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] } },
 ]

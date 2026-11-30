@@ -6,11 +6,13 @@ mod handoff;
 mod readiness;
 mod recognizers;
 mod release_notes;
+mod revert;
 mod store;
 mod tutorial;
 mod upgrade;
 mod verified;
 
+pub(super) use revert::after_read as revert_after_read;
 pub(super) use upgrade::after_read as upgrade_after_read;
 
 use super::budget::ScanBudget;

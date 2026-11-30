@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 168 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 169 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2901,6 +2901,37 @@ facts requiring multiple documents. Unsupported option forms, ambiguous prose
 and digests refused by A64 are omitted. The public replay observes only a
 subset of the verified example, omitting the image declaration and later
 checkpoints.
+
+## Decision A63: verify a recorded reversal before surfacing it (Bearing C10)
+
+- **hooks.facts.revertedChange** defaults off and enters the A14 settings
+  digest. Adding the switch changes the ordered default digest from
+  `893144c9cb6838a2` to `15493a73155ee033` on this base. An explicit restore
+  request naming a full commit ID adds the closed **restore_reverted**
+  intent through the A64 registry. Ordinary edits and quoted requests
+  keep their original clues. The task slot closes at the first edit,
+  a new prompt, compaction or session closure.
+- After an affected-source read, require in-process SHA-1 verification,
+  matching live and committed bytes, and matching line fingerprints. In
+  one budgeted walk of at most 1,024 commits, require a unique explicit
+  full-ID revert marker and prove the observed file transition in both
+  directions. The walk stops at the named commit. It reports an off-branch
+  commit only after reaching the root of the supported linear history.
+  Merge, ambiguous or incomplete history leaves ordinary hook handling.
+- Require a unique surviving pre-change hunk overlapping the observed
+  lines, or whole-file equality when common context is unavailable.
+  Refuse when the original changed lines reappear, including after a
+  revert of the revert or a manual reapply. This is a byte and line check
+  for the scoped hunk. The fact cites the verified original and reversal,
+  the historical revert message ID, and up to eight later same-file
+  commit IDs, with omissions disclosed. It makes no restoration decision.
+- Inspect up to six bounded historical body lines for guarded prerequisite
+  operands. Check named paths against HEAD and identify occurrences in the
+  verified source. Other identifier states remain unknown. Reopen cited
+  live dependencies before admission. Free-form messages, subjects and
+  linked decision lookup are deferred in this slice. The verbatim public
+  case stays open because its request names no commit and its maintainer
+  removal carries no literal full-ID revert marker.
 
 ## Decision A64: shared Bearing hook foundations
 

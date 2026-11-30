@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 187);
+    assert_eq!(fixture.prompts.len(), 189);
     let ids = fixture
         .prompts
         .iter()
@@ -84,6 +84,7 @@ fn intent(detector: PromptDetector) -> &'static str {
         PromptDetector::ReleaseNotes => "draft_release_notes",
         PromptDetector::UpgradeGuide => "write_upgrade_guide",
         PromptDetector::ReleaseReadiness => "assess_release_readiness",
+        PromptDetector::RestoreReverted => "restore_reverted",
         PromptDetector::RequirementAudit => "audit_requirement",
         PromptDetector::ReviewChange => "review_change",
         PromptDetector::Reproduction => "write_repro",
@@ -127,6 +128,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
         PromptDetector::ReleaseNotes => settings.fact_release_notes = true,
         PromptDetector::UpgradeGuide => settings.fact_upgrade_path = true,
         PromptDetector::ReleaseReadiness => settings.fact_release_readiness = true,
+        PromptDetector::RestoreReverted => settings.fact_reverted_change = true,
         PromptDetector::RequirementAudit => settings.fact_requirement_obligations = true,
         PromptDetector::ReviewChange => settings.fact_caller_regressions = true,
         PromptDetector::Reproduction => settings.fact_repro_steps = true,
