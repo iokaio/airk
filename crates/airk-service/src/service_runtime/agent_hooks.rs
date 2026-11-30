@@ -626,6 +626,9 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::RestoreReverted(revision.to_owned()),
                         });
                     }
+                    if s.fact_finding_review && let Some(payload) = TaskPayload::finding_review(clues) {
+                        install.push(TaskInstall { root, payload });
+                    }
                     if s.fact_upgrade_path
                         && let Some((from, to)) = clues.upgrade_guide()
                     {
@@ -1503,6 +1506,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_reverted_change && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::revert_after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_finding_review && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(revision_history::finding_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

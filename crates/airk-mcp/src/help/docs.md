@@ -747,13 +747,14 @@ Each of these switches defaults off and enters the settings digest.
 
 ## settings-hook-change-review-facts
 title: Which change review hook facts can I turn on?
-words: change review, caller regressions, review change, audit requirement, requirement obligations, expectation sources, update expectation, hooks.facts, reverted change
+words: change review, caller regressions, review change, audit requirement, requirement obligations, expectation sources, update expectation, hooks.facts, reverted change, finding review
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.callerRegressions. After a base/head review request, cite a changed conditional or constant and unchanged direct callers. Behavior is unobserved.
 - hooks.facts.requirementObligations. After an explicit audit request, reading a Markdown policy or inventory lists up to eight MUST or SHALL obligations with ID and path:line, each exception labeled expired, in force until a date, or no expiry stated, and each evidence path present or missing. An expired exception or missing evidence cannot close an obligation. No prose is quoted.
 - hooks.facts.expectationSources. After an explicit request to update a failing expectation, reading a Rust or C# test span with an assertion lists, with path:line, the function under test, independent Markdown, JSON or YAML sources holding the expected values, and same-source items. Generated or test files do not count. With none, it says so.
 - hooks.facts.revertedChange. After an explicit restore request naming a commit and a verified source read, show a proved revert, the remaining source hunk and visible prerequisites.
+- hooks.facts.findingReview. Re-review a named witness at two revisions and compare recorded runs on matching clean commits.
 
 ## settings-hook-evidence-facts
 title: Which evidence and measurement hook facts can I turn on?

@@ -3116,3 +3116,35 @@ each chunk of up to 1 KiB. The structural reader caps a file at 256 KiB, a
 physical line or markup tag at 1 KiB and nesting at 64. Decimal helpers
 accept bounded ASCII integers and refuse overflow. A stopped scan cannot
 supply a partial fact.
+
+## Decision A72: re-review an original behavioral witness (Bearing N7)
+
+- **hooks.facts.findingReview** defaults off and enters the A14 settings
+  digest. On this base the ordered default changes from `a9f97ec0014e6867`
+  to `e1b3e52e8b6e4529`. The A64 request view recognizes a direct
+  **rereview_finding** request of the form `Re-review finding from BASE to HEAD
+  with witness PATH`. An optional `and receipt PATH` names a JSON record.
+  The shared worktree-bound permit expires at the first edit, a new prompt,
+  compaction or session closure.
+- Wait for a fingerprinted read of the named witness. A22 verifies both
+  commits and the candidate's ancestry. Require the named candidate to be
+  current HEAD and require the live witness to match its verified blob.
+  Compare the whole original witness to the candidate witness. Cite only
+  current line numbers. A changed or moved witness without byte equality
+  makes the disposition unknown. Implementation names, line movement and
+  the presence of added tests do not establish resolution.
+- A named read-only JSON receipt, at most 4 KiB, can record the outcome of
+  the same witness at each revision. The top-level `witness` is its rooted
+  path and `witness_sha256` is the SHA-256 of the unchanged Git blob.
+  The `prior` and `current` records each name `source_commit`, `clean`
+  and `outcome`. Require both clean revision identities and a failed prior
+  result. A current pass supports resolution under the recorded witness.
+  A repeated failure leaves the finding open under that witness. Dirty,
+  ignored, mismatched or unavailable results leave the disposition unknown.
+  This is reported evidence from the named receipt. The hook executes no
+  witness and provides no receipt authentication. AIRK stores no new format.
+- The one A64 resolution uses the A22 ancestry and byte bounds and reopens
+  every live dependency before delivery. The verbatim public case remains
+  open. Its original review record is unavailable, and the request lacks
+  the explicit base and witness selectors required by this slice. The
+  recorded test source there supplies a reading-based witness.

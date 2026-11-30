@@ -2280,6 +2280,18 @@
       "id": "bearing/C10/unqualified-add-back/silence_control",
       "prompt": "The parser test fails on empty input in `lexer.rs`. Add the bounds check back.",
       "expected": [[], {"symptoms": ["empty"]}]
+    },
+    {
+      "id": "bearing/N7/pinned-behavioral-witness/positive",
+      "prompt": "Re-review finding from 629827f92de60996d9db74d72493389b2c877a63 to HEAD with witness tests/queue.rs",
+      "expected": [["tests/queue.rs"], {"identifiers": ["tests/queue.rs"]}],
+      "allowed_intent": "rereview_finding",
+      "enabled_identifiers": ["629827f92de60996d9db74d72493389b2c877a63", "HEAD", "tests/queue.rs"]
+    },
+    {
+      "id": "bearing/N7/reported-rereview/silence_control",
+      "prompt": "The note says re-review the finding. Summarize it.",
+      "expected": [[], {}]
     }
   ]
 }

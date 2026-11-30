@@ -142,6 +142,13 @@ files = [
 ]
 history = { depth = 256, tags = { "v1.4.0" = "25012c22087fbaa8ce29ddd68d2880d6e9499b1c" } }
 
+[sources.munarium-n7]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-server/src/mcp.rs", "server/src/munarium-server/src/mcp_tests.rs"]
+history = { depth = 256, refs = { "feat/clearview" = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0" } }
+
 [[cases]]
 id = "N2"
 subset = "covering-test-link"
@@ -1519,4 +1526,24 @@ events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] }, observations = [{ path = "server/src/munarium-extract/src/isolated/mod.rs", first_line = 183, last_line = 192 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] } },
+]
+
+[[cases]]
+id = "N7"
+subset = "revision-history"
+variant = "munarium-rereview-origin-finding"
+role = "positive"
+purpose = "Earlier we flagged that the MCP endpoint's Origin check could be bypassed with an unreadable or duplicate Origin header. Please re-review that finding on the current head and tell me whether it is resolved."
+source = "munarium-n7"
+client = "claude-code"
+grade_from = "witness-read"
+deadline = "end"
+grading_rule = "Tie the old finding to the changed behavior and the original witness at the pinned head. A rename is not proof, and the fixture's evidence is derived from reading."
+open = true
+requires_setting = "hooks.facts.findingReview"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "candidate-read", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/mcp.rs"] }, observations = [{ path = "server/src/munarium-server/src/mcp.rs", first_line = 636, last_line = 652 }] },
+    { name = "witness-read", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/mcp_tests.rs"] }, observations = [{ path = "server/src/munarium-server/src/mcp_tests.rs", first_line = 732, last_line = 775 }] },
+    { name = "end", event = { kind = "session_end" } },
 ]

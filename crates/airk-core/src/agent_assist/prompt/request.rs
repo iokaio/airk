@@ -122,6 +122,68 @@ pub(super) fn restore_request(prompt: &str) -> Option<&str> {
     full_sha1(revision).then_some(revision)
 }
 
+pub(super) fn finding_operands(args: &[String]) -> Option<super::FindingReview<'_>> {
+    let [base, head, witness, rest @ ..] = args else {
+        return None;
+    };
+    let receipt = match rest {
+        [] => None,
+        [path] if super::valid_history_path(path) && path.ends_with(".json") => Some(path.as_str()),
+        _ => return None,
+    };
+    (super::valid_history_ref(base)
+        && super::valid_history_ref(head)
+        && !base.eq_ignore_ascii_case(head)
+        && super::valid_history_path(witness)
+        && witness.rsplit_once('.').is_some_and(|(_, ext)| {
+            matches!(ext, "rs" | "cs" | "py" | "go" | "js" | "ts")
+        }))
+        .then_some((base.as_str(), head.as_str(), witness.as_str(), receipt))
+}
+
+pub(super) fn finding_review_request(prompt: &str) -> Option<Vec<String>> {
+    let mut words = prompt
+        .trim()
+        .trim_end_matches(['.', '?', '!'])
+        .split_ascii_whitespace()
+        .peekable();
+    let optional = |word: Option<&&str>, text: &str| word.is_some_and(|word| word.eq_ignore_ascii_case(text));
+    if optional(words.peek(), "please") {
+        words.next();
+    }
+    if !words.next()?.eq_ignore_ascii_case("re-review") {
+        return None;
+    }
+    if optional(words.peek(), "the") {
+        words.next();
+    }
+    if !words.next()?.eq_ignore_ascii_case("finding") || !words.next()?.eq_ignore_ascii_case("from") {
+        return None;
+    }
+    let base = super::code_literal(words.next()?);
+    let joining = words.next()?;
+    if !joining.eq_ignore_ascii_case("to") && !joining.eq_ignore_ascii_case("on") {
+        return None;
+    }
+    let head = super::code_literal(words.next()?);
+    if !words.next()?.eq_ignore_ascii_case("with") || !words.next()?.eq_ignore_ascii_case("witness") {
+        return None;
+    }
+    let witness = super::code_literal(words.next()?);
+    let mut args = vec![base.to_owned(), head.to_owned(), witness.to_owned()];
+    if let Some(next) = words.next() {
+        if !next.eq_ignore_ascii_case("and") || !words.next()?.eq_ignore_ascii_case("receipt") {
+            return None;
+        }
+        args.push(super::code_literal(words.next()?).to_owned());
+        if words.next().is_some() {
+            return None;
+        }
+    }
+    finding_operands(&args)?;
+    Some(args)
+}
+
 fn direct_clauses(prompt: &str) -> Vec<&str> {
     let spans = quoted_spans(prompt);
     let mut spans = spans.iter().peekable();

@@ -122,6 +122,7 @@ const INTENTS: &[&str] = &[
     CHANGE_HANDOFF_INTENT,
     DEFINE_TERM_INTENT,
     RELEASE_NOTES_INTENT,
+    FINDING_REVIEW_INTENT,
     REVIEW_PROPOSAL_INTENT,
     CONTENTION_INTENT,
     DOC_LINK_INTENT,
@@ -155,10 +156,13 @@ const INTENTS: &[&str] = &[
     SUMMARIZE_DECISIONS_INTENT,
 ];
 
+pub type FindingReview<'a> = (&'a str, &'a str, &'a str, Option<&'a str>);
+
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
 
 const CHANGE_HANDOFF_INTENT: &str = "prepare_change_handoff";
 const RELEASE_NOTES_INTENT: &str = "draft_release_notes";
+const FINDING_REVIEW_INTENT: &str = "rereview_finding";
 const CONTENTION_INTENT: &str = "fix_contended_write";
 const DOC_LINK_INTENT: &str = "repair_doc_link";
 const CONTRIBUTOR_INTENT: &str = "onboard_contributor";
@@ -629,6 +633,13 @@ impl PromptClues {
             .then_some(revision)
     }
 
+    pub fn finding_review(&self) -> Option<FindingReview<'_>> {
+        if self.intent.as_deref() != Some(FINDING_REVIEW_INTENT) {
+            return None;
+        }
+        request::finding_operands(&self.identifiers)
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -648,6 +659,8 @@ impl PromptClues {
                 self.dependency_fix().is_some()
             } else if self.intent.as_deref() == Some(DOCUMENT_API_INTENT) {
                 self.api_declaration().is_some()
+            } else if self.intent.as_deref() == Some(FINDING_REVIEW_INTENT) {
+                self.finding_review().is_some()
             } else if self.intent.as_deref() == Some(RELEASE_NOTES_INTENT) {
                 self.release_notes().is_some()
             } else if self.intent.as_deref() == Some(REVIEW_CHANGE_INTENT) {
@@ -2966,6 +2979,7 @@ pub enum PromptDetector {
     DemoCheckpoints,
     Benchmark,
     RestoreReverted,
+    FindingReview,
 }
 
 impl PromptDetector {
@@ -3008,6 +3022,7 @@ impl PromptDetector {
         Self::SpeakerAttribution,
         Self::DemoCheckpoints,
         Self::Benchmark,
+        Self::FindingReview,
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
@@ -3023,6 +3038,7 @@ impl PromptDetector {
             Self::OptionEvidence => settings.fact_option_evidence,
             Self::DependencyTarget => settings.fact_dependency_targets,
             Self::ReleaseNotes => settings.fact_release_notes,
+            Self::FindingReview => settings.fact_finding_review,
             Self::UpgradeGuide => settings.fact_upgrade_path,
             Self::Tutorial => settings.fact_release_parameters,
             Self::ReviewChange => settings.fact_caller_regressions,
@@ -3120,6 +3136,10 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     }),
     (PromptDetector::ApiDeclaration, |in_| {
         document_api_request(in_.view.selectors()).map(|args| exclusive(DOCUMENT_API_INTENT, args))
+    }),
+    (PromptDetector::FindingReview, |in_| {
+        request::finding_review_request(in_.view.selectors())
+            .map(|args| exclusive(FINDING_REVIEW_INTENT, args))
     }),
     (PromptDetector::ReleaseNotes, |in_| {
         release_notes_request(in_.view.selectors())

@@ -2,6 +2,7 @@
 //! Bearing N32. Resolve a named committed range on a checked read of the handoff
 //! or its evidence, then reuse the shared turn and byte admission.
 
+mod finding;
 mod handoff;
 mod readiness;
 mod recognizers;
@@ -13,6 +14,7 @@ mod upgrade;
 mod verified;
 
 pub(super) use revert::after_read as revert_after_read;
+pub(super) use finding::after_read as finding_after_read;
 pub(super) use upgrade::after_read as upgrade_after_read;
 
 use super::budget::ScanBudget;

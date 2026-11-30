@@ -380,6 +380,8 @@ fn history_module_contains_no_evaluation_repository_names() {
     let source = [
         include_str!("../revision_history.rs"),
         include_str!("recognizers.rs"),
+        include_str!("finding.rs"),
+        include_str!("finding/tests.rs"),
         include_str!("handoff.rs"),
         include_str!("handoff/tests.rs"),
         include_str!("readiness.rs"),

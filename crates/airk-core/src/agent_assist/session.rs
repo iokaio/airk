@@ -241,6 +241,7 @@ pub enum TaskKind {
     /// N35 (A50): an explicit research-synthesis request.
     Research,
     RestoreReverted,
+    FindingReview,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -287,6 +288,7 @@ pub enum TaskPayload {
     DataHandling(String),
     /// N3's explicit request to review a change against its requirement.
     AcceptanceReview,
+    FindingReview(FindingReviewRequest),
     RestoreReverted(String),
     PersistedEncoding(Vec<String>),
     /// The requested product version and the first search term.
@@ -312,6 +314,15 @@ pub struct ReleaseNotesRequest {
     pub previous: Option<String>,
 }
 
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FindingReviewRequest {
+    pub base: String,
+    pub head: String,
+    pub witness: String,
+    pub receipt: Option<String>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct HandoffRequest {
     pub base: String,
@@ -328,6 +339,16 @@ pub struct TutorialRequest {
 }
 
 impl TaskPayload {
+    pub fn finding_review(clues: &PromptClues) -> Option<Self> {
+        let (base, head, witness, receipt) = clues.finding_review()?;
+        Some(Self::FindingReview(FindingReviewRequest {
+            base: base.to_owned(),
+            head: head.to_owned(),
+            witness: witness.to_owned(),
+            receipt: receipt.map(str::to_owned),
+        }))
+    }
+
     pub fn change_handoff(clues: &PromptClues) -> Option<Self> {
         let (base, head, handoff, receipts) = clues.change_handoff()?;
         Some(Self::ChangeHandoff(HandoffRequest {
@@ -381,6 +402,7 @@ impl TaskPayload {
             Self::RestoreReverted(_) => TaskKind::RestoreReverted,
             Self::DataHandling(_) => TaskKind::DataHandling,
             Self::AcceptanceReview => TaskKind::AcceptanceReview,
+            Self::FindingReview(_) => TaskKind::FindingReview,
             Self::ClaimCheck => TaskKind::ClaimCheck,
             Self::Definition(_) => TaskKind::Definition,
             Self::ProposalCheck => TaskKind::ProposalCheck,
