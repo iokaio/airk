@@ -1,6 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{Direction, ScanBudget, identifier};
-use crate::service_runtime::agent_hooks::behavior::syntax::{self as rust, Kind};
+use crate::service_runtime::agent_hooks::{
+    behavior::syntax::{self as rust, Kind},
+    budget::checked_u64,
+    text::{CodeProjection, TextFormat, code_projection},
+};
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
@@ -23,6 +27,14 @@ impl Language {
         } else {
             None
         }
+    }
+
+    pub(super) fn project(self, source: &str, budget: &ScanBudget<'_>) -> Option<CodeProjection> {
+        let format = match self {
+            Self::CSharp => TextFormat::CSharp,
+            Self::Rust => TextFormat::Rust,
+        };
+        code_projection(source, format, budget)
     }
 
     pub(super) fn index_name(self) -> &'static str {
@@ -50,7 +62,8 @@ fn csharp<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> 
     let mut line = 1;
     let mut conditional = 0usize;
     while i < bytes.len() {
-        if budget.token().checkpoint().is_err() || tokens.len() >= MAX_TOKENS {
+        budget.charge_matches(1).ok()?;
+        if tokens.len() >= MAX_TOKENS {
             return None;
         }
         let start = i;
@@ -70,7 +83,12 @@ fn csharp<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> 
             b'#' if text[..i].rsplit('\n').next()?.trim().is_empty() => {
                 let end = text[i..].find('\n').map_or(bytes.len(), |end| i + end);
                 match text[i + 1..end].split_whitespace().next()? {
-                    "if" => conditional += 1,
+                    "if" => {
+                        conditional = conditional.checked_add(1)?;
+                        if conditional > MAX_DEPTH {
+                            return None;
+                        }
+                    },
                     "endif" => conditional = conditional.checked_sub(1)?,
                     "elif" | "else" if conditional == 0 => return None,
                     _ => {}
@@ -97,9 +115,7 @@ fn csharp<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> 
                 let delimiter = if verbatim { b'"' } else { rest[0] };
                 i += if verbatim { 2 } else { 1 };
                 loop {
-                    if budget.token().checkpoint().is_err() {
-                        return None;
-                    }
+                    budget.charge_matches(1).ok()?;
                     match *bytes.get(i)? {
                         byte if byte == delimiter => {
                             i += 1;
@@ -167,7 +183,7 @@ fn csharp<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> 
 }
 
 fn rust_tokens<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> {
-    let original = rust::lex(text, budget.token().flag())?;
+    let original = rust::lex_with_budget(text, budget)?;
     let mut tokens = Vec::with_capacity(original.len());
     let mut opaque_until = 0;
     for item in budget.iter(original.iter().enumerate()) {
@@ -237,13 +253,17 @@ pub(super) struct Source<'a> {
 }
 
 impl<'a> Source<'a> {
-    pub(super) fn parse(lang: Language, text: &'a str, budget: &ScanBudget<'_>) -> Option<Self> {
-        budget.charge_bytes(text.len()).ok()?;
+    pub(super) fn parse(lang: Language, text: &'a CodeProjection, budget: &ScanBudget<'_>) -> Option<Self> {
         let tokens = match lang {
-            Language::CSharp => csharp(text, budget)?,
-            Language::Rust => rust_tokens(text, budget)?,
+            Language::CSharp => csharp(text.as_str(), budget)?,
+            Language::Rust => rust_tokens(text.as_str(), budget)?,
         };
-        budget.charge_matches(tokens.len()).ok()?;
+        for item in budget.iter(&tokens) {
+            let token = item.ok()?;
+            if token.visible && !token.text.is_empty() && !text.is_structural(token.text) {
+                return None;
+            }
+        }
         let mut source = Self {
             lang,
             tokens,
@@ -270,13 +290,29 @@ impl<'a> Source<'a> {
         self.at(at.wrapping_sub(1))
     }
 
+    fn find(
+        &self,
+        positions: impl IntoIterator<Item = usize>,
+        budget: &ScanBudget<'_>,
+        mut predicate: impl FnMut(usize) -> bool,
+    ) -> Option<Option<usize>> {
+        for item in budget.iter(positions) {
+            let position = item.ok()?;
+            if predicate(position) {
+                return Some(Some(position));
+            }
+        }
+        Some(None)
+    }
+
     fn header_start(
         &self,
         mut at: usize,
         scope: Option<usize>,
         budget: &ScanBudget<'_>,
     ) -> Option<usize> {
-        while at > 0 && Some(at - 1) != scope && budget.token().checkpoint().is_ok() {
+        while at > 0 && Some(at - 1) != scope {
+            budget.charge_matches(1).ok()?;
             if matches!(self.at(at - 1), ";" | "}") && self.tokens[at - 1].parent == scope {
                 break;
             }
@@ -286,7 +322,7 @@ impl<'a> Source<'a> {
             }
             at -= 1;
         }
-        budget.token().checkpoint().is_ok().then_some(at)
+        Some(at)
     }
 
     fn index(&mut self, budget: &ScanBudget<'_>) -> Option<()> {
@@ -294,9 +330,9 @@ impl<'a> Source<'a> {
             let at = item.ok()?;
             if matches!(self.at(at), "class" | "struct" | "record" | "enum")
                 && identifier(self.at(at + 1))
-                && let Some(open) = (at + 2..self.tokens.len())
-                    .take(32)
-                    .find(|&i| matches!(self.at(i), "{" | ";" | "(" | "="))
+                && let Some(open) = self.find((at + 2..self.tokens.len()).take(32), budget, |i| {
+                    matches!(self.at(i), "{" | ";" | "(" | "=")
+                })?
                 && self.at(open) == "{"
             {
                 self.types.insert(open, self.at(at + 1));
@@ -314,9 +350,9 @@ impl<'a> Source<'a> {
             let body = match self.lang {
                 Language::CSharp if owner.is_some() && self.at(close + 1) == "{" => close + 1,
                 Language::Rust if self.before(name) == "fn" => {
-                    let Some(body) = (close + 1..self.tokens.len()).take(64).find(|&i| {
+                    let Some(body) = self.find((close + 1..self.tokens.len()).take(64), budget, |i| {
                         self.tokens[i].parent == scope && matches!(self.at(i), "{" | ";")
-                    }) else {
+                    })? else {
                         continue;
                     };
                     if self.at(body) != "{" {
@@ -327,21 +363,25 @@ impl<'a> Source<'a> {
                 _ => continue,
             };
             let header = self.header_start(name, scope, budget)?..name;
-            let public = header
-                .clone()
-                .any(|i| matches!(self.at(i), "pub" | "public"));
-            let test = header.clone().any(|i| {
+            let public = self.find(header.clone(), budget, |i| {
+                matches!(self.at(i), "pub" | "public")
+            })?.is_some();
+            let test = self.find(header, budget, |i| {
                 matches!(
                     self.at(i),
                     "Fact" | "Theory" | "Test" | "TestMethod" | "test"
                 ) && self.before(i) == "["
                     && self.at(i + 1) == "]"
-            });
+            })?.is_some();
             let argc = self.argc(at + 1..close, budget)?;
             let variadic = self.lang == Language::CSharp
-                && (at + 1..close)
-                    .any(|i| self.tokens[i].parent == Some(at) && self.at(i) == "params");
+                && self.find(at + 1..close, budget, |i| {
+                    self.tokens[i].parent == Some(at) && self.at(i) == "params"
+                })?.is_some();
             let body = body + 1..self.tokens[body].pair;
+            if self.methods.len() == MAX_METHODS {
+                return None;
+            }
             self.methods.push(Method {
                 owner,
                 scope,
@@ -353,13 +393,11 @@ impl<'a> Source<'a> {
                 public,
                 test,
             });
-            if self.methods.len() > MAX_METHODS {
-                return None;
-            }
+
         }
-        for method in &self.methods {
-            self.calls
-                .push(self.collect_calls(method.body.clone(), budget)?);
+        for item in budget.iter(&self.methods) {
+            let method = item.ok()?;
+            self.calls.push(self.collect_calls(method.body.clone(), budget)?);
         }
         Some(())
     }
@@ -368,9 +406,7 @@ impl<'a> Source<'a> {
         let mut pos = args.start;
         let mut count = usize::from(!args.is_empty());
         while pos < args.end {
-            if budget.token().checkpoint().is_err() {
-                return None;
-            }
+            budget.charge_matches(1).ok()?;
             if self.at(pos) == "," && pos + 1 < args.end {
                 count += 1;
             }
@@ -386,31 +422,43 @@ impl<'a> Source<'a> {
             let name = self.at(at);
             if identifier(name) && self.at(at + 1) == "(" {
                 let argc = self.argc(at + 2..self.tokens[at + 1].pair, budget)?;
+                if calls.len() == MAX_METHODS {
+                    return None;
+                }
                 calls.push(Call { name, at, argc });
             }
         }
         Some(calls)
     }
 
-    fn local_call(&self, source: usize, call: Call<'a>) -> Option<usize> {
+    fn local_call(
+        &self,
+        source: usize,
+        call: Call<'a>,
+        budget: &ScanBudget<'_>,
+    ) -> Option<Option<usize>> {
         if matches!(self.before(call.at), "." | "::")
             && !matches!(self.at(call.at.wrapping_sub(2)), "this" | "Self" | "self")
         {
-            return None;
+            return Some(None);
         }
-        let candidates = self.methods.iter().enumerate().filter(|(_, method)| {
-            method.scope == self.methods[source].scope && method.name == call.name
-        });
-        let mut exact = candidates
-            .clone()
-            .filter(|(_, method)| method.argc == call.argc);
-        if let Some((id, _)) = exact.next() {
-            return exact.next().is_none().then_some(id);
+        let mut exact = None;
+        let mut variadic = None;
+        let mut competing_variadic = false;
+        for item in budget.iter(self.methods.iter().enumerate()) {
+            let (index, method) = item.ok()?;
+            if method.scope != self.methods[source].scope || method.name != call.name {
+                continue;
+            }
+            if method.argc == call.argc {
+                if exact.replace(index).is_some() {
+                    return Some(None);
+                }
+            } else if method.variadic && call.argc >= method.argc.saturating_sub(1) {
+                competing_variadic |= variadic.replace(index).is_some();
+            }
         }
-        let mut found = candidates
-            .filter(|(_, method)| method.variadic && call.argc >= method.argc.saturating_sub(1));
-        let (id, _) = found.next()?;
-        found.next().is_none().then_some(id)
+        Some(exact.or(variadic.filter(|_| !competing_variadic)))
     }
 
     pub(super) fn arms(&self, budget: &ScanBudget<'_>) -> Option<Vec<Arm<'a>>> {
@@ -421,14 +469,13 @@ impl<'a> Source<'a> {
             "switch"
         };
         let mut method = 0;
-        for at in 0..self.tokens.len() {
-            if budget.token().checkpoint().is_err() {
-                return None;
-            }
+        for item in budget.iter(0..self.tokens.len()) {
+            let at = item.ok()?;
             if self.at(at) != switch {
                 continue;
             }
             while self.methods.get(method).is_some_and(|m| at >= m.body.end) {
+                budget.charge_matches(1).ok()?;
                 method += 1;
             }
             if !self
@@ -439,9 +486,9 @@ impl<'a> Source<'a> {
                 continue;
             }
             let (discriminator, open) = if self.lang == Language::Rust {
-                let Some(open) = (at + 1..self.tokens.len()).take(32).find(|&i| {
+                let Some(open) = self.find((at + 1..self.tokens.len()).take(32), budget, |i| {
                     self.tokens[i].parent == self.tokens[at].parent && self.at(i) == "{"
-                }) else {
+                })? else {
                     continue;
                 };
                 (at + 1..open, open)
@@ -451,16 +498,14 @@ impl<'a> Source<'a> {
             } else {
                 continue;
             };
-            if self.at(open) != "{" || !discriminator.clone().any(|i| code_selector(self.at(i))) {
+            if self.at(open) != "{" || self.find(discriminator, budget, |i| code_selector(self.at(i)))?.is_none() {
                 continue;
             }
             let mut first = open + 1;
             let end = self.tokens[open].pair;
             let mut pos = first;
             while pos < end {
-                if budget.token().checkpoint().is_err() {
-                    return None;
-                }
+                budget.charge_matches(1).ok()?;
                 if self.tokens[pos].visible {
                     if self.lang == Language::CSharp && matches!(self.at(pos), "case" | "default") {
                         self.add_arm(method, first..pos, &mut arms, budget)?;
@@ -491,7 +536,7 @@ impl<'a> Source<'a> {
         } else {
             return Some(());
         };
-        let Some(end) = (start..span.end).take(4).find(|&i| self.at(i) == delimiter) else {
+        let Some(end) = self.find((start..span.end).take(4), budget, |i| self.at(i) == delimiter)? else {
             return Some(());
         };
         let tag = match end - start {
@@ -511,10 +556,8 @@ impl<'a> Source<'a> {
             _ => return Some(()),
         };
         let mut directions = BTreeSet::new();
-        for call in &self.calls[method] {
-            if budget.token().checkpoint().is_err() {
-                return None;
-            }
+        for item in budget.iter(&self.calls[method]) {
+            let call = item.ok()?;
             if (end + 1..span.end).contains(&call.at) {
                 directions.extend(Direction::of(call.name));
             }
@@ -523,6 +566,9 @@ impl<'a> Source<'a> {
             && directions.is_empty()
             && tag.name != "_"
         {
+            if arms.len() == MAX_METHODS {
+                return None;
+            }
             arms.push(Arm {
                 tag,
                 line: self.tokens[start].line,
@@ -542,21 +588,19 @@ impl<'a> Source<'a> {
     ) -> Option<(BTreeSet<&'a str>, BTreeSet<&'a str>)> {
         let mut chain = BTreeSet::from([arm.method]);
         for _ in 0..4 {
+            budget.checkpoint().ok()?;
             let mut parents = BTreeSet::new();
-            for (id, calls) in self.calls.iter().enumerate() {
-                if budget.token().checkpoint().is_err() {
-                    return None;
+            for item in budget.iter(self.calls.iter().enumerate()) {
+                let (id, calls) = item.ok()?;
+                if chain.contains(&id) || self.methods[id].test {
+                    continue;
                 }
-                if !chain.contains(&id)
-                    && !self.methods[id].test
-                    && calls.iter().any(|&call| {
-                        budget.token().checkpoint().is_ok()
-                            && self
-                                .local_call(id, call)
-                                .is_some_and(|target| chain.contains(&target))
-                    })
-                {
-                    parents.insert(id);
+                for item in budget.iter(calls) {
+                    let call = *item.ok()?;
+                    if self.local_call(id, call, budget)?.is_some_and(|target| chain.contains(&target)) {
+                        parents.insert(id);
+                        break;
+                    }
                 }
             }
             if parents.is_empty() {
@@ -566,24 +610,21 @@ impl<'a> Source<'a> {
         }
         let mut names = BTreeSet::new();
         let mut versions = BTreeSet::new();
-        for &id in &chain {
-            if budget.token().checkpoint().is_err() {
-                return None;
-            }
+        for item in budget.iter(chain.iter().copied()) {
+            let id = item.ok()?;
             let method = &self.methods[id];
             if method.public && Direction::of(method.name) == Some(arm.direction) {
                 names.insert(method.name);
-                for call in &self.calls[id] {
+                for item in budget.iter(&self.calls[id]) {
+                    let call = item.ok()?;
                     if call.name == method.name
                         && self
-                            .local_call(id, *call)
+                            .local_call(id, *call, budget)?
                             .is_some_and(|target| target != id && chain.contains(&target))
                     {
                         let end = self.tokens[call.at + 1].pair;
-                        for i in call.at + 2..end {
-                            if budget.token().checkpoint().is_err() {
-                                return None;
-                            }
+                        for item in budget.iter(call.at + 2..end) {
+                            let i = item.ok()?;
                             if super::version(self.at(i))
                                 && matches!(self.before(i), "." | "::")
                                 && self.at(i + 1) == ")"
@@ -596,7 +637,7 @@ impl<'a> Source<'a> {
                 }
             }
         }
-        (!names.is_empty() && budget.token().checkpoint().is_ok()).then_some((names, versions))
+        (!names.is_empty()).then_some((names, versions))
     }
 
     pub(super) fn owner(&self, arm: Arm<'_>) -> Option<&'a str> {
@@ -620,6 +661,9 @@ impl<'a> Source<'a> {
                 && self.at(i + 5) == ";"
                 && let Some(value) = byte(self.at(i + 4))
             {
+                if found.len() == 2 {
+                    return Some(found);
+                }
                 found.push(value);
                 continue;
             }
@@ -638,17 +682,18 @@ impl<'a> Source<'a> {
                     && owner.is_some()
                     && matches!(self.before(i), "," | "{");
             if declared && tag.owner.is_none_or(|expected| owner == Some(expected)) {
+                if found.len() == 2 {
+                    return Some(found);
+                }
                 found.push(value);
             }
         }
         Some(found)
     }
 
-    fn fixture_literal(&self, span: Range<usize>, code: u8, budget: &ScanBudget<'_>) -> bool {
-        for at in span.clone() {
-            if budget.token().checkpoint().is_err() {
-                return false;
-            }
+    fn fixture_literal(&self, span: Range<usize>, code: u8, budget: &ScanBudget<'_>) -> Option<bool> {
+        for item in budget.iter(span.clone()) {
+            let at = item.ok()?;
             let token = self.at(at);
             if byte(token) != Some(code) {
                 continue;
@@ -661,7 +706,7 @@ impl<'a> Source<'a> {
                     self.at(p) == "(" && self.before(p) == "Write" && self.tokens[p].pair == at + 1
                 })
             {
-                return true;
+                return Some(true);
             }
             let Some(open) = self.tokens[at].parent else {
                 continue;
@@ -674,15 +719,16 @@ impl<'a> Source<'a> {
                     && self.at(open.wrapping_sub(4)) == "new";
             if array
                 && self.tokens[open].pair < span.end
-                && (open + 1..self.tokens[open].pair).all(|i| {
-                    budget.token().checkpoint().is_ok()
-                        && (self.at(i) == "," || byte(self.at(i)).is_some())
-                })
+                && self
+                    .find(open + 1..self.tokens[open].pair, budget, |i| {
+                        self.at(i) != "," && byte(self.at(i)).is_none()
+                    })?
+                    .is_none()
             {
-                return true;
+                return Some(true);
             }
         }
-        false
+        Some(false)
     }
 
     fn calls_entry(
@@ -692,55 +738,55 @@ impl<'a> Source<'a> {
         owner: Option<&str>,
         module: &str,
         budget: &ScanBudget<'_>,
-    ) -> bool {
-        self.calls[method].iter().any(|call| {
-            if budget.token().checkpoint().is_err() || !entry.contains(call.name) {
-                return false;
+    ) -> Option<bool> {
+        for item in budget.iter(&self.calls[method]) {
+            let call = item.ok()?;
+            if !entry.contains(call.name) {
+                continue;
             }
-            let Some(owner) = owner else {
-                if self.before(call.at) == "::" {
-                    return self.at(call.at.wrapping_sub(2)) == module;
+            if let Some(owner) = owner {
+                if self.before(call.at) != "." {
+                    continue;
                 }
-                if self.before(call.at) == "." || self.methods.iter().any(|m| m.name == call.name) {
-                    return false;
+                let receiver = self.at(call.at.wrapping_sub(2));
+                if receiver == owner {
+                    return Some(true);
                 }
-                // A bare Rust call must have a matching explicit import. An identically
-                // named decoder imported from a different module is competing evidence.
-                let mut imports = self.tokens.iter().enumerate().filter(|(i, _)| {
-                    let i = *i;
-                    budget.token().checkpoint().is_ok()
-                        && self.at(i) == call.name
-                        && self.at(i + 1) == ";"
-                        && self.before(i) == "::"
-                });
-                return imports.next().is_some_and(|(i, _)| {
-                    self.at(i.wrapping_sub(2)) == module
-                        && (self.at(i.wrapping_sub(3)) == "use"
-                            || self.at(i.wrapping_sub(3)) == "::"
-                                && self.at(i.wrapping_sub(5)) == "use")
-                }) && imports.next().is_none();
-            };
-            if self.before(call.at) != "." {
-                return false;
+                let binding = |i| self.at(i) == receiver && self.at(i + 1) == "=";
+                let start = self.methods[method].body.start;
+                if let Some(i) = self.find(start..call.at, budget, binding)?
+                    && self.at(i + 2) == "new"
+                    && self.at(i + 3) == owner
+                    && self.at(i + 4) == "("
+                    && self.find(i + 1..call.at, budget, binding)?.is_none()
+                {
+                    return Some(true);
+                }
+                continue;
             }
-            let receiver = self.at(call.at.wrapping_sub(2));
-            if receiver == owner {
-                return true;
+            if self.before(call.at) == "::" {
+                if self.at(call.at.wrapping_sub(2)) == module {
+                    return Some(true);
+                }
+                continue;
             }
-            // Require the receiver to be constructed as that codec type in this method.
-            let mut bindings = self.methods[method]
-                .body
-                .clone()
-                .take_while(|&i| i < call.at)
-                .filter(|&i| {
-                    budget.token().checkpoint().is_ok()
-                        && self.at(i) == receiver
-                        && self.at(i + 1) == "="
-                });
-            bindings.next().is_some_and(|i| {
-                self.at(i + 2) == "new" && self.at(i + 3) == owner && self.at(i + 4) == "("
-            }) && bindings.next().is_none()
-        })
+            if self.before(call.at) == "."
+                || self.find(0..self.methods.len(), budget, |i| self.methods[i].name == call.name)?.is_some()
+            {
+                continue;
+            }
+            // A bare Rust call must have a single explicit import from the selected module.
+            let import = |i| self.at(i) == call.name && self.at(i + 1) == ";" && self.before(i) == "::";
+            if let Some(i) = self.find(0..self.tokens.len(), budget, import)?
+                && self.at(i.wrapping_sub(2)) == module
+                && (self.at(i.wrapping_sub(3)) == "use"
+                    || self.at(i.wrapping_sub(3)) == "::" && self.at(i.wrapping_sub(5)) == "use")
+                && self.find(i + 1..self.tokens.len(), budget, import)?.is_none()
+            {
+                return Some(true);
+            }
+        }
+        Some(false)
     }
 
     pub(super) fn fixtures(
@@ -755,30 +801,37 @@ impl<'a> Source<'a> {
         let mut sites = Vec::new();
         for item in budget.iter(self.methods.iter().enumerate()) {
             let (id, method) = item.ok()?;
-            if !method.test || !self.fixture_literal(method.body.clone(), code, budget) {
+            if !method.test || !self.fixture_literal(method.body.clone(), code, budget)? {
                 continue;
             }
-            let helpers: Vec<_> = self.calls[id]
-                .iter()
-                .filter_map(|&call| self.local_call(id, call))
-                .collect();
-            let reaches = |entries| {
-                self.calls_entry(id, entries, owner, module, budget)
-                    || helpers.iter().any(|&helper| {
-                        !self.methods[helper].test
-                            && self.calls_entry(helper, entries, owner, module, budget)
-                    })
+            let mut helpers = BTreeSet::new();
+            for item in budget.iter(&self.calls[id]) {
+                if let Some(helper) = self.local_call(id, *item.ok()?, budget)? {
+                    helpers.insert(helper);
+                }
+            }
+            let reaches = |entries| -> Option<bool> {
+                if self.calls_entry(id, entries, owner, module, budget)? {
+                    return Some(true);
+                }
+                for item in budget.iter(helpers.iter().copied()) {
+                    let helper = item.ok()?;
+                    if !self.methods[helper].test && self.calls_entry(helper, entries, owner, module, budget)? {
+                        return Some(true);
+                    }
+                }
+                Some(false)
             };
-            let direction = if reaches(decode) {
+            let direction = if reaches(decode)? {
                 Direction::Decode
-            } else if reaches(encode) {
+            } else if reaches(encode)? {
                 Direction::Encode
             } else {
                 continue;
             };
             sites.push((method.line, direction));
         }
-        budget.token().checkpoint().is_ok().then_some(sites)
+        Some(sites)
     }
 }
 
@@ -800,5 +853,5 @@ pub(super) fn byte(text: &str) -> Option<u8> {
     if let Some(hex) = text.strip_prefix("0x").or_else(|| text.strip_prefix("0X")) {
         return u8::from_str_radix(hex, 16).ok();
     }
-    text.parse().ok()
+    u8::try_from(checked_u64(text)?).ok()
 }

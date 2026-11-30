@@ -1798,7 +1798,10 @@ that passes a version constant. Unsupported syntax or competing evidence
 leaves the ordinary hook path available.
 
 Search the selected index for tests naming the entry points and Markdown
-naming the format. Inspect at most six test paths and six Markdown paths.
+naming the format. Search entry names independently, with at most four
+entry queries. Inspect at most six test paths and six Markdown paths.
+Use full chunks within the result and text budgets so an excerpt limit
+does not mark the result list incomplete.
 Source line fingerprints, indexed follow-up content hashes and rooted
 working-folder file identities must agree. A recognized test must contain
 the selected code in a literal byte array or a C# byte write. A test that

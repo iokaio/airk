@@ -12,6 +12,7 @@ use super::{
     render::{
         CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
     },
+    text::{TextFormat, live_spans},
 };
 use airk_core::{
     SearchResponse,
@@ -33,6 +34,8 @@ use std::{
 use syntax::{Arm, Label, Language, Source};
 use tokio::time::Instant;
 
+const SEARCH_LIMIT: usize = 32;
+const MAX_ENTRY_QUERIES: usize = 4;
 const MAX_FIXTURE_FILES: usize = 6;
 const MAX_POLICY_FILES: usize = 6;
 const MAX_CITATIONS: usize = 8;
@@ -147,27 +150,51 @@ struct Candidate {
     format: String,
     decode: BTreeSet<String>,
     encode: BTreeSet<String>,
+    queries: BTreeSet<String>,
 }
 
-fn select<'a>(arms: &'a [Arm<'a>], seen: &BTreeSet<u32>, names: &[String]) -> Option<Arm<'a>> {
-    let named = |tag: &str| {
-        names.iter().any(|name| {
-            name.rsplit_once("::")
+fn select<'a>(
+    arms: &[Arm<'a>],
+    seen: &BTreeSet<u32>,
+    names: &[String],
+    budget: &ScanBudget<'_>,
+) -> Option<Arm<'a>> {
+    let named = |tag: &str| -> Option<bool> {
+        for item in budget.iter(names) {
+            let name = item.ok()?;
+            if name.rsplit_once("::")
                 .map_or(name.as_str(), |(_, last)| last)
                 .rsplit('.')
                 .next()
                 .is_some_and(|piece| piece == tag)
-        })
+            {
+                return Some(true);
+            }
+        }
+        Some(false)
     };
-    let has_named_tag = arms.iter().any(|arm| named(arm.tag.name));
-    let mut matching = arms.iter().filter(|arm| {
-        (!has_named_tag || named(arm.tag.name))
+    let mut has_named = false;
+    for item in budget.iter(arms) {
+        if named(item.ok()?.tag.name)? {
+            has_named = true;
+            break;
+        }
+    }
+    let mut selected: Option<Arm<'a>> = None;
+    for item in budget.iter(arms) {
+        let arm = *item.ok()?;
+        if (!has_named || named(arm.tag.name)?)
             && seen.range(arm.line..=arm.end_line).next().is_some()
-    });
-    let arm = *matching.next()?;
-    matching
-        .all(|other| other.tag.name == arm.tag.name && other.tag.owner == arm.tag.owner)
-        .then_some(arm)
+        {
+            if let Some(other) = selected
+                && (other.tag.name != arm.tag.name || other.tag.owner != arm.tag.owner)
+            {
+                return None;
+            }
+            selected.get_or_insert(arm);
+        }
+    }
+    selected
 }
 
 fn code_value(
@@ -197,11 +224,29 @@ fn code_value(
         return None;
     }
     let constants = files.load(&other).ok()??;
-    let values = Source::parse(Language::CSharp, &constants, budget)?.constants(label, budget)?;
+    let projected = Language::CSharp.project(&constants, budget)?;
+    let values = Source::parse(Language::CSharp, &projected, budget)?.constants(label, budget)?;
     let [value] = values.as_slice() else {
         return None;
     };
     Some((*value, Some((other, content_hash(&constants)))))
+}
+
+fn checked_entries(
+    entries: BTreeSet<&str>,
+    queries: &mut BTreeSet<String>,
+    budget: &ScanBudget<'_>,
+) -> Option<BTreeSet<String>> {
+    let mut names = BTreeSet::new();
+    for item in budget.iter(entries) {
+        let name = item.ok()?;
+        if !public_name(name) || !queries.contains(name) && queries.len() == MAX_ENTRY_QUERIES {
+            return None;
+        }
+        queries.insert(name.to_owned());
+        names.insert(name.to_owned());
+    }
+    Some(names)
 }
 
 fn prepare(
@@ -210,46 +255,46 @@ fn prepare(
     names: &[String],
     budget: &ScanBudget<'_>,
 ) -> Option<Candidate> {
-    let mut paths = returned
-        .iter()
-        .filter(|item| Language::of(&item.path).is_some());
-    let path = &paths.next()?.path;
-    if !public_path(path) || paths.any(|item| item.path != *path) {
-        return None;
+    let mut path = None;
+    let mut observations = Vec::new();
+    for item in budget.iter(returned) {
+        let item = item.ok()?;
+        if Language::of(&item.path).is_none() {
+            continue;
+        }
+        if !public_path(&item.path) || path.is_some_and(|path| path != &item.path) {
+            return None;
+        }
+        path = Some(&item.path);
+        observations.push(item.clone());
     }
+    let path = path?;
     let lang = Language::of(path)?;
     let mut files = Evidence::open(root, budget.token(), READ_LIMITS).ok()?;
     let text = files.load(path).ok()??;
-    let observations: Vec<_> = returned
-        .iter()
-        .filter(|item| item.path == *path)
-        .cloned()
-        .collect();
     let seen = generated::observed_lines(&text, &observations)?;
-    let source = Source::parse(lang, &text, budget)?;
+    let projected = lang.project(&text, budget)?;
+    let source = Source::parse(lang, &projected, budget)?;
     let arms = source.arms(budget)?;
-    let selected = select(&arms, &seen, names)?;
-    let same = |item: &&Arm<'_>| {
-        item.tag.name == selected.tag.name
-            && item.tag.owner == selected.tag.owner
-            && source.owner(**item) == source.owner(selected)
-    };
-    let mut decoders = arms
-        .iter()
-        .filter(same)
-        .filter(|arm| arm.direction == Direction::Decode);
-    let decoder = *decoders.next()?;
-    if decoders.next().is_some() {
-        return None;
+    let selected = select(&arms, &seen, names, budget)?;
+    let (mut decoder, mut encoder) = (None, None);
+    for item in budget.iter(arms) {
+        let arm = item.ok()?;
+        if arm.tag.name != selected.tag.name
+            || arm.tag.owner != selected.tag.owner
+            || source.owner(arm) != source.owner(selected)
+        {
+            continue;
+        }
+        let slot = match arm.direction {
+            Direction::Decode => &mut decoder,
+            Direction::Encode => &mut encoder,
+        };
+        if slot.replace(arm).is_some() {
+            return None;
+        }
     }
-    let mut encoders = arms
-        .iter()
-        .filter(same)
-        .filter(|arm| arm.direction == Direction::Encode);
-    let encoder = encoders.next().copied();
-    if encoders.next().is_some() {
-        return None;
-    }
+    let decoder = decoder?;
     let (decode, versions) = source.entries(decoder, budget)?;
     let encode = if let Some(encoder) = encoder {
         source.entries(encoder, budget)?.0
@@ -258,17 +303,17 @@ fn prepare(
     };
     let (code, constants) = code_value(&source, decoder.tag, path, &mut files, budget)?;
     let tag = decoder.tag.name;
-    let format = match versions.into_iter().collect::<Vec<_>>().as_slice() {
-        [one] => one.to_ascii_lowercase(),
-        [] if public_name(tag) || syntax::byte(tag).is_some() => tag.to_owned(),
+    let format = match versions.len() {
+        1 => versions.first()?.to_ascii_lowercase(),
+        0 if public_name(tag) || syntax::byte(tag).is_some() => tag.to_owned(),
         _ => return None,
     };
-    if !(public_name(tag) || syntax::byte(tag).is_some())
-        || !decode.iter().chain(&encode).all(|name| public_name(name))
-        || budget.token().checkpoint().is_err()
-    {
+    if !(public_name(tag) || syntax::byte(tag).is_some()) {
         return None;
     }
+    let mut queries = BTreeSet::new();
+    let decode = checked_entries(decode, &mut queries, budget)?;
+    let encode = checked_entries(encode, &mut queries, budget)?;
     Some(Candidate {
         path: path.clone(),
         lang,
@@ -280,8 +325,9 @@ fn prepare(
         owner: source.owner(decoder).map(str::to_owned),
         module: path.rsplit('/').next()?.rsplit_once('.')?.0.to_owned(),
         format,
-        decode: decode.into_iter().map(str::to_owned).collect(),
-        encode: encode.into_iter().map(str::to_owned).collect(),
+        decode,
+        encode,
+        queries,
     })
 }
 
@@ -329,7 +375,9 @@ fn paths(
     limit: usize,
     budget: &ScanBudget<'_>,
 ) -> Option<(Vec<IndexedFile>, bool)> {
-    let mut complete = !reply.truncated;
+    let mut complete = !reply.truncated
+        && reply.hits.len() < SEARCH_LIMIT
+        && reply.execution.as_ref().is_none_or(|execution| !execution.incomplete);
     let mut out: Vec<IndexedFile> = Vec::new();
     for hit in budget.iter(&reply.hits) {
         let hit = hit.ok()?;
@@ -377,9 +425,12 @@ async fn search(
     if Instant::now() >= deadline {
         return None;
     }
+    // These searches identify files for rooted rereads. The default snippet cap sets
+    // SearchResponse::truncated even when it omitted no hit, so request full chunks
+    // while retaining the hard total text budget and the result-count limit.
     let arguments = json!({
-        "query": query, "mode": "lexical", "language": language, "limit": 32,
-        "max_bytes": 12288, "verification": "off"
+        "query": query, "mode": "lexical", "language": language, "limit": SEARCH_LIMIT,
+        "max_bytes": 12288, "full_chunks": true, "verification": "off"
     })
     .as_object()?
     .clone();
@@ -396,23 +447,61 @@ async fn search(
     )
 }
 
-/// The joined searches are their own frame. A large search future left inside
-/// the case still overflowed Windows after the dispatcher call was boxed.
+/// Keep search futures out of the shared Windows dispatcher frame.
 #[inline(never)]
-fn both_searches<'a>(
+fn search_evidence<'a>(
     cx: &'a Context<'_>,
     index: &'a str,
-    query: &'a str,
-    policy_query: &'a str,
-    language: &'a str,
+    candidate: &'a Candidate,
     cutoff: Instant,
-) -> impl std::future::Future<Output = (Option<SearchResponse>, Option<SearchResponse>)> + 'a {
+) -> impl std::future::Future<Output = Option<(Vec<SearchResponse>, SearchResponse)>> + 'a {
     Box::pin(async move {
-        tokio::join!(
-            search(cx, index, query, language, cutoff),
-            search(cx, index, policy_query, "markdown", cutoff),
-        )
+        let mut fixtures = Vec::with_capacity(candidate.queries.len());
+        // Lexical search intersects words. Encode-only tests, for example, need
+        // not mention the decoder at all. Search each selected entry by itself.
+        for name in &candidate.queries {
+            fixtures.push(search(cx, index, name, candidate.lang.index_name(), cutoff).await?);
+        }
+        // Retrieve the named format; rooted policy parsing checks the statements.
+        let policies = search(cx, index, &candidate.format, "markdown", cutoff).await?;
+        Some((fixtures, policies))
     })
+}
+
+fn fixture_paths(
+    replies: &[SearchResponse],
+    candidate: &Candidate,
+    policies: &SearchResponse,
+    budget: &ScanBudget<'_>,
+) -> Option<(Vec<IndexedFile>, bool)> {
+    let mut files: Vec<IndexedFile> = Vec::new();
+    let mut complete = true;
+    for reply in budget.iter(replies) {
+        let reply = reply.ok()?;
+        if reply.collection != policies.collection || reply.generation != policies.generation {
+            return None;
+        }
+        let (paths, covered) = paths(
+            reply,
+            |path| path != candidate.path && fixture_path(path, candidate.lang),
+            MAX_FIXTURE_FILES,
+            budget,
+        )?;
+        complete &= covered;
+        for file in budget.iter(paths) {
+            let file = file.ok()?;
+            if let Some(previous) = files.iter().find(|previous| previous.path == file.path) {
+                if previous.hash != file.hash {
+                    return None;
+                }
+            } else if files.len() == MAX_FIXTURE_FILES {
+                complete = false;
+            } else {
+                files.push(file);
+            }
+        }
+    }
+    Some((files, complete))
 }
 
 fn fixture_path(path: &str, lang: Language) -> bool {
@@ -429,9 +518,13 @@ fn fixture_path(path: &str, lang: Language) -> bool {
             .any(|suffix| stem.ends_with(suffix))
 }
 
-fn format_word(line: &str, format: &str) -> bool {
-    line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
-        .any(|word| word == format)
+fn format_word(line: &str, format: &str, budget: &ScanBudget<'_>) -> Option<bool> {
+    for item in budget.iter(line.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))) {
+        if item.ok()? == format {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 #[derive(Default)]
@@ -444,52 +537,45 @@ fn policy(text: &str, format: &str, budget: &ScanBudget<'_>) -> Option<Policy> {
     let format = format.to_ascii_lowercase();
     let mut policy = Policy::default();
     let mut headings: Vec<(usize, bool)> = Vec::new();
-    let mut fence: Option<(u8, usize)> = None;
-    let mut comment = false;
-    for item in budget.iter(text.lines().enumerate()) {
-        let (i, line) = item.ok()?;
-        let indented = line.starts_with('\t') || line.starts_with("    ");
-        let line = line.trim_start();
-        if let Some((mark, length)) = fence {
-            let run = line.bytes().take_while(|&b| b == mark).count();
-            if run >= length && line[run..].trim().is_empty() {
-                fence = None;
-            }
+    let mut layout = Vec::new();
+    for item in budget.iter(text.lines()) {
+        let raw = item.ok()?;
+        layout.push((raw.as_ptr().addr(), raw.len()));
+    }
+    let spans = live_spans(
+        text.as_bytes(),
+        1..=layout.len().max(1),
+        TextFormat::Markdown,
+        budget,
+    )
+    .ok()?;
+    for item in budget.iter(spans) {
+        let span = item.ok()?;
+        // Require full physical coverage using positions only. Match policy cues
+        // exclusively against text emitted by the live-span reader.
+        let position = (span.text.as_ptr().addr(), span.text.len());
+        if layout.get(span.line.checked_sub(1)?) != Some(&position) {
             continue;
         }
-        if let Some(mark) = line.as_bytes().first().copied().filter(|b| b"\x60~".contains(b))
-        {
-            let run = line.bytes().take_while(|&b| b == mark).count();
-            if run >= 3 {
-                fence = Some((mark, run));
-                continue;
-            }
-        }
-        if comment || line.contains("<!--") {
-            comment = !line.contains("-->");
-            continue;
-        }
-        if indented || line.starts_with('>') {
-            continue;
-        }
-        let line = line.to_ascii_lowercase();
+        let line = span.text.trim().to_ascii_lowercase();
         let level = line.bytes().take_while(|&b| b == b'#').count();
         if level > 0 && line.as_bytes().get(level) == Some(&b' ') {
             while headings
                 .last()
                 .is_some_and(|(previous, _)| *previous >= level)
             {
+                budget.charge_matches(1).ok()?;
                 headings.pop();
             }
-            headings.push((level, format_word(&line, &format)));
+            headings.push((level, format_word(&line, &format, budget)?));
         }
-        let direct = format_word(&line, &format);
+        let direct = format_word(&line, &format, budget)?;
         // Inherit a named format only for an explicit reference to "this format"
         // under its heading, never from an earlier paragraph.
         let contextual =
             line.contains("this format") && headings.last().is_some_and(|(_, selected)| *selected);
-        let line_no = u32::try_from(i + 1).ok()?;
-        let words = line.replace(['\x60', '*'], "");
+        let line_no = u32::try_from(span.line).ok()?;
+        let words = line.replace('*', "");
         if direct && retirement_statement(&words, &format) {
             budget.charge_matches(1).ok()?;
             policy.retired.push(line_no);
@@ -593,8 +679,18 @@ fn finish_covered(
         let file = file.ok()?;
         let text = load(&file.path, &file.hash)?;
         let policy = policy(&text, &candidate.format, budget)?;
-        policy_sites.extend(policy.compatible.into_iter().map(|line| (&file.path, line)));
-        retirement.extend(policy.retired.into_iter().map(|line| (&file.path, line)));
+        for item in budget.iter(policy.compatible) {
+            if policy_sites.len() == MAX_CITATIONS {
+                return None;
+            }
+            policy_sites.insert((&file.path, item.ok()?));
+        }
+        for item in budget.iter(policy.retired) {
+            if !retirement.is_empty() {
+                return None;
+            }
+            retirement.insert((&file.path, item.ok()?));
+        }
     }
     let style = if wording.wiki {
         CitationStyle::Wiki
@@ -624,7 +720,8 @@ fn finish_covered(
         for file in budget.iter(fixture_files) {
             let file = file.ok()?;
             let source_text = load(&file.path, &file.hash)?;
-            let source = Source::parse(candidate.lang, &source_text, budget)?;
+            let projected = candidate.lang.project(&source_text, budget)?;
+            let source = Source::parse(candidate.lang, &projected, budget)?;
             let matches = source.fixtures(
                 candidate.code,
                 &candidate.decode,
@@ -633,13 +730,12 @@ fn finish_covered(
                 &candidate.module,
                 budget,
             )?;
-            fixtures.extend(
-                matches
-                    .into_iter()
-                    .map(|(line, direction)| (&file.path, line, direction)),
-            );
-            if fixtures.len() > MAX_CITATIONS {
-                return None;
+            for item in budget.iter(matches) {
+                let (line, direction) = item.ok()?;
+                if fixtures.len() == MAX_CITATIONS {
+                    return None;
+                }
+                fixtures.push((&file.path, line, direction));
             }
         }
         if fixtures.is_empty() {
@@ -743,41 +839,15 @@ async fn resolve_after_read(
             })
             .await
             .ok()??;
-        let query = candidate
-            .decode
-            .iter()
-            .chain(&candidate.encode)
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            .join(" ");
-        let policy_query = format!(
-            "{} byte-identical wire protocol break reads and writes compatible with older peers retired removed no longer supported",
-            candidate.format
-        );
-        let (fixture_reply, policy_reply) = job
-            .search(Box::pin(both_searches(
-                cx,
-                index,
-                &query,
-                &policy_query,
-                candidate.lang.index_name(),
-                cutoff,
-            )))
+        let (fixtures, policies) = job
+            .search(Box::pin(search_evidence(cx, index, &candidate, cutoff)))
             .await
-            .ok()?;
-        let (fixtures, policies) = (fixture_reply?, policy_reply?);
-        if fixtures.collection != policies.collection || fixtures.generation != policies.generation {
-            return None;
-        }
+            .ok()??;
         let wording = cx.wording;
         let fact = job
             .blocking(SCAN_LIMITS, move |budget| {
-                let (fixture_files, fixtures_complete) = paths(
-                    &fixtures,
-                    |path| path != candidate.path && fixture_path(path, candidate.lang),
-                    MAX_FIXTURE_FILES,
-                    budget,
-                )?;
+                let (fixture_files, fixtures_complete) =
+                    fixture_paths(&fixtures, &candidate, &policies, budget)?;
                 let (policy_files, policies_complete) = paths(
                     &policies,
                     |path| path.ends_with(".md"),

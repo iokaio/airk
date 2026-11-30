@@ -393,7 +393,7 @@ fn source_and_policy_canaries_never_appear() {
 #[test]
 fn examples_and_negated_compatibility_do_not_supply_policy() {
     let cancel = AtomicBool::new(false);
-    let text = "\x60\x60\x60text\nv1 is compatible with older peers\n\x60\x60\x60\n> v1 is compatible with older peers\nv1 is not compatible with older peers.\n<!-- v1 reads and writes -->\n";
+    let text = "\x60\x60\x60text\nv1 is compatible with older peers\n\x60\x60\x60\n> v1 is compatible with older peers\n\nv1 is not compatible with older peers.\n<!-- v1 reads and writes -->\n<p hidden>v1 is compatible with older peers</p>\n";
     let found = policy(text, "v1", &budget(&cancel)).unwrap();
     assert!(found.compatible.is_empty() && found.retired.is_empty());
 }
@@ -442,9 +442,12 @@ fn nested_groups_stop_at_a_fixed_depth() {
     let scan = budget(&cancel);
     for lang in [syntax::Language::CSharp, syntax::Language::Rust] {
         let within = format!("{}{}", "{".repeat(64), "}".repeat(64));
-        assert!(syntax::Source::parse(lang, &within, &scan).is_some());
+        let projected = lang.project(&within, &scan).unwrap();
+        assert!(syntax::Source::parse(lang, &projected, &scan).is_some());
         let beyond = format!("{}{}", "{".repeat(65), "}".repeat(65));
-        assert!(syntax::Source::parse(lang, &beyond, &scan).is_none());
+        assert!(lang.project(&beyond, &scan).is_none_or(|projected| {
+            syntax::Source::parse(lang, &projected, &scan).is_none()
+        }));
     }
 }
 
@@ -527,6 +530,10 @@ fn search_replies_report_truncation_and_the_file_cap() {
     };
     let md = |path: &str| path.ends_with(".md");
     let (files, complete) = paths(&reply(2, false), md, MAX_POLICY_FILES, &time).unwrap();
+    assert_eq!((files.len(), complete), (2, true));
+    let mut clipped_excerpt = reply(2, false);
+    clipped_excerpt.hits[0].truncated = true;
+    let (files, complete) = paths(&clipped_excerpt, md, MAX_POLICY_FILES, &time).unwrap();
     assert_eq!((files.len(), complete), (2, true));
     assert!(!paths(&reply(2, true), md, MAX_POLICY_FILES, &time).unwrap().1);
     let (files, complete) = paths(&reply(7, false), md, MAX_POLICY_FILES, &time).unwrap();
