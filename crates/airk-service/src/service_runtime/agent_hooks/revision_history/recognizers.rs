@@ -60,7 +60,7 @@ fn compare(source: &str, clean: bool, head: &str) -> Comparison {
     }
 }
 
-fn normalized(data: &[u8]) -> Option<String> {
+pub(super) fn normalized(data: &[u8]) -> Option<String> {
     Some(std::str::from_utf8(data).ok()?.replace("\r\n", "\n"))
 }
 
@@ -88,6 +88,11 @@ pub(super) fn eligible(path: &str, request: &Request) -> bool {
         }
         None => inferred_handoff(path),
     }
+}
+
+pub(super) fn read_anchor(store: &mut store::Store<'_>, anchor: &Observation) -> Option<String> {
+    let text = normalized(&store.source(&anchor.path).ok()??)?;
+    witnessed(&text, anchor).then_some(text)
 }
 
 fn witnessed(text: &str, anchor: &Observation) -> bool {
@@ -295,10 +300,7 @@ pub(super) fn evidence(
         return None;
     }
     let handoff = request.handoff.as_deref().unwrap_or(&anchor.path);
-    let anchor_text = normalized(&store.source(&anchor.path).ok()??)?;
-    if !witnessed(&anchor_text, anchor) {
-        return None;
-    }
+    let anchor_text = read_anchor(store, anchor)?;
     let head = store::hex(range.head);
     if anchor.path.ends_with(".diff") {
         let base = format!("base {}", store::hex(range.base));

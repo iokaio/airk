@@ -110,11 +110,13 @@ const INTENTS: &[&str] = &[
     BEHAVIOR_INTENT,
     CHANGE_HANDOFF_INTENT,
     DEFINE_TERM_INTENT,
+    RELEASE_NOTES_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
 
 const CHANGE_HANDOFF_INTENT: &str = "prepare_change_handoff";
+const RELEASE_NOTES_INTENT: &str = "draft_release_notes";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -148,7 +150,10 @@ impl PromptClues {
     pub fn terms(&self) -> impl Iterator<Item = &str> {
         self.identifiers
             .iter()
-            .filter(|_| self.intent.as_deref() != Some(CHANGE_HANDOFF_INTENT))
+            .filter(|_| !matches!(
+                self.intent.as_deref(),
+                Some(CHANGE_HANDOFF_INTENT | RELEASE_NOTES_INTENT)
+            ))
             .chain(&self.errors)
             .chain(&self.symptoms)
             .chain(&self.constraints)
@@ -250,6 +255,19 @@ impl PromptClues {
             .then_some((base.as_str(), head.as_str(), handoff, receipts))
     }
 
+    /// Explicit release tag and optional preceding tag, in prompt order.
+    pub fn release_notes(&self) -> Option<(&str, Option<&str>)> {
+        if self.intent.as_deref() != Some(RELEASE_NOTES_INTENT) {
+            return None;
+        }
+        match self.identifiers.as_slice() {
+            [release] if valid_release_tag(release) => Some((release, None)),
+            [release, previous] if valid_release_tag(release) && valid_release_tag(previous) =>
+                Some((release, Some(previous))),
+            _ => None,
+        }
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -261,6 +279,9 @@ impl PromptClues {
         .all(|group| group.len() <= MAX_CLUES)
             && if self.intent.as_deref() == Some(CHANGE_HANDOFF_INTENT) {
                 self.change_handoff().is_some()
+                    && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
+            } else if self.intent.as_deref() == Some(RELEASE_NOTES_INTENT) {
+                self.release_notes().is_some()
                     && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
             } else {
                 self.identifiers.iter().enumerate().all(|(index, s)| {
@@ -297,7 +318,8 @@ fn add(group: &mut Vec<String>, word: &str, max: usize) {
     }
 }
 
-fn secret_marker(text: &str) -> bool {
+/// Identify sensitive markers used to withhold prompt clues and Git subjects.
+pub fn secret_marker(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     [
         "password",
@@ -480,6 +502,102 @@ fn change_handoff_request(prompt: &str) -> Option<Vec<String>> {
         }
     }
     Some(selectors)
+}
+
+/// A bounded short name within the tag namespace.
+pub fn valid_release_tag(value: &str) -> bool {
+    value.len() + "refs/tags/".len() <= 96
+        && !value.starts_with("refs/")
+        && valid_history_ref(value)
+        && !(value.len() >= 7 && value.bytes().all(|byte| byte.is_ascii_hexdigit()))
+}
+
+fn version_tag(tag: &str) -> bool {
+    let tag = tag.strip_prefix(['v', 'V']).unwrap_or(tag);
+    let core = tag.split('-').next().unwrap_or_default();
+    core.contains('.')
+        && core.split('.').all(|part| {
+            !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit())
+        })
+}
+
+fn release_notes_request(prompt: &str) -> Option<Vec<String>> {
+    let mut words = prompt.split_whitespace().peekable();
+    fn is(word: Option<&&str>, expected: &str) -> bool {
+        word.is_some_and(|word| word.eq_ignore_ascii_case(expected))
+    }
+    fn tag_token(word: &str) -> &str {
+        let word = word.trim_end_matches([',', '.', '!']);
+        let word = word.strip_prefix('`')
+            .and_then(|quoted| quoted.strip_suffix('`'))
+            .unwrap_or(word);
+        word.strip_prefix("refs/tags/").unwrap_or(word)
+    }
+    if is(words.peek(), "please") {
+        words.next();
+    }
+    if !matches!(words.next()?.to_ascii_lowercase().as_str(), "draft" | "write") {
+        return None;
+    }
+    if is(words.peek(), "the") {
+        words.next();
+    }
+    for expected in ["release", "notes", "for"] {
+        if !is(words.peek(), expected) {
+            return None;
+        }
+        words.next();
+    }
+    let mut named = None;
+    for _ in 0..8 {
+        let word = words.next()?;
+        if word.eq_ignore_ascii_case("tag") {
+            named = words.next();
+            break;
+        }
+        if version_tag(tag_token(word)) {
+            named = Some(word);
+            break;
+        }
+        if !word.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte)) {
+            return None;
+        }
+    }
+    let named = named?;
+    let release = tag_token(named);
+    if !valid_release_tag(release) {
+        return None;
+    }
+    let mut tags = vec![release.to_owned()];
+    if named.ends_with(['.', '!']) || words.peek().is_none() {
+        return Some(tags);
+    }
+    if is(words.peek(), "covering") {
+        for expected in ["covering", "what", "changed"] {
+            if !is(words.peek(), expected) {
+                return None;
+            }
+            words.next();
+        }
+    }
+    if !is(words.peek(), "since") {
+        return None;
+    }
+    words.next();
+    let explicit_tag = is(words.peek(), "tag");
+    if explicit_tag {
+        words.next();
+    }
+    let previous = words.next()?;
+    let tag = tag_token(previous);
+    if !valid_release_tag(tag)
+        || (!explicit_tag && !previous.trim_start_matches('`').starts_with("refs/tags/") && !version_tag(tag))
+        || !(previous.ends_with(['.', '!']) || words.peek().is_none())
+    {
+        return None;
+    }
+    tags.push(tag.to_owned());
+    Some(tags)
 }
 
 fn error_code(word: &str) -> bool {
@@ -908,6 +1026,13 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
             ..PromptClues::default()
         });
     }
+    if let Some(identifiers) = release_notes_request(prompt) {
+        return (names, PromptClues {
+            identifiers,
+            intent: Some(RELEASE_NOTES_INTENT.to_owned()),
+            ..PromptClues::default()
+        });
+    }
     let lower = prompt.to_ascii_lowercase();
     let normalized = lower
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
@@ -1034,6 +1159,30 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn release_notes_clues_require_an_explicit_positive_request_and_order_tags() {
+        let (_, clues) = extract_prompt("Draft release notes for Paper Archive v3.1.0, covering what changed since v3.0.0. Cite the repository.");
+        assert_eq!(clues.release_notes(), Some(("v3.1.0", Some("v3.0.0"))));
+        assert!(clues.valid());
+        assert_eq!(clues.terms().collect::<Vec<_>>(), ["draft_release_notes"]);
+        let (_, clues) = extract_prompt("Please write the release notes for tag milestones/preview.");
+        assert_eq!(clues.release_notes(), Some(("milestones/preview", None)));
+        let (_, clues) = extract_prompt("Draft release notes for refs/tags/v3.1.0 since refs/tags/milestones/preview.");
+        assert_eq!(clues.release_notes(), Some(("v3.1.0", Some("milestones/preview"))));
+        for prompt in [
+            "Do not draft release notes for v3.1.0.",
+            "Is this a request to draft release notes for v3.1.0?",
+            "\"Draft release notes for v3.1.0\" is quoted.",
+            "Draft release notes.",
+            "Draft release notes for v3.1.0 or v3.0.0.",
+            "Draft release notes for tag ../outside.",
+            "Draft release notes for v3.1.0 since invalid^.",
+            "Draft release notes for v3.1.0 since then.",
+        ] {
+            assert_eq!(extract_prompt(prompt).1.release_notes(), None, "{prompt}");
+        }
+    }
 
     #[test]
     fn explicit_change_handoff_retains_only_ordered_selectors() {

@@ -3,6 +3,7 @@
 //! or its evidence, then reuse the shared turn and byte admission.
 
 mod recognizers;
+mod release_notes;
 mod store;
 
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
@@ -131,6 +132,54 @@ fn prepare(
     }
     store.tick()?;
     Ok(text)
+}
+
+pub(super) async fn release_notes_after_read(
+    cx: &Context<'_>,
+    index: &str,
+    root: &str,
+    returned: &[Observation],
+    deadline: Instant,
+) -> Option<anyhow::Result<HookReply>> {
+    let ticket = cx.ticket.as_ref()?;
+    let (request, gate) = {
+        let hooks = cx.state.agent_hooks.lock().ok()?;
+        (
+            release_notes::request_for(
+                cx.s.fact_release_notes,
+                &hooks.sessions,
+                cx.key,
+                root,
+                ticket,
+            )?,
+            hooks.generated.clone(),
+        )
+    };
+    let anchor = returned
+        .iter()
+        .find(|item| release_notes::eligible(&item.path))?
+        .clone();
+    let cutoff = resolution_deadline(Instant::now(), deadline)?;
+    let root_path = PathBuf::from(root);
+    let resolve = request.clone();
+    let max_bytes = cx.wording.max_bytes;
+    let outcome = generated::run(&gate, format!("{:?}", cx.key), cutoff, move |cancel| {
+        release_notes::prepare(&root_path, &resolve, &anchor, cancel, cutoff, max_bytes).ok()
+    })
+    .await;
+    let generated::Run::Done(Some(fact)) = outcome else {
+        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    };
+    let id = fact.id(index, root);
+    let reply = admit_after_read(cx, &id, fact.text, cutoff, |sessions| {
+        request.still_requested(sessions, cx.key, root)
+    });
+    let reply = if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    };
+    Some(Ok(reply))
 }
 
 #[cfg(test)]

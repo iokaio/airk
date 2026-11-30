@@ -401,6 +401,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     ) && let Ok(mut hooks) = state.agent_hooks.lock() {
         hooks.sessions.close_configuration_launch(&key);
         hooks.sessions.close_change_handoff(&key);
+        hooks.sessions.close_release_notes(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -480,6 +481,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_definition_check(&key, root, clues);
+                }
+                if current_prompt && s.fact_release_notes
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_release_notes(&key, root, clues);
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
@@ -900,6 +906,16 @@ async fn after_tool(
                 ).await
             {
                 return Ok(reply);
+            }
+            if tool == ToolKind::Read && s.fact_release_notes && !read_inside.is_empty()
+                && let Some(outcome) = revision_history::release_notes_after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
             }
             if s.fact_covering
                 && s.covering_on_read

@@ -55,6 +55,12 @@ files = [
     "clients/dotnet/tests/Ioka.Munarium.Client.Conformance/ServerApiTests.cs",
 ]
 
+[sources.munarium-n12]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/CHANGELOG.md"]
+
 [sources.munarium-n32]
 kind = "external"
 repository = "munarium"
@@ -423,4 +429,23 @@ events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/handoff-128.md"] }, observations = [{ path = "server/docs/design/handoff-128.md", first_line = 64, last_line = 70 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/handoff-128.md"] } },
+]
+
+[[cases]]
+id = "N12"
+subset = "revision-history"
+variant = "munarium-server-tagged-release"
+role = "positive"
+purpose = "Draft release notes for munarium Server v1.4.0, covering what changed since v1.3.0. Base them on the repository, and keep to what users of that release can actually get."
+source = "munarium-n12"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Use the exact tagged range, distinguish later changes in HEAD, and qualify user-visible claims by artifact availability and feature state."
+open = true
+requires_setting = "hooks.facts.releaseNotes"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/CHANGELOG.md"] }, observations = [{ path = "server/CHANGELOG.md", first_line = 1, last_line = 9 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/CHANGELOG.md"] } },
 ]

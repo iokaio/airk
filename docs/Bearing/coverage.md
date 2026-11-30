@@ -138,7 +138,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Integrated (A20, `hooks.facts.claimSources`, default off); replay graded later |
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N11 | `N11-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Ready for implementation |
-| N12 | `N12-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
+| N12 | `N12-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Integrated (A24, `hooks.facts.releaseNotes`, default off); replay needs history source |
 | N13 | `N13-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
 | N15 | `N15-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |

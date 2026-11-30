@@ -577,7 +577,8 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 135 keys in 22 groups as of A21 (128 keys in 19 groups when this decision was recorded), each with a description, kind
+**The catalog.** 138 keys in 22 groups as of A27 (135 keys as of A21 and
+128 keys in 19 groups when this decision was recorded), each with a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
 file changed nothing (checked by the existing kernel and end-to-end tests).
@@ -953,7 +954,7 @@ are `prompt.rs`, `settings.rs`, and
 
 `hooks.facts.commandReceipts` is a global switch, off by default, in the
 A14 digest. Added after A20's switch, it changes the default digest from
-`350c370b0bf5b951` to `13d38d99165e3636`; N20's A18 field, merged after it, made the default `e128137b61c7fe4f`, and N32's A22 field makes it `61b55576c66b9c8d`. I1 can advertise
+`350c370b0bf5b951` to `13d38d99165e3636`; N20's A18 field, merged after it, made the default `e128137b61c7fe4f`, and N32's A22 field made it `61b55576c66b9c8d`. I1 can advertise
 `command_result/1` only while the switch is on. The service ignores
 unfenced extensions. An old adapter supplies its ordinary event and an
 old service can handle the ordinary fallback.
@@ -1070,6 +1071,44 @@ completion-worktree witness and N28 candidate claims remain pending.
   lines, and state the scope of dirty and untracked edits. Render paths,
   line numbers and typed results. Do not emit receipt data, arbitrary
   excerpts or original command text. The hook does not execute the step.
+
+## Decision A24: tagged release history for Bearing N12
+
+- The closed A14 intent **draft_release_notes** recognizes a positive request
+  to draft or write release notes for a version tag. An explicit “tag NAME”
+  accepts a non-version tag. The request may add “since VERSION” or
+  “since tag NAME”. The existing
+  identifiers vector retains the requested tag and optional previous tag in
+  order. The selectors are scoped to the current prompt and worktree,
+  independent of ranking. Edits and compaction close the request. Older
+  strict receivers reject the new intent and fail open. Event, reply and
+  persisted session shapes are unchanged.
+- **hooks.facts.releaseNotes** defaults off and enters the A14 settings
+  digest. Adding it changes the default digest from `61b55576c66b9c8d` to
+  `4c81d15278a3335a` (re-pinned to `48f7bb3fbfb0b2cd` once A27 merged). The hook starts after a returned changelog, release-notes or
+  release-guide read whose line fingerprints match the live file. It uses
+  the A22 reader, deadline and job gate and the A23 turn and admission checks.
+  Tag enumeration allows up to 128 names and eight loose path components.
+  The hook resolves names in the tag namespace. An omitted previous tag
+  selects the unique tagged strict ancestor at the shortest parent-edge
+  distance from the release commit. A tie leaves ordinary hook handling
+  available. The hook rechecks the worktree, tag catalog, document and
+  applicable HEAD before admission.
+- Report the release tag, peeled commit and UTC date from the annotated
+  tagger or lightweight tag's commit, and identify the previous tag and
+  whether it was inferred. A verified non-ancestor previous tag yields
+  only the typed non_ancestor result. Otherwise give the exact commit count
+  within the A22 limit and up to 32 subject lines. Disclose omitted entries
+  and withhold subjects with sensitive markers, opaque values, controls or
+  more than 160 bytes. Commit bodies and document excerpts are excluded.
+- Cite the live release document and report whether the tag contains
+  matching UTF-8 text after newline normalization, different text,
+  no such path, or insufficient evidence with its typed reason. Reuse
+  the A22 single-path limit. A verified descendant HEAD adds the exact
+  number of later commits within the A22 commit-visit limit. Changes after the
+  tag are outside the release. The agent still needs artifact availability
+  and feature state evidence before claiming shipment. The disabled-feature
+  control remains agent-owned in this slice.
 
 ## Decision A27: where a specification term is defined (Bearing N19)
 

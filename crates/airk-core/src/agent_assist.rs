@@ -10,7 +10,9 @@ use serde::{Deserialize, Serialize};
 
 pub mod hook;
 mod prompt;
-pub use prompt::{history_receipt_selector, valid_history_path, valid_history_ref};
+pub use prompt::{
+    history_receipt_selector, secret_marker, valid_history_path, valid_history_ref, valid_release_tag,
+};
 pub mod locate;
 pub mod map;
 pub mod receipt;

@@ -99,6 +99,8 @@ pub struct Working {
     profile_conditional_scope: Option<(String, BehaviorScope)>,
     /// N32's ordered selectors and authorized working root for the current prompt.
     change_handoff: Option<(String, PromptClues)>,
+    /// N12 tag selectors for the authorized root and current prompt.
+    release_notes: Option<(String, PromptClues)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -216,6 +218,7 @@ impl Sessions {
                 working.clues = PromptClues::default();
                 working.receipt_test = None;
                 working.change_handoff = None;
+                working.release_notes = None;
             }
         }
     }
@@ -508,6 +511,25 @@ impl Sessions {
         }
     }
 
+    pub fn set_release_notes(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if clues.release_notes().is_some()
+            && let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
+        {
+            working.release_notes = Some((root.to_owned(), clues.clone()));
+        }
+    }
+
+    pub fn release_notes(&self, key: &SessionKey, root: &str) -> Option<(&str, Option<&str>)> {
+        let (bound, clues) = self.records.get(key)?.working.as_ref()?.release_notes.as_ref()?;
+        (bound == root).then(|| clues.release_notes()).flatten()
+    }
+
+    pub fn close_release_notes(&mut self, key: &SessionKey) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.release_notes = None;
+        }
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
@@ -519,6 +541,7 @@ impl Sessions {
         }
         self.close_configuration_launch(key);
         self.close_change_handoff(key);
+        self.close_release_notes(key);
     }
 
     /// The turn and working folder a delivery is about to be worked out against.

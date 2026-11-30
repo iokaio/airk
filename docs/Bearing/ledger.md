@@ -1474,3 +1474,42 @@ They were sent back as `C6-impl-claude-2`. Findings 9–11 (the prompt-ticket ra
 **Integration queue, in order:** N12 `f74cfa62` (Codex3), C9 `3698981f` (Codex2), C7 (Grok, rebasing), C6 attempt 2 (Claude worker).
 
 **Codex3:** dispatched the cross-case hardening design for findings 9–11 (`crosscase-design-codex3-1`, `ctx_d1e9b383efc0`). It is report only.
+
+**N12 integrated.** Codex3, from rebased local commit `f74cfa62`, merged onto N19 (`ff3d9fb4`).
+
+**What it adds:**
+- `revision_history/release_notes.rs` and its tests;
+- the `hooks.facts.releaseNotes` switch (default off), the `draft_release_notes` intent and decision A24;
+- one open replay row.
+
+**What it delivers:**
+- the release tag, peeled and dated;
+- the previous tag, named or inferred (and labelled as inferred);
+- an ancestry check;
+- the commit count and up to 32 subjects, with truncation disclosed;
+- how many commits HEAD is beyond the tag;
+- the changelog checked through a single path at the tag.
+
+**Exception:** whether a feature is off by default is left to the agent in this slice.
+
+**Coordinator merge:**
+- **Union merges:** A24 is placed before A27.
+- **Help:** N12 trimmed the repeated "defaults off" wording. `settings-hook-task-facts` was still over 2,000 bytes after the merge (`docs_are_well_formed_unique_and_small` failed), so the claim-source and term-definition lines moved to a new `settings-hook-review-facts` topic, the same one specified for N6. The UI-pilot snapshots were refreshed: help with its writer, and `native_reads.json` patched in place.
+- **Catalog:** 138 keys.
+- **Digests:** re-pinned from the merged serialization, hashed outside the crate.
+  - Default: `48f7bb3fbfb0b2cd`.
+  - With one switch on: C2 `ed23459c332d14f1`, C3 `8d42d45abdb138a7`, N8 `6bbd19b758e05c71`, receipts `aa60587b0b826073`, N20 `0910de25cd448b57`, N32 `0f293dad8b357568`, N19 `26f93da114ba4612`, N12 `d4b11415cabd2bb2`. N32 and N12 together: `f8104dc0c4155db6`.
+  - Removing N12's field reproduces `d1b4ad250772ca3c`.
+
+**Coordinator checks, target `target/`:**
+- Clippy for core, service and MCP: pass, 86 s. The CLI targets: pass, 8 s.
+- Nextest: 197/198 before the help split. After the split, `help:: | ui_pilot` passes 13/13.
+- Native: 26/26, 151 s.
+- Log: `artifacts/bearing/returns/N12-integration.log`.
+
+**Cross-case hardening design accepted.** Codex3, `artifacts/bearing/returns/crosscase-design-codex3-1.report.md`. It has three parts:
+- a pending **prompt permit**, taken under the session lock with prompt-order and edit/compaction-epoch stamps, plus one typed task-slot map that replaces the per-case fields;
+- a shared quote- and reported-speech-aware request view in front of every detector;
+- one citation renderer, with the wiki form only for safe paths and otherwise a code span with a backtick delimiter longer than any run in the path.
+
+It touches every case module. It is scheduled as one change after the in-flight cases land, and it must land before any switch defaults on.

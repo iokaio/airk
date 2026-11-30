@@ -698,15 +698,22 @@ words: hook budget, hooks add too much, reduce hook output, hook size, hook byte
 
 ## settings-hook-task-facts
 title: Which task-specific hook facts can I turn on?
-words: bearing facts, task facts, configuration overrides, claim sources, fact check hook, command receipts, term definitions, define term, test receipts, hooks.facts
+words: bearing facts, task facts, configuration overrides, command receipts, test receipts, hooks.facts, change handoff, release notes, changelog
 
 Each of these switches defaults off and enters the settings digest.
-- hooks.facts.configurationOverrides defaults off and enters the settings digest. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.
-- hooks.facts.profileConditionals defaults off. After a behavioral question and a verified read of a supported Rust mode selector, the hook cites the setting, default and accepted branches. If the question names no mode, the fact preserves the condition on the launch environment.
-- hooks.facts.changeHandoff defaults off and enters the settings digest. On a verified read for an explicit change handoff with named base and head, the supported history slice gives the committed range, compares named receipt sources, and cites the unfinished step. Dirty and untracked edits are outside the range. Incomplete history leaves ordinary hook handling available.
-- hooks.facts.claimSources defaults off and enters the settings digest. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.
-- hooks.facts.commandReceipts is global, defaults off, and enters the settings digest. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.
-- hooks.facts.termDefinitions defaults off. After a quoted-term request, a Markdown read lists definition sites with status markers.
+- hooks.facts.configurationOverrides. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.
+- hooks.facts.profileConditionals. After a behavioral question and a verified read of a supported Rust mode selector, the hook cites the setting, default and accepted branches. If the question names no mode, the fact preserves the condition on the launch environment.
+- hooks.facts.changeHandoff. On a verified read for an explicit change handoff with named base and head, the supported history slice gives the committed range, compares named receipt sources, and cites the unfinished step. Dirty and untracked edits are outside the range. Incomplete history leaves ordinary hook handling available.
+- hooks.facts.releaseNotes. An explicit request naming a release tag and a verified changelog, release notes or release guide read can yield the tagged range, bounded subjects, later HEAD commits and document consistency. Use artifact and feature evidence to decide what shipped.
+- hooks.facts.commandReceipts is global. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.
+
+## settings-hook-review-facts
+title: Which review and documentation hook facts can I turn on?
+words: review facts, documentation facts, claim sources, fact check hook, term definitions, define term, hooks.facts
+
+Each of these switches defaults off and enters the settings digest.
+- hooks.facts.claimSources. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.
+- hooks.facts.termDefinitions. After a quoted-term request, a Markdown read lists definition sites with status markers.
 
 ## settings-events
 title: How do I turn a hook event off, or change hook timeouts?

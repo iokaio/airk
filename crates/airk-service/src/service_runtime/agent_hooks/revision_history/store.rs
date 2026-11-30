@@ -24,6 +24,8 @@ const MAX_IO: usize = 16 * 1024 * 1024;
 const MAX_DECODED: usize = 8 * 1024 * 1024;
 const MAX_COMMITS: usize = 1024;
 const MAX_RANGE: usize = 256;
+const MAX_TAGS: usize = 128;
+const MAX_TAG_DEPTH: usize = 8;
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Error {
@@ -38,7 +40,7 @@ pub(super) enum Error {
 }
 
 type Result<T> = std::result::Result<T, Error>;
-type Id = [u8; 20];
+pub(super) type Id = [u8; 20];
 
 fn oid(text: &str) -> Result<Id> {
     if text.len() != 40 || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
@@ -63,6 +65,14 @@ pub(super) fn hex(id: Id) -> String {
 
 fn text(bytes: &[u8]) -> Result<&str> {
     std::str::from_utf8(bytes).map_err(|_| Error::Corrupt)
+}
+
+fn header(body: &[u8]) -> Result<&[u8]> {
+    let end = body
+        .windows(2)
+        .position(|pair| pair == b"\n\n")
+        .ok_or(Error::Corrupt)?;
+    Ok(&body[..end])
 }
 
 fn optional<T>(result: io::Result<T>) -> Result<Option<T>> {
@@ -93,6 +103,12 @@ pub(super) struct Ref {
     pub(super) commit: Id,
     name: String,
     raw: Id,
+}
+
+impl Ref {
+    pub(super) fn tag_name(&self) -> &str {
+        self.name.strip_prefix("refs/tags/").unwrap_or(&self.name)
+    }
 }
 
 #[derive(Debug)]
@@ -418,6 +434,10 @@ impl<'a> Store<'a> {
                 (None, None) => return Err(Error::MissingRef),
             }
         };
+        self.peel(name, raw)
+    }
+
+    fn peel(&mut self, name: String, raw: Id) -> Result<Ref> {
         let mut commit = raw;
         let mut expected = None;
         for _ in 0..8 {
@@ -446,6 +466,158 @@ impl<'a> Store<'a> {
             }
         }
         Err(Error::Limit)
+    }
+
+    pub(super) fn tags(&mut self) -> Result<BTreeMap<String, Id>> {
+        let packed = self.packed_refs()?;
+        let mut tags = BTreeMap::new();
+        for (name, id) in &packed {
+            self.tick()?;
+            if let Some(tag) = name.strip_prefix("refs/tags/") {
+                if !airk_core::agent_assist::valid_release_tag(tag) {
+                    return Err(Error::Unsupported);
+                }
+                if tags.len() == MAX_TAGS {
+                    return Err(Error::Limit);
+                }
+                tags.insert(tag.to_owned(), *id);
+            }
+        }
+        if let Some(refs) = optional(self.git.open_child(OsStr::new("refs")))?
+            && let Some(loose_tags) = optional(refs.open_child(OsStr::new("tags")))?
+        {
+            let mut names = Vec::new();
+            let mut visited = 0;
+            self.collect_tag_names(&loose_tags, "", 1, &mut visited, &mut names)?;
+            for tag in names {
+                self.tick()?;
+                let id = self
+                    .raw_ref(&format!("refs/tags/{tag}"), &packed)?
+                    .ok_or(Error::IncompleteHistory)?;
+                tags.insert(tag, id);
+                if tags.len() > MAX_TAGS {
+                    return Err(Error::Limit);
+                }
+            }
+        }
+        Ok(tags)
+    }
+
+    fn collect_tag_names(
+        &self,
+        dir: &OpenedDirectory,
+        prefix: &str,
+        depth: usize,
+        visited: &mut usize,
+        names: &mut Vec<String>,
+    ) -> Result<()> {
+        if depth > MAX_TAG_DEPTH {
+            return Err(Error::Limit);
+        }
+        let relative = format!(".git/refs/tags/{prefix}");
+        for name in directory_names(dir, &relative, self)? {
+            self.tick()?;
+            *visited += 1;
+            if *visited > MAX_TAGS {
+                return Err(Error::Limit);
+            }
+            let tag = format!("{prefix}{}", name.to_str().ok_or(Error::Unsupported)?);
+            if !airk_core::agent_assist::valid_release_tag(&tag) {
+                return Err(Error::Unsupported);
+            }
+            if let Ok(child) = dir.open_child(&name) {
+                self.collect_tag_names(&child, &format!("{tag}/"), depth + 1, visited, names)?;
+            } else {
+                names.push(tag);
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn release_tag(&mut self, tag: &str, tags: &BTreeMap<String, Id>) -> Result<Ref> {
+        let raw = *tags.get(tag).ok_or(Error::MissingRef)?;
+        self.peel(format!("refs/tags/{tag}"), raw)
+    }
+
+    pub(super) fn previous_tag(
+        &mut self,
+        release: &Ref,
+        tags: &BTreeMap<String, Id>,
+    ) -> Result<Ref> {
+        let mut tagged = BTreeMap::new();
+        for tag in tags.keys().filter(|tag| tag.as_str() != release.tag_name()) {
+            self.tick()?;
+            let candidate = self.release_tag(tag, tags)?;
+            if candidate.commit != release.commit {
+                tagged
+                    .entry(candidate.commit)
+                    .or_insert_with(Vec::new)
+                    .push(candidate);
+            }
+        }
+        let mut seen = BTreeSet::from([release.commit]);
+        let mut pending = self.parents(release.commit)?.to_vec();
+        while !pending.is_empty() {
+            let mut nearest = None;
+            let mut next = Vec::new();
+            for id in pending {
+                self.tick()?;
+                if seen.insert(id) {
+                    if let Some(candidates) = tagged.get(&id) {
+                        if candidates.len() != 1 || nearest.is_some() {
+                            return Err(Error::AmbiguousRef);
+                        }
+                        nearest = candidates.first();
+                    }
+                    next.extend_from_slice(self.parents(id)?);
+                }
+            }
+            if let Some(previous) = nearest {
+                return Ok(previous.clone());
+            }
+            pending = next;
+        }
+        Err(Error::MissingRef)
+    }
+
+    pub(super) fn release_date(&mut self, release: &Ref) -> Result<time::Date> {
+        let object = self.object(release.raw, &mut Vec::new())?;
+        let field = match object.kind {
+            Kind::Tag => b"tagger ".as_slice(),
+            Kind::Commit if release.raw == release.commit => b"committer ".as_slice(),
+            _ => return Err(Error::Corrupt),
+        };
+        let data = header(&object.body)?
+            .split(|&byte| byte == b'\n')
+            .find_map(|line| line.strip_prefix(field))
+            .ok_or(Error::Corrupt)?;
+        let (_, timestamp) = text(data)?.rsplit_once("> ").ok_or(Error::Corrupt)?;
+        let (seconds, zone) = timestamp.split_once(' ').ok_or(Error::Corrupt)?;
+        if zone.len() != 5
+            || !zone.starts_with(['-', '+'])
+            || !zone.as_bytes()[1..].iter().all(u8::is_ascii_digit)
+        {
+            return Err(Error::Corrupt);
+        }
+        let seconds = seconds.parse().map_err(|_| Error::Corrupt)?;
+        time::OffsetDateTime::from_unix_timestamp(seconds)
+            .map(|instant| instant.date())
+            .map_err(|_| Error::Corrupt)
+    }
+
+    pub(super) fn subject(&mut self, id: Id) -> Result<Option<String>> {
+        let object = self.object(id, &mut Vec::new())?;
+        if object.kind != Kind::Commit {
+            return Err(Error::Corrupt);
+        }
+        let offset = header(&object.body)?.len() + 2;
+        let subject = object.body[offset..]
+            .split(|&byte| byte == b'\n')
+            .map(<[u8]>::trim_ascii)
+            .find(|line| !line.is_empty());
+        Ok(subject
+            .and_then(|line| std::str::from_utf8(line).ok())
+            .map(str::to_owned))
     }
 
     fn remember(&mut self, id: Id, body: &[u8]) -> Result<()> {
@@ -494,8 +666,21 @@ impl<'a> Store<'a> {
     }
 
     pub(super) fn range(&mut self, base: &Ref, head: &Ref) -> Result<Range> {
+        Ok(Range {
+            base: base.commit,
+            head: head.commit,
+            commits: self.walk_range(base.commit, head.commit, MAX_RANGE)?,
+        })
+    }
+
+    pub(super) fn count_after(&mut self, base: &Ref, head: &Ref) -> Result<usize> {
+        self.walk_range(base.commit, head.commit, MAX_COMMITS)
+            .map(|range| range.len())
+    }
+
+    fn walk_range(&mut self, base: Id, head: Id, limit: usize) -> Result<Vec<Id>> {
         let mut excluded = BTreeSet::new();
-        let mut pending = vec![base.commit];
+        let mut pending = vec![base];
         while let Some(id) = pending.pop() {
             self.tick()?;
             if excluded.insert(id) {
@@ -505,13 +690,13 @@ impl<'a> Store<'a> {
         let mut found_base = false;
         let mut seen = BTreeSet::new();
         let mut commits = Vec::new();
-        pending.push(head.commit);
+        pending.push(head);
         while let Some(id) = pending.pop() {
             self.tick()?;
             if excluded.contains(&id) {
-                found_base |= id == base.commit;
+                found_base |= id == base;
             } else if seen.insert(id) {
-                if commits.len() >= MAX_RANGE {
+                if commits.len() >= limit {
                     return Err(Error::Limit);
                 }
                 commits.push(id);
@@ -521,11 +706,7 @@ impl<'a> Store<'a> {
         if !found_base {
             return Err(Error::NonAncestor);
         }
-        Ok(Range {
-            base: base.commit,
-            head: head.commit,
-            commits,
-        })
+        Ok(commits)
     }
 
     fn inflate(&mut self, input: &[u8], expected: Option<usize>) -> Result<Vec<u8>> {
@@ -902,7 +1083,7 @@ impl Pack {
 }
 
 fn pack_names(dir: &OpenedDirectory, store: &Store<'_>) -> Result<Vec<String>> {
-    let names = directory_names(dir, store)?;
+    let names = directory_names(dir, ".git/objects/pack", store)?;
     let mut packs = Vec::new();
     for name in names {
         let Some(name) = name.to_str() else {
@@ -925,10 +1106,14 @@ fn pack_names(dir: &OpenedDirectory, store: &Store<'_>) -> Result<Vec<String>> {
 }
 
 #[cfg(windows)]
-fn directory_names(_dir: &OpenedDirectory, store: &Store<'_>) -> Result<Vec<OsString>> {
-    // Use the configured pathname only while every ancestor and the pack directory
+fn directory_names(
+    _dir: &OpenedDirectory,
+    relative: &str,
+    store: &Store<'_>,
+) -> Result<Vec<OsString>> {
+    // Use the configured pathname only while every ancestor and the directory
     // are pinned without delete sharing. Files are opened through the directory owner.
-    let path = store.root_path.join(".git/objects/pack");
+    let path = store.root_path.join(relative);
     std::fs::read_dir(path)
         .map_err(|_| Error::IncompleteHistory)?
         .take(129)
@@ -949,7 +1134,11 @@ fn directory_names(_dir: &OpenedDirectory, store: &Store<'_>) -> Result<Vec<OsSt
 }
 
 #[cfg(unix)]
-fn directory_names(dir: &OpenedDirectory, store: &Store<'_>) -> Result<Vec<OsString>> {
+fn directory_names(
+    dir: &OpenedDirectory,
+    _relative: &str,
+    store: &Store<'_>,
+) -> Result<Vec<OsString>> {
     use std::{
         ffi::CStr,
         os::{fd::IntoRawFd, unix::ffi::OsStrExt},
