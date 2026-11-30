@@ -181,6 +181,24 @@ pub enum TestFilter {
     Substring { digest: Sha256Digest },
 }
 
+impl TestFilter {
+    /// Match a named request against a selector, without recovering raw arguments.
+    pub fn selects_named_request(&self, name: &str) -> bool {
+        match self {
+            Self::All => false,
+            Self::Exact { name: selected } => selected == name,
+            Self::Substring { digest } => {
+                let leaf = name.rsplit("::").next().unwrap_or(name);
+                [name, leaf].into_iter().any(|term| *digest == Self::substring_digest(term))
+            }
+        }
+    }
+
+    fn substring_digest(fragment: &str) -> Sha256Digest {
+        framed_digest(b"airk.cargo.filter.substring/1", &[fragment.as_bytes()])
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum CargoTargetSelector {
@@ -406,6 +424,13 @@ impl CommandResultExtension {
 }
 
 impl CommandResultObservation {
+    /// The Cargo runner and output format qualified by the current parser pin.
+    pub fn is_pinned_cargo_libtest(&self) -> bool {
+        self.runner == Runner::Cargo
+            && self.format == ResultFormat::CargoLibtestText
+            && pinned_versions(&self.versions)
+    }
+
     /// Check the semantic and byte bounds after strict JSON decoding.
     pub fn validate(&self) -> Result<(), UnknownReason> {
         let named: usize = self.targets.iter().map(|row| row.named.len()).sum();
@@ -416,9 +441,7 @@ impl CommandResultObservation {
         };
         let executed_evidence = self.capture.state == CaptureState::Complete
             && !self.capture.overflow.any()
-            && self.runner == Runner::Cargo
-            && self.format == ResultFormat::CargoLibtestText
-            && pinned_versions(&self.versions)
+            && self.is_pinned_cargo_libtest()
             && matches!(self.termination, Termination::Exit { .. })
             && matches!(&self.selection, Selection::Known(selection) if selection.action == CargoAction::Test);
         let coverage_valid = match self.target_coverage {
@@ -622,7 +645,7 @@ fn feature_name(name: &str) -> bool {
     name.len() <= MAX_NAME && name.split('/').all(|part| code_token(part, MAX_NAME))
 }
 
-fn test_name(name: &str) -> bool {
+pub(super) fn test_name(name: &str) -> bool {
     bounded_text(name, MAX_TEST_NAME)
         && name.split("::").all(|part| {
             let mut chars = part.chars();

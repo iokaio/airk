@@ -217,11 +217,11 @@ and its original hook budget. A positive reply permits an instance-fenced
 `AgentHook`. Missing support, an unknown response or a failed probe uses
 one ordinary request. A typed pre-admission instance change permits that
 fallback once within the original budget. An uncertain send is never
-replayed. Older adapters continue to omit the field. Part 2a advertises
-`command_result/1: false` because the service does not consume receipts.
+replayed. Older adapters continue to omit the field. A21 governs when
+the service advertises and consumes the extension.
 
-Part 2b implements service receipt custody and delivery. The service
-verifies scope, invocation and target before attaching the
+Part 2b implements invocation-only receipt custody and delivery. Future
+candidate evidence must verify scope, invocation and target before attaching the
 completion worktree witness. It uses A15's live per-file checks, hashes
 the admitted Cargo inputs and effective build selection within the
 proposal's limits, and rechecks the same scope before delivery. Candidate
@@ -576,7 +576,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 132 keys in 22 groups as of A17 (128 keys in 19 groups when this decision was recorded), each with a description, kind
+**The catalog.** 133 keys in 22 groups as of A21 (128 keys in 19 groups when this decision was recorded), each with a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
 file changed nothing (checked by the existing kernel and end-to-end tests).
@@ -910,3 +910,41 @@ are `prompt.rs`, `settings.rs`, and
   default digest to `350c370b0bf5b951` (re-pinned when sibling switches
   merge). The event and reply fields and the persisted session format are
   unchanged.
+
+## Decision A21: invocation-only command receipts (Bearing 1A receipts)
+
+`hooks.facts.commandReceipts` is a global switch, off by default, in the
+A14 digest. Added after A20's switch, it changes the default digest from
+`350c370b0bf5b951` to `13d38d99165e3636`. I1 can advertise
+`command_result/1` only while the switch is on. The service ignores
+unfenced extensions. An old adapter supplies its ordinary event and an
+old service can handle the ordinary fallback. The live Bash capture is
+still unqualified under 0E.
+
+The adapter parses Cargo/libtest output once. The service revalidates
+the typed observation and pin, then binds the command selection,
+completion, executable identities and counts to the actor, authorized
+index, physical worktree, effective command directory and invocation.
+Unattributed, unsupported or malformed extensions supply nothing.
+Truncation, interruption, overflow, build or discovery alone, and an
+incomplete executable roster are incomplete evidence. No such receipt
+can claim a pass or an invocation-wide zero. A completed zero or a
+similar test name cannot verify execution of the requested test. A
+completed roster is reconciled across all executables before delivery.
+
+An explicit request with exactly one qualified Rust test name can use
+the same event's invocation or a uniquely matching cached run on a
+follow-up prompt. Use the current turn ticket, exact target and name,
+the ordinary hook deadline and addition budgets, and atomic admission
+under the hook state lock. Receipt delivery charges the usual in-memory
+budgets and supplies the receipt once during its cache lifetime. It adds
+no persistent fact identifier. Shadow mode does not charge or consume it.
+
+Keep at most 16 entries per actor and 256 globally for up to 30 minutes
+from admission. Duplicate events do not refresh age. Conflicting
+observations for the same invocation are unusable. Clear on actor or
+session end, logical clear, administrative clear, observed scope loss
+or service restart. There is no parent or sibling inheritance. A later
+edit marks the summary historical and suppresses its pass wording.
+Delivery always identifies the candidate revision as unverified. The
+completion-worktree witness and N28 candidate claims remain pending.

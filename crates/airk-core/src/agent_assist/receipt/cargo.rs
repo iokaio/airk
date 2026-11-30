@@ -111,7 +111,7 @@ pub(super) fn selection(argv: &[&str]) -> Option<CargoSelection> {
         (None, false) => TestFilter::All,
         (Some(name), true) if test_name(name) => TestFilter::Exact { name: name.into() },
         (Some(fragment), false) if bounded_text(fragment, MAX_TEST_NAME) => TestFilter::Substring {
-            digest: framed_digest(b"airk.cargo.filter.substring/1", &[fragment.as_bytes()]),
+            digest: TestFilter::substring_digest(fragment),
         },
         _ => return None,
     };

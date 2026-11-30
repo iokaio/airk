@@ -691,12 +691,19 @@ words: hook budget, hooks add too much, reduce hook output, hook size, hook byte
 
 - hooks.budget.perPrompt (6) and hooks.budget.perSession (60): additions between two prompts and in one session.
 - hooks.addition.maxBytes (1,600) and hooks.addition.maxBytesPerPrompt (8,000): size of one addition and of all additions between prompts, the map excluded.
-- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests, hooks.facts.related, hooks.facts.generatedOwner and hooks.facts.configurationOverrides control each kind of addition. hooks.facts.generatedOwner (default off; included in the settings digest) names the maintained source of a generated file the agent just read, only when its generator's output map is verified in the working folder. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.
-- hooks.facts.configurationOverrides defaults off and enters the settings digest. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.
-- hooks.facts.claimSources defaults off and enters the settings digest. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.
+- hooks.facts.map, hooks.facts.subagentMap, hooks.facts.coveringTests, hooks.facts.related, hooks.facts.generatedOwner and the Bearing task facts (see "Which task-specific hook facts can I turn on?") control each kind of addition. hooks.facts.generatedOwner (default off; included in the settings digest) names the maintained source of a generated file the agent just read, only when its generator's output map is verified in the working folder. hooks.covering.onRead independently enables a single early test suggestion. hooks.covering.includeCommand controls commands after edits.
 - hooks.covering.maxTests (4) and hooks.related.min (2) and max (4).
 - hooks.wording.style: terse (one line per fact) or full (a sentence saying why).
 - hooks.wording.factsPrefix: the label saying the text is facts, not instructions.
+
+## settings-hook-task-facts
+title: Which task-specific hook facts can I turn on?
+words: bearing facts, task facts, configuration overrides, claim sources, fact check hook, command receipts, test receipts, hooks.facts
+
+Each of these switches defaults off and enters the settings digest.
+- hooks.facts.configurationOverrides defaults off and enters the settings digest. After an explicit request to change Knowledge:AllowLocalHttp for the documented knowledge or private Compose launch, a verified loader, setting or profile read can identify the winning assignment. If a higher-priority source is unobservable, the hint gives the configured value and the condition under which it applies. The hook reads the working folder and never runs Compose.
+- hooks.facts.claimSources defaults off and enters the settings digest. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.
+- hooks.facts.commandReceipts is global, defaults off, and enters the settings digest. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.
 
 ## settings-events
 title: How do I turn a hook event off, or change hook timeouts?

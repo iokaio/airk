@@ -105,8 +105,10 @@ checks the fence before hook admission and returns
 `service_instance_changed` for a mismatch. Only that typed refusal can
 permit one ordinary retry, sharing the original deadline. An older
 service can disconnect on the unknown capability method. The adapter
-then sends one ordinary hook, as it does on any failed probe. Part 2a
-returns false. Part 2b implements receipt consumption.
+then sends one ordinary hook, as it does on any failed probe. The
+service advertises consumption only while the global A21
+`hooks.facts.commandReceipts` switch is enabled. An unfenced hook
+continues as an ordinary event.
 
 ## Shared I4 filesystem reader
 

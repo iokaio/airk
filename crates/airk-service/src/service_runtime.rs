@@ -529,7 +529,12 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     }
                 }
             }
-            method => {
+            mut method => {
+                if request.expected_instance.is_none()
+                    && let ControlMethod::AgentHook { event } = &mut method
+                {
+                    event.command_result = None;
+                }
                 let (response, requested_shutdown) =
                     canonical_control(state.clone(), method, None, delivery_context.clone())
                         .await?;
@@ -1278,7 +1283,7 @@ fn canonical_control(
             }
             ControlMethod::AgentHookCapabilities {} => ControlResponse::AgentHookCapabilities {
                 instance: state.instance,
-                command_result: false,
+                command_result: agent_hooks::command_receipts_enabled(),
             },
             // Client hook events (agent_assist decision A4): answered in the service, never failed.
             ControlMethod::AgentHook { event } => ControlResponse::AgentHook {

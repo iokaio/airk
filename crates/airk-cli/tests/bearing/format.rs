@@ -137,7 +137,7 @@ fn identifier(value: &str) -> bool {
         && value.len() <= 64
         && value
             .bytes()
-            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || byte == b'-')
+            .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit() || matches!(byte, b'-' | b'_'))
 }
 
 pub(super) fn fixture_path(path: &str) -> bool {

@@ -235,6 +235,7 @@ settings! {
     fact_generated_owner: bool = false, "hooks.facts.generatedOwner", "Hook facts", Limit::Flag, false, "After a read of a generated file whose Python generator returns an output map naming it, say which maintained files own a change to it.";
     fact_configuration_overrides: bool = false, "hooks.facts.configurationOverrides", "Hook facts", Limit::Flag, false, "After a verified read for an explicit named Compose launch, identify the effective Knowledge:AllowLocalHttp assignment or state the condition on its configured value.";
     fact_claim_sources: bool = false, "hooks.facts.claimSources", "Hook facts", Limit::Flag, false, "After an explicit fact-check request and a read of prose, name the source line that contradicts a stated default or version, keeping the claim's qualifiers.";
+    fact_command_receipts: bool = false, "hooks.facts.commandReceipts", "Hook facts", Limit::Flag, true, "Offer an attributable Cargo invocation summary for an explicitly named test. Candidate revision needs independent evidence.";
 
     budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
     budget_per_session: u64 = 60, "hooks.budget.perSession", "Hook budgets", Limit::Int(0, 1_000), false, "Additions over one session.";
@@ -1333,9 +1334,9 @@ mod tests {
         let bearing = store.resolve(Some("bearing"), None).settings;
         assert!(bearing.fact_generated_owner);
         assert!(store.document("").problems.is_empty());
-        // C3 appends another serialized field after the C2 switch, and N8 one after C3. The
-        // independently calculated digest with only C2 enabled is 3a23f04ee2aa8dbc.
-        assert_eq!(bearing.digest(), "3a23f04ee2aa8dbc");
+        // C3, N8 and the 1A receipt switch append serialized fields after the C2 switch. The
+        // independently calculated digest with only C2 enabled is 8c2ca1ffa34e2d64.
+        assert_eq!(bearing.digest(), "8c2ca1ffa34e2d64");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1354,13 +1355,13 @@ mod tests {
         let enabled = store.resolve(Some("bearing"), None).settings;
         assert!(enabled.fact_configuration_overrides);
         assert!(store.document("").problems.is_empty());
-        // Recorded independently: the 4b9c9b35 default serialization (7f226c0918d33d2a),
-        // with `"fact_configuration_overrides":false,` immediately after
-        // `"fact_generated_owner":false,`, hashed with Python hashlib.sha256 and cut to
-        // 16 hex digits. Using true in the new field gives 19b20fa1210b3976 once N8's
-        // `"fact_claim_sources":false,` follows it; the default is then 350c370b0bf5b951.
-        assert_eq!(AssistSettings::default().digest(), "350c370b0bf5b951");
-        assert_eq!(enabled.digest(), "19b20fa1210b3976");
+        // Recorded independently: the default serialization with, in declaration order,
+        // `\"fact_configuration_overrides\":false,`, `\"fact_claim_sources\":false,` and
+        // `\"fact_command_receipts\":false,` after `\"fact_generated_owner\":false,`, hashed with
+        // SHA-256 outside the crate and cut to 16 hex digits. Using true in the C3 field gives
+        // df1b92a8578f985e.
+        assert_eq!(AssistSettings::default().digest(), "13d38d99165e3636");
+        assert_eq!(enabled.digest(), "df1b92a8578f985e");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1378,8 +1379,26 @@ mod tests {
         // `"fact_claim_sources":false,` immediately after
         // `"fact_configuration_overrides":false,`, hashed with Python hashlib.sha256 and cut
         // to 16 hex digits (without the new field it reproduces c261bcd38887257f).
-        assert_eq!(AssistSettings::default().digest(), "350c370b0bf5b951");
-        assert_eq!(enabled.digest(), "392b3a5417bc8666");
+        assert_eq!(AssistSettings::default().digest(), "13d38d99165e3636");
+        assert_eq!(enabled.digest(), "bf5b1ae76bc9c07d");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn command_receipts_are_global_default_off_and_enter_the_digest() {
+        let (store, dir) = temp_store(
+            "command-receipts",
+            Some(r#"{ "hooks.facts.commandReceipts": true }"#),
+        );
+        let baseline = AssistSettings::default();
+        let enabled = store.resolve(None, None).settings;
+        assert!(!baseline.fact_command_receipts);
+        assert!(enabled.fact_command_receipts);
+        assert!(spec_of("hooks.facts.commandReceipts").unwrap().global_only);
+        // In declaration order, the boolean follows fact_claim_sources.
+        // Independently hashed as compact JSON using SHA-256, first 16 hex digits.
+        assert_eq!(baseline.digest(), "13d38d99165e3636");
+        assert_eq!(enabled.digest(), "f9ddf774b8f7506e");
         let _ = std::fs::remove_dir_all(dir);
     }
 

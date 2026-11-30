@@ -160,6 +160,18 @@ impl PromptClues {
         self.intent.as_deref() == Some(FACT_CHECK_INTENT)
     }
 
+    /// A single qualified Rust test named by an explicit test request.
+    pub fn receipt_test(&self) -> Option<&str> {
+        if self.intent.as_deref() != Some("test") {
+            return None;
+        }
+        let mut tests = self.identifiers.iter().map(String::as_str).filter(|name| {
+            name.contains("::") && super::receipt::test_name(name)
+        });
+        let name = tests.next()?;
+        tests.next().is_none().then_some(name)
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -389,6 +401,28 @@ fn fact_check_request(lower: &str) -> bool {
     }
 }
 
+// Reuse the existing "test" wire intent so old peers can handle a verification prompt.
+fn asks_about_test_execution(prompt: &str) -> bool {
+    let words: Vec<_> = prompt.trim_end_matches(['.', '?', '!']).split_whitespace().collect();
+    let words = words.strip_prefix(&["please"]).unwrap_or(&words);
+    let (verb, tail) = match words.split_first() {
+        Some((&verb, tail)) if matches!(verb, "check" | "confirm" | "verify" | "did") => (verb, tail),
+        _ => return false,
+    };
+    let tail = tail.strip_prefix(&["whether"]).unwrap_or(tail);
+    let tail = tail.strip_prefix(&["the"]).unwrap_or(tail);
+    let tail = tail.strip_prefix(&["test"]).unwrap_or(tail);
+    let valid_name = |name: &str| {
+        let name = code_literal(name);
+        name.contains("::") && super::receipt::test_name(name)
+    };
+    match (verb, tail) {
+        ("did", [name, "run" | "execute"]) => valid_name(name),
+        (_, [name, "ran" | "executed"]) => valid_name(name),
+        _ => false,
+    }
+}
+
 fn code_literal(token: &str) -> &str {
     token
         .strip_prefix('`')
@@ -437,6 +471,9 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         verb = first.next();
     }
     clues.intent = verb.filter(|v| INTENTS.contains(v)).map(str::to_owned);
+    if asks_about_test_execution(&lower) {
+        clues.intent = Some("test".to_owned());
+    }
     if let Some(launch) = configuration_request(&lower) {
         clues.intent = Some(CONFIGURATION_INTENT.to_owned());
         add(&mut clues.identifiers, CONFIGURATION_KEY, MAX_CLUES);
@@ -498,6 +535,27 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn receipt_prompt_requires_one_explicit_qualified_test() {
+        for prompt in [
+            "Did tests::reopens run?",
+            "Verify whether tests::reopens ran.",
+            "Confirm the test tests::reopens executed.",
+        ] {
+            let (_, clues) = super::extract_prompt(prompt);
+            assert!(clues.valid());
+            assert_eq!(clues.intent.as_deref(), Some("test"));
+            assert_eq!(clues.receipt_test(), Some("tests::reopens"));
+        }
+        for prompt in [
+            "Fix tests::reopens.",
+            "Verify whether tests::reopens and tests::writes ran.",
+            "Did reopens run?",
+        ] {
+            assert!(super::extract_prompt(prompt).1.receipt_test().is_none());
+        }
+    }
+
     use super::*;
     use crate::agent_assist::{
         hook::HookClient,

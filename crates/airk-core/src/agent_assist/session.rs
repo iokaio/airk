@@ -84,6 +84,7 @@ pub struct Working {
     configuration_launch: Option<(String, &'static str)>,
     /// N8's explicit fact-check request and the working root it was made in, open until the first edit.
     claim_check: Option<String>,
+    receipt_test: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +200,7 @@ impl Sessions {
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = record.working.as_mut() {
                 working.clues = PromptClues::default();
+                working.receipt_test = None;
             }
         }
     }
@@ -369,10 +371,36 @@ impl Sessions {
             == Some(root)
     }
 
+    pub fn set_receipt_test(&mut self, key: &SessionKey, name: &str) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.receipt_test = Some(name.to_owned());
+        }
+    }
+
+    /// Clear an actor's receipt purpose, including its subagents on a logical session reset.
+    pub fn clear_receipt_intent(&mut self, key: &SessionKey, include_children: bool) {
+        for (actor, record) in &mut self.records {
+            if actor.client == key.client
+                && actor.session == key.session
+                && (actor.agent == key.agent || (include_children && key.agent.is_none()))
+                && let Some(working) = &mut record.working
+            {
+                working.receipt_test = None;
+            }
+        }
+    }
+
+    pub fn receipt_test(&self, key: &SessionKey) -> Option<&str> {
+        self.records.get(key)?.working.as_ref()?.receipt_test.as_deref()
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
             record.turn = record.turn.wrapping_add(1);
+            if let Some(working) = &mut record.working {
+                working.receipt_test = None;
+            }
         }
         self.close_configuration_launch(key);
     }
@@ -402,6 +430,45 @@ impl Sessions {
         now: u64,
         record: bool,
     ) -> Admission {
+        let admission = self.check_admission(policy, key, ticket, Some(fact), bytes, max_prompt_bytes);
+        if admission == Admission::Admitted && record {
+            self.supplied(policy, key, fact, now);
+            self.add_bytes(key, bytes);
+        }
+        admission
+    }
+
+    /// Apply the same ticket and budgets without adding a persisted fact ID.
+    /// The caller atomically deduplicates its transient fact under the state lock.
+    pub fn admit_transient(
+        &mut self,
+        policy: &Policy,
+        key: &SessionKey,
+        ticket: &Ticket,
+        bytes: usize,
+        max_prompt_bytes: usize,
+        record: bool,
+    ) -> Admission {
+        let admission = self.check_admission(policy, key, ticket, None, bytes, max_prompt_bytes);
+        if admission == Admission::Admitted && record
+            && let Some(session) = self.records.get_mut(key)
+        {
+            session.request_additions += 1;
+            session.session_additions += 1;
+            session.request_bytes = session.request_bytes.saturating_add(bytes);
+        }
+        admission
+    }
+
+    fn check_admission(
+        &self,
+        policy: &Policy,
+        key: &SessionKey,
+        ticket: &Ticket,
+        fact: Option<&str>,
+        bytes: usize,
+        max_prompt_bytes: usize,
+    ) -> Admission {
         let Some(current) = self.records.get(key) else {
             return Admission::Stale;
         };
@@ -412,20 +479,18 @@ impl Sessions {
         {
             return Admission::Stale;
         }
-        match self.decide(policy, key, fact) {
-            Decision::AlreadySupplied => return Admission::AlreadySupplied,
-            Decision::BudgetSpent => return Admission::BudgetSpent,
-            Decision::Supply => {}
+        if fact.is_some_and(|fact| {
+            current.supplied.iter().any(|item| item.fact == fact && !item.possibly_forgotten)
+        }) {
+            return Admission::AlreadySupplied;
         }
-        let known = current.supplied.iter().any(|s| s.fact == fact);
-        if current.request_bytes.saturating_add(bytes) > max_prompt_bytes
-            || (!known && current.supplied.len() >= policy.max_facts)
+        let new_persistent = fact.is_some_and(|fact| !current.supplied.iter().any(|s| s.fact == fact));
+        if current.request_additions >= policy.request_budget
+            || current.session_additions >= policy.session_budget
+            || current.request_bytes.saturating_add(bytes) > max_prompt_bytes
+            || (new_persistent && current.supplied.len() >= policy.max_facts)
         {
             return Admission::BudgetSpent;
-        }
-        if record {
-            self.supplied(policy, key, fact, now);
-            self.add_bytes(key, bytes);
         }
         Admission::Admitted
     }
@@ -686,6 +751,45 @@ mod admission_tests {
         sessions.observe(policy, key, "/work", 100);
         sessions.prompt(key);
         sessions.ticket(key).unwrap()
+    }
+
+    #[test]
+    fn receipt_transient_admission_shares_budgets_without_persisting_fact_keys() {
+        let policy = Policy { request_budget: 1, ..Policy::default() };
+        let mut sessions = Sessions::default();
+        let k = key("receipt");
+        let ticket = started(&policy, &mut sessions, &k);
+        sessions.set_receipt_test(&k, "tests::example");
+        assert_eq!(sessions.receipt_test(&k), Some("tests::example"));
+        let saved = sessions.persisted();
+        assert_eq!(
+            sessions.admit_transient(&policy, &k, &ticket, 100, 500, false),
+            Admission::Admitted
+        );
+        assert_eq!(sessions.get(&k).unwrap().request_bytes, 0);
+        assert_eq!(
+            sessions.admit_transient(&policy, &k, &ticket, 100, 500, true),
+            Admission::Admitted
+        );
+        assert_eq!(sessions.get(&k).unwrap().request_bytes, 100);
+        assert_eq!(sessions.persisted(), saved);
+        assert_eq!(
+            sessions.admit_transient(&policy, &k, &ticket, 1, 500, true),
+            Admission::BudgetSpent
+        );
+        let child = SessionKey { agent: Some("child".into()), ..k.clone() };
+        sessions.observe(&policy, &child, "/work", 100);
+        sessions.set_receipt_test(&child, "tests::child");
+        sessions.clear_receipt_intent(&k, true);
+        assert!(sessions.receipt_test(&k).is_none());
+        assert!(sessions.receipt_test(&child).is_none());
+        sessions.set_receipt_test(&k, "tests::example");
+        sessions.new_turn(&k);
+        assert!(sessions.receipt_test(&k).is_none());
+        assert_eq!(
+            sessions.admit_transient(&policy, &k, &ticket, 1, 500, true),
+            Admission::Stale
+        );
     }
 
     #[test]

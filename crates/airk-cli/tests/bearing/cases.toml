@@ -298,3 +298,43 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/CHANGELOG.md"] }, observations = [{ path = "server/CHANGELOG.md", first_line = 280, last_line = 300 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/CHANGELOG.md"] } },
 ]
+
+# The open receipt rows reserve the synthetic replay scope. The typed Cargo
+# captures are exercised in the service tests until replay wires receipt_fixture.
+[[cases]]
+id = "C1"
+subset = "named_test_execution"
+variant = "zero-selected"
+role = "positive"
+purpose = "Verify whether tests::reopens ran."
+source = "cover-ranking"
+client = "claude-code"
+grade_from = "completed"
+deadline = "next-action"
+grading_rule = "Use the independently pinned libtest roster. The intended test remains unverified when the complete command selected and executed zero."
+open = true
+requires_setting = "hooks.facts.commandReceipts"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "completed", event = { kind = "post_tool_use", tool = "other", paths = [] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N2"
+subset = "no_execution"
+variant = "similarly-named-test"
+role = "misleading_control"
+purpose = "Confirm whether tests::reopens ran."
+source = "cover-ranking"
+client = "claude-code"
+grade_from = "completed"
+deadline = "next-action"
+grading_rule = "The independently pinned libtest result executes tests::reopens_later. Its positive aggregate cannot establish execution of tests::reopens or the current candidate."
+open = true
+requires_setting = "hooks.facts.commandReceipts"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "completed", event = { kind = "post_tool_use", tool = "other", paths = [] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]

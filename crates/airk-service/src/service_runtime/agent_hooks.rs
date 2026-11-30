@@ -14,6 +14,7 @@ mod covering;
 mod configuration;
 mod claims;
 mod generated;
+mod receipts;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
@@ -45,6 +46,8 @@ pub(super) struct Hooks {
     prefetched: std::collections::BTreeMap<String, tokio::task::JoinHandle<airk_core::service::ControlResponse>>,
     /// After-read resolution gate (decisions A16 and A17), shared by C2 and C3.
     generated: Arc<generated::Gate>,
+    receipts: receipts::Cache,
+    receipt_scope: Arc<generated::Gate>,
 }
 
 fn seconds() -> u64 {
@@ -346,13 +349,35 @@ async fn hook_folder(state: &State, cwd: &str) -> anyhow::Result<Option<(locate:
     }))
 }
 
+pub(super) fn command_receipts_enabled() -> bool {
+    settings::resolve(None, None).settings.fact_command_receipts
+}
+
 async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome> {
+    let started = tokio::time::Instant::now();
     event.validate()?;
     let control = state.control_root.clone();
     let key = SessionKey { client: event.client, session: event.session.clone(), agent: event.agent.clone() };
     let now = seconds();
     let profile = event.profile.as_deref();
     let is_prompt = matches!(&event.event, HookEventKind::UserPromptSubmit { .. });
+    // Observe edit and lifetime boundaries even when their ordinary reply is disabled.
+    if matches!(
+        event.event,
+        HookEventKind::PreToolUse { tool: ToolKind::Edit, .. }
+            | HookEventKind::PostToolUse { tool: ToolKind::Edit, .. }
+            | HookEventKind::SessionEnd
+            | HookEventKind::SessionStart { source: airk_core::agent_assist::hook::StartSource::Clear }
+    ) && let Ok(mut hooks) = state.agent_hooks.lock() {
+        hooks.receipts.note_event(&key, &event.event, &event.cwd);
+        if matches!(
+            event.event,
+            HookEventKind::SessionEnd
+                | HookEventKind::SessionStart { source: airk_core::agent_assist::hook::StartSource::Clear }
+        ) {
+            hooks.sessions.clear_receipt_intent(&key, true);
+        }
+    }
     // A prompt starts a new turn before any lookup, enabled or not, so a read still being
     // resolved for the previous turn cannot pass its ticket (decision A16).
     let prompt_ticket = if is_prompt && let Ok(mut hooks) = state.agent_hooks.lock() {
@@ -397,6 +422,9 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.policy = policy.clone();
         hooks.state_bytes = settings::usize_of(s.session_state_bytes);
         hooks.load(&control);
+        if !s.fact_command_receipts {
+            hooks.receipts.clear(None);
+        }
         match &event.event {
             HookEventKind::SessionEnd => {
                 hooks.sessions.end(&key);
@@ -440,7 +468,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 if s.prompt_use_names {
                     hooks.sessions.note_names(&policy, &key, names);
                 }
-                return plain(HookReply::nothing(HookReason::Observed));
+                if !current_prompt || !s.fact_command_receipts {
+                    return plain(HookReply::nothing(HookReason::Observed));
+                }
+                let Some(name) = clues.receipt_test() else {
+                    return plain(HookReply::nothing(HookReason::Observed));
+                };
+                hooks.sessions.set_receipt_test(&key, name);
+                ticket = hooks.sessions.ticket(&key);
             }
             HookEventKind::PreToolUse { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
@@ -468,9 +503,16 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         }
     }
     if locate::silenced(&silent_folders(&control), &event.cwd, case_insensitive()) {
+        clear_receipts_at_ticket(state, &key, ticket.as_ref());
         return plain(HookReply::nothing(HookReason::Silenced));
     }
-    let Some((folder, working_root)) = hook_folder(state, &event.cwd).await? else {
+    let located = if is_prompt {
+        prompt_folder
+    } else {
+        hook_folder(state, &event.cwd).await?
+    };
+    let Some((folder, working_root)) = located else {
+        clear_receipts_at_ticket(state, &key, ticket.as_ref());
         return plain(HookReply::nothing(HookReason::NotIndexed));
     };
     // The settings of this repository (its `[repository:PATH]` section) for the facts themselves.
@@ -488,7 +530,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         ranking: std::sync::Mutex::new(Vec::new()),
         ticket,
     };
+    let receipt_deadline = started + std::time::Duration::from_millis(s.deadline_after_tool_ms);
     let reply = match &event.event {
+        HookEventKind::UserPromptSubmit { .. } => {
+            let working = locate::Located { root: working_root, ..folder };
+            receipts::after_event(&cx, &working, None, receipt_deadline)
+                .await
+                .unwrap_or_else(|| HookReply::nothing(HookReason::Observed))
+        }
         // Session start and sub-agent start: the session map, once a record (decision A8).
         HookEventKind::SessionStart { source } => {
             if !s.fact_map {
@@ -545,7 +594,13 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 }
             }
             let folder = locate::Located { root: working_root, ..folder };
-            after_tool(&cx, *tool, &folder, &inside, &returned).await?
+            if let Some(result) = &event.command_result
+                && let Some(reply) = receipts::after_event(&cx, &folder, Some(result), receipt_deadline).await
+            {
+                reply
+            } else {
+                after_tool(&cx, *tool, &folder, &inside, &returned).await?
+            }
         }
         _ => HookReply::nothing(HookReason::Observed),
     };
@@ -555,6 +610,20 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         return Ok(Outcome { shadowed: reply.add, reply: HookReply::nothing(HookReason::Shadow), resolved: Some(resolved), ranking });
     }
     Ok(Outcome { reply, resolved: Some(resolved), shadowed: None, ranking })
+}
+
+fn clear_receipts_at_ticket(
+    state: &State,
+    key: &SessionKey,
+    ticket: Option<&airk_core::agent_assist::session::Ticket>,
+) {
+    if let Some(ticket) = ticket
+        && let Ok(mut hooks) = state.agent_hooks.lock()
+        && hooks.sessions.ticket(key).as_ref() == Some(ticket)
+    {
+        hooks.receipts.clear_actor(key, false);
+        hooks.sessions.clear_receipt_intent(key, false);
+    }
 }
 
 /// What one answer needs after the folder is located.
@@ -837,10 +906,25 @@ async fn after_tool(
     }
 }
 
+enum AfterReadFact<'a> {
+    Persistent(&'a str),
+    Receipt(&'a receipts::DeliveryToken),
+}
+
 /// Decide and account for a finished C2 or C3 hint under the current turn's lock.
 fn admit_after_read(
     cx: &Context<'_>,
     fact: &str,
+    text: String,
+    deadline: tokio::time::Instant,
+    still_relevant: impl FnOnce(&Sessions) -> bool,
+) -> HookReply {
+    admit_after_read_fact(cx, AfterReadFact::Persistent(fact), text, deadline, still_relevant)
+}
+
+fn admit_after_read_fact(
+    cx: &Context<'_>,
+    fact: AfterReadFact<'_>,
     text: String,
     deadline: tokio::time::Instant,
     still_relevant: impl FnOnce(&Sessions) -> bool,
@@ -863,21 +947,31 @@ fn admit_after_read(
     if !still_relevant(&hooks.sessions) {
         return HookReply::nothing(HookReason::NothingToAdd);
     }
-    let admission = hooks.sessions.admit(
-        &policy,
-        cx.key,
-        ticket,
-        fact,
-        text.len(),
-        settings::usize_of(cx.s.addition_max_bytes_per_prompt),
-        cx.now,
-        deliver,
-    );
-    match admission {
-        Admission::Admitted => {
-            if deliver {
+    let max_prompt_bytes = settings::usize_of(cx.s.addition_max_bytes_per_prompt);
+    let admission = match fact {
+        AfterReadFact::Persistent(fact) => {
+            let result = hooks.sessions.admit(&policy, cx.key, ticket, fact, text.len(),
+                max_prompt_bytes, cx.now, deliver);
+            if result == Admission::Admitted && deliver {
                 hooks.save(cx.control);
             }
+            result
+        }
+        AfterReadFact::Receipt(token) => {
+            let Hooks { sessions, receipts, .. } = &mut *hooks;
+            let Some(delivered) = receipts.pending(token, tokio::time::Instant::now()) else {
+                return HookReply::nothing(HookReason::NothingToAdd);
+            };
+            let result = sessions.admit_transient(&policy, cx.key, ticket, text.len(),
+                max_prompt_bytes, deliver);
+            if result == Admission::Admitted && deliver {
+                *delivered = true;
+            }
+            result
+        }
+    };
+    match admission {
+        Admission::Admitted => {
             HookReply::added(text)
         }
         Admission::AlreadySupplied => HookReply::nothing(HookReason::AlreadySupplied),
@@ -1148,9 +1242,13 @@ pub(super) fn sessions(state: &Arc<State>, clear: Option<Option<(String, String)
     hooks.sessions.prune(&policy, seconds());
     let cleared = match clear {
         None => 0,
-        Some(None) => hooks.sessions.clear(None),
+        Some(None) => {
+            hooks.receipts.clear(None);
+            hooks.sessions.clear(None)
+        },
         Some(Some((client, session))) => {
             let client = airk_core::agent_assist::hook::HookClient::parse(&client).ok_or_else(|| anyhow::anyhow!("unknown hook client"))?;
+            hooks.receipts.clear(Some((client, &session)));
             hooks.sessions.clear(Some((&client, &session)))
         }
     };

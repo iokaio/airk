@@ -1276,3 +1276,38 @@ The setup was Claude Code 2.1.330 on Windows, headless, with a byte-for-byte std
 With the switch off, no addition was made. The private service `631574f4` was stopped, and no process remains.
 
 **Known C3 exception (recorded under the new no-literals rule):** C3's resolver carries one allowlisted setting name, `Knowledge:AllowLocalHttp`, which comes from the askthefiles fixture. It was accepted under A17 before the rule existed. Deferred follow-up: replace the single-name allowlist with a generic boolean-setting recognizer before C3 can be enabled by default.
+
+**1A part 2b integrated.** Packet `1A-service-codex-1`: the service receipt cache and delivery (Codex). Patch: `artifacts/bearing/returns/1A-service-codex-1.patch` (`EF74147F`).
+
+**What it adds:**
+- `agent_hooks/receipts.rs` and its tests;
+- the global `hooks.facts.commandReceipts` switch, default off;
+- `AgentHookCapabilities` advertising `command_result` only while the switch is on;
+- removal of unfenced `command_result` events (no `expected_instance`) at the control boundary;
+- once-only transient delivery through a shared `admit_after_read_fact`;
+- the named-test receipt purpose, built on the existing `test` intent;
+- decision A21;
+- open replay rows for C1 and N2.
+
+**Coordinator merge onto N8 (`ed43ec55`).** The conflicts were union merges in `cases.toml`, `CONTRACT.md`, `prompt.rs`, `session.rs`, `settings.rs` and help.
+- **Digests:** re-pinned from the merged default serialization. It was captured by a temporary test that has since been removed, and hashed outside the crate. The default is `13d38d99165e3636`. With one switch on: C2 `8c2ca1ffa34e2d64`, C3 `df1b92a8578f985e`, N8 `bf5b1ae76bc9c07d`, receipts `f9ddf774b8f7506e`. Removing the receipts field reproduces Copilot's independent N8 pin `350c370b0bf5b951`, which cross-checks the method.
+- **A21 text:** updated to the merged digest.
+- **Help:** `settings-hook-budgets` went over its 2,000-byte cap, so the Bearing switch lines (configuration overrides, claim sources, command receipts) moved to a new help topic, `settings-hook-task-facts`.
+- **First-run defect:** a missing `]` from the union in `cases.toml` was fixed.
+
+**Coordinator checks, target `target/`:**
+- Clippy `-D warnings` for `airk-core`, `airk-ipc`, `airkctl`, `airk-service`, `airk-https` and `airk-mcp`: pass, 88 s. The CLI test targets: pass, 29 s.
+- Nextest with no fail-fast: 198/200, 64 s. The two failures are `airkctl` config-retention tests that refuse the system `%TEMP%` parent. They are the same pre-existing environmental class as recorded at 2a; the `test(receipt)` selector now also matches `config_retained_writer_noop_observer…`.
+- Native `local-inference` `agent_hooks` and `bearing_replay`: 26/26, 86 s. This includes `command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation`.
+- Log: `artifacts/bearing/returns/1A-2b-integration.log`.
+
+**Next:** part 2c, adapter conformance to the 0E capture, goes to Codex.
+
+**Other dispatches:**
+- `N32-impl-codex3-1`: returned. Under review for integration after 2b.
+- `N12-impl-codex3-1` (`ctx_28d46ea7963f`): stacked on N32.
+- `C6-impl-claude-1` (`ctx_fcd310ba031e`): reassigned from Codex's unopened queue. Codex will review it.
+- `N20-impl-codex2-2`: returned, generic, accepted, pending integration.
+- `C9-impl-codex2-1` (`ctx_d00efb027832`): stacked on N20.
+- `C10-N7-fixture-copilot-1` (`ctx_08c3da9fe8e9`).
+- **Standing approval added to the common packet rules:** a case may add one guarded UserPromptSubmit hunk with a transient, root-bound slot, following the C3, N8 and N20 precedent.

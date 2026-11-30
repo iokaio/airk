@@ -77,7 +77,7 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     let ControlResponse::AgentHookCapabilities { instance, command_result } = capabilities else {
         anyhow::bail!("missing hook capabilities reply");
     };
-    assert!(!command_result, "this service does not consume receipts yet");
+    assert!(!command_result, "receipt consumption defaults off");
     let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
         anyhow::bail!("missing service health reply");
     };
@@ -1372,5 +1372,119 @@ public sealed record ApiRequest { public static ApiRequest Json(object body) => 
         "Change the httpPath that GetItemAsync calls, near line 4 of ItemClient.Generated.cs.",
     )?;
     assert_eq!(read("c2-off", GENERATED, CLIENT)?, None);
+    Ok(())
+}
+
+#[test]
+fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation() -> Result<()> {
+    use airk_core::agent_assist::{
+        hook::extract_prompt,
+        receipt::{
+            CaptureState, CommandResult, CommandResultInput, ExecutionDirectory, ResultFormat,
+            Runner, TargetIdentity, Termination, ToolVersions, parse_command_result,
+        },
+        settings::{SettingChange, SettingsApply},
+    };
+    use airk_core::identity::Incarnation;
+
+    let root = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    write(root.path(), "src/lib.rs", "pub fn reopens() -> bool { true }\n")?;
+    let service = common::Service::reviewed(root.path(), state.path(), "default");
+    common::call(root.path(), state.path(), "default", &["index"])?;
+    let cwd = folder(root.path())?;
+    let caps = || -> Result<(Incarnation, bool)> {
+        let ControlResponse::AgentHookCapabilities { instance, command_result } =
+            service.request(ControlMethod::AgentHookCapabilities {})
+        else {
+            anyhow::bail!("missing hook capability reply");
+        };
+        Ok((instance, command_result))
+    };
+    let (instance, enabled) = caps()?;
+    assert!(!enabled);
+
+    let capture = |id, stdout| {
+        let versions = ToolVersions { cargo: "1.98.0".into(), rust: "1.98.0".into(), harness: "1.98.0".into() };
+        let roster = [TargetIdentity {
+            package: "fixture".into(), target: "fixture".into(),
+            executable: "target/debug/deps/fixture-56494.exe".into(),
+        }];
+        let parsed = parse_command_result(CommandResultInput {
+            runner: Runner::Cargo, format: ResultFormat::CargoLibtestText, versions: Some(&versions),
+            argv: &["cargo", "test", "-p", "fixture", "--lib", "tests::reopens", "--", "--exact"],
+            host_execution_id: Some(id), execution_dir: Some(&ExecutionDirectory::HookCwd),
+            termination: Termination::Exit { code: 0 }, capture: CaptureState::Complete,
+            stdout,
+            stderr: "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/deps/fixture-56494.exe)\n",
+            expected_targets: Some(&roster), execution_witness: None,
+        });
+        assert!(matches!(parsed, CommandResult::Observed(_)));
+        parsed.into()
+    };
+    let send = |session: &str, kind, extension, fence| -> Result<_> {
+        let ControlMethod::AgentHook { mut event } = event(&cwd, kind) else { unreachable!() };
+        event.session = session.into();
+        event.command_result = extension;
+        let method = ControlMethod::AgentHook { event };
+        reply(if fence {
+            common::block_on(airk_cli::service_runtime::request_for_instance(&service.control, method, instance))?
+        } else {
+            service.request(method)
+        })
+    };
+    let other = || HookEventKind::PostToolUse { tool: ToolKind::Other, paths: Vec::new() };
+    let prompt = || {
+        let (names, clues) = extract_prompt("Did tests::reopens run?");
+        assert_eq!(clues.receipt_test(), Some("tests::reopens"));
+        HookEventKind::UserPromptSubmit { names, clues }
+    };
+    const ZERO: &str = "\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n";
+    const GOOD: &str = "\nrunning 1 test\ntest tests::reopens ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    assert!(send("disabled", prompt(), None, false)?.add.is_none());
+    assert!(send("disabled", other(), Some(capture("disabled", ZERO)), true)?.add.is_none());
+
+    let ControlResponse::AgentSettings { document } =
+        service.request(ControlMethod::AgentSettings { section: String::new() })
+    else {
+        anyhow::bail!("missing global hook settings");
+    };
+    let response = service.request(ControlMethod::AgentSettingsApply {
+        request: SettingsApply {
+            expected_revision: document.revision, section: String::new(),
+            changes: vec![
+                SettingChange { key: "hooks.facts.commandReceipts".into(), value: Some(true.into()) },
+                SettingChange { key: "hooks.facts.coveringTests".into(), value: Some(false.into()) },
+            ],
+            restore_all: false, remove_section: false,
+        },
+    });
+    assert!(matches!(response, ControlResponse::AgentSettings { .. }));
+    assert_eq!(caps()?, (instance, true));
+    assert!(send("disabled", prompt(), None, false)?.add.is_none());
+
+    // The older adapter sends neither the extension nor an instance.
+    assert_eq!(send("zero", prompt(), None, false)?.reason, HookReason::Observed);
+    assert_eq!(send("zero", other(), None, false)?.reason, HookReason::NothingToAdd);
+    assert!(send("zero", other(), Some(capture("unfenced", ZERO)), false)?.add.is_none());
+    let receipt = send("zero", other(), Some(capture("zero", ZERO)), true)?
+        .add.context("a fenced zero receipt")?;
+    assert!(receipt.contains("0 selected, 0 executed, 0 ignored"));
+    assert!(receipt.contains("Execution of tests::reopens is unverified."));
+    assert!(send("zero", other(), Some(capture("zero", ZERO)), true)?.add.is_none());
+    assert!(send("zero", prompt(), None, false)?.add.is_none());
+    assert!(send("sibling-session", prompt(), None, false)?.add.is_none());
+
+    // This actor first asks about the invocation after changing the source.
+    assert!(send("edited", other(), Some(capture("previous", GOOD)), true)?.add.is_none());
+    write(root.path(), "src/lib.rs", "pub fn reopens() -> bool { false }\n")?;
+    send("edited", HookEventKind::PostToolUse {
+        tool: ToolKind::Edit, paths: vec!["src/lib.rs".into()],
+    }, None, false)?;
+    let history = send("edited", prompt(), None, false)?.add.context("historical receipt")?;
+    assert!(history.contains("The summary is historical."));
+    assert!(history.contains("Candidate revision unverified."));
+    assert!(!history.contains("passed"));
+    service.shutdown_reviewed()?;
     Ok(())
 }
