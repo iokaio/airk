@@ -1015,4 +1015,4 @@ Report: `artifacts/bearing/returns/N23-fixture-copilot-1.report.md` (`B62B7D20�
 - **Natural retractions:** 20 Nov item 11, narrowed for Windows by item 19. The proposed shared-credential verifier identity, superseded by item 18 and `artifact-damage.md:15`.
 - **Coverage gap:** none of the three repositories records speaker turns or an owner with an explicit due date. A seeded 12-line transcript, grounded in these decisions and using roles only, covers them. Its only dated action is seeded and marked.
 
-The coordinator checked ledger line 18. Report: `artifacts/bearing/returns/N37-fixture-claude-1.report.md` (`E3B0C442…`).
+The coordinator checked ledger line 18. Report: `artifacts/bearing/returns/N37-fixture-claude-1.report.md` (`51059070…`).
