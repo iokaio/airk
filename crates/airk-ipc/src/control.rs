@@ -8,12 +8,26 @@ use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, PROTOCO
 use anyhow::{Context, Result, ensure};
 use std::{path::Path, time::Duration};
 
-pub async fn registry_busy_retry<F, Fut>(mut request: F) -> Result<ControlResponse>
+pub async fn registry_busy_retry<F, Fut>(request: F) -> Result<ControlResponse>
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = Result<ControlResponse>>,
 {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
+    registry_busy_retry_until(None, request).await
+}
+
+/// [`registry_busy_retry`] whose retry window also ends at the caller's absolute `deadline`: no
+/// retry is admitted, and no backoff sleeps, past that instant.
+pub async fn registry_busy_retry_until<F, Fut>(
+    deadline: Option<tokio::time::Instant>,
+    mut request: F,
+) -> Result<ControlResponse>
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = Result<ControlResponse>>,
+{
+    let window = tokio::time::Instant::now() + Duration::from_secs(3);
+    let deadline = deadline.map_or(window, |caller| caller.min(window));
     let mut response = request().await?;
     for millis in [100, 200, 400, 600, 700, 800] {
         if !matches!(&response, ControlResponse::Failure { code } if code == "registry_busy") {
@@ -365,3 +379,44 @@ async fn exchange_once<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod retry_until_tests {
+    use super::*;
+
+    fn busy() -> ControlResponse {
+        ControlResponse::Failure { code: "registry_busy".into() }
+    }
+
+    /// Run `retry` on a paused clock; return the attempts made and how far past `deadline` the
+    /// clock stood when it returned.
+    fn attempts(deadline_after: Duration) -> (usize, Duration) {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .start_paused(true)
+            .build()
+            .expect("paused runtime");
+        runtime.block_on(async {
+            let deadline = tokio::time::Instant::now() + deadline_after;
+            let mut count = 0usize;
+            let response = registry_busy_retry_until(Some(deadline), || {
+                count += 1;
+                async { Ok(busy()) }
+            })
+            .await
+            .expect("busy response");
+            assert!(matches!(response, ControlResponse::Failure { .. }));
+            (count, tokio::time::Instant::now().saturating_duration_since(deadline))
+        })
+    }
+
+    /// Retry admission and every backoff sleep stop at the caller's instant, not three seconds.
+    #[test]
+    fn busy_retries_stop_at_the_callers_deadline() {
+        assert_eq!(attempts(Duration::from_millis(50)), (1, Duration::ZERO), "slept past a 50 ms deadline");
+        assert_eq!(attempts(Duration::from_millis(150)), (2, Duration::ZERO), "slept past a 150 ms deadline");
+        // Without a nearer deadline the three-second window still allows every backoff step.
+        let (count, late) = attempts(Duration::from_secs(60));
+        assert_eq!((count, late), (7, Duration::ZERO));
+    }
+}

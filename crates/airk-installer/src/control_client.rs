@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Client side of the native service control transport: versioned and
 //! instance-checked control requests and the installer's initialized probe.
-use crate::ipc::control::{registry_busy_retry, request_deadline, request_once, request_once_before};
+use crate::ipc::control::{
+    registry_busy_retry, registry_busy_retry_until, request_deadline, request_once, request_once_before,
+};
 use airk_core::service::{ControlMethod, ControlResponse};
 use anyhow::{Context, Result, ensure};
 use std::path::Path;
@@ -114,7 +116,10 @@ async fn request_scoped(
     // One absolute deadline covers the baseline check and the request itself.
     let deadline = request_deadline(&method)?;
     baseline(root, deadline).await?;
-    registry_busy_retry(|| request_once_before(root, method.clone(), version, expected_instance, deadline)).await
+    registry_busy_retry_until(Some(deadline), || {
+        request_once_before(root, method.clone(), version, expected_instance, deadline)
+    })
+    .await
 }
 
 /// This transport accepts only the opaque installer proof and a fixed read.
