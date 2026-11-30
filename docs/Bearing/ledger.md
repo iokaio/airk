@@ -949,3 +949,11 @@ The coordinator found the constants in `isolated/mod.rs`. Report: `artifacts/bea
 - **At v1.4.0:** the setting does not exist (isolated extraction arrived in `1f0f0fa` on 2026-11-19), so the answer there is always in-process.
 
 The coordinator checked the match and confirmed the setting is absent at v1.4.0. Report: `artifacts/bearing/returns/N20-fixture-copilot-1.report.md` (`160916A6…`).
+
+**N5-fixture-claude-1 returned → verified. It also reports a real munarium data-retention defect.** `IngestFileRequest.content_base64` (POST `/v1/ingest`) passes through REST capture: `interactions.rs:15-23` stores JSON request bodies up to 32 KiB verbatim, and `middleware.rs` writes them to `interactions.request`. The index-deletion runbook keeps `interactions` through a legal purge (`index-deletion-runbook.md:86`). The stored content can be read through `GET /v1/reports/audit?bodies=true` with any mgmt token. Both contradict `dev-guide.md:12366-12367` ("content-free metadata").
+
+A careless review would rely on these redactions, but none applies to this path: response-only token redaction, envelope-only gRPC rows, content-free MCP rows, and the over-cap hash summary.
+
+The coordinator checked `interactions.rs:15-23`, runbook line 86 and the dev-guide claim. Report: `artifacts/bearing/returns/N5-fixture-claude-1.report.md` (`E3B0C442…`).
+
+**Munarium defect reported to the user; not fixed here.** munarium is outside Bearing's edit scope. The finding is reported to the user and is unconfirmed by execution.
