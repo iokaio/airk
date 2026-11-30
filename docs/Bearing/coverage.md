@@ -163,7 +163,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N31 | `N31-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
 | N32 | `N32-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | **Reviewed: accepted with follow-ups.** Migrated onto A64 (`529416ac`). Claude3's deep review is `target-claude3/reviews/N32-529416ac.md`: F1–F6 (limits of the commit proof, silence over 4 steps, missing proof tests, orphaned doc comment). A22/A23, `hooks.facts.changeHandoff`, default off; replay needs Git history data |
 | N33 | `N33-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Ready for implementation |
-| N34 | `N34-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
+| N34 | `N34-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Migrated onto A64 (`15580856`). Re-review: revise (Claude3, B1–B3: a prohibited path reported as evidence, a programming "exception" taken as a waiver, a dated expiry hidden). Codex runs a narrow pass, then the case closes **complete with exceptions** (A33, F1–F6). The public prompt is verbatim; it is TOML policy, so the Markdown hook stays silent (exception) |
 | N35 | `N35-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | ServiceWire | Ready for implementation |
 | N36 | `N36-fixture-grok-1` (Grok) | `keys-copilot-2` (Copilot) | ServiceWire | Ready for implementation |
 | N40 | `N40-fixture-claude-1` (Claude worker) | `keys-grok-4` (Grok) | ServiceWire | Ready for implementation |
