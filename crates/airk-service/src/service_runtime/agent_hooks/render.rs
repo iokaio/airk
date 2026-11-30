@@ -13,8 +13,8 @@ pub(super) enum TokenKind {
     Identifier,
     Path,
     Value,
-    Role,
-    Prose,
+    Role(&'static [&'static str]),
+    Prose(&'static [&'static str]),
 }
 
 pub(super) struct Guarded<T> {
@@ -28,6 +28,36 @@ impl<T: AsRef<str>> Guarded<T> {
     }
 }
 
+// High-entropy hex and base64-like runs can occur inside otherwise readable values.
+fn opaque_value(text: &str) -> bool {
+    text.split(|ch: char| !ch.is_ascii_hexdigit())
+        .any(|run| high_entropy(run, 3.0))
+        || text
+            .split(|ch: char| !ch.is_ascii_alphanumeric() && !"+/-_".contains(ch))
+            .any(|run| high_entropy(run, 4.0))
+}
+
+fn high_entropy(run: &str, threshold: f64) -> bool {
+    if run.len() < 24 {
+        return false;
+    }
+
+    let mut counts = [0_u8; 128];
+    for byte in run.bytes() {
+        counts[usize::from(byte)] += 1;
+    }
+    let total = run.len() as f64;
+    let entropy: f64 = counts
+        .into_iter()
+        .filter(|&count| count > 0)
+        .map(|count| {
+            let frequency = f64::from(count) / total;
+            -frequency * frequency.log2()
+        })
+        .sum();
+    entropy >= threshold
+}
+
 fn token_shape(kind: TokenKind, text: &str) -> bool {
     match kind {
         TokenKind::Path => valid_relative_path(text),
@@ -37,14 +67,17 @@ fn token_shape(kind: TokenKind, text: &str) -> bool {
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'_')
         }),
-        TokenKind::Value => text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-+%/#".contains(&byte)),
-        TokenKind::Role => {
-            text.split_ascii_whitespace().count() <= 4 && token_shape(TokenKind::Prose, text)
+        TokenKind::Value => {
+            text.bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"._-+%/#".contains(&byte))
+                && !opaque_value(text)
         }
-        TokenKind::Prose => {
-            text.starts_with(|ch: char| ch.is_ascii_alphabetic())
+        TokenKind::Role(allowed) => {
+            text.split_ascii_whitespace().count() <= 4 && token_shape(TokenKind::Prose(allowed), text)
+        }
+        TokenKind::Prose(allowed) => {
+            allowed.contains(&text)
+                && text.starts_with(|ch: char| ch.is_ascii_alphabetic())
                 && text.split_ascii_whitespace().count() <= 12
                 && text
                     .bytes()
@@ -57,8 +90,8 @@ pub(super) fn render_token(kind: TokenKind, text: &str) -> Option<Guarded<&str>>
     let cap = match kind {
         TokenKind::Path => 512,
         TokenKind::Identifier | TokenKind::Value => 160,
-        TokenKind::Role => 64,
-        TokenKind::Prose => 96,
+        TokenKind::Role(_) => 64,
+        TokenKind::Prose(_) => 96,
     };
     (!text.is_empty()
         && text.len() <= cap

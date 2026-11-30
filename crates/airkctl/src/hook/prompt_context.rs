@@ -15,15 +15,28 @@ pub(super) fn request(
     version: &str,
     prompt: &str,
 ) -> Option<HookReply> {
+    request_with_runtime(control, event, version, prompt, || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+    })
+}
+
+fn request_with_runtime(
+    control: &Path,
+    event: HookEvent,
+    version: &str,
+    prompt: &str,
+    build_runtime: impl FnOnce() -> std::io::Result<tokio::runtime::Runtime>,
+) -> Option<HookReply> {
     let deadline = Instant::now() + HOOK_BUDGET;
     let prepared = prepare_prompt(prompt);
     if !prepared.has_candidates() {
         return request_hook(control, event, version);
     }
-    let runtime = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .ok()?;
+    let Ok(runtime) = build_runtime() else {
+        return request_hook(control, event, version);
+    };
     match runtime.block_on(request_before(control, event, version, prepared, deadline))? {
         ControlResponse::AgentHook { reply } => Some(reply),
         _ => None,

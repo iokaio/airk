@@ -73,19 +73,50 @@ fn token_shapes_are_distinct_and_reject_markup() {
     assert!(render_token(TokenKind::Identifier, "item]]").is_none());
     assert!(render_token(TokenKind::Value, "false").is_some());
     assert!(render_token(TokenKind::Value, "unsafe configuration").is_none());
-    assert!(render_token(TokenKind::Role, "application arguments").is_some());
-    assert!(render_token(TokenKind::Prose, "The sample was unchanged.").is_some());
-    assert!(render_token(TokenKind::Prose, "[[private]]").is_none());
+    let role = TokenKind::Role(&["application arguments"]);
+    assert!(render_token(role, "application arguments").is_some());
+    assert!(render_token(role, "internal reviewer").is_none());
+
+    let prose = TokenKind::Prose(&["The sample was unchanged.", "[[private]]"]);
+    assert!(render_token(prose, "The sample was unchanged.").is_some());
+    assert!(render_token(prose, "The code name is Plum.").is_none());
+    assert!(render_token(prose, "[[private]]").is_none());
+}
+
+#[test]
+fn value_guard_refuses_opaque_runs_but_keeps_ordinary_values() {
+    for value in [
+        "d7e116b2bce42f497b27a833c9521d77a929ecae",
+        "config.fG7Qj9sT4mzK2VnX5AwDy0LcB8rZ6uP3",
+        "config.fG7Qj9s-4mzK2VnX5AwDy0_cB8rZ6uP3",
+        "label-d7e116b2bce42f497b27a833c9521d77a929ecae",
+    ] {
+        assert!(render_token(TokenKind::Value, value).is_none());
+    }
+    for value in [
+        "false",
+        "42",
+        "99.95%",
+        "default-profile-2026.05",
+        "111111111111111111111111",
+    ] {
+        assert!(render_token(TokenKind::Value, value).is_some());
+    }
 }
 
 #[test]
 fn source_canary_cannot_enter_any_token_kind() {
+    const PHRASES: &[&str] = &[
+        "safe_token",
+        "github_pat_syntheticcanaryvalue",
+        "safe\nnext-line",
+    ];
     for kind in [
         TokenKind::Identifier,
         TokenKind::Path,
         TokenKind::Value,
-        TokenKind::Role,
-        TokenKind::Prose,
+        TokenKind::Role(PHRASES),
+        TokenKind::Prose(PHRASES),
     ] {
         assert!(render_token(kind, "github_pat_syntheticcanaryvalue").is_none());
         assert!(render_token(kind, "safe\nnext-line").is_none());

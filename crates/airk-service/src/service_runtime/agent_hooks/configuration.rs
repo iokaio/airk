@@ -64,7 +64,16 @@ enum Provider {
 }
 
 impl Provider {
-    fn name(self) -> &'static str {
+    const NAMES: &'static [&'static str] = &[
+        Self::KeyPerFile.name(),
+        Self::Arguments.name(),
+        Self::Environment.name(),
+        Self::EnvironmentJson.name(),
+        Self::AppSettings.name(),
+        Self::PropertyDefault.name(),
+    ];
+
+    const fn name(self) -> &'static str {
         match self {
             Self::KeyPerFile => "key-per-file",
             Self::Arguments => "application arguments",
@@ -170,7 +179,10 @@ impl Outcome<'_> {
         };
 
         fn cite(text: &mut FactText, assignment: &Assignment<'_>) -> Option<()> {
-            text.push(&render_token(TokenKind::Role, assignment.provider.name())?)?;
+            text.push(&render_token(
+                TokenKind::Role(Provider::NAMES),
+                assignment.provider.name(),
+            )?)?;
             text.literal(" at ")?;
             text.push(&render_citation(
                 assignment.at.path,

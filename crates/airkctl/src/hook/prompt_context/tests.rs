@@ -100,6 +100,34 @@ async fn new_adapter_sends_legacy_prompt_to_an_old_service_or_disabled_case() ->
 }
 
 #[tokio::test]
+async fn probe_runtime_failure_sends_the_ordinary_event() -> anyhow::Result<()> {
+    let (_temporary, root, mut endpoint) = listener()?;
+    let serve = async {
+        let (mut stream, request) = receive(&mut endpoint).await?;
+        assert!(request.get("expected_instance").is_none());
+        assert_eq!(
+            request["method"]["agent_hook"]["event"],
+            serde_json::to_value(event())?
+        );
+        write_message(&mut stream, &reply(), WAIT).await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let call = tokio::task::spawn_blocking(move || {
+        let mut attempted = false;
+        let reply = request_with_runtime(&root, event(), VERSION, PROMPT, || {
+            attempted = true;
+            Err(std::io::Error::other("probe runtime unavailable"))
+        });
+        assert!(attempted);
+        reply
+    });
+    let (received, served) = tokio::join!(call, serve);
+    served?;
+    assert_eq!(received?.unwrap().reason, HookReason::Observed);
+    Ok(())
+}
+
+#[tokio::test]
 async fn probe_timeout_sends_the_legacy_event_without_waiting_for_the_probe_reply()
 -> anyhow::Result<()> {
     let (_temporary, root, mut endpoint) = listener()?;

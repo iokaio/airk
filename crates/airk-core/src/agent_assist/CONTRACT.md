@@ -1630,10 +1630,11 @@ detection follows direct calls one level deep.
 New and migrated Bearing resolvers use the shared rendering, evidence and
 budget primitives. The fact builder accepts fixed prose and guarded tokens
 whose shape and length depend on their kind. Use the code-identifier grammar
-for identifiers and the shorter prose grammar for brief labels. Citations
-require normalized worktree-relative components. Wiki links use code spans
-for markup delimiters. A code span chooses a fence longer than any internal
-backtick run.
+for identifiers. Values reject high-entropy hex and base64-like runs as well
+as credential markers. Roles and prose must exactly match an entry in a
+closed phrase set declared by the case. Citations require normalized
+worktree-relative components. Wiki links use code spans for markup
+delimiters. A code span chooses a fence longer than any internal backtick run.
 
 Open follow-up evidence through a pinned working-tree directory, count the
 files and bytes, and retain the relative paths and content stamps. Before
@@ -1671,9 +1672,10 @@ selected detector can contribute operands. An enabled A30 diagnosis may emit
 its closed intent label for a credential-bearing prompt. No operands or
 other clues from that prompt are copied.
 
-C2 and C3 use verified admission. Unmigrated resolvers call the designated
-legacy adapter until their rework. Command receipts keep their existing
-invocation-token proof.
+C2 and C3 use verified admission. The legacy admission caller allowlist
+covers the unmigrated resolvers. Each migration removes its caller, and
+the last migration removes the legacy adapter. Command receipts keep
+their existing invocation-token proof.
 
 Recorded exceptions. Pending prompt pressure can evict the oldest permit,
 which makes a still-running lookup stale. An edit fences only the actor that
@@ -1687,16 +1689,18 @@ opened handle.
 
 The adapter computes candidate matches locally. It makes a prompt-context
 control request only when a task detector can change the ordinary clues.
-The probe sends
-the event's cwd, profile and remaining probe budget. The same-user service
-resolves the current indexed cwd and profile. It returns its instance fence
-and the bounded set of enabled detector IDs, with no settings values, paths,
-prompt text or secrets in the reply. Both sides cap the probe at 50 ms.
+The probe sends the event's cwd, profile and remaining probe budget. The
+same-user service checks the silent-folder list before resolving the indexed
+cwd and profile. For a silenced cwd it returns no detectors. The reply
+contains the instance fence and a bounded set of enabled detector IDs.
+Both sides cap the probe at 50 ms. The reply carries no settings values,
+paths, prompt text or secrets.
 The probe and hook send use the caller's original deadline.
 
 The adapter sends the exact ordinary clues from 3677cef6 when the probe
 returns no applicable detector, times out, fails, or reaches an older
-service. It sends an enabled detector's task operands in the existing
+service. A probe runtime initialization failure also uses the ordinary send.
+The adapter sends an enabled detector's task operands in the existing
 UserPromptSubmit fields, keeping the ordinary names, errors, symptoms and
 constraints. It fences the send to the probed instance. Only a definite
 pre-admission instance refusal permits a retry with ordinary clues.

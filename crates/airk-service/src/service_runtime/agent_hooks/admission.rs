@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Atomic admission for small after-read facts.
 
+#[cfg(test)]
+mod tests;
+
 use super::{
     Context, HookReason, HookReply, Hooks, Policy, Sessions, receipts, render::VerifiedFact,
     settings,
@@ -38,7 +41,8 @@ fn admit_after_read_fact(
     apply_after_read(cx, fact, evidence.into_text(), deadline, still_relevant)
 }
 
-/// Compatibility for cases still awaiting their A64 migration.
+/// Compatibility for cases still awaiting their A64 migration. The caller allowlist
+/// in the tests shrinks as those cases move to verified admission.
 pub(super) fn admit_legacy_after_read(
     cx: &Context<'_>,
     fact: &str,

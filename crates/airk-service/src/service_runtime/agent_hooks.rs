@@ -174,6 +174,10 @@ pub(super) fn silent_folders(control: &Path) -> Vec<String> {
         .unwrap_or_default()
 }
 
+fn in_silenced_folder(control: &Path, cwd: &str) -> bool {
+    locate::silenced(&silent_folders(control), cwd, case_insensitive())
+}
+
 /// The top of the Git worktree containing `cwd` and its main checkout's folder, from the worktree's
 /// `.git` file; read-only, at most 32 folders up.
 fn worktree(cwd: &str) -> Option<(String, String)> {
@@ -392,6 +396,9 @@ pub(super) async fn prompt_context(
     }
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(u64::from(budget_ms));
     generated::within(deadline, async {
+        if in_silenced_folder(&state.control_root, cwd) {
+            return Vec::new();
+        }
         let Ok(Some((folder, _))) = hook_folder(state, cwd).await else {
             return Vec::new();
         };
@@ -714,7 +721,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             }
         }
     }
-    if locate::silenced(&silent_folders(&control), &event.cwd, case_insensitive()) {
+    if in_silenced_folder(&control, &event.cwd) {
         clear_receipts_at_ticket(state, &key, ticket.as_ref());
         return plain(HookReply::nothing(HookReason::Silenced));
     }
@@ -1569,8 +1576,27 @@ pub(super) fn sessions(state: &Arc<State>, clear: Option<Option<(String, String)
 
 #[cfg(test)]
 mod tests {
-    use super::render_related;
+    use super::{MAX_SILENT_BYTES, SILENT_FILE, in_silenced_folder, render_related};
     use serde_json::json;
+
+    #[test]
+    fn probe_and_hook_use_the_private_silent_folder_record() {
+        let temp = tempfile::tempdir().unwrap();
+        let control = temp.path().join("control");
+        airk_ipc::endpoint::prepare_root(&control).unwrap();
+        airk_ipc::private_record::write_private(
+            &control,
+            SILENT_FILE,
+            br#"{"folders":["C:/work/private"]}"#,
+            MAX_SILENT_BYTES,
+            true,
+        )
+        .unwrap();
+
+        assert!(in_silenced_folder(&control, "C:/work/private"));
+        assert!(in_silenced_folder(&control, "C:/work/private/sub"));
+        assert!(!in_silenced_folder(&control, "C:/work/private-sibling"));
+    }
 
     #[test]
     fn related_locations_are_facts_present_in_the_working_folder_and_not_yet_read() {
