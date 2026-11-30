@@ -1184,3 +1184,30 @@ Report: `artifacts/bearing/returns/N1-fixture-claude-1.report.md` (`3BAC936F…`
 Dispatched `N32-impl-codex3-1` (`ctx_54a22599f052`) in the new target `artifacts/bearing/target-codex3`, with 150 GB reserved.
 
 **Codex2's N20 question.** Prompt clues are retained only when ranking is on. The coordinator allowed one guarded retention hunk in the UserPromptSubmit branch for N20, following C3's `set_configuration_launch` precedent. The `prompt_ranking` gate is unchanged.
+
+**0D client proof for C2: accepted, with limits.** Packet `0D-client-claude-1`, Claude worker, dispatch `ctx_51f0aad3496d`, at base `71628c74`.
+
+- **Setup.**
+  - **Build:** a `local-inference` dev pair, built in `target-claude`. The worker read the verified model and static ORT inputs, as the coordinator granted.
+  - **Private service:** instance `a835fc7ccd005eeeb1c9c859971d13da`, started through the native hook test's fixture, with `generatedOwner` and trace on. Its state root was under `target-claude`. Dev `airkctl service status` reported that instance.
+  - **Scratch repository:** synthetic. Its project-only `.claude/settings.json` holds `airkctl`'s Claude Code hook entries and uses `claudeMdExcludes` to keep the parent repository's CLAUDE.md out. No global or user Claude configuration was changed.
+- **Client:** Claude Code 2.1.330, run as `claude -p --model sonnet`, with stream-json output.
+- **Coordinator verification of `0d-evidence/run3-on.stream.jsonl`.**
+
+  | Line | Event |
+  | --- | --- |
+  | 7 | The Read of `src/Greeting.Generated.cs`. |
+  | 11 | The `PostToolUse:Read` hook response carrying the C2 addition. It names `tools/gen_greeting.py` and `spec/greeting.json`. |
+  | 12 | The Read's tool result. |
+  | 39 | The first Edit, on `spec/greeting.json`. |
+
+  The service trace shows delivery in 24–25 ms. In `run4-off` (switch off), the generated file was read and no addition appeared. No process from `target-claude` remained afterwards. The worktree holds only the probe file. The target is 6.17 GB.
+- **Limits.**
+  - Grep and search never trigger C2: in run 2, the first edit came before any Read.
+  - Deduplication was not exercised.
+  - Fact IDs are not observable afterwards: SessionEnd deletes the record, and the trace omits them.
+  - The actor also edited the owner with the switch off, so this proves delivery, not effect.
+  - Claude Code wrote its own session transcripts under `~/.claude/projects`.
+- **Next:** dispatched `0E-capture-claude-1` (`ctx_fd01e50e52f7`). It does two things:
+  - captures the live Windows Bash PostToolUse payload for `cargo test` (fields, exit, truncation, interruption, attribution) and compares it with the 2a adapter;
+  - runs the same client proof for C3.
