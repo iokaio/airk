@@ -318,7 +318,7 @@ id = "N30-control-first-tree"
 finding = "target-codex/reviews/N30-bf067165.md control"
 prompt = "Design a QA test matrix for the login requirement in `docs/plan.md`."
 events = [
-    { tool = "read", paths = ["docs/plan.md"], returned = [{ path = "docs/plan.md", first = 1, last = 11 }] },
+    { tool = "read", paths = ["docs/plan.md"], returned = [{ path = "docs/plan.md", first = 1, last = 8 }] },
 ]
 expect = { required = ["docs/plan.md"] }
 
@@ -326,13 +326,10 @@ expect = { required = ["docs/plan.md"] }
 "docs/plan.md" = """
 # Login plan
 
-````md
-```
 | OS | Store |
 |---|---|
 | linux | postgres |
 | windows | memory |
-````
 
 Login must work for every supported deployment.
 """
