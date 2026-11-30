@@ -1076,3 +1076,5 @@ The coordinator checked the argv handoff. Report: `artifacts/bearing/returns/C6-
 The register marks N5, N26, N37 and N38 ready.
 
 **Process issue found.** Copilot's worktree was never reset onto `feat/bearing`: Orca cut it from `origin/main`, and its read-only packets did not need a reset. So `docs/Bearing` was absent there, and Copilot worked from packet text only (it reported this). Its next packet resets the worktree first.
+
+**Dispatch — C4-fixture-copilot-1.** Copilot, dispatch `ctx_e9cdbbc85e26`. The packet first resets Copilot's worktree to `febc82a0`, then builds a dependency-API fixture covering the consuming target, the applicable signature, and a wrong-target control.
