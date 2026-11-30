@@ -1929,3 +1929,17 @@ C2 and C3 migrate as the reference adopters. All the queued attempt-2 reworks ar
 **Finding (real hazard, independently reproduced by the fixture author and the key sealer):** when a shared `CARGO_TARGET_DIR` is used across two candidates, the older candidate's `cargo test` reuses the newer candidate's test binary in about 0.35–0.38 s, with no compile and a normal "4 passed" summary. A receipt must bind to the executable's identity, not just its filename. This feeds the N28 design and the 1A receipt follow-ups.
 
 **Fixture and key coverage:** every one of the 52 cases now has a public fixture and a sealed key. The exceptions are the four Grok-fixture cases, whose public text was regenerated as `N21-N22-N24-N36-public-v2`.
+
+**Coordinator contract decision, awaiting user ratification: A64-W, a read-only prompt-context capability.**
+
+**Root cause of the switch-off regressions.** Prompt clues are extracted in the adapter (`airkctl`), which does not know the resolved switches. So a detector that adds clues changes them for everyone, regardless of switch state. Arbitration alone cannot fix that.
+
+**Decision.**
+- **What it is:** a new read-only, instance-fenced control request. Its probe budget is no larger than the existing 50 ms capability probe. It returns only the enabled task detectors for the event's cwd and profile.
+- **When it runs:** only when a new detector matches.
+- **Off or unavailable:** legacy clues, exactly as at `3677cef6`, when switches are off, the probe fails, or the service is older.
+- **On:** the task payload goes in the existing `UserPromptSubmit` fields.
+- **Unchanged:** `HookEvent`, `HookReply` and the persisted formats. Both old/new combinations keep the legacy behavior.
+- **Parity in two modes:** with all switches off, all 149 rows equal `3677cef6`; with one case's switch on, only that case's own positives change.
+
+**Why the coordinator decided rather than waiting.** It adds a control message, which is a wire change, so the repository rules require a recorded decision. The user is away. It blocks the critical path. It is local and reversible on an unpushed branch. And the user's standing direction is to take the recommended route and document it. The user can reverse it at check-in.
