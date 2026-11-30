@@ -28,6 +28,9 @@ pub(in crate::service_runtime::agent_hooks) struct Token<'a> {
     pub(in crate::service_runtime::agent_hooks) opaque: bool,
     /// The token's source text, quotes included, for readers that need a string's contents.
     pub(in crate::service_runtime::agent_hooks) raw: &'a str,
+    /// Set by `lex_live` when text the live reader removed separates this token from the one
+    /// before it, so a reader never joins operands across a hidden gap.
+    pub(in crate::service_runtime::agent_hooks) gapped: bool,
 }
 
 fn raw_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
@@ -60,8 +63,25 @@ pub(in crate::service_runtime::agent_hooks) fn lex_live<'a>(
     let mut operands = layout.operands.into_iter().peekable();
     let mut tokens = Vec::new();
     let mut nesting = Vec::new();
+    let offset = |part: &str| part.as_ptr() as usize - source.as_ptr() as usize;
+    // Where the previous live piece ended, and whether the next token follows a hidden gap.
+    let mut previous_end = 0;
+    let mut hidden = false;
     loop {
         scan.checkpoint().ok()?;
+        let start = match (operands.peek(), code.peek()) {
+            (Some(operand), Some(span)) => offset(operand.text).min(offset(span.text)),
+            (Some(operand), None) => offset(operand.text),
+            (None, Some(span)) => offset(span.text),
+            (None, None) => break,
+        };
+        hidden = hidden
+            || !tokens.is_empty()
+                && source
+                    .as_bytes()
+                    .get(previous_end..start)
+                    .is_none_or(|gap| !gap.iter().all(u8::is_ascii_whitespace));
+        let before = tokens.len();
         if let Some(operand) = operands.peek()
             && code
                 .peek()
@@ -83,7 +103,9 @@ pub(in crate::service_runtime::agent_hooks) fn lex_live<'a>(
                 u32::try_from(operand.line).ok()?,
                 operand.text,
             )?;
+            previous_end = offset(operand.text) + operand.text.len();
         } else if let Some(span) = code.next() {
+            previous_end = offset(span.text) + span.text.len();
             scan.charge_matches(1).ok()?;
             let line = u32::try_from(span.line).ok()?;
             let mut remaining = span.text;
@@ -113,6 +135,10 @@ pub(in crate::service_runtime::agent_hooks) fn lex_live<'a>(
             }
         } else {
             break;
+        }
+        if tokens.len() > before {
+            tokens[before].gapped = hidden;
+            hidden = false;
         }
     }
     nesting.is_empty().then_some(tokens)
@@ -357,6 +383,7 @@ fn push_token<'a>(
         close,
         opaque,
         raw,
+        gapped: false,
     });
     Some(())
 }

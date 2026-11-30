@@ -358,6 +358,26 @@ fn local_imports_can_shadow_the_dependency_in_both_request_modes() {
 }
 
 #[test]
+fn a_hidden_gap_never_joins_one_use_site() {
+    let cancel = AtomicBool::new(false);
+    let sites = |source: &str| {
+        let scan = scan(&cancel);
+        let tokens = syntax::lex_live(source, &scan).unwrap();
+        rust_uses::uses(&tokens, "wire", &scan).unwrap().len()
+    };
+    assert_eq!(sites("fn f() {\n    wire::Response::bounded(1);\n}\n"), 1);
+    assert_eq!(sites("fn f() {\n    wire::Response\n        ::bounded(1);\n}\n"), 1);
+    for split in [
+        "fn f() {\n    wire::/* gap */Response::bounded(1);\n}\n",
+        "fn f() {\n    wire::Response::bounded/* gap */(1);\n}\n",
+        "fn f(r: wire::Request) {\n    r/* gap */.send();\n}\n",
+        "fn f(r: wire::/* gap */Request) {\n    r.send();\n}\n",
+    ] {
+        assert_eq!(sites(split), 0, "{split}");
+    }
+}
+
+#[test]
 fn c4_keeps_its_hook_future_out_of_the_shared_stack_frame() {
     fn inline_bytes<F: std::future::Future>(
         _: impl FnOnce(&'static Context<'static>) -> F,

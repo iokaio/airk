@@ -25,6 +25,13 @@ fn word(token: &Token<'_>) -> bool {
     token.kind == Kind::Word && atom(token.text)
 }
 
+/// An operand is read only when no text removed by the live reader splits `tokens[from..to]`.
+fn intact(tokens: &[Token<'_>], from: usize, to: usize) -> bool {
+    tokens
+        .get(from + 1..to)
+        .is_some_and(|rest| rest.iter().all(|token| !token.gapped))
+}
+
 fn qualified<'a>(tokens: &[Token<'a>], start: usize, alias: &str) -> Option<(usize, &'a str)> {
     if tokens.get(start)?.text != alias || tokens.get(start + 1)?.text != "::" {
         return None;
@@ -43,6 +50,7 @@ fn qualified<'a>(tokens: &[Token<'a>], start: usize, alias: &str) -> Option<(usi
     }
     (depth >= 2 && tokens.get(index).is_some_and(word) && tokens.get(index + 1)?.text == "(")
         .then(|| (index, tokens[index].text))
+        .filter(|&(end, _)| intact(tokens, start, end + 2))
 }
 
 type Bindings<'a> = BTreeMap<(Option<usize>, &'a str), Origin>;
@@ -72,7 +80,7 @@ fn named_type(tokens: &[Token<'_>], mut index: usize, alias: &str) -> bool {
         }
     }
     matches!(tokens.get(index..index + 3), Some([name, colon, ty])
-        if name.text == alias && colon.text == "::" && word(ty))
+        if name.text == alias && colon.text == "::" && word(ty) && intact(tokens, index, index + 3))
 }
 
 fn parameters<'a>(tokens: &[Token<'a>], start: usize, alias: &str, bindings: &mut Bindings<'a>) {
@@ -124,6 +132,7 @@ fn local<'a>(tokens: &[Token<'a>], start: usize, alias: &str, bindings: &mut Bin
             let qualified = qualified(tokens, first, alias).is_some();
             let from_receiver = matches!(tokens.get(first..first + 4), Some([receiver, dot, method, open])
                 if word(receiver) && dot.text == "." && word(method) && open.text == "("
+                    && intact(tokens, first, first + 4)
                     && lookup(tokens, bindings, scope, receiver.text) != Origin::Unknown);
             if qualified || from_receiver {
                 Origin::Derived
@@ -200,6 +209,7 @@ pub(super) fn uses<'a>(
             && dot.text == "."
             && word(method)
             && open.text == "("
+            && intact(tokens, i, i + 4)
         {
             let origin = lookup(tokens, &bindings, token.parent, token.text);
             if origin != Origin::Unknown {

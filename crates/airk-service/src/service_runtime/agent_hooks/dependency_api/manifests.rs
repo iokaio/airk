@@ -6,6 +6,8 @@ use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet};
 use toml::Spanned;
 
+use super::super::budget::checked_u64;
+
 pub(super) fn atom(value: &str) -> bool {
     !value.is_empty()
         && value.len() <= 64
@@ -288,14 +290,10 @@ impl Entry {
 fn numeric(text: &str) -> Option<([u64; 3], usize)> {
     let (mut parts, mut count) = ([0; 3], 0);
     for word in text.split('.') {
-        if word.is_empty()
-            || word.len() > 9
-            || !word.bytes().all(|b| b.is_ascii_digit())
-            || word.len() > 1 && word.starts_with('0')
-        {
+        if word.is_empty() || word.len() > 9 || word.len() > 1 && word.starts_with('0') {
             return None;
         }
-        *parts.get_mut(count)? = word.parse().ok()?;
+        *parts.get_mut(count)? = checked_u64(word)?;
         count += 1;
     }
     Some((parts, count))
