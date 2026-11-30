@@ -60,6 +60,11 @@ fn prepare_with(root: &Path, returned: &[Observation], embedding: &[String], can
     prepare(root, &inputs, &scan).map(VerifiedFact::into_text)
 }
 
+fn budget() -> ScanBudget<'static> {
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    ScanBudget::new(StopToken::new(&CANCEL, None), SCAN)
+}
+
 fn run(root: &Path, returned: &[Observation], embedding: &[String]) -> Option<String> {
     prepare_with(root, returned, embedding, &AtomicBool::new(false))
 }
@@ -114,7 +119,7 @@ fn a_value_absent_from_the_cited_source_is_reported_as_not_found() {
     put(tree.path(), README, &readme);
     let got = run(tree.path(), &[whole(README, &readme)], &[]).unwrap();
     assert!(got.contains("+800%, 9× faster."), "{got}");
-    assert!(got.ends_with("\n- Not found in the cited source: 800%."), "{got}");
+    assert!(got.ends_with("\n- Not found in the cited source: +800%."), "{got}");
 }
 
 // Review item 1: a source value with another sign is not a witness, values stated in two
@@ -126,7 +131,7 @@ fn witnesses_must_share_the_sign_and_one_section() {
     put(tree.path(), README, &signed);
     put(tree.path(), PERF, &PERF_SOURCE.replace("| 40% |", "| -40% |"));
     let got = run(tree.path(), &[whole(README, &signed)], &[]).unwrap();
-    assert!(got.ends_with("\n- Not found in the cited source: 40%."), "{got}");
+    assert!(got.ends_with("\n- Not found in the cited source: +40%."), "{got}");
 
     let tree = worktree();
     let other = format!("{PERF_SOURCE}\n## Throughput last year\n\nMean throughput was 40% higher.\n");
@@ -243,7 +248,7 @@ fn over_bound_claims_and_documents_deliver_nothing() {
         put(tree.path(), path, "# E\n\n![x](images/perf.svg)\n\nMeans are per call.\n");
     }
     assert!(run(tree.path(), &[whole(SVG, SVG_SOURCE)], &embedding).is_none());
-    assert!(measures("A 1234567890% jump.").is_empty());
+    assert!(measures("A 1234567890% jump.", &budget()).unwrap().is_empty());
 }
 
 // Review item 4: every rendered path and value passes the shared guard.
@@ -270,13 +275,15 @@ fn source_prose_and_secrets_never_appear() {
 
 #[test]
 fn measures_links_and_visible_svg_text() {
+    let scan = budget();
     let texts = |line: &str| {
-        measures(line)
+        measures(line, &scan)
+            .unwrap()
             .into_iter()
             .map(|m| format!("{}{}{}", m.sign, m.values.join("–"), if m.times { "×" } else { "%" }))
             .collect::<Vec<_>>()
     };
-    assert_eq!(texts("Calls are **43–70% faster**; setup is **14× faster** and +920% more."), ["43–70%", "14×", "+920%"]);
+    assert_eq!(texts("Calls are **31–58% faster**; setup is **6× faster** and +410% more."), ["31–58%", "6×", "+410%"]);
     assert_eq!(texts("A 2x gain, 3 to 5% less, version 7.0.0, x2 and 10.5%."), ["2×", "3–5%", "10.5%"]);
     assert!(texts("Version 2.0 and 2026-10-09.").is_empty());
     assert_eq!(svg_visible("<text x=\"1\">47% faster</text>"), "47% faster");
@@ -286,7 +293,7 @@ fn measures_links_and_visible_svg_text() {
     assert_eq!(resolve("docs", "../README.md").as_deref(), Some("README.md"));
     assert!(resolve("", "../escape.md").is_none());
     assert!(resolve("", "https://example.com/x.md").is_none());
-    assert_eq!(periods("Q2 and FY26, March 2026, may"), ["2026", "fy26", "march", "q2"]);
+    assert_eq!(periods("Q2 and FY26, March 2026, may").unwrap(), ["fy26", "march 2026", "q2"]);
 }
 
 #[test]
@@ -301,10 +308,146 @@ fn sources_have_no_evaluation_repository_literals() {
     ];
     for (name, source) in [("module", include_str!("../measure_caption.rs")), ("tests", include_str!("tests.rs"))] {
         for word in &words {
-            if name == "tests" && word == "920" {
-                continue;
-            }
             assert!(!source.contains(word.as_str()), "{name}: {word}");
         }
     }
+}
+
+// Re-review item 1: SVG text the parser cannot prove visible refuses.
+#[test]
+fn svg_text_of_unproven_visibility_refuses() {
+    for hidden in [
+        SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x='1' y='2' display='none'>"),
+        SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x=\"1\" y=\"2\" style=\"visibility: hidden\">"),
+        SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x=\"1\" y=\"2\" opacity=\"0.0\">"),
+        SVG_SOURCE.replace("<text x=\"1\" y=\"2\">", "<text x=\"1\" y=\"2\" aria-hidden=\"true\">"),
+        SVG_SOURCE.replace("</svg>", "  <!-- <text>20% faster</text> -->\n</svg>"),
+        SVG_SOURCE.replace("</svg>", "  <defs><text>20% faster</text></defs>\n</svg>"),
+    ] {
+        let tree = worktree();
+        put(tree.path(), SVG, &hidden);
+        assert!(run(tree.path(), &[whole(SVG, &hidden)], &[PERF.to_owned()]).is_none(), "{hidden}");
+    }
+    assert!(!svg_hides_text(SVG_SOURCE));
+    assert!(!svg_hides_text("<svg><rect opacity=\"0.5\"/></svg>"));
+}
+
+// Re-review item 2: a cited fragment binds its section; values elsewhere do not establish it.
+#[test]
+fn a_cited_fragment_binds_the_section() {
+    let tree = worktree();
+    let readme = README_SOURCE.replace("](docs/perf.md)", "](docs/perf.md#named-pipes)");
+    put(tree.path(), README, &readme);
+    assert!(run(tree.path(), &[whole(README, &readme)], &[]).is_none());
+    let perf = format!("{PERF_SOURCE}\n## Named pipes\n\nRaw timings only: 20.0 and 12.0 microseconds per call.\n");
+    put(tree.path(), PERF, &perf);
+    assert!(run(tree.path(), &[whole(README, &readme)], &[]).is_none());
+    let readme = README_SOURCE.replace("](docs/perf.md)", "](docs/perf.md#the-numbers)");
+    put(tree.path(), README, &readme);
+    put(tree.path(), PERF, PERF_SOURCE);
+    assert!(run(tree.path(), &[whole(README, &readme)], &[]).is_some());
+}
+
+// Re-review item 3: a negated claim refuses, and a negated opposite is not a caveat.
+#[test]
+fn negated_claims_refuse_and_negated_caveats_are_not_reported() {
+    let tree = worktree();
+    let negated = README_SOURCE.replace("Calls are **40–65% faster**", "Calls are not **40–65% faster**");
+    put(tree.path(), README, &negated);
+    assert!(run(tree.path(), &[whole(README, &negated)], &[]).is_none());
+    let two = README_SOURCE.replace("roughly **9× faster**", "roughly **9× faster** and setup is slower");
+    put(tree.path(), README, &two);
+    assert!(run(tree.path(), &[whole(README, &two)], &[]).is_none());
+
+    let tree = worktree();
+    put(tree.path(), PERF, &PERF_SOURCE.replace("Connection setup over local sockets is *slower* in 3.0;", "Setup was never slower in 3.0;"));
+    let got = run(tree.path(), &[whole(README, README_SOURCE)], &[]).unwrap();
+    assert!(!got.contains("The source also says slower"), "{got}");
+}
+
+// Re-review item 4: periods keep month or quarter with its year, and a vague period refuses.
+#[test]
+fn periods_keep_their_year_and_vague_periods_refuse() {
+    assert_ne!(periods("May 2024 results").unwrap(), periods("June 2024 results").unwrap());
+    assert_ne!(periods("Q1 2024 and Q2 2025").unwrap(), periods("Q1 2025 and Q2 2024").unwrap());
+    assert!(periods("Results for this quarter").is_err());
+    assert!(periods("We may ship soon").unwrap().is_empty());
+    let tree = worktree();
+    let readme = README_SOURCE.replace("A performance release.", "A June 2024 performance release.");
+    put(tree.path(), README, &readme);
+    put(tree.path(), PERF, &PERF_SOURCE.replace("on the same day.", "on the same day in May 2024."));
+    assert!(run(tree.path(), &[whole(README, &readme)], &[]).is_none());
+}
+
+// Re-review item 5: structured internal classifications refuse.
+#[test]
+fn structured_internal_classifications_refuse() {
+    for perf in [
+        format!("---\naudience: \"internal\"\n---\n{PERF_SOURCE}"),
+        format!("---\n'audience': 'internal'\n---\n{PERF_SOURCE}"),
+        format!("---\nmeta: {{audience: internal}}\n---\n{PERF_SOURCE}"),
+        format!("\u{feff}---\naudience: public\n---\n{PERF_SOURCE}"),
+        format!("---\ntitle: unclosed\n{PERF_SOURCE}"),
+        PERF_SOURCE.replace("## The numbers", "## Internal\n\nTeam notes.\n\n## The numbers"),
+    ] {
+        let tree = worktree();
+        put(tree.path(), PERF, &perf);
+        assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_none(), "{perf}");
+    }
+    let tree = worktree();
+    put(tree.path(), PERF, &format!("---\naudience: public\n---\n{PERF_SOURCE}"));
+    assert!(run(tree.path(), &[whole(README, README_SOURCE)], &[]).is_some());
+}
+
+// Re-review item 6: a typographic minus keeps its sign, and an over-limit line refuses.
+#[test]
+fn signs_are_kept_and_over_limit_lines_refuse() {
+    let scan = budget();
+    let found = measures("Latency is −20% lower.", &scan).unwrap();
+    assert_eq!(found[0].sign, "-");
+    let nine: String = (1..=9).map(|n| format!("{n}% faster, ")).collect();
+    assert!(measures(&nine, &scan).is_err());
+    let tree = worktree();
+    let readme = README_SOURCE.replace("**40–65% faster**", "**−40% faster**");
+    put(tree.path(), README, &readme);
+    let got = run(tree.path(), &[whole(README, &readme)], &[]).unwrap();
+    assert!(got.contains("-40%, 9× faster.") && got.ends_with("Not found in the cited source: -40%."), "{got}");
+}
+
+// Re-review item 7: a long digit run is read once and a long line observes cancellation.
+#[test]
+fn long_numeric_runs_are_linear_and_cancellable() {
+    let scan = budget();
+    let started = std::time::Instant::now();
+    let line = format!("{}% faster", "7".repeat(200_000));
+    assert!(measures(&line, &scan).unwrap().is_empty());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    let cancel = AtomicBool::new(true);
+    let stopped = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
+    assert!(measures(&"x ".repeat(4096), &stopped).is_err());
+}
+
+// Re-review item 8: an incomplete index reply refuses.
+#[test]
+fn incomplete_search_replies_refuse() {
+    let results = json!([{ "path": "docs/a.md" }, { "path": "docs/b.md" }]);
+    let complete = json!({ "results": results, "total": 2, "dropped": 0 });
+    assert_eq!(indexed_markdown(&complete, SVG).unwrap(), ["docs/a.md", "docs/b.md"]);
+    for reply in [
+        json!({ "results": results, "total": 7, "dropped": 0 }),
+        json!({ "results": results, "total": 2, "dropped": 1 }),
+        json!({ "results": results, "total": 2, "dropped": 0, "limit_reached": "size" }),
+        json!({ "results": results }),
+    ] {
+        assert!(indexed_markdown(&reply, SVG).is_none(), "{reply}");
+    }
+}
+
+// The dispatcher holds only a box, so this case cannot grow the shared future.
+#[test]
+fn n38_keeps_its_hook_future_out_of_the_shared_stack_frame() {
+    fn inline_bytes<F: std::future::Future>(_: impl FnOnce(&'static Context<'static>) -> F) -> usize {
+        std::mem::size_of::<F>()
+    }
+    assert_eq!(inline_bytes(|cx| after_read(cx, "", "", &[], Instant::now())), std::mem::size_of::<usize>());
 }

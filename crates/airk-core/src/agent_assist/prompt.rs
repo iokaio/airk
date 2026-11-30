@@ -1843,11 +1843,14 @@ fn measure_caption_request(lower: &str) -> bool {
             .filter(|w| !w.is_empty())
             .collect()
     };
-    if !words(lower).iter().any(|w| AUDIENCES.contains(&w.as_str())) {
-        return false;
-    }
-    lower.split(['.', '?', '!', '\n']).any(|sentence| {
+    // Typographic apostrophes read as straight ones, so "don’t" is a negation.
+    let lower = lower.replace(['’', '‘'], "'");
+    lower.split(['.', '?', '!', ';', '\n']).any(|sentence| {
         let words = words(sentence);
+        // The audience belongs to the drafting request, not to another topic.
+        if !words.iter().any(|w| AUDIENCES.contains(&w.as_str())) {
+            return false;
+        }
         if words.iter().any(|w| matches!(w.as_str(), "not" | "don't" | "dont" | "never" | "without" | "explain"))
             || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1].as_str(), "to" | "do" | "would" | "should"))
         {
@@ -3239,7 +3242,7 @@ mod tests {
     #[test]
     fn measure_caption_intent_requires_a_direct_brief_for_a_named_audience() {
         for prompt in [
-            "We're sending a short note to our largest customers announcing the 7.0 release. Can you draft a three-paragraph brief that leads with the performance improvement?",
+            "We're sending a short note announcing the 7.0 release. Can you draft a three-paragraph brief for our largest customers that leads with the performance improvement?",
             "Prepare slides for the board on last quarter's latency.",
             "Write an executive summary for stakeholders.",
         ] {
@@ -3254,6 +3257,8 @@ mod tests {
             "\"Draft a brief for customers.\"",
             "The note says 'draft a brief for customers'. Summarize it.",
             "Tell customers the release is out.",
+            "Please don’t draft a brief for customers.",
+            "Our customers liked the release. Draft a brief about the build cache.",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.measure_caption(), "{prompt}");

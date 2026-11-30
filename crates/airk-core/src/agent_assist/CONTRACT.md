@@ -2163,6 +2163,27 @@ Recorded exception: a claimed value that appears only in a different metric's
 section refuses the whole fact rather than choosing a section, and value
 witnesses are matched by number, unit and sign, not by metric name.
 
+Narrow pass after the re-review of `b5838489` (the case then closes complete
+with exceptions). An SVG with hidden, invisible, transparent, commented or
+definition-only content refuses, and a Markdown claim line with a code span
+or hiding markup refuses; fences close only on the opener's character and
+length. A link fragment binds its heading's section and an unmatched
+fragment refuses. A claim needs exactly one direction word and no negation,
+and a negated source line is never reported as the opposite caveat. A month,
+quarter or half keeps the year that follows it, and a vague period word
+refuses. Front matter must declare a public audience in plain or quoted form,
+and a restricted heading, a byte-order mark or an unreadable block refuses.
+A typographic minus keeps its sign in the claim and the missing-value list,
+and a line with more than eight measures refuses. Each digit run is read
+once, measures are charged and long lines check cancellation. An SVG's
+embedding-page search must be complete (nothing dropped, no limit reached,
+total equal to the results). The detector reads typographic apostrophes and
+needs the audience in the drafting sentence. The case future is boxed.
+
+Known exceptions: value witnesses still match by number, unit and sign
+rather than by metric name inside the bound scope, and the slug rule follows
+the common Markdown form, so a renderer with another anchor scheme refuses.
+
 ## Decision A51 (Bearing N16). Cite contributor setup evidence
 
 `hooks.facts.contributorPins` defaults off. The A64 request registry recognizes
