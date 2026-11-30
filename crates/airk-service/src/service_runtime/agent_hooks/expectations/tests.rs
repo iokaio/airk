@@ -421,16 +421,86 @@ fn caps_and_a_stopped_budget_cut_or_deliver_nothing() {
 
 #[test]
 fn definitions_and_replies_are_read_strictly() {
-    assert!(definitions_of(&serde_json::json!({"results": []})).is_empty());
-    let reply = serde_json::json!({"results": [
-        {"path": "tests/helper.rs", "line": 9, "kind": "definition", "role": "test"},
-        {"path": "src/lib.rs", "line": 3, "kind": "definition", "role": "source"},
-        {"path": "src/lib.rs", "line": 3, "kind": "definition"},
-        {"path": "docs/api.md", "line": 3, "kind": "definition"},
-        {"path": "src/lib.rs", "line": 5, "kind": "reference"},
-    ]});
-    assert_eq!(definitions_of(&reply), [("src/lib.rs".to_owned(), 3)]);
-    assert!(results(&serde_json::json!({"results": 3})).is_none());
+    assert!(definitions_of(&empty_reply()).is_empty());
+    let mut response = empty_reply();
+    response.results = serde_json::from_value(serde_json::json!([
+        {"path":"tests/helper.rs","line":9,"kind":"definition","role":"test","live":"current"},
+        {"path":"src/lib.rs","line":3,"kind":"definition","role":"source","live":"current"},
+        {"path":"src/lib.rs","line":3,"kind":"definition","role":"source","live":"current"},
+        {"path":"docs/api.md","line":3,"kind":"definition","role":"document","live":"current"},
+        {"path":"src/lib.rs","line":5,"kind":"uses","role":"source","live":"current"}
+    ])).unwrap();
+    assert_eq!(definitions_of(&response), [("src/lib.rs".to_owned(), 3)]);
+
+    let mut invalid = serde_json::to_value(empty_reply()).unwrap();
+    invalid["results"] = serde_json::json!(3);
+    assert!(serde_json::from_value::<FindReply>(invalid).is_err());
+}
+
+fn empty_reply() -> FindReply {
+    FindReply {
+        schema: airk_core::agent_assist::tools::FIND_SCHEMA.to_owned(),
+        query: "retry".into(),
+        kind: Some(FindKind::Text),
+        revision: "test-revision".into(),
+        outcome: Outcome::NothingFound,
+        results: Vec::new(),
+        total: 0,
+        dropped: 0,
+        changed: Vec::new(),
+        limit_reached: None,
+        settings: None,
+    }
+}
+
+fn assert_inconclusive(reply: FindReply, limit: usize) {
+    let tree = worktree(TEST_FILE);
+    let found = locate_text(tree.path(), TEST_FILE, 1, span_end()).unwrap();
+    let mut given = inputs(&[]);
+    assert!(!given.observe_search(&reply, limit));
+    assert!(given.observe_search(&empty_reply(), SEARCH_LIMIT));
+    assert!(deliver(tree.path(), &found, TEST_FILE, span_end(), &given).is_none());
+}
+
+#[test]
+fn an_unindexed_search_cannot_establish_absence() {
+    assert_inconclusive(FindReply { outcome: Outcome::NotIndexed, ..empty_reply() }, SEARCH_LIMIT);
+}
+
+#[test]
+fn dropped_search_results_cannot_establish_absence() {
+    assert_inconclusive(FindReply { dropped: 1, ..empty_reply() }, SEARCH_LIMIT);
+}
+
+#[test]
+fn a_time_or_size_limited_search_cannot_establish_absence() {
+    use airk_core::agent_assist::tools::LimitReached;
+    for limit_reached in [LimitReached::Time, LimitReached::Size] {
+        assert_inconclusive(FindReply { limit_reached: Some(limit_reached), ..empty_reply() }, SEARCH_LIMIT);
+    }
+}
+
+#[test]
+fn an_inconsistent_search_total_cannot_establish_absence() {
+    assert_inconclusive(FindReply { total: 1, ..empty_reply() }, SEARCH_LIMIT);
+}
+
+#[test]
+fn a_full_result_page_cannot_establish_absence() {
+    let results = serde_json::from_value(serde_json::json!([
+        {"path":"docs/other.md","line":1,"kind":"text","role":"document","live":"current"}
+    ])).unwrap();
+    assert_inconclusive(FindReply { outcome: Outcome::Found, total: 1, results, ..empty_reply() }, 1);
+}
+
+#[test]
+fn a_complete_empty_search_can_establish_scoped_absence() {
+    let tree = worktree(TEST_FILE);
+    let found = locate_text(tree.path(), TEST_FILE, 1, span_end()).unwrap();
+    let mut given = inputs(&[]);
+    assert!(given.observe_search(&empty_reply(), SEARCH_LIMIT));
+    let text = deliver(tree.path(), &found, TEST_FILE, span_end(), &given).unwrap();
+    assert!(text.ends_with(NO_SOURCE), "{text}");
 }
 
 #[test]

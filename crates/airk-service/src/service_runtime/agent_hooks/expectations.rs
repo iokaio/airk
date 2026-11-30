@@ -36,12 +36,13 @@ use super::render::{
 };
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
+    FileRole,
     hook::Observation,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
+    tools::{FindKind, FindReply, Outcome},
 };
 use airk_core::identity::framed_digest;
-use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::time::Duration;
@@ -146,6 +147,18 @@ struct Inputs {
     generators: BTreeMap<String, Vec<String>>,
     /// Every search ran and none was cut short.
     complete: bool,
+}
+
+impl Inputs {
+    fn observe_search(&mut self, reply: &FindReply, limit: usize) -> bool {
+        let complete = reply.outcome != Outcome::NotIndexed
+            && reply.dropped == 0
+            && reply.limit_reached.is_none()
+            && reply.total == reply.results.len()
+            && reply.results.len() < limit;
+        self.complete &= complete;
+        complete
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -1146,42 +1159,30 @@ fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
     settings.fact_expectation_sources && span_of(returned).is_some()
 }
 
-fn results(reply: &Value) -> Option<&Vec<Value>> {
-    reply.get("results")?.as_array()
-}
-
-fn locations(reply: &Value) -> Vec<(String, u32)> {
-    results(reply)
-        .into_iter()
-        .flatten()
-        .filter_map(|item| {
-            let line = u32::try_from(item.get("line")?.as_u64()?).ok()?;
-            Some((item.get("path")?.as_str()?.to_owned(), line))
-        })
+fn locations(reply: &FindReply) -> Vec<(String, u32)> {
+    reply
+        .results
+        .iter()
+        .filter_map(|item| Some((item.path.clone(), u32::try_from(item.line).ok()?)))
         .collect()
 }
 
 /// The distinct non-test definitions in a definition reply.
-fn definitions_of(reply: &Value) -> Vec<(String, u32)> {
+fn definitions_of(reply: &FindReply) -> Vec<(String, u32)> {
     let mut found: Vec<(String, u32)> = Vec::new();
-    for item in results(reply).into_iter().flatten() {
-        let (Some(path), Some(line)) =
-            (item.get("path").and_then(Value::as_str), item.get("line").and_then(Value::as_u64))
-        else {
-            continue;
-        };
-        if item.get("kind").and_then(Value::as_str) != Some("definition")
-            || item.get("role").and_then(Value::as_str) == Some("test")
-            || !code_path(path)
-            || line == 0
+    for item in &reply.results {
+        if item.kind != FindKind::Definition
+            || item.role == FileRole::Test
+            || !code_path(&item.path)
+            || item.line == 0
         {
             continue;
         }
-        let Ok(line) = u32::try_from(line) else {
+        let Ok(line) = u32::try_from(item.line) else {
             continue;
         };
-        if !found.iter().any(|known| known.0 == path && known.1 == line) {
-            found.push((path.to_owned(), line));
+        if !found.iter().any(|known| known.0 == item.path && known.1 == line) {
+            found.push((item.path.clone(), line));
         }
     }
     found
@@ -1197,9 +1198,9 @@ async fn ask(
     kind: &str,
     limit: usize,
     cutoff: Instant,
-) -> Option<Value> {
+) -> Option<FindReply> {
     match job.search(Box::pin(find(cx, index, query, kind, limit, cutoff))).await {
-        Ok(Some(Some(reply))) => Some(reply),
+        Ok(Some(Some(reply))) => serde_json::from_value(reply).ok(),
         _ => None,
     }
 }
@@ -1250,11 +1251,12 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let Some(reply) = ask(cx, &mut job, index, &located.call, "definition", DEFINITION_LIMIT, cutoff).await else {
         return nothing();
     };
-    inputs.complete &= results(&reply).is_some_and(|all| all.len() < DEFINITION_LIMIT);
+    inputs.observe_search(&reply, DEFINITION_LIMIT);
     inputs.definitions = definitions_of(&reply);
     let Some(reply) = ask(cx, &mut job, index, &located.call, "text", SEARCH_LIMIT, cutoff).await else {
         return nothing();
     };
+    inputs.observe_search(&reply, SEARCH_LIMIT);
     inputs.refs = locations(&reply);
 
     let (values, cut) = values_of(&located.rows);
@@ -1264,7 +1266,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         let Some(reply) = ask(cx, &mut job, index, value, "text", SEARCH_LIMIT, cutoff).await else {
             return nothing();
         };
-        inputs.complete &= results(&reply).is_some_and(|all| all.len() < SEARCH_LIMIT);
+        inputs.observe_search(&reply, SEARCH_LIMIT);
         for (path, _) in locations(&reply) {
             if source_path(&path) {
                 counts.entry(path).or_insert((0, order)).0 += 1;
@@ -1283,8 +1285,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         let Some(reply) = ask(cx, &mut job, index, &path, "text", GENERATOR_LIMIT, cutoff).await else {
             return nothing();
         };
-        if results(&reply).is_none_or(|all| all.len() >= GENERATOR_LIMIT) {
-            inputs.complete = false;
+        if !inputs.observe_search(&reply, GENERATOR_LIMIT) {
             continue;
         }
         let generators: Vec<String> = locations(&reply)

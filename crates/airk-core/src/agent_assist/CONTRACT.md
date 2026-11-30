@@ -1766,7 +1766,13 @@ confirms at the indexed line. An independent source is a Markdown table row or a
 `key: value` line that states both the key and the value, outside test, fixture,
 archive and generated files, with no negating wording on the line. Any failed
 search or read refuses; when searches are cut or evidence is missing, no
-"independent source" absence is claimed.
+"independent source" absence is claimed. Each typed find reply must report
+indexed coverage, no dropped results, no time or size limit, and a total
+matching the returned results. A full result page is also inconclusive.
+
+Recorded exception: the same-source caller list includes production callers
+of the function under test. They derive from the same implementation and
+can take space from transport-test callers in the bounded list.
 
 ## Decision A37: where a named field's data goes (Bearing N5)
 
