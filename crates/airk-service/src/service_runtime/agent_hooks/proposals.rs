@@ -119,11 +119,6 @@ fn links(line: &str, dir: &str) -> Vec<(String, Option<String>)> {
     found
 }
 
-pub(super) fn fence(line: &str) -> bool {
-    let line = line.trim();
-    line.starts_with("```") || line.starts_with("~~~")
-}
-
 pub(super) fn secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     SECRET_MARKERS.iter().any(|marker| lower.contains(marker))
@@ -649,24 +644,6 @@ fn resolve(shared: &Shared, budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
         out.literal("\nFurther citations were not examined (limit six).")?;
     }
     out.finish(files.verify_cited(&shared.root)?)
-}
-
-/// Markdown files returned for one search, at most `MAX_CANDIDATES`.
-pub(super) fn indexed_markdown(reply: &Value) -> Vec<String> {
-    let mut found: Vec<String> = Vec::new();
-    for path in reply
-        .get("results")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|item| item.get("path")?.as_str())
-    {
-        if is_prose(path) && safe_path(path) && !found.iter().any(|known| known == path) {
-            found.push(path.to_owned());
-        }
-    }
-    found.truncate(MAX_CANDIDATES);
-    found
 }
 
 /// Refuse partial replies before extracting paths; a full page is not a completeness witness.
