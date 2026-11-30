@@ -6,7 +6,7 @@ use super::{
 };
 use std::collections::BTreeSet;
 
-const OPAQUE: &str = " airk-opaque-request-text ";
+pub(super) const OPAQUE: &str = " airk-opaque-request-text ";
 
 /// Every task detector sees the same direct request. Only argument parsers can
 /// see quoted operands; words in those operands never become request verbs.

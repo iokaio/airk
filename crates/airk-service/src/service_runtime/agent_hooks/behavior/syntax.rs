@@ -731,6 +731,7 @@ impl<'a> Rust<'a, '_, '_> {
         }
         let mut path_end = self.path(start)?;
         while self.is(path_end, ".") && self.word(path_end + 1).is_some() {
+            self.scan.charge_matches(1).ok()?;
             path_end += 2;
         }
         let name = self.word(path_end - 1)?;
@@ -883,7 +884,7 @@ impl<'a> Rust<'a, '_, '_> {
 }
 
 fn parsed<'a, 'b, 't>(text: &'a str, scan: &'b ScanBudget<'t>) -> Option<Rust<'a, 'b, 't>> {
-    let tokens = lex_with_budget(text, scan)?;
+    let tokens = lex_live(text, scan)?;
     let mut rust = Rust {
         tokens,
         scan,

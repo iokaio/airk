@@ -40,6 +40,7 @@ const READ_LIMITS: ReadLimits = ReadLimits {
     file_bytes: 128 * 1024,
     total_bytes: 512 * 1024,
 };
+const DEFINITION_PAGE: usize = 2;
 const SCAN_LIMITS: ScanLimits = ScanLimits {
     matches: 325_000,
     bytes: READ_LIMITS.total_bytes as usize,
@@ -80,17 +81,16 @@ impl IndexEvidence {
                 return None;
             }
         } else {
-            self.revision = Some(reply.revision);
+            self.revision = Some(reply.revision.clone());
         }
-        if reply.outcome == Outcome::Found
+        if let super::search::SearchCompleteness::Complete(page) =
+            super::search::classify(&reply, DEFINITION_PAGE)
+            && reply.outcome == Outcome::Found
             && reply.kind == Some(FindKind::Definition)
-            && reply.total == 1
             && reply.results.len() == 1
-            && reply.limit_reached.is_none()
-            && reply.dropped == 0
             && reply.changed.is_empty()
         {
-            let found = &reply.results[0];
+            let found = &page.reply().results[0];
             if found.live == Live::Current
                 && found.kind == FindKind::Definition
                 && found.role == FileRole::Source
@@ -145,6 +145,7 @@ fn prepare(
     if paths.any(|observation| observation.path != *path) {
         return None;
     }
+    scan.charge_matches(returned.len()).ok()?;
     let observations: Vec<_> = returned
         .iter()
         .filter(|item| item.path == *path)
@@ -152,8 +153,7 @@ fn prepare(
         .collect();
     let mut files = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
     let content = files.load(path).ok()??;
-    scan.charge_bytes(content.len()).ok()?;
-    let lines = generated::observed_lines(&content, &observations)?;
+    let lines = generated::observed_lines_bounded(&content, &observations, scan)?;
     let mut candidates = Vec::new();
     for selector in scan.iter(syntax::selectors(&content, scan)?) {
         let selector = selector.ok()?;
@@ -215,7 +215,7 @@ async fn index_evidence(
         let mut args = Map::new();
         args.insert("query".into(), json!(name));
         args.insert("kind".into(), json!(FindKind::Definition));
-        args.insert("limit".into(), json!(2));
+        args.insert("limit".into(), json!(DEFINITION_PAGE));
         args.insert("assist_hook".into(), json!(true));
         if let Some(profile) = &cx.profile {
             args.insert("assist_profile".into(), json!(profile));
@@ -231,8 +231,8 @@ async fn index_evidence(
         else {
             break;
         };
-        let Some(reply) = super::tool_reply(&result, FIND_SCHEMA)
-            .and_then(|value| serde_json::from_value(value).ok())
+        let Some(reply) =
+            super::tool_reply(&result, FIND_SCHEMA).and_then(super::search::decode_reply)
         else {
             continue;
         };
@@ -256,15 +256,23 @@ fn unbound_compose(
         let (path, observed) = item.ok()?;
         let content = files.load(path).ok()??;
         scan.charge_bytes(content.len()).ok()?;
-        let possible = configuration::environment_locations(path, &content, setting, scan).ok();
+        let possible = configuration::environment_locations(path, &content, setting, scan);
         scan.checkpoint().ok()?;
+        let Ok(possible) = possible else {
+            continue;
+        };
+        let possible = scan
+            .iter(possible)
+            .collect::<Result<BTreeSet<_>, _>>()
+            .ok()?;
+        if possible.is_empty() {
+            continue;
+        }
         for line in scan.iter(content.split('\n').enumerate()) {
             let (i, text) = line.ok()?;
             let number = u32::try_from(i + 1).ok()?;
             if let Some(digest) = observed.get(&number)
-                && possible
-                    .as_ref()
-                    .is_none_or(|lines| lines.contains(&number))
+                && possible.contains(&number)
                 && line_sha256(text) == *digest
             {
                 unbound = true;
@@ -335,7 +343,6 @@ fn finish(
             }
             remaining -= 1;
             let source = files.load(&definition.path).ok()??;
-            scan.charge_bytes(source.len()).ok()?;
             opened.entry(definition.path.clone()).or_insert(source)
         };
         if syntax::definition(source, &name, definition.line, scan)? {
@@ -440,7 +447,7 @@ fn render(
     cite(text, path, selector.unknown_line, style)?;
     text.literal(".\n")?;
     if scope.value.is_some() && bound.is_none() {
-        text.literal("Condition: requested value has no accepted branch in the completed read.\n")?;
+        text.literal("Condition: the requested value could not be bound to a verified branch.\n")?;
     } else if bound.is_none() {
         text.literal("Condition: no value was named; select a branch only when the effective value is known.\n")?;
     }

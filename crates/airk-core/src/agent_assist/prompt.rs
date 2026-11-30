@@ -2779,30 +2779,17 @@ fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
     {
         return None;
     }
-    let words = lower
-        .split(|c: char| !c.is_ascii_alphanumeric())
-        .filter(|s| !s.is_empty())
-        .collect::<Vec<_>>();
-    if words
-        .windows(2)
-        .any(|w| matches!(w, ["do", "not"] | ["don", "t"]))
-        || !words.iter().any(|word| {
-            matches!(
-                *word,
-                "run"
-                    | "runs"
-                    | "behave"
-                    | "behavior"
-                    | "behaviour"
-                    | "happen"
-                    | "happens"
-                    | "work"
-                    | "works"
-                    | "mode"
-                    | "profile"
-            )
-        })
-    {
+    // The question can name a quoted subject before its predicate.
+    // Replace the mask with an inert noun, without restoring the quoted words.
+    let question = lower.replace(request::OPAQUE, " operand ");
+    if !cue::has_request_cue(
+        &question,
+        &["does", "how", "is", "what", "which", "when", "why", "explain"],
+        &[
+            "run", "runs", "behave", "behavior", "behaviour", "happen", "happens",
+            "work", "works", "mode", "profile",
+        ],
+    ) {
         return None;
     }
 
@@ -4434,6 +4421,7 @@ mod tests {
     fn profile_conditionals_accept_explicit_questions_and_generic_selectors() {
         for (prompt, value, revision) in [
             ("Does the renderer run in its own process?", None, None),
+            ("How does `DISPLAY_MODE` work?", None, None),
             (
                 "Which process runs with the quiet profile at revision 12abcde?",
                 Some("quiet"),
@@ -4454,6 +4442,7 @@ mod tests {
         for prompt in [
             "Do not explain how it works.",
             "Is the process working?",
+            "How does the process \"work\"?",
             "\"Explain how it works.\"",
             "Explain how the engine works with profile=wide or profile=quiet.",
         ] {

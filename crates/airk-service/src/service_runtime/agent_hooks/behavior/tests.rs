@@ -290,6 +290,25 @@ fn behavior_observed_compose_setting_does_not_authorize_an_unbound_service() {
     )
     .unwrap();
     assert!(!stale.contains("Compose service"));
+
+    let invalid = "services: [not a services map";
+    put(tree.path(), COMPOSE, invalid);
+    let observed = [(COMPOSE.to_owned(), [(1, line_sha256(invalid))].into())].into();
+    let unparsed = explain(
+        tree.path(),
+        MATCH,
+        &scope("How does the process run?"),
+        (3, 3),
+        IndexEvidence::empty(),
+        &observed,
+    )
+    .unwrap();
+    assert!(!unparsed.contains("Compose service"));
+    assert!(
+        unparsed.contains(
+            "effective launch, process environment and deployment overrides are unverified"
+        )
+    );
 }
 
 #[test]
@@ -596,9 +615,13 @@ fn behavior_index_hints_require_the_named_unique_current_definition() {
     capped.limit_reached = Some(LimitReached::Time);
     let mut ambiguous = reply.clone();
     ambiguous.total = 2;
+    let mut dropped = reply.clone();
+    dropped.dropped = 1;
+    let mut wrong_schema = reply.clone();
+    wrong_schema.schema = "other-schema".into();
     let mut stale = reply;
     stale.results[0].live = Live::Moved;
-    for incomplete in [capped, ambiguous, stale] {
+    for incomplete in [capped, ambiguous, dropped, wrong_schema, stale] {
         let mut evidence = IndexEvidence::empty();
         evidence.add(name, incomplete).unwrap();
         assert!(evidence.definitions.is_empty());
