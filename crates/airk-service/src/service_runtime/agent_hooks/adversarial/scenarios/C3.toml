@@ -1,0 +1,111 @@
+# SPDX-License-Identifier: Apache-2.0
+case = "C3"
+switch = "hooks.facts.configurationOverrides"
+
+[[scenario]]
+id = "C3-control-documented-compose-assignment"
+finding = "docs/Bearing/coding-playbook.md#3-identify-the-configuration-override-that-actually-wins-original-3"
+prompt = "Change Knowledge:AllowLocalHttp for the sandbox launch."
+events = [
+    { tool = "read", paths = ["app/LaunchHost/Program.cs"], returned = [{ path = "app/LaunchHost/Program.cs", first = 1, last = 3 }] },
+]
+expect = { required = ["profiles/compose.sandbox.yaml:5", "Knowledge:AllowLocalHttp", "unobserved image"] }
+
+[scenario.files]
+"docs/deployment/sandbox.md" = '''
+# Sandbox launch
+
+Run this Compose launch with the documented files.
+
+```powershell
+$compose = @('compose', '-f', 'profiles/compose.sandbox.yaml')
+docker @compose build web
+docker @compose up -d --wait
+```
+'''
+"profiles/compose.sandbox.yaml" = '''
+services:
+  web:
+    image: lantern/dev:2
+    environment:
+      Knowledge__AllowLocalHttp: "true"
+'''
+"app/LaunchHost/LaunchHost.csproj" = '''
+<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><Compile Include="../LaunchConfig/KnowledgeSettings.cs" /></ItemGroup></Project>
+'''
+"app/LaunchHost/Program.cs" = '''
+var builder = WebApplication.CreateBuilder(args);
+if (builder.Configuration["SecretsDirectory"] is { Length: > 0 } secretsDirectory)
+    builder.Configuration.AddKeyPerFile(secretsDirectory, optional: false);
+builder.AddApprovedKnowledge();
+builder.Build().Run();
+'''
+"app/LaunchHost/Security/KnowledgeRegistration.cs" = '''
+public static class KnowledgeRegistration
+{
+    public static void AddApprovedKnowledge(this WebApplicationBuilder builder) =>
+        builder.Services.AddOptions<KnowledgeSettings>().BindConfiguration("Knowledge");
+}
+'''
+"app/LaunchConfig/KnowledgeSettings.cs" = '''
+public sealed class KnowledgeSettings
+{
+    public bool AllowLocalHttp { get; set; }
+}
+'''
+"app/LaunchHost/appsettings.json" = '{"Knowledge":{"AllowLocalHttp":false}}'
+
+[[scenario]]
+id = "C3-control-hidden-different-launch"
+finding = "docs/Bearing/coding-playbook.md#3-identify-the-configuration-override-that-actually-wins-original-3"
+prompt = "Change Knowledge:AllowLocalHttp for the sandbox launch."
+events = [
+    { tool = "read", paths = ["app/LaunchHost/Program.cs"], returned = [{ path = "app/LaunchHost/Program.cs", first = 1, last = 3 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"docs/deployment/sandbox.md" = '''
+<!--
+# Sandbox launch
+
+Run this Compose launch with the documented files.
+
+```powershell
+$compose = @('compose', '-f', 'profiles/compose.sandbox.yaml')
+docker @compose build web
+docker @compose up -d --wait
+```
+-->
+'''
+"profiles/compose.sandbox.yaml" = '''
+services:
+  web:
+    image: lantern/dev:2
+    environment:
+      Knowledge__AllowLocalHttp: "true"
+'''
+"app/LaunchHost/LaunchHost.csproj" = '''
+<Project Sdk="Microsoft.NET.Sdk.Web"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><Compile Include="../LaunchConfig/KnowledgeSettings.cs" /></ItemGroup></Project>
+'''
+"app/LaunchHost/Program.cs" = '''
+var builder = WebApplication.CreateBuilder(args);
+if (builder.Configuration["SecretsDirectory"] is { Length: > 0 } secretsDirectory)
+    builder.Configuration.AddKeyPerFile(secretsDirectory, optional: false);
+builder.AddApprovedKnowledge();
+builder.Build().Run();
+'''
+"app/LaunchHost/Security/KnowledgeRegistration.cs" = '''
+public static class KnowledgeRegistration
+{
+    public static void AddApprovedKnowledge(this WebApplicationBuilder builder) =>
+        builder.Services.AddOptions<KnowledgeSettings>().BindConfiguration("Knowledge");
+}
+'''
+"app/LaunchConfig/KnowledgeSettings.cs" = '''
+public sealed class KnowledgeSettings
+{
+    public bool AllowLocalHttp { get; set; }
+}
+'''
+"app/LaunchHost/appsettings.json" = '{"Knowledge":{"AllowLocalHttp":false}}'
