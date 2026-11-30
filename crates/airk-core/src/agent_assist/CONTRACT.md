@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 161 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 162 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2220,6 +2220,53 @@ A single bounded A64 resolution guards discovery, reads and scanning.
 The case verifies cited evidence before atomic admission of its guarded,
 worktree-qualified fact. Incomplete, ambiguous, stale or over-budget evidence
 leaves ordinary handling available.
+
+## Decision A52: whether two measurements are comparable (Bearing N25)
+
+`hooks.facts.measureDenominators` is a repository and profile scoped switch, off
+by default, in the A14 digest. Added after the persisted-formats switch, it
+changes the default digest from `85f4ee3c2ec9b089` to `91307ff3c1f6976f`
+(re-pinned when sibling switches merge). The A14 detector `explain_benchmark`
+reads the A64 direct request view: one sentence that asks (`did`, `does`, `is`,
+`has`, `how`, `why`, `what`, ending in `?`) or directs (`explain`, `compare`,
+`check`, `assess`, `review`, `quantify`) about a regression, a speed change or a
+benchmark, with no negation and an ordinary intent that is absent, `explain` or
+`investigate`. Its operands are one or two pairs: consecutive values that each
+carry a unit (closed codes `ns`, `us`, `ms`, `s`, `pct`, `b`, `kb`, `mb`) under
+the latest backticked row name, packed as `measure_pairs.row:<n><unit>:<n><unit>`,
+plus at most 6 other prompt numbers as `measure_terms.`. A value without a row,
+an unpaired value, two rows in one pair or more than two pairs selects nothing.
+The scope is the typed `MeasureComparison` task slot under the A64 permit.
+
+After a completed read of at most 4 Markdown files (128 KiB, 8,000 lines each)
+through the rooted evidence reader, each value must match exactly one table cell
+in a row whose label cell is the pair's row, whose number equals the value and
+whose unit (the cell's suffix, else the column header, the table's heading or
+own lines, else a `<unit> per X` phrase in the enclosing section's opening
+lines) equals the prompt's unit, inside the hash-verified returned lines. A
+tie goes to the column header sharing most of the prompt's numbers; anything
+else is unlocated. Conditions come only from the cell's column header and row,
+the table's own section and the enclosing section's opening lines (never the
+title's): the denominator class, the period (month and year, ISO date, or
+`same day`, which matches only its own line), the revision (a version in the
+column header or the table's heading), the `.NET` runtime version and the
+hardware label as exact strings, the `BenchmarkDotNet` and `.NET SDK`
+versions, and the cache state (steady state, warm or cold).
+
+Delivery cites each cell as `path:line` with its column number, never a row
+label, with the arithmetic difference and percentage. Conditions are grouped as
+the same (stated and exactly equal), differing, not established as the same
+(unequal runtime or hardware strings) and not stated on both sides; unstated
+cache state is never the same and says that a warm or cold comparison cannot be
+established. A pair whose other conditions are all stated and equal apart from
+the revision says the document does not state a cause; any other pair says the
+difference does not establish a regression or an improvement. Pairs that do not
+fit the addition bound are counted. Only guarded values and verified citations
+are rendered, and the work is charged to one A64 scan budget.
+
+Recorded exception: conditions stated outside those lines, in another document,
+or in prose the closed patterns miss are not seen, and a harness change that
+leaves a benchmark name unchanged cannot be detected.
 
 ## Decision A53: who said what, before a commitment is assigned (Bearing N37)
 

@@ -2,7 +2,7 @@
 //! Extract bounded ranking evidence locally before sending a hook event.
 use super::{
     hook::{MAX_PROMPT_NAME_BYTES, MAX_PROMPT_NAMES},
-    session::BehaviorScope,
+    session::{BehaviorScope, MeasurePair, MeasureScope},
 };
 use serde::{Deserialize, Serialize};
 
@@ -139,6 +139,7 @@ const INTENTS: &[&str] = &[
     DOCUMENT_API_INTENT,
     UPDATE_EXPECTATION_INTENT,
     WRITE_TUTORIAL_INTENT,
+    BENCHMARK_INTENT,
     PREPARE_DEMO_INTENT,
     UPGRADE_GUIDE_INTENT,
     RECONCILE_REPORTS_INTENT,
@@ -156,6 +157,11 @@ const CONTRIBUTOR_INTENT: &str = "onboard_contributor";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const ENCODING_INTENT: &str = "change_encoding";
+const BENCHMARK_INTENT: &str = "explain_benchmark";
+const MEASURE_PAIRS: &str = "measure_pairs.";
+const MEASURE_TERMS: &str = "measure_terms.";
+const MAX_MEASURE_PAIRS: usize = 2;
+const MAX_MEASURE_TERMS: usize = 6;
 const DATA_HANDLING_INTENT: &str = "review_data_handling";
 const DOCUMENT_API_INTENT: &str = "document_api";
 const WRITE_TUTORIAL_INTENT: &str = "write_tutorial";
@@ -331,6 +337,32 @@ impl PromptClues {
             .filter(|code| audience_code(code))
             .collect();
         (!codes.is_empty()).then_some(codes)
+    }
+
+    /// The compared pairs of an explicit benchmark question (A52): `measure_pairs.` holds
+    /// `row:<number><unit>:<number><unit>` items and `measure_terms.` the context numbers. Any
+    /// malformed or repeated list names nothing.
+    pub fn measure_scope(&self) -> Option<MeasureScope> {
+        if self.intent.as_deref() != Some(BENCHMARK_INTENT) {
+            return None;
+        }
+        let packed = |prefix: &str| -> Option<Option<&str>> {
+            let mut found = self.identifiers.iter().filter_map(|s| s.strip_prefix(prefix));
+            let first = found.next();
+            found.next().is_none().then_some(first)
+        };
+        let pairs = packed(MEASURE_PAIRS)??
+            .split(',')
+            .map(measure_pair)
+            .collect::<Option<Vec<_>>>()?;
+        let terms: Vec<String> = match packed(MEASURE_TERMS)? {
+            Some(list) => list.split(',').map(str::to_owned).collect(),
+            None => Vec::new(),
+        };
+        ((1..=MAX_MEASURE_PAIRS).contains(&pairs.len())
+            && terms.len() <= MAX_MEASURE_TERMS
+            && terms.iter().all(|t| measure_term(t)))
+        .then_some(MeasureScope { pairs, terms })
     }
 
     pub fn edit_prose(&self) -> bool {
@@ -550,6 +582,9 @@ impl PromptClues {
                         || (self.intent.as_deref() == Some(BEHAVIOR_INTENT)
                             && (s.strip_prefix(BEHAVIOR_VALUE).is_some_and(mode_value)
                                 || s.strip_prefix(BEHAVIOR_REVISION).is_some_and(mode_revision)))
+                        || (self.intent.as_deref() == Some(BENCHMARK_INTENT)
+                            && (s.starts_with(MEASURE_PAIRS) || s.starts_with(MEASURE_TERMS))
+                            && self.measure_scope().is_some())
                 })
             }
             && self
@@ -1446,6 +1481,168 @@ fn demo_request(keywords: &str) -> Option<Vec<String>> {
         }
     }
     None
+}
+
+/// A plain decimal: digits with at most one point, at most 12 characters.
+fn measure_number(value: &str) -> bool {
+    (1..=12).contains(&value.len())
+        && value.starts_with(|c: char| c.is_ascii_digit())
+        && value.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && value.bytes().filter(|&b| b == b'.').count() <= 1
+        && !value.ends_with('.')
+}
+
+/// A number or dotted version from the prompt's context, such as `8`, `2024` or `6.0.1`.
+fn measure_term(value: &str) -> bool {
+    (1..=12).contains(&value.len())
+        && value.starts_with(|c: char| c.is_ascii_digit())
+        && value.bytes().all(|b| b.is_ascii_digit() || b == b'.')
+        && !value.ends_with('.')
+        && !value.contains("..")
+}
+
+/// A backticked plain name that selects a table row.
+fn measure_row(value: &str) -> bool {
+    (1..=48).contains(&value.len())
+        && value.starts_with(|c: char| c.is_ascii_alphabetic())
+        && value.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        && !secret_marker(value)
+}
+
+/// The closed unit codes a measured value may carry.
+const MEASURE_UNITS: [&str; 8] = ["ns", "us", "ms", "s", "pct", "b", "kb", "mb"];
+
+/// A unit word after a prompt number, as its closed code.
+fn measure_unit(word: &str) -> Option<&'static str> {
+    Some(match word.trim_end_matches([',', '.', ';', ')', '?', '!']) {
+        "ns" | "nanoseconds" => "ns",
+        "\u{b5}s" | "\u{3bc}s" | "us" | "microseconds" => "us",
+        "ms" | "milliseconds" => "ms",
+        "s" | "sec" | "seconds" => "s",
+        "%" => "pct",
+        "b" | "bytes" => "b",
+        "kb" | "kib" => "kb",
+        "mb" | "mib" => "mb",
+        _ => return None,
+    })
+}
+
+/// `row:<number><unit>:<number><unit>`.
+fn measure_pair(item: &str) -> Option<MeasurePair> {
+    let mut parts = item.split(':');
+    let (row, first, second) = (parts.next()?, parts.next()?, parts.next()?);
+    if parts.next().is_some() || !measure_row(row) {
+        return None;
+    }
+    let value = |text: &str| -> Option<(String, String)> {
+        let unit = MEASURE_UNITS
+            .iter()
+            .filter(|unit| text.ends_with(*unit))
+            .max_by_key(|unit| unit.len())?;
+        let number = &text[..text.len() - unit.len()];
+        measure_number(number).then(|| (number.to_owned(), (*unit).to_owned()))
+    };
+    Some(MeasurePair {
+        row: row.to_owned(),
+        values: [value(first)?, value(second)?],
+    })
+}
+
+/// Whether one sentence asks (`did`, `does`, `is`, `has`, `how`, `why`, `what`, ending in `?`) or
+/// directs (`explain`, `compare`, `check`, `assess`, `review`, `quantify`) about a regression, a
+/// speed change or a benchmark.
+fn benchmark_question(lower: &str) -> bool {
+    if lower.contains("don't") || lower.contains("do not") || lower.contains("never") {
+        return false;
+    }
+    let mut sentence = String::new();
+    let mut asked = false;
+    for ch in lower.chars().chain(std::iter::once('\n')) {
+        let end = matches!(ch, '?' | '!' | '\n') || (ch == ' ' && sentence.ends_with('.'));
+        if !end {
+            sentence.push(ch);
+            continue;
+        }
+        let words: Vec<&str> = sentence
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| ",;:()'\"".contains(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let rest = words.strip_prefix(&["please"]).unwrap_or(&words);
+        let question = ch == '?'
+            && rest.first().is_some_and(|w| {
+                matches!(*w, "did" | "does" | "is" | "has" | "how" | "why" | "what")
+            });
+        let directive = rest.first().is_some_and(|w| {
+            matches!(*w, "explain" | "compare" | "check" | "assess" | "review" | "quantify")
+        });
+        let cue = rest.iter().any(|w| {
+            w.starts_with("regress")
+                || w.starts_with("benchmark")
+                || w.starts_with("slow")
+                || w.starts_with("fast")
+                || matches!(*w, "per-call" | "latency" | "throughput" | "overhead")
+        });
+        asked |= (question || directive) && cue;
+        sentence.clear();
+    }
+    asked
+}
+
+/// The packed pairs and context numbers of an explicit benchmark question. Each value carries
+/// its unit; consecutive values under the latest backticked row form one pair. A value without
+/// a row, an unpaired value or more than two pairs names nothing.
+fn benchmark_request(selectors: &str, lower: &str) -> Option<Vec<String>> {
+    if !benchmark_question(lower) {
+        return None;
+    }
+    let tokens: Vec<&str> = selectors.split_whitespace().collect();
+    let mut row: Option<&str> = None;
+    let mut pending: Vec<(String, String, String)> = Vec::new();
+    let mut terms: Vec<String> = Vec::new();
+    for (i, token) in tokens.iter().enumerate() {
+        if let Some(name) = token
+            .trim_end_matches([',', '.', ';', '?', '!', ')'])
+            .strip_prefix('`')
+            .and_then(|t| t.strip_suffix('`'))
+        {
+            row = measure_row(name).then_some(name);
+            continue;
+        }
+        let number = token
+            .trim_start_matches(['(', '~'])
+            .trim_end_matches([',', ';', ')', '?', '!', ':'])
+            .trim_end_matches('.')
+            .replace(',', "");
+        let unit = tokens
+            .get(i + 1)
+            .and_then(|next| measure_unit(&next.to_lowercase()));
+        if measure_number(&number)
+            && let Some(unit) = unit
+        {
+            pending.push((row?.to_owned(), number, unit.to_owned()));
+        } else if measure_term(&number) && !terms.contains(&number) {
+            terms.push(number);
+        }
+    }
+    if pending.is_empty() || !pending.len().is_multiple_of(2) || pending.len() > 2 * MAX_MEASURE_PAIRS {
+        return None;
+    }
+    let mut pairs = Vec::new();
+    for pair in pending.chunks(2) {
+        if pair[0].0 != pair[1].0 {
+            return None;
+        }
+        pairs.push(format!("{}:{}{}:{}{}", pair[0].0, pair[0].1, pair[0].2, pair[1].1, pair[1].2));
+    }
+    let values: Vec<&String> = pending.iter().map(|(_, number, _)| number).collect();
+    terms.retain(|t| !values.contains(&t));
+    terms.truncate(MAX_MEASURE_TERMS);
+    let mut packed = vec![format!("{MEASURE_PAIRS}{}", pairs.join(","))];
+    if !terms.is_empty() {
+        packed.push(format!("{MEASURE_TERMS}{}", terms.join(",")));
+    }
+    Some(packed)
 }
 
 fn prose_edit_request(lower: &str) -> bool {
@@ -2546,6 +2743,7 @@ pub enum PromptDetector {
     AcceptanceReview,
     SpeakerAttribution,
     DemoCheckpoints,
+    Benchmark,
 }
 
 impl PromptDetector {
@@ -2580,6 +2778,7 @@ impl PromptDetector {
         Self::AcceptanceReview,
         Self::SpeakerAttribution,
         Self::DemoCheckpoints,
+        Self::Benchmark,
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
@@ -2618,6 +2817,7 @@ impl PromptDetector {
             Self::AcceptanceReview => settings.fact_acceptance_criteria,
             Self::SpeakerAttribution => settings.fact_speaker_attribution,
             Self::DemoCheckpoints => settings.fact_demo_checkpoints,
+            Self::Benchmark => settings.fact_measure_denominators,
         }
     }
 }
@@ -2832,6 +3032,13 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             REVIEW_ACCEPTANCE_INTENT,
             in_.ordinary.is_none() && acceptance_review_request(&in_.lower),
         )
+    }),
+    (PromptDetector::Benchmark, |in_| {
+        if !matches!(in_.ordinary, None | Some("explain" | "investigate")) {
+            return None;
+        }
+        benchmark_request(in_.view.selectors(), &in_.lower)
+            .map(|packed| supplemental(BENCHMARK_INTENT, packed))
     }),
 ];
 
@@ -3126,6 +3333,54 @@ mod tests {
             &[],
         );
         assert_eq!(off.intent, None);
+    }
+
+    #[test]
+    fn explain_benchmark_intent_keeps_each_pair_with_its_row_and_units() {
+        let request = "The `AlphaCall` row on runtime 9 read 11.25 \u{b5}s in the March 2025 run, but the 3.1.4 column now shows 19.5 \u{b5}s on runtime 9. `BetaCall` went from 30.5 \u{b5}s to 41.75 \u{b5}s. Did 3.1.4 regress per-call performance, and by how much?";
+        let (_, clues) = extract_prompt(request);
+        assert!(clues.valid());
+        assert_eq!(clues.intent.as_deref(), Some("explain_benchmark"));
+        let scope = clues.measure_scope().unwrap();
+        let pair = |row: &str, a: &str, b: &str| MeasurePair {
+            row: row.into(),
+            values: [(a.into(), "us".into()), (b.into(), "us".into())],
+        };
+        assert_eq!(scope.pairs, [pair("AlphaCall", "11.25", "19.5"), pair("BetaCall", "30.5", "41.75")]);
+        assert_eq!(scope.terms, ["9", "2025", "3.1.4"]);
+        let (_, clues) = extract_prompt("Compare the `GammaOpen` 210 ms and 260 ms benchmark results.");
+        assert_eq!(clues.measure_scope().unwrap().pairs, [MeasurePair {
+            row: "GammaOpen".into(),
+            values: [("210".into(), "ms".into()), ("260".into(), "ms".into())],
+        }]);
+        for prompt in [
+            "Don't compare the `GammaOpen` 210 ms and 260 ms benchmark results.",
+            "\"Did `GammaOpen` regress from 210 ms to 260 ms?\"",
+            "The benchmark went from 210 ms to 260 ms for `GammaOpen`.",
+            "Did the benchmark regress from 210 ms to 260 ms?",
+            "Did `GammaOpen` regress at 260 ms?",
+            "Did `GammaOpen` regress from 210 ms to 260 ms and `DeltaOpen` reach 9 ms?",
+            "Fix the regression from 210 ms to 260 ms in `GammaOpen`.",
+            "Did 3.1.4 regress against 3.2.0?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert_eq!(clues.measure_scope(), None, "{prompt}");
+            assert_ne!(clues.intent.as_deref(), Some("explain_benchmark"), "{prompt}");
+        }
+        let mut clues = PromptClues {
+            intent: Some("explain_benchmark".into()),
+            identifiers: vec!["measure_pairs.RowA:1.5us:2us".into()],
+            ..PromptClues::default()
+        };
+        assert!(clues.valid());
+        clues.identifiers = vec!["measure_pairs.RowA:1.5us:2xx".into()];
+        assert!(!clues.valid());
+        clues.identifiers = vec!["measure_pairs.ApiSecret:1us:2us".into()];
+        assert!(!clues.valid());
+        clues.identifiers = vec!["measure_pairs.RowA:1us:2us".into(), "measure_pairs.RowB:1us:2us".into()];
+        assert!(!clues.valid());
+        // With the detector off, the request keeps the ordinary clues.
+        assert_eq!(extract_prompt_with_detectors(request, &[]).1.intent, None);
     }
 
     #[test]

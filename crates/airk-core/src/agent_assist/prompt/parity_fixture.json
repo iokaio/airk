@@ -2135,6 +2135,51 @@
         [],
         {}
       ]
+    },
+    {
+      "id": "prompt-tests/N25-positive-01",
+      "prompt": "Compare the `GammaOpen` 210 ms and 260 ms benchmark results.",
+      "expected": [
+        [
+          "GammaOpen"
+        ],
+        {
+          "identifiers": [
+            "GammaOpen"
+          ]
+        }
+      ],
+      "allowed_intent": "explain_benchmark",
+      "enabled_identifiers": [
+        "measure_pairs.GammaOpen:210ms:260ms",
+        "GammaOpen"
+      ]
+    },
+    {
+      "id": "prompt-tests/N25-positive-02",
+      "prompt": "The `AlphaCall` row on runtime 9 read 11.25 µs in the March 2025 run, but the 3.1.4 column now shows 19.5 µs on runtime 9. `BetaCall` went from 30.5 µs to 41.75 µs. Did 3.1.4 regress per-call performance, and by how much?",
+      "expected": [
+        [
+          "AlphaCall",
+          "BetaCall"
+        ],
+        {
+          "identifiers": [
+            "AlphaCall",
+            "BetaCall"
+          ],
+          "symptoms": [
+            "read"
+          ]
+        }
+      ],
+      "allowed_intent": "explain_benchmark",
+      "enabled_identifiers": [
+        "measure_pairs.AlphaCall:11.25us:19.5us,BetaCall:30.5us:41.75us",
+        "measure_terms.9,2025,3.1.4",
+        "AlphaCall",
+        "BetaCall"
+      ]
     }
   ]
 }

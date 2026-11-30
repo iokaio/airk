@@ -42,6 +42,7 @@ mod support;
 mod accessibility;
 mod measure_caption;
 mod units;
+mod measures;
 mod data_sinks;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
@@ -778,6 +779,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::DocLinkRepair,
                         });
                     }
+                    if s.fact_measure_denominators
+                        && let Some(scope) = clues.measure_scope()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::MeasureComparison(scope),
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1500,6 +1509,18 @@ async fn after_tool(
                 && let Some(outcome) = Box::pin(doc_links::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N25 (decision A52) claims the shared window only for an explicit benchmark question.
+            if tool == ToolKind::Read
+                && s.fact_measure_denominators
+                && !read_inside.is_empty()
+                && let Some(outcome) =
+                    Box::pin(measures::after_read(cx, &folder.root, &read_inside, deadline)).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {

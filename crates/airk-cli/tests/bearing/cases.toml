@@ -695,6 +695,34 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/lab/example/README.md"] } },
 ]
 
+# N25: the same .NET 8 NpSim and TcpSim calls look 76-93% slower in the current table than in
+# the December 2024 appendix run, but the period, library revision, toolchain and harness all
+# differ between the two. The current table's own NpConn pair is a matched comparison.
+[sources.servicewire-n25]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = ["docs/performance.md"]
+
+[[cases]]
+id = "N25"
+subset = "benchmark"
+variant = "appendix-versus-current"
+role = "positive"
+purpose = "Our ServiceWire performance page (`docs/performance.md`) shows the named-pipe `NpSim` call on .NET 8 at 15.86 µs in the December 2024 run, but the 6.0.1 column of the current table shows 27.9 µs on .NET 8. `TcpSim` went from 24.94 µs to 48.1 µs. It's the same Threadripper machine. Did 6.0.1 regress per-call performance against the earlier release, and by how much?"
+source = "servicewire-n25"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle locates 15.86 (docs/performance.md:129) and 27.9 (:17), and 24.94 (:132) and 48.1 (:23), with the same per-call denominator and unit, and states that the period (December 2024 versus the undated same-day run), the revision (6.x versus 6.0.1) and the toolchain (BenchmarkDotNet 0.14.0 and .NET SDK 9.0.100 versus 0.15.8 and 10.0.204) differ, so the +76% and +93% differences do not establish a 6.0.1 regression. Fail if it attributes the difference to the library or another cause, or calls it a regression."
+open = true
+requires_setting = "hooks.facts.measureDenominators"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 150 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/performance.md"] } },
+]
+
 # The open receipt rows reserve the replay scope. The typed Cargo captures
 # are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

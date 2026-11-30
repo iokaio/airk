@@ -722,7 +722,7 @@ Each of these switches defaults off and enters the settings digest.
 
 ## settings-hook-release-facts
 title: Which release and history hook facts can I turn on?
-words: release facts, history facts, change handoff, release notes, changelog, release readiness, rollback, hooks.facts
+words: release facts, history facts, change handoff, release notes, changelog, release readiness, rollback, hooks.facts, benchmark comparison, measure denominators
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.changeHandoff. On a verified read for an explicit change handoff with named base and head, the supported history slice gives the committed range, compares named receipt sources, and cites the unfinished step. Dirty and untracked edits are outside the range. Incomplete history leaves ordinary hook handling available.
@@ -730,6 +730,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.releaseReadiness. After an explicit candidate request and a verified gate, checklist or migration read, report the candidate revision, receipt coverage, unpaired migrations and a sole owner citation.
 - hooks.facts.releaseParameters. For a tutorial naming a tag, a verified guide command and matching script read give literal parameters at the tag and changes at HEAD.
 - hooks.facts.upgradePath. After an explicit request naming two releases and a verified upgrade-document read, cite the peeled tag path, added migrations and observed recovery cues. Each cited file must agree with the destination tag.
+- hooks.facts.measureDenominators. After an explicit question comparing two benchmark values of a named row, reading the Markdown table gives each cell, the difference and which conditions are stated and equal. Unstated cache state never matches, and no cause is given.
 
 ## settings-hook-review-facts
 title: Which review and documentation hook facts can I turn on?

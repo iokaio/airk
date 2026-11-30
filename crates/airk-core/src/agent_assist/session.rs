@@ -72,6 +72,21 @@ pub struct SessionKey {
     pub agent: Option<String>,
 }
 
+/// One compared pair of an explicit N25 benchmark question: the backticked row it names and two
+/// `(number, unit)` values, in prompt order (decision A52).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeasurePair {
+    pub row: String,
+    pub values: [(String, String); 2],
+}
+
+/// The pairs and the prompt's other context numbers (versions, runtimes, years).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MeasureScope {
+    pub pairs: Vec<MeasurePair>,
+    pub terms: Vec<String>,
+}
+
 /// The transient N20 selectors extracted from a bounded prompt.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BehaviorScope {
@@ -162,6 +177,7 @@ pub enum TaskKind {
     UnitFix,
     RequirementAudit,
     Contention,
+    MeasureComparison,
     DocLinkRepair,
     ProfileConditionals,
     /// C8 (A35): an explicit request to update a failing expectation.
@@ -212,6 +228,8 @@ pub enum TaskPayload {
     /// N34's explicit requirement-audit request.
     RequirementAudit,
     Contention,
+    /// N25's compared pairs (A52).
+    MeasureComparison(MeasureScope),
     DocLinkRepair,
     ProfileConditionals(BehaviorScope),
     ExpectationUpdate,
@@ -287,6 +305,7 @@ impl TaskPayload {
             Self::UnitFix(_) => TaskKind::UnitFix,
             Self::RequirementAudit => TaskKind::RequirementAudit,
             Self::Contention => TaskKind::Contention,
+            Self::MeasureComparison(_) => TaskKind::MeasureComparison,
             Self::DocLinkRepair => TaskKind::DocLinkRepair,
             Self::ProfileConditionals(_) => TaskKind::ProfileConditionals,
             Self::ExpectationUpdate => TaskKind::ExpectationUpdate,
