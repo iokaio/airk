@@ -142,7 +142,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N13 | `N13-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | **Reviewed: accepted with follow-ups.** Built on A64 (`3da715b0`, A43, `hooks.facts.upgradePath`). Claude3's deep review is `target-claude3/reviews/N13-3da715b0.md`. Follow-ups: fences matched by prefix; an odd tag or many tags silence the fact; more than 32 migrations gives silence; uppercase V selector; negated recovery mentions are cited. The public row is verbatim; the hook is silent because 1.5.0 is untagged |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
 | N15 | `N15-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
-| N16 | `N16-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
+| N16 | `N16-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | **Reviewed: accepted with follow-ups** (A51, `d6d07c6c`, train input M19; Claude3's deep review). F1: the "does not mention" wording overstates a same-line check, narrowed in a small Codex4 commit. F2–F4 informational |
 | N17 | `N17-fixture-copilot-1` (Copilot) | `N17-oracle-grok-1` (Grok) | munarium | Integrated, screened only — independent review pending (A31, `hooks.facts.proseInvariants`, default off) |
 | N18 | `N18-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
 | N19 | `N19-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Integrated, screened only — independent review pending (A27, `hooks.facts.termDefinitions`, default off); ready for grading |
