@@ -2101,3 +2101,4 @@ C2 and C3 are migrated.
 - **N22 narrow pass** (`7bc9b5c8`, Grok2, native 31/31): M44b. M44 and M45 are released, in the order M44, M44b, M45, M45b. Grok2's duplicate N9 pass `c8563bf5` is not used; Codex4's `8313d2bb` is the chosen one. N22 and N9 close complete with exceptions.
 
 **Migration batch 9 on feat/bearing:** C8 (`68dccf48`, `231a2ad0`, `bb5fa0cc`), C5 (`2bb63846`, `3e90d289`, `92456a54`) and the two flake fixes F1 (`f5bfd52c`, units) and F2 (`738e2ad9`, airkctl probe). The coordinator's check passed on the first run: Clippy, CLI Clippy, Nextest 515/515, UI 10/10, native 31/31 (1 skipped), 446 s in total (`target/coord-c5-f1f2.log`). This supersedes the C8-stack run with two timing failures; both timing tests now pass. C8 and C5 count as reviewed.
+- **N4 narrow pass** (`2a759a3b`, Claude, native 31/31): M54b. N4 closes complete with exceptions (A67).
