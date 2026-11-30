@@ -1052,3 +1052,15 @@ The coordinator confirmed `ce5fa96` and that `920` is absent from `README.md` at
 Report: `artifacts/bearing/returns/N39-fixture-claude-1.report.md` (`5B5D4B82…`). **All 7 of the Claude worker's cases now have fixtures.**
 
 **Dispatch — C6-fixture-claude-1.** Claude worker, dispatch `ctx_b65b44604a09`. Unit-mismatch fixture covering the producer and consumer units, an independent known value, a seeded mismatch, and a control for double conversion. The Claude worker now authors fixtures for Codex cases.
+
+**C6-fixture-claude-1 returned → verified.** Field: the munarium isolated-PDF child's memory limit, followed across the process boundary.
+
+- **Producer:** `MUNARIUM_PDF_EXTRACTION_MEMORY_MIB` (`config.rs:620-624, 633`), in MiB.
+- **Conversion:** the `mebibytes` closure converts once, to `IsolatedPdfLimits.memory_bytes`, in bytes.
+- **Handoff:** the parent passes `--memory-bytes=<bytes>` (`isolated/mod.rs:329-334`).
+- **Consumer:** the child parses it and calls `setrlimit(RLIMIT_AS, bytes)` (`linux.rs:25-30`).
+- **Known values:** `DEFAULT_PROFILE` = 512 MiB; the config test checks 256 MiB = 268435456 bytes; a strict child-argument test.
+- **Double-conversion control:** `mebibytes` already returns bytes, so adding `* MIB` at the call site would multiply twice.
+- **Side finding:** `server/README.md:200` still has the old 10/30 CPU and timeout defaults. This is the same stale row as in N8.
+
+The coordinator checked the argv handoff. Report: `artifacts/bearing/returns/C6-fixture-claude-1.report.md` (`E3B0C442…`).
