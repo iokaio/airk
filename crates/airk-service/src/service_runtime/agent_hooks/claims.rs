@@ -28,14 +28,11 @@ use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::session::TaskKind;
 use airk_core::agent_assist::{hook::Observation, secret_marker, settings::AssistSettings};
 use airk_core::identity::framed_digest;
-use airk_process::directory::{ObjectIdentity, OpenedDirectory, identity};
 use std::collections::BTreeSet;
-use std::ffi::OsStr;
-use std::fs::File;
-use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::{Duration, SystemTime};
+#[cfg(test)]
+use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 use tokio::time::Instant;
 
 pub(super) const MAX_DOC_BYTES: u64 = 256 * 1024;
@@ -114,119 +111,6 @@ fn env_name(name: &str) -> bool {
         && !name.split('_').any(|part| SECRET_SEGMENTS.contains(&part))
         && !secret_marker(name)
         && !SECRET_SEGMENTS.iter().any(|segment| name.contains(segment))
-}
-
-#[derive(PartialEq, Eq)]
-struct Stamp {
-    identity: ObjectIdentity,
-    size: u64,
-    modified: Option<SystemTime>,
-}
-
-impl Stamp {
-    fn of(file: &File) -> io::Result<Self> {
-        let metadata = file.metadata()?;
-        Ok(Self {
-            identity: identity(file)?,
-            size: metadata.len(),
-            modified: metadata.modified().ok(),
-        })
-    }
-}
-
-/// Bounded, read-only file access for one resolution. Every file is opened through an owned
-/// directory handle, which refuses redirected components, and is rechecked by identity.
-pub(super) struct Tree<'a> {
-    directory: OpenedDirectory,
-    cancel: &'a AtomicBool,
-    files: usize,
-    bytes: u64,
-    pub(super) over: bool,
-    stamps: Vec<(String, Stamp)>,
-}
-
-impl<'a> Tree<'a> {
-    pub(super) fn new(root: &Path, cancel: &'a AtomicBool) -> Option<Self> {
-        let root = std::fs::canonicalize(root).ok()?;
-        Some(Self {
-            directory: OpenedDirectory::open(&root).ok()?,
-            cancel,
-            files: 0,
-            bytes: 0,
-            over: false,
-            stamps: Vec::new(),
-        })
-    }
-
-    fn halted(&mut self) -> bool {
-        if self.cancel.load(Ordering::Relaxed) {
-            self.over = true;
-        }
-        self.over
-    }
-
-    fn parent(&self, relative: &str) -> io::Result<(OpenedDirectory, String)> {
-        if !safe_path(relative) {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let mut parts: Vec<&str> = relative.split('/').collect();
-        let leaf = parts.pop().unwrap_or_default().to_owned();
-        let mut directory = self.directory.clone();
-        for part in parts {
-            directory = directory.open_child(OsStr::new(part))?;
-        }
-        Ok((directory, leaf))
-    }
-
-    fn open(&self, relative: &str) -> io::Result<File> {
-        let (directory, leaf) = self.parent(relative)?;
-        directory.open_file(OsStr::new(&leaf))
-    }
-
-    fn read_file(&mut self, relative: &str, limit: u64) -> Option<String> {
-        if self.halted() || self.files >= MAX_FILES {
-            self.over = true;
-            return None;
-        }
-        let file = self.open(relative).ok()?;
-        let before = Stamp::of(&file).ok()?;
-        if before.size > limit {
-            return None;
-        }
-        let remaining = MAX_TOTAL_BYTES.saturating_sub(self.bytes);
-        if before.size > remaining {
-            self.over = true;
-            return None;
-        }
-        self.files += 1;
-        let (read, bytes) = generated::read_bounded(&file, limit.min(remaining));
-        self.bytes += read;
-        let text = String::from_utf8(bytes?).ok()?;
-        if Stamp::of(&file).ok()? != before {
-            return None;
-        }
-        self.stamps.push((relative.to_owned(), before));
-        Some(text)
-    }
-
-    pub(super) fn read(&mut self, relative: &str, limit: u64) -> Option<String> {
-        self.read_file(relative, limit)
-    }
-
-    /// Every cited file is still the file that was read.
-    pub(super) fn current(&self, cited: &[&str]) -> bool {
-        !self.cancel.load(Ordering::Relaxed)
-            && cited.iter().all(|relative| {
-                self.stamps.iter().any(|(path, seen)| {
-                    path == relative
-                        && self
-                            .open(path)
-                            .ok()
-                            .and_then(|file| Stamp::of(&file).ok())
-                            .is_some_and(|now| now == *seen)
-                })
-            })
-    }
 }
 
 /// Non-test Rust sources below `base`, with test items blanked so line numbers hold. Names are
@@ -1075,53 +959,6 @@ fn manifest(files: &mut Evidence<'_>, directory: &str, key: &str) -> Option<(Str
         }
         dir = dir.rsplit_once('/').map_or(String::new(), |(parent, _)| parent.to_owned());
     }
-}
-
-fn small(path: &Path) -> Option<String> {
-    let (_, bytes) = generated::read_bounded(File::open(path).ok()?, 1024 * 1024);
-    String::from_utf8(bytes?).ok()
-}
-
-fn hex_id(text: &str) -> Option<String> {
-    let id = text.trim();
-    (id.len() == 40 && id.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))).then(|| id.to_owned())
-}
-
-/// The seven-character commit the working folder is based on, from plain files only.
-pub(super) fn head_commit(root: &Path) -> Option<String> {
-    let dot = root.join(".git");
-    let metadata = std::fs::symlink_metadata(&dot).ok()?;
-    let (git_dir, common) = if metadata.is_dir() {
-        (dot.clone(), dot)
-    } else if metadata.is_file() {
-        let text = small(&dot)?;
-        let git_dir = root.join(text.trim().strip_prefix("gitdir:")?.trim());
-        let common = small(&git_dir.join("commondir")).map_or_else(|| git_dir.clone(), |c| git_dir.join(c.trim()));
-        (git_dir, common)
-    } else {
-        return None;
-    };
-    let head = small(&git_dir.join("HEAD"))?;
-    let head = head.trim();
-    let id = match head.strip_prefix("ref: ") {
-        None => hex_id(head)?,
-        Some(reference) => {
-            let reference = reference.trim();
-            if reference.contains("..") || !reference.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-".contains(&b)) {
-                return None;
-            }
-            [&git_dir, &common]
-                .iter()
-                .find_map(|dir| hex_id(&small(&dir.join(reference))?))
-                .or_else(|| {
-                    small(&common.join("packed-refs"))?.lines().find_map(|l| {
-                        let (id, name) = l.split_once(' ')?;
-                        (name == reference).then(|| hex_id(id))?
-                    })
-                })?
-        }
-    };
-    Some(id[..7].to_owned())
 }
 
 struct Shown {
