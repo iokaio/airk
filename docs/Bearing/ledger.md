@@ -1690,3 +1690,16 @@ It ends with "keep these when rewriting the span". When none are found it says n
 - Log: `artifacts/bearing/returns/N17-integration.log`.
 
 **N33 review (Codex3): accepted with one required change.** `readiness.rs:70` recognized the gate catalog by the public fixture's file-name prefix (`gate-catalog`), which is a case literal. It must recognize the catalog by structure instead. The public N33 replay also moves to an `external_history` source. Codex3 is committing and rebasing.
+
+**Keys sealed: `keys-grok2-1`** (Grok2, `ctx_9205e086b6a4`). Three held-out controls each for C4, N4, N41 and N42, from munarium, ServiceWire and askthefiles. Stored in `artifacts/bearing/sealed/keys-grok2-1.report.md` (`D2714471`) and in the session copy `grok2-chat-history-keys-grok2-1.jsonl`.
+
+| Case | The three controls |
+| --- | --- |
+| C4 | The axum 0.7 copy versus the 0.8 copy; uuid v7 enabled by a feature in only one workspace; the serde-saphyr alias |
+| N4 | A 1.4 binary against 1.5 migrations; the integer inventory needs no migration; the retired 1.1.1 client |
+| N41 | Shipped ttf-parser; dev-only syn; the unused humantime surface |
+| N42 | The ServiceWire TCP quickstart; the askthefiles Azure demo needs a subscription; Windows-only named pipes |
+
+All four are now ready for implementation.
+
+**Process note:** the identity guard script is absent at `origin/main`, where the Orca worktree starts, so Grok2 ran it only after `git reset --keep`. The first dispatch packet for a new seat now verifies identity with a read-only `whoami /user` and token-owner check **before** the reset. The scripted guard then runs after it.
