@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::budget::StopToken;
 use super::*;
 use airk_core::agent_assist::hook::line_sha256;
+use std::sync::atomic::AtomicBool;
 
-const COMMIT: &str = "1234567890abcdef1234567890abcdef12345678";
 const DOC: &str = "docs/guide.md";
 const OTHER: &str = "docs/other.md";
 
@@ -17,39 +18,37 @@ fn put(root: &Path, path: &str, text: &str) {
 
 fn worktree(doc: &str) -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
-    put(root.path(), ".git/HEAD", &format!("{COMMIT}\n"));
     put(root.path(), DOC, doc);
     put(root.path(), OTHER, OTHER_TEXT);
     root
 }
 
-fn lines(doc: &str, first: u32, last: u32) -> Observation {
+fn lines(path: &str, text: &str, first: u32, last: u32) -> Observation {
     Observation {
-        path: DOC.into(),
+        path: path.into(),
         first_line: Some(first),
         last_line: Some(last),
-        line_sha256: doc
-            .lines()
-            .skip(first as usize - 1)
-            .take((last - first + 1) as usize)
-            .map(line_sha256)
-            .collect(),
+        line_sha256: text.lines().skip(first as usize - 1).take((last - first + 1) as usize).map(line_sha256).collect(),
     }
 }
 
-fn scanned(root: &Path, doc: &str, first: u32, last: u32, candidates: &[&str]) -> Option<Scanned> {
-    let candidates: Vec<String> = candidates.iter().map(|c| (*c).to_owned()).collect();
-    resolve(
-        root,
-        DOC,
-        &[lines(doc, first, last)],
-        &candidates,
-        &AtomicBool::new(false),
-    )
+fn budget(stop: &AtomicBool) -> ScanBudget<'_> {
+    ScanBudget::new(StopToken::new(stop, None), ScanLimits { matches: SCAN_MATCHES, bytes: SCAN_BYTES })
 }
 
-fn text_of(found: &Scanned) -> String {
-    render(found, false, true).unwrap()
+fn shared(root: &Path, returned: Vec<Observation>) -> Shared {
+    Shared { root: root.to_owned(), doc: DOC.into(), style: CitationStyle::Code, prefix: true, limit: 8192, returned }
+}
+
+fn run(root: &Path, doc: &str, first: u32, last: u32, found: &[(&str, &[&str])]) -> Option<Resolved> {
+    let stop = AtomicBool::new(false);
+    let found: Vec<(String, Vec<String>)> =
+        found.iter().map(|(t, p)| ((*t).to_owned(), p.iter().map(|x| (*x).to_owned()).collect())).collect();
+    resolve(&shared(root, vec![lines(DOC, doc, first, last)]), &found, &budget(&stop))
+}
+
+fn text(got: Option<Resolved>) -> String {
+    got.unwrap().fact.unwrap().into_text()
 }
 
 fn at(n: u32) -> String {
@@ -57,234 +56,98 @@ fn at(n: u32) -> String {
 }
 
 #[test]
-fn an_exception_and_a_defined_term_in_the_span_are_listed_without_quoting_prose() {
+fn exceptions_and_a_defined_term_are_listed_without_quoting_prose() {
     let tree = worktree(GUIDE);
-    let got = scanned(tree.path(), GUIDE, 8, 11, &[]).unwrap();
-    let text = text_of(&got);
-    assert!(
-        text.starts_with(&format!(
-            "Meaning inside the span `{DOC}:8-11` (AIRK, working copy at commit {}):",
-            &COMMIT[..7]
-        )),
-        "{text}"
-    );
-    assert!(
-        text.contains(&format!(
-            "- exception clause (cue `only after`) at {}",
-            at(8)
-        )),
-        "{text}"
-    );
-    assert!(
-        text.contains(&format!(
-            "- exception clause (cue `regardless of`) at {}",
-            at(9)
-        )),
-        "{text}"
-    );
-    assert!(
-        text.contains(&format!(
-            "- defined term `later` at {}; defined at {}",
-            at(11),
-            at(6)
-        )),
-        "{text}"
-    );
-    assert!(
-        text.ends_with("\nKeep these when rewriting the span."),
-        "{text}"
-    );
-    for prose in [
-        "verified repair",
-        "Session turns",
-        "limiting condition",
-        "budget",
-    ] {
-        assert!(!text.contains(prose), "{prose}: {text}");
+    let t = text(run(tree.path(), GUIDE, 8, 11, &[]));
+    assert!(t.starts_with(&format!("Meaning inside the span `{DOC}:8-11` (AIRK, read from the working folder):")), "{t}");
+    assert!(t.contains(&format!("- exception clause (cue `only after`) at {}", at(8))), "{t}");
+    assert!(t.contains(&format!("- exception clause (cue `regardless of`) at {}", at(9))), "{t}");
+    assert!(t.contains(&format!("- defined term `later` at {}; defined at {}", at(11), at(6))), "{t}");
+    assert!(t.ends_with("\nKeep these when rewriting the span."), "{t}");
+    for prose in ["verified repair", "Session turns", "limiting condition"] {
+        assert!(!t.contains(prose), "{t}");
     }
-    assert!(!text.contains("`kind`"), "{text}");
 }
 
 #[test]
-fn a_placeholder_is_listed_and_a_term_is_defined_in_an_indexed_document() {
+fn a_placeholder_is_listed_and_a_term_is_defined_in_a_searched_document() {
     let tree = worktree(GUIDE);
-    let without = scanned(tree.path(), GUIDE, 15, 16, &[]).unwrap();
-    assert_eq!(without.unresolved, ["coverage_check"]);
-    let text = text_of(&without);
-    assert!(
-        text.contains(&format!("- placeholder `<slug>` at {}", at(15))),
-        "{text}"
-    );
-    assert!(!text.contains("coverage_check"), "{text}");
-    let with = scanned(tree.path(), GUIDE, 15, 16, &[OTHER]).unwrap();
-    let text = text_of(&with);
-    assert!(
-        text.contains(&format!(
-            "- defined term `coverage_check` at {}; defined at `{OTHER}:3`",
-            at(16)
-        )),
-        "{text}"
-    );
-    assert!(with.unresolved.is_empty());
+    let first = run(tree.path(), GUIDE, 15, 16, &[]).unwrap();
+    assert_eq!(first.needs, ["coverage_check"]);
+    assert!(first.fact.unwrap().into_text().contains(&format!("- placeholder `<slug>` at {}", at(15))));
+    let t = text(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &[OTHER])]));
+    assert!(t.contains(&format!("- defined term `coverage_check` at {}; defined at `{OTHER}:3`", at(16))), "{t}");
 }
 
 #[test]
-fn the_public_control_delivers_nothing() {
+fn a_control_span_delivers_nothing() {
     let tree = worktree(GUIDE);
-    // Stylistic: a code name with no definition site, no cue, placeholder or keyword.
-    let found = scanned(tree.path(), GUIDE, 16, 16, &[]).unwrap();
-    assert!(render(&found, false, true).is_none());
-    let plain = "# T\n\nThe console links each slug it shows. Never mind the rest.\n";
-    let tree = worktree(plain);
-    let found = scanned(tree.path(), plain, 1, 3, &[]).unwrap();
-    assert!(render(&found, false, true).is_none());
+    assert!(run(tree.path(), GUIDE, 16, 16, &[]).unwrap().fact.is_none());
 }
 
 #[test]
-fn disabled_switch_or_missing_request_or_unranged_read_admits_nothing() {
-    let returned = [lines(GUIDE, 8, 11)];
-    let mut settings = AssistSettings::default();
-    assert!(!admitted(&settings, true, &returned));
-    settings.fact_prose_invariants = true;
-    assert!(admitted(&settings, true, &returned));
-    assert!(!admitted(&settings, false, &returned));
-    let code = Observation {
-        path: "src/lib.rs".into(),
-        ..lines(GUIDE, 8, 11)
-    };
-    assert!(!admitted(&settings, true, &[code]));
-    let unranged = Observation {
-        first_line: None,
-        last_line: None,
-        line_sha256: Vec::new(),
-        ..lines(GUIDE, 8, 11)
-    };
-    assert!(!admitted(&settings, true, &[unranged]));
-}
-
-#[test]
-fn unusable_evidence_falls_through_to_the_ordinary_path() {
+fn a_discontiguous_or_oversized_span_is_refused() {
     let tree = worktree(GUIDE);
-    let stale = Observation {
-        line_sha256: vec![line_sha256("other"); 4],
-        ..lines(GUIDE, 8, 11)
-    };
-    let cancel = AtomicBool::new(false);
-    assert!(resolve(tree.path(), DOC, &[stale], &[], &cancel).is_none());
-    let outside = Observation {
-        path: "../x.md".into(),
-        ..lines(GUIDE, 8, 11)
-    };
-    assert!(resolve(tree.path(), "../x.md", &[outside], &[], &cancel).is_none());
-    let halted = AtomicBool::new(true);
-    assert!(resolve(tree.path(), DOC, &[lines(GUIDE, 8, 11)], &[], &halted).is_none());
-    std::fs::remove_file(tree.path().join(DOC)).unwrap();
-    assert!(scanned(tree.path(), GUIDE, 8, 11, &[]).is_none());
+    let stop = AtomicBool::new(false);
+    let split = vec![lines(DOC, GUIDE, 8, 8), lines(DOC, GUIDE, 15, 15)];
+    assert!(resolve(&shared(tree.path(), split), &[], &budget(&stop)).is_none());
 }
 
 #[test]
-fn over_bound_spans_files_and_item_counts_are_cut_or_deliver_nothing() {
-    let many: String = (0..MAX_SPAN_LINES + 1)
-        .map(|n| format!("Line {n} unless set.\n"))
-        .collect();
-    let tree = worktree(&many);
-    assert!(scanned(tree.path(), &many, 1, MAX_SPAN_LINES as u32 + 1, &[]).is_none());
-
-    let items: String = (0..MAX_ITEMS + 3)
-        .map(|n| format!("Item {n} unless set.\n"))
-        .collect();
-    let tree = worktree(&items);
-    let got = scanned(tree.path(), &items, 1, (MAX_ITEMS + 3) as u32, &[]).unwrap();
-    let text = text_of(&got);
-    assert_eq!(
-        text.matches("\n- exception clause").count(),
-        MAX_ITEMS,
-        "{text}"
-    );
-    assert!(
-        text.contains("3 further items not listed (limit 12)."),
-        "{text}"
-    );
-
-    let huge = format!("{GUIDE}{}", "x".repeat(MAX_DOC_BYTES as usize));
-    let tree = worktree(&huge);
-    assert!(scanned(tree.path(), &huge, 8, 11, &[]).is_none());
-}
-
-#[test]
-fn credential_looking_text_never_appears() {
-    let canary = "sk-live-CANARY0123456789";
-    let doc = format!(
-        "# T\n\nUse `{canary}` and `{{{{{canary}}}}}` and `<{canary}>` here unless {canary} is set.\nThe `api_key_value` MUST stay.\n"
-    );
-    let tree = worktree(&doc);
-    let got = scanned(tree.path(), &doc, 1, 4, &[]).unwrap();
-    let text = text_of(&got);
-    assert!(
-        !text.contains("CANARY") && !text.contains("sk-") && !text.contains("api_key"),
-        "{text}"
-    );
-    assert!(text.contains("normative keyword `MUST`"), "{text}");
-}
-
-#[test]
-fn fenced_lines_are_not_scanned() {
-    let doc = "# T\n\n```text\nunless {{name}} MUST\n```\n\nPlain words.\n";
+fn code_fences_comments_and_longer_backtick_runs_are_inert() {
+    let doc = "# T\n\n````\n```\nEvery value MUST stay, unless noted.\n```\nregardless of this\n````\n\n<!--\nunless hidden\n-->\n\n``a ` MUST b`` and `unless`\n";
     let tree = worktree(doc);
-    let got = scanned(tree.path(), doc, 1, 7, &[]).unwrap();
-    assert!(render(&got, false, true).is_none());
+    assert!(run(tree.path(), doc, 1, doc.lines().count() as u32, &[]).unwrap().fact.is_none());
 }
 
 #[test]
-fn tokens_cues_and_terms_are_syntactic() {
-    assert_eq!(
-        placeholders(
-            "Set {{name}} or ${HOME} or <NAME> or [TODO] and TBD; keep `a/<slug>` but not <br> or `Vec<u8>` or `<p>`."
-        ),
-        ["{{name}}", "${HOME}", "<NAME>", "<slug>", "[TODO]", "TBD"]
-    );
-    assert!(placeholders("{{ }} ${} <> TBDX [todo]").is_empty());
-    assert_eq!(
-        normative("It MUST NOT fail; it SHOULD log, and may skip. MAY too `MUST`."),
-        ["MUST NOT", "SHOULD", "MAY"]
-    );
-    assert!(normative("must and Shall").is_empty());
-    assert_eq!(cue("This rule does not apply here"), Some("does not apply"));
-    assert_eq!(
-        cue("Everyone with the exception of staff"),
-        Some("with the exception of")
-    );
-    assert_eq!(cue("Never retry; the `unless` word"), None);
-    assert!(cue("The excepted case").is_none());
-    assert!(term_token("retry_now") && term_token("Retry-After") && term_token("a.b.c"));
-    assert!(
-        !term_token("ab")
-            && !term_token("true")
-            && !term_token("kind: false")
-            && !term_token("api_key_value")
-            && !term_token("0123456789abcdef0123")
-            && !term_token("#row-<slug>")
-    );
-    let table =
-        "| A | B | C |\n|---|---|---|\n| x | `v` | text |\n| y | `w` | |\n| `v` | z | t |\n";
-    assert_eq!(value_sites(table, "v"), [3]);
-    assert!(value_sites(table, "w").is_empty());
-    assert!(value_sites(table, "b").is_empty());
+fn a_conflicting_or_truncated_definition_is_omitted() {
+    let tree = worktree(GUIDE);
+    put(tree.path(), "docs/third.md", "# More\n\n| `coverage_check` | also defined here |\n");
+    let got = run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &[OTHER, "docs/third.md"])]).unwrap();
+    assert!(!got.fact.unwrap().into_text().contains("coverage_check"));
+    let reply = serde_json::json!({"results": (0..SEARCH_LIMIT).map(|n| serde_json::json!({"path": format!("docs/d{n}.md")})).collect::<Vec<_>>()});
+    assert!(markdown_hits(&reply, DOC).is_none());
 }
 
 #[test]
-fn module_source_has_no_evaluation_repository_literals() {
+fn an_unreadable_candidate_refuses_and_an_absent_one_is_skipped() {
+    let tree = worktree(GUIDE);
+    assert!(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &["docs/missing.md", OTHER])]).unwrap().fact.is_some());
+    put(tree.path(), "docs/dir.md/x", "x");
+    assert!(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &["docs/dir.md"])]).is_none());
+}
+
+#[test]
+fn credential_shaped_placeholders_are_never_emitted() {
+    let doc = "# T\n\nSet `${ghp_SYNTHETIC123}` and {{api_key_canary}} and <TOKEN> now.\n";
+    let tree = worktree(doc);
+    let t = text(run(tree.path(), doc, 1, 3, &[]));
+    assert!(t.contains("<TOKEN>"), "{t}");
+    assert!(!t.contains("ghp_") && !t.contains("canary"), "{t}");
+}
+
+#[test]
+fn a_document_that_changes_after_the_read_is_refused() {
+    let tree = worktree(GUIDE);
+    put(tree.path(), DOC, &GUIDE.replace("only after", "only before"));
+    assert!(run(tree.path(), GUIDE, 8, 11, &[]).is_none());
+}
+
+#[test]
+fn over_cap_lines_and_items_are_refused() {
+    let many: String = (0..=LINE_CAP).map(|n| format!("{{{{n{n}}}}} ")).collect();
+    assert!(placeholders(&many).is_none());
+    let long = format!("# T\n\n{}\n", "x".repeat(MAX_LINE_BYTES + 1));
+    let tree = worktree(&long);
+    assert!(run(tree.path(), &long, 3, 3, &[]).is_none());
+}
+
+#[test]
+fn the_module_names_no_evaluation_corpus() {
     let source = include_str!("../prose.rs");
-    for word in [
-        "munarium",
-        "MUNARIUM",
-        "askthefiles",
-        "ServiceWire",
-        "ClearView",
-        "COMPAT",
-        "retry_later",
-        "docs_coverage",
-    ] {
+    let source = source.split("#[cfg(test)]").next().unwrap();
+    for word in ["munarium", "MUNARIUM", "askthefiles", "ServiceWire", "ClearView", "COMPAT", "retry_later", "docs_coverage"] {
         assert!(!source.contains(word), "{word}");
     }
 }

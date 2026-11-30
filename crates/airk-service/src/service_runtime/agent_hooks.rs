@@ -589,6 +589,19 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::ProposalCheck,
                         });
                     }
+                    if s.fact_prose_invariants && clues.edit_prose() {
+                        // Only one named Markdown file binds the rewrite to a document.
+                        let mut named = clues
+                            .identifiers
+                            .iter()
+                            .filter(|path| claims::is_prose(path) && claims::safe_path(path));
+                        if let (Some(path), None) = (named.next(), named.next()) {
+                            install.push(TaskInstall {
+                                root,
+                                payload: TaskPayload::ProseEdit(path.clone()),
+                            });
+                        }
+                    }
                     if s.fact_configuration_overrides
                         && let Some(launch) = clues.configuration_launch()
                     {
@@ -687,11 +700,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_release_notes(&key, root, clues);
-                }
-                if current_prompt && s.fact_prose_invariants
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_prose_check(&key, root, clues);
                 }
                 if hooks.sessions.take_readiness(&key, readiness_permit)
                     && current_prompt && s.fact_release_readiness

@@ -36,7 +36,6 @@ fn legacy_admission_is_confined_to_unmigrated_modules() {
         "diagnostic.rs",
         "expectations.rs",
         "persisted.rs",
-        "prose.rs",
         "revision_history.rs", // Legacy N12 and N33 dispatch only.
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/service_runtime/agent_hooks");

@@ -92,8 +92,6 @@ pub struct Working {
     /// Bounded clues from the current prompt, kept in working memory only.
     pub clues: PromptClues,
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
-    /// N17's explicit prose-edit request and the working root it was made in, open until the first edit.
-    prose_check: Option<String>,
     /// C8's explicit expectation-update request and the working root it was made in, open until the first edit.
     expectation_check: Option<String>,
     receipt_test: Option<String>,
@@ -184,6 +182,7 @@ pub enum TaskKind {
     ClaimCheck,
     Definition,
     ProposalCheck,
+    ProseEdit,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -206,6 +205,8 @@ pub enum TaskPayload {
     ClaimCheck,
     Definition(String),
     ProposalCheck,
+    /// The one Markdown file the prompt names for the rewrite.
+    ProseEdit(String),
     UpgradeGuide { from: String, to: String },
     ReviewChange { base: String, head: String },
     ReportReconciliation(Option<HeldReport>),
@@ -249,6 +250,7 @@ impl TaskPayload {
             Self::ClaimCheck => TaskKind::ClaimCheck,
             Self::Definition(_) => TaskKind::Definition,
             Self::ProposalCheck => TaskKind::ProposalCheck,
+            Self::ProseEdit(_) => TaskKind::ProseEdit,
         }
     }
 }
@@ -704,7 +706,6 @@ impl Sessions {
     pub fn close_configuration_launch(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.tasks.clear();
-            working.prose_check = None;
             working.expectation_check = None;
         }
     }
@@ -721,21 +722,6 @@ impl Sessions {
             .get(key)
             .and_then(|record| record.working.as_ref())
             .and_then(|working| working.expectation_check.as_deref())
-            == Some(root)
-    }
-
-    /// Retain an explicit prose-edit request for the current worktree (decision A31).
-    pub fn set_prose_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.prose_check = clues.edit_prose().then(|| root.to_owned());
-        }
-    }
-
-    pub fn prose_check(&self, key: &SessionKey, root: &str) -> bool {
-        self.records
-            .get(key)
-            .and_then(|record| record.working.as_ref())
-            .and_then(|working| working.prose_check.as_deref())
             == Some(root)
     }
 

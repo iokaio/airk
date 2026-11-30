@@ -1564,6 +1564,21 @@ atomic admission under the session lock.
 Recorded exception: exceptions phrased outside the closed cue list are not
 found, and a definition that exists only in Git history is out of scope.
 
+A64 migration: the request is a session task slot (`TaskKind::ProseEdit`)
+carrying the one Markdown path the prompt names, installed only when the switch
+is on and exactly one safe prose path was named; a prompt with a prose noun but
+no file gets no slot. The read must be of that file and its observed lines one
+contiguous range of at most 400 lines. The prompt's own line range is not
+available to the hook and is not bound. One `Resolution` covers the searches and
+both blocking passes; reads go through `Evidence` and end in `verify_cited`, and
+the reply is built only from render tokens and citations, so credential-shaped
+placeholders or paths drop the item. Inline code spans (by backtick run length),
+fences (by character and length) and HTML comments are inert; indented code
+blocks are not. A term with several definition sites, a truncated or failed
+search, or an unreadable candidate is omitted or refuses. Line, item and byte
+bounds refuse. The header no longer names the Git commit and reads "Meaning
+inside the span `path:a-b` (AIRK, read from the working folder):".
+
 ## Decision A32: cite a versioned API declaration (Bearing N11)
 
 An explicit request to document one Rust field or setting adds the closed

@@ -454,6 +454,7 @@ requires_setting = "hooks.facts.proseInvariants"
 events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/api/errors.md"] }, observations = [{ path = "server/docs/api/errors.md", first_line = 33, last_line = 48 }] },
+    { name = "control", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/api/errors.md"] }, observations = [{ path = "server/docs/api/errors.md", first_line = 47, last_line = 48 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/api/errors.md"] } },
 ]
 
