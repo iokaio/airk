@@ -295,47 +295,33 @@ struct Evidence24 {
 /// Verified returned lines, by file.
 type Observed = BTreeMap<String, BTreeMap<u32, String>>;
 
-/// Physical lines, ignoring a trailing newline the same way the live-span reader does.
-fn physical_line_count(text: &str) -> usize {
-    if text.is_empty() {
-        return 0;
-    }
-    let newlines = text.bytes().filter(|&byte| byte == b'\n').count();
+/// The file's physical lines, split once and charged per line, ignoring a trailing newline the
+/// same way the live-span reader does.
+fn physical_lines<'t>(text: &'t str, budget: &ScanBudget<'_>) -> Option<Vec<&'t str>> {
+    let mut lines: Vec<&str> = text.split('\n').collect();
     if text.ends_with('\n') {
-        newlines
-    } else {
-        newlines + 1
+        lines.pop();
     }
-}
-
-fn line_text(text: &str, number: u32) -> Option<&str> {
-    let index = usize::try_from(number).ok()?.checked_sub(1)?;
-    let mut rest = text;
-    for _ in 0..index {
-        let newline = rest.find('\n')?;
-        rest = &rest[newline + 1..];
-    }
-    if rest.is_empty() && text.ends_with('\n') {
-        return None;
-    }
-    Some(rest.split('\n').next().unwrap_or(""))
+    budget.charge_matches(lines.len()).ok()?;
+    Some(lines)
 }
 
 /// Line numbers whose entire original text is one live Markdown span.
 /// An error from the reader means this file's evidence is unavailable.
-fn live_lines(text: &str, budget: &ScanBudget<'_>) -> Option<BTreeSet<usize>> {
-    let lines = physical_line_count(text);
-    if lines == 0 {
+fn live_lines(text: &str, lines: &[&str], budget: &ScanBudget<'_>) -> Option<BTreeSet<usize>> {
+    if lines.is_empty() {
         return None;
     }
-    let spans = live_spans(text.as_bytes(), 1..=lines, TextFormat::Markdown, budget).ok()?;
+    let spans = live_spans(text.as_bytes(), 1..=lines.len(), TextFormat::Markdown, budget).ok()?;
     let mut parts: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
-    for span in &spans {
+    for span in budget.iter(&spans) {
+        let span = span.ok()?;
         parts.entry(span.line).or_default().push(span.text);
     }
     let mut live = BTreeSet::new();
-    for (number, texts) in parts {
-        let original = line_text(text, u32::try_from(number).ok()?)?;
+    for item in budget.iter(parts) {
+        let (number, texts) = item.ok()?;
+        let original = lines.get(number.checked_sub(1)?)?;
         if texts.len() == 1 && texts[0] == original.trim_end_matches('\r') {
             live.insert(number);
         }
@@ -366,12 +352,13 @@ fn gather(
             continue;
         }
         let text = evidence.load(path).ok()??;
-        let live = live_lines(&text, budget)?;
+        let all = physical_lines(&text, budget)?;
+        let live = live_lines(&text, &all, budget)?;
         let is_log = path.ends_with(".log");
         let mut events = Vec::new();
         for item in budget.iter(lines) {
             let (&number, digest) = item.ok()?;
-            let line = line_text(&text, number)?;
+            let line = *all.get(usize::try_from(number).ok()?.checked_sub(1)?)?;
             if line_sha256(line) != *digest || line.len() > MAX_LINE_BYTES {
                 return None;
             }

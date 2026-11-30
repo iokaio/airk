@@ -2823,6 +2823,13 @@ the unchanged open N24 v2 positive row. Timestamps alone cannot supply it. The
 replay runner bounds composed sidecars separately from its pinned blob cap, so
 its combined fixture can exceed the pinned 8 MiB by the bounded sidecar amount.
 
+Phase 6C (A68 primitives). A returned line is evidence only when its whole
+text is one live span of the shared Markdown reader, so fenced, commented,
+quoted and hidden lines are skipped. Each file is split into lines once,
+charged per line, and every timestamp, counter and stated-offset number is
+parsed with checked arithmetic. An overflowing stated offset leaves the
+time evidence unresolved, and the hook stays silent.
+
 ## Decision A61: what a demo document needs and shows (Bearing N42)
 
 `hooks.facts.demoCheckpoints` is a repository and profile scoped switch, off by
