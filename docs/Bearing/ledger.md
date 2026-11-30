@@ -888,3 +888,13 @@ Report: `artifacts/bearing/returns/N33-fixture-copilot-1.report.md` (`7B51AA13�
 - **Limitation:** `changed_paths` is partial.
 
 Report: `artifacts/bearing/returns/N32-fixture-copilot-1.report.md` (`D0FCB7F8…`).
+
+**N40-fixture-claude-1 returned → verified.**
+
+- **Disagreement:** ServiceWire `README.md:103` says TCP is 13–47% faster. The headline chart in `docs/performance.md` (`images/performance.svg`) shows 14%, 44% and 41%.
+- **Cause, the inclusion rule:** the README takes the minimum and maximum over all 18 TCP cells (.NET 10, 8 and 4.8, Json included). The chart plots only the three non-Json .NET 10 benchmarks. Recomputing `(old-new)/old` gives 13.1% (TcpSimJson, .NET 8) and 47.3% (TcpRg, .NET 4.8).
+- **Rounding-only control:** "roughly 14x" against 13.8 and 13.9.
+
+The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N40-fixture-claude-1.report.md` (`64147B23…`).
+
+**Claude worker worktree.** The worker refused `git reset --keep` because it would have discarded its superseded C2 copies, and it asked first. The coordinator approved discarding them, because they are integrated as `996aa255` and the patch is retained. The exact commands were sent as dispatch `ctx_04475e2da319`.
