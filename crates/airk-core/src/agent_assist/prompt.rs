@@ -2064,13 +2064,40 @@ fn rollout_version(text: &str) -> bool {
     (2..=3).contains(&parts.len()) && parts.iter().all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// The distinct product versions a request names, in order.
+/// Words before a dotted number that make it a section, figure or other operand, not a version.
+const OPERAND_BEFORE: [&str; 13] =
+    ["section", "sections", "chapter", "step", "page", "figure", "fig", "table", "item", "clause", "appendix", "paragraph", "line"];
+/// Units after a dotted number that make it a quantity, not a version.
+const OPERAND_AFTER: [&str; 28] = [
+    "hours", "hour", "hrs", "h", "minutes", "minute", "min", "mins", "seconds", "second", "s", "ms", "days", "day", "weeks",
+    "week", "months", "gb", "mb", "kb", "gib", "mib", "percent", "%", "x", "times", "points", "cores",
+];
+
+/// The distinct product versions a request names, in order. A dotted number next to a section
+/// word or a unit is an operand, and any operand empties the list so no review is installed.
 fn request_versions(lower: &str) -> Vec<String> {
+    let words: Vec<&str> = lower
+        .split(|c: char| c.is_whitespace() || ",;:()[]`\"'!?".contains(c))
+        .filter(|w| !w.is_empty())
+        .collect();
     let mut found: Vec<String> = Vec::new();
-    for raw in lower.split(|c: char| c.is_whitespace() || ",;:()[]`\"'!?".contains(c)) {
-        let word = raw.trim_end_matches('.');
+    for (index, raw) in words.iter().enumerate() {
+        let word = raw.trim_end_matches('.').trim_end_matches('%');
+        let word = word.strip_prefix('§').unwrap_or(word);
         let word = word.strip_prefix('v').unwrap_or(word);
-        if rollout_version(word) && !found.iter().any(|v| v == word) {
+        if !rollout_version(word) {
+            continue;
+        }
+        let before = index.checked_sub(1).map(|i| words[i].trim_end_matches('.'));
+        let after = words.get(index + 1).map(|w| w.trim_end_matches('.'));
+        if raw.starts_with('§')
+            || raw.trim_end_matches('.').ends_with('%')
+            || before.is_some_and(|w| OPERAND_BEFORE.contains(&w))
+            || after.is_some_and(|w| OPERAND_AFTER.contains(&w))
+        {
+            return Vec::new();
+        }
+        if !found.iter().any(|v| v == word) {
             found.push(word.to_owned());
         }
     }
@@ -4354,6 +4381,9 @@ mod tests {
             "The note says 'review the 3.2 to 4.0 rollout'. Summarize it.",
             "We rolled 4.0 out over 3.2 last week. Review the changelog wording.",
             "Summarize the 3.2 to 4.0 rollout.",
+            "Review the rollout checklist in section 3.2, with a budget of 4.0 hours.",
+            "Check rollout compatibility of 2.1 with the 3.0 GB cache.",
+            "Review the rollout for 2.0 and §3.1.",
         ] {
             let (_, clues) = extract_prompt_with_detectors(prompt, &on);
             assert!(clues.rollout_versions().is_none(), "{prompt}");

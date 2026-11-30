@@ -78,8 +78,8 @@ fn a_guide_reports_order_pairings_caveats_and_failures() {
         "Rollout compatibility (AIRK, read from the working folder) for 4.0 and 3.2.1, from the document only:\n\
 - order: the document says no rollout order is required at `docs/upgrading-to-v4.md:5`.\n\
 - version pairings: a table at `docs/upgrading-to-v4.md:7-10` with 2 version rows and 2 version columns.\n\
-- rollback or replacement caveat naming both versions: `docs/upgrading-to-v4.md:21`.\n\
-- failure condition naming both versions: `docs/upgrading-to-v4.md:12`.\n\
+- unclassified references naming both versions with rollback or replacement wording: `docs/upgrading-to-v4.md:21`.\n\
+- unclassified references naming both versions with failure wording: `docs/upgrading-to-v4.md:12`.\n\
 These are the document's statements; the code paths they describe are not verified."
     );
     // No prose is quoted.
@@ -90,16 +90,16 @@ These are the document's statements; the code paths they describe are not verifi
 
 #[test]
 fn fenced_and_commented_order_lines_are_not_statements() {
-    let lines = statement_lines(GUIDE).unwrap();
+    let lines = statement_lines(GUIDE, &budget()).unwrap();
     let text: Vec<&str> = lines.iter().map(|(_, l)| l.as_str()).collect();
     assert!(!text.iter().any(|l| l.contains("servers first")), "{text:?}");
     assert!(!text.iter().any(|l| l.contains("clients first")), "{text:?}");
     // A shorter or different fence does not close an outer fence.
     let nested = "````md\n```\nUpgrade the hosts first.\n````\nok\n";
-    let lines = statement_lines(nested).unwrap();
+    let lines = statement_lines(nested, &budget()).unwrap();
     assert_eq!(lines.iter().map(|(n, l)| (*n, l.as_str())).collect::<Vec<_>>(), [(5, "ok")]);
     let spanning = "a <!-- open\nUpgrade the hosts first.\n--> b\n";
-    let lines: Vec<String> = statement_lines(spanning).unwrap().into_iter().map(|(_, l)| l).collect();
+    let lines: Vec<String> = statement_lines(spanning, &budget()).unwrap().into_iter().map(|(_, l)| l).collect();
     assert_eq!(lines, ["a ", "", " b"]);
 }
 
@@ -138,9 +138,10 @@ fn only_returned_lines_count() {
     let root = tree(GUIDE);
     // The order statement is outside the returned range.
     assert!(run(root.path(), &versions(), &[observed(DOC, GUIDE, 7, 21)], WORDING).is_none());
-    // Without the table rows, no table is cited.
-    let got = run(root.path(), &versions(), &[observed(DOC, GUIDE, 1, 8)], WORDING);
-    assert!(got.is_none_or(|g| !g.contains("version pairings")));
+    // Review follow-up 8: without the table rows, the order still delivers and no table is cited.
+    let got = run(root.path(), &versions(), &[observed(DOC, GUIDE, 1, 8)], WORDING).unwrap();
+    assert!(got.contains("no rollout order is required at `docs/upgrading-to-v4.md:5`."), "{got}");
+    assert!(!got.contains("version pairings"), "{got}");
 }
 
 #[test]
@@ -176,21 +177,21 @@ fn a_cancelled_scan_refuses() {
 }
 
 #[test]
-fn version_majors_are_read_from_dotted_versions_only() {
-    assert_eq!(majors("| 6.x client | 7.0 host | v6.0.1 |"), BTreeSet::from([6, 7]));
-    assert_eq!(majors("net8.0 and 1.5x faster, port 8080, ISO 9001"), BTreeSet::new());
-    assert_eq!(majors("(7.0.0) and 6.0"), BTreeSet::from([6, 7]));
+fn versions_are_read_from_dotted_tokens_only() {
+    let parts = |line: &str| super::versions(line, &budget()).unwrap().into_iter().map(|v| v.join(".")).collect::<Vec<_>>();
+    assert_eq!(parts("| 6.x client | 7.0 host | v6.0.1 |"), ["6.x", "7.0", "6.0.1"]);
+    assert!(parts("net8.0 and 1.5x faster, port 8080, ISO 9001, 1.2.3.4.5").is_empty());
+    assert_eq!(parts("(7.0.0) and 6.0."), ["7.0.0", "6.0"]);
 }
 
 #[test]
 fn negated_caveats_and_failures_are_not_cited() {
-    let text = GUIDE.replace(
-        "A strict serializer on a 3.x client may fail to read the 4.0 status map.",
-        "A 3.x client will not fail against a 4.0 server.",
-    );
-    let root = tree(&text);
-    let got = run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).unwrap();
-    assert!(!got.contains("failure condition"), "{got}");
+    for line in ["A 3.x client will not fail against a 4.0 server.", "3.x clients can’t fail when talking to a 4.0 host."] {
+        let text = GUIDE.replace("A strict serializer on a 3.x client may fail to read the 4.0 status map.", line);
+        let root = tree(&text);
+        let got = run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).unwrap();
+        assert!(!got.contains("failure wording"), "{got}");
+    }
 }
 
 #[test]
@@ -227,4 +228,135 @@ fn hidden_markup_and_uncertain_front_matter_refuse() {
     let root = tree(&text);
     let got = run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).unwrap();
     assert!(got.contains("required at `docs/upgrading-to-v4.md:8`."), "{got}");
+}
+
+// Review blocker 1: a negated order statement refuses rather than reversing the advice.
+#[test]
+fn negated_order_statements_refuse() {
+    for line in [
+        "You cannot upgrade 3.x and 4.0 peers in any order.",
+        "No need to upgrade the servers first.",
+        "You can’t upgrade in whatever order you like.",
+    ] {
+        let text = GUIDE.replace("You can upgrade in any order. There is no flag day.", line);
+        let root = tree(&text);
+        assert!(run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).is_none(), "{line}");
+    }
+}
+
+// Review blocker 2: an order rule scoped to another release line or product version refuses.
+#[test]
+fn order_statements_for_other_versions_refuse() {
+    for line in [
+        "During the 3.9 to 4.9 pilot you could upgrade in any order.",
+        "Moving from 2.x to 3.x can happen in any order.",
+    ] {
+        let text = GUIDE.replace("You can upgrade in any order. There is no flag day.", line);
+        let root = tree(&text);
+        assert!(run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).is_none(), "{line}");
+    }
+    // A version sharing a requested major but not its numbers anywhere in the read refuses.
+    let text = format!("{GUIDE}The archived 4.9 notes still apply.\n");
+    let root = tree(&text);
+    assert!(run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).is_none());
+}
+
+// Review blocker 3: only a verified pairing table counts.
+#[test]
+fn unverified_tables_are_not_pairings() {
+    let root = tree(GUIDE);
+    // The separator line was not returned.
+    let split = [observed(DOC, GUIDE, 1, 7), observed(DOC, GUIDE, 9, 21)];
+    let got = run(root.path(), &versions(), &split, WORDING).unwrap();
+    assert!(!got.contains("version pairings"), "{got}");
+    for (from, to) in [
+        // A benchmark table names versions but no producer or consumer role.
+        ("| Server \\ Client | 3.x client | 4.0 client |", "| Benchmark | 3.x | 4.0 |"),
+        // A separator of another width.
+        ("|---|---|---|", "|---|---|"),
+        // A separator that is not a separator row.
+        ("|---|---|---|", "| --- | n/a | --- |"),
+    ] {
+        let text = GUIDE.replace(from, to);
+        let root = tree(&text);
+        let got = run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).unwrap();
+        assert!(!got.contains("version pairings"), "{to}: {got}");
+    }
+}
+
+// Review blocker 4: inert markup is never evidence.
+#[test]
+fn inert_markup_is_not_evidence() {
+    // An indented four-backtick line does not close the outer fence.
+    let text = GUIDE.replace("```text\nUpgrade the servers first.\n```", "````text\n    ````\nUpgrade the servers first.\n````");
+    let root = tree(&text);
+    assert!(run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).is_some());
+    for inert in [
+        "    Upgrade the servers first.",
+        "\tUpgrade the servers first.",
+        "> Upgrade the servers first.",
+        "Write `upgrade the servers first` in the template.",
+    ] {
+        let text = format!("{GUIDE}\n{inert}\n");
+        let root = tree(&text);
+        let got = run(root.path(), &versions(), &[whole(DOC, &text)], WORDING);
+        assert!(got.is_some_and(|g| g.contains("no rollout order is required")), "{inert}");
+    }
+    let text = format!("+++\ntitle = \"guide\"\n+++\n{GUIDE}");
+    let root = tree(&text);
+    assert!(run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).is_none());
+}
+
+// Review blocker 5: long lines and version floods are bounded, charged and cancellable.
+#[test]
+fn long_lines_and_version_floods_refuse_quickly() {
+    let started = std::time::Instant::now();
+    // A long dotted chain under the line limit is read once and is not a version.
+    let chain = format!("net{}", ".1".repeat(MAX_LINE / 3));
+    let text = format!("{GUIDE}{chain}\n");
+    let root = tree(&text);
+    assert!(run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).is_some());
+    for text in [format!("{GUIDE}net{}\n", ".1".repeat(MAX_LINE)), format!("{GUIDE}{}\n", "x".repeat(MAX_LINE + 1))] {
+        let root = tree(&text);
+        assert!(run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).is_none());
+    }
+    let flood: String = (10..2010).map(|n| format!("{n}.x ")).collect();
+    let text = format!("{GUIDE}{}", format!("{flood}\n").repeat(40));
+    let root = tree(&text);
+    let tight = ScanBudget::new(StopToken::new(&NEVER, None), ScanLimits { matches: 10_000, bytes: SCAN.bytes });
+    let request = Request { versions: &versions(), returned: &[whole(DOC, &text)], wording: WORDING };
+    assert!(prepare(root.path(), &request, &tight).is_none());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
+static NEVER: AtomicBool = AtomicBool::new(false);
+
+// Review blocker 6: caveat and failure lines are unclassified references, never findings.
+#[test]
+fn caveat_and_failure_lines_are_unclassified_references() {
+    let text = GUIDE.replace(
+        "Replacing a 4.0 server with a 3.x server on the same endpoint while clients are connected drops sessions.",
+        "Replacing a 4.0 server with a 3.x server works normally.",
+    );
+    let root = tree(&text);
+    let got = run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).unwrap();
+    assert!(got.contains("unclassified references naming both versions with rollback or replacement wording"), "{got}");
+    for claim in ["caveat:", "failure condition", "will break", "unsafe"] {
+        assert!(!got.contains(claim), "{claim}: {got}");
+    }
+}
+
+// Review follow-up 9: a compatible guide with a retired peer gives no spurious blocker, and two
+// releases of one major refuse.
+#[test]
+fn a_compatible_guide_reports_no_blocker_and_same_major_refuses() {
+    let text = "# Upgrading to 4.0\n\nYou can upgrade in any order.\n\nThe 3.x clients are retired once every 4.0 host is live.\n";
+    let root = tree(text);
+    let got = run(root.path(), &versions(), &[whole(DOC, text)], WORDING).unwrap();
+    assert!(!got.contains("unclassified"), "{got}");
+    assert!(!got.contains("requires a rollout order"), "{got}");
+    let same = ["2.1.0".to_owned(), "2.2.0".to_owned()];
+    let text = "# 2.2.0\n\nYou can upgrade 2.1.0 and 2.2.0 in any order.\n";
+    let root = tree(text);
+    assert!(run(root.path(), &same, &[whole(DOC, text)], WORDING).is_none());
 }

@@ -755,7 +755,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.expectationSources. After an explicit request to update a failing expectation, reading a Rust or C# test span with an assertion lists, with path:line, the function under test, independent Markdown, JSON or YAML sources holding the expected values, and same-source items. Generated or test files do not count. With none, it says so.
 - hooks.facts.revertedChange. After an explicit restore request naming a commit and a verified source read, show a proved revert, the remaining source hunk and visible prerequisites.
 - hooks.facts.findingReview. Re-review a named witness at two revisions and compare recorded runs on matching clean commits.
-- hooks.facts.rolloutCompatibility. After an explicit rollout or compatibility review naming two versions, reading a Markdown guide cites, by path:line, its rollout-order statements, a version pairing table and rollback, replacement or failure lines naming both versions. Conflicting order statements get nothing. The code is not verified and no prose is quoted.
+- hooks.facts.rolloutCompatibility. After an explicit rollout or compatibility review naming two versions, reading a Markdown guide cites, by path:line, its rollout-order statements, a verified version pairing table, and lines naming both versions with rollback or failure wording as unclassified references. Negated, conflicting or other-version order statements get nothing. The code is not verified and no prose is quoted.
 
 ## settings-hook-evidence-facts
 title: Which evidence and measurement hook facts can I turn on?

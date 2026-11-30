@@ -2,23 +2,26 @@
 //! N4, decision A67: what a rollout guide says about two versions before a compatibility finding.
 //!
 //! After an explicit rollout or compatibility review that names exactly two product versions and
-//! a completed read of a Markdown guide, the returned lines are scanned for four closed kinds of
+//! a completed read of a Markdown guide, the returned lines are scanned for closed kinds of
 //! statement, each cited by line:
 //!
 //! - **order**: "in any order", "in whatever order", "no flag day" or "nothing has to move in
 //!   lockstep" say no rollout order is required; "upgrade the hosts first", "must be upgraded
-//!   first", "before upgrading the clients" or a flag day say one is. Both kinds refuse.
-//! - **pairing table**: a Markdown table whose header cells and first-column cells each name both
-//!   requested major versions (`6.x`, `7.0`).
-//! - **rollback caveat**: a line that names both majors with replace, downgrade, roll back, back
-//!   out or revert.
-//! - **failure condition**: a line that names both majors with fail, break or reject.
+//!   first", "before upgrading the clients" or a flag day say one is. Both kinds, a negated
+//!   order line, or an order line naming a version other than the requested ones refuse.
+//! - **pairing table**: a verified Markdown table (returned, contiguous header, separator and
+//!   rows of one width) whose header and first-column cells pair a host, server, client, reader,
+//!   writer, producer or consumer role with each requested version.
+//! - **unclassified references**: unnegated lines naming both requested versions with rollback
+//!   or replacement wording, or with failure wording. They are references, not findings.
 //!
-//! Front matter, fenced code and HTML comments are not statements; unclosed front matter or
-//! markup that hides text refuses the document. Fenced code and HTML comments are not statements, and a negated caveat or failure line is not
-//! cited. The guide must name both requested majors on its returned lines and state an order;
-//! otherwise nothing is delivered. The fact reports what the document says, never that the code
-//! behaves that way, and it quotes no prose.
+//! Only visible prose is evidence: front matter, fenced code (closed only by its own character
+//! and at least its length, indented at most three spaces), indented code, block quotes, inline
+//! code spans and HTML comments are dropped. Unclosed or TOML front matter, markup that hides
+//! text, an overlong line, or a version that shares a requested major but not its numbers (an
+//! older or other release line) refuses the document. Every line, version token and table row is
+//! charged to the scan budget, which also checks cancellation. The fact reports what the document
+//! says, never that the code behaves that way, and it quotes no prose.
 
 use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
@@ -34,8 +37,10 @@ use tokio::time::Instant;
 
 /// Cited lines per statement kind; more refuses rather than truncates.
 const MAX_CITED: usize = 6;
+/// A longer line refuses the document.
+const MAX_LINE: usize = 16 * 1024;
 const READ_LIMITS: ReadLimits = ReadLimits { files: 1, file_bytes: MAX_DOC_BYTES, total_bytes: MAX_DOC_BYTES };
-const SCAN: ScanLimits = ScanLimits { matches: 64 * 1024, bytes: MAX_DOC_BYTES as usize };
+const SCAN: ScanLimits = ScanLimits { matches: 256 * 1024, bytes: 3 * MAX_DOC_BYTES as usize };
 
 const ORDER_FREE: [&str; 5] = ["in any order", "in whatever order", "no flag day", "nothing has to move in lockstep", "order does not matter"];
 const ORDER_REQUIRED: [&str; 9] = [
@@ -51,7 +56,14 @@ const ORDER_REQUIRED: [&str; 9] = [
 ];
 const CAVEATS: [&str; 8] = ["replace", "replacing", "downgrade", "roll back", "rollback", "back out", "revert", "rolled back"];
 const FAILURES: [&str; 6] = ["fail", "fails", "break", "breaks", "reject", "rejects"];
-const NEGATIONS: [&str; 6] = ["not", "never", "no", "cannot", "doesn't", "won't"];
+const NEGATIONS: [&str; 19] = [
+    "not", "no", "never", "nor", "without", "cannot", "can't", "cant", "don't", "doesn't", "didn't", "won't", "isn't",
+    "aren't", "shouldn't", "needn't", "mustn't", "couldn't", "wouldn't",
+];
+const ROLES: [&str; 14] = [
+    "host", "hosts", "server", "servers", "client", "clients", "reader", "readers", "writer", "writers", "producer",
+    "producers", "consumer", "consumers",
+];
 
 fn words(line: &str) -> Vec<String> {
     line.to_ascii_lowercase()
@@ -62,69 +74,96 @@ fn words(line: &str) -> Vec<String> {
         .collect()
 }
 
-/// The majors of the dotted versions on a line (`6.x`, `7.0`, `v6.0.1`), each read once. A
-/// version ends at a non-alphanumeric character, so `1.5x` and `net8.0` are not versions.
-fn majors(line: &str) -> BTreeSet<u32> {
+fn negated(text: &str) -> bool {
+    words(text).iter().any(|w| NEGATIONS.contains(&w.as_str()))
+}
+
+/// The dotted version tokens on a line (`6.x`, `7.0`, `v6.0.1`), as their parts. One linear walk:
+/// every maximal run of letters, digits and dots is read once, and each run with a dot is charged.
+/// `net8.0`, `1.5x` and `1.2.3.4.5` are not versions.
+fn versions(line: &str, budget: &ScanBudget<'_>) -> Option<Vec<Vec<String>>> {
     let bytes = line.as_bytes();
-    let mut out = BTreeSet::new();
+    let mut out = Vec::new();
     let mut i = 0;
     while i < bytes.len() {
-        let start = i;
-        while i < bytes.len() && bytes[i].is_ascii_alphanumeric() {
-            i += 1;
-        }
-        if i == start {
+        if !bytes[i].is_ascii_alphanumeric() {
             i += 1;
             continue;
         }
-        let head = line[start..i].strip_prefix('v').unwrap_or(&line[start..i]);
-        let major_ok = (1..=4).contains(&head.len()) && head.bytes().all(|b| b.is_ascii_digit());
-        let preceded = start > 0 && bytes[start - 1] == b'.';
-        let mut parts = 0;
-        let mut end = i;
-        while end < bytes.len() && bytes[end] == b'.' {
-            let part = end + 1;
-            let mut k = part;
-            while k < bytes.len() && bytes[k].is_ascii_alphanumeric() {
-                k += 1;
-            }
-            let text = &line[part..k];
-            let ok = text == "x" || (1..=4).contains(&text.len()) && text.bytes().all(|b| b.is_ascii_digit());
-            if !ok {
-                break;
-            }
-            parts += 1;
-            end = k;
+        let start = i;
+        while i < bytes.len() && (bytes[i].is_ascii_alphanumeric() || bytes[i] == b'.') {
+            i += 1;
         }
-        if major_ok && !preceded && parts >= 1 {
-            if let Ok(major) = head.parse() {
-                out.insert(major);
-            }
-            i = end;
+        let run = line[start..i].trim_end_matches('.');
+        if !run.contains('.') {
+            continue;
+        }
+        budget.charge_matches(1).ok()?;
+        let parts: Vec<&str> = run.split('.').collect();
+        let head = parts[0].strip_prefix('v').unwrap_or(parts[0]);
+        let digits = |p: &str| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit());
+        if (2..=4).contains(&parts.len()) && digits(head) && parts[1..].iter().all(|p| *p == "x" || digits(p)) {
+            out.push(std::iter::once(head).chain(parts[1..].iter().copied()).map(str::to_owned).collect());
         }
     }
-    out
+    Some(out)
 }
 
-fn major_of(version: &str) -> Option<u32> {
-    version.split('.').next()?.parse().ok()
+/// Whether a version token names the requested version: equal parts up to the shorter, or `x`.
+fn names(token: &[String], requested: &[&str]) -> bool {
+    for (part, wanted) in token.iter().zip(requested) {
+        if part == "x" {
+            return true;
+        }
+        if part != wanted {
+            return false;
+        }
+    }
+    true
 }
 
-/// The fence a line opens: its character and length.
+/// The requested versions a line names (by index), or `None` when it names a version that shares
+/// a requested major but not its numbers.
+fn named(tokens: &[Vec<String>], requested: &[Vec<&str>; 2]) -> Option<[bool; 2]> {
+    let mut hit = [false; 2];
+    for token in tokens {
+        for (index, wanted) in requested.iter().enumerate() {
+            if names(token, wanted) {
+                hit[index] = true;
+            } else if token[0] == wanted[0] {
+                return None;
+            }
+        }
+    }
+    Some(hit)
+}
+
+/// Leading indentation in columns, a tab counting four.
+fn indent(line: &str) -> usize {
+    line.chars().take_while(|c| matches!(c, ' ' | '\t')).map(|c| if c == '\t' { 4 } else { 1 }).sum()
+}
+
+/// The fence a line opens or closes: its character and length, indented at most three columns.
 fn fence_of(line: &str) -> Option<(char, usize)> {
+    if indent(line) > 3 {
+        return None;
+    }
     let trimmed = line.trim_start();
     let first = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
     let count = trimmed.chars().take_while(|c| *c == first).count();
     (count >= 3).then_some((first, count))
 }
 
-/// Lines of a closed front-matter block at the top of the file; `None` when it is unclosed.
+/// Lines of a closed YAML front-matter block at the top of the file; `None` when it is unclosed
+/// or in another format.
 fn front_matter(text: &str) -> Option<usize> {
     let mut lines = text.lines();
-    if lines.next().map(|l| l.trim_start_matches('\u{feff}').trim_end()) != Some("---") {
-        return Some(0);
+    let first = lines.next().map(|l| l.trim_start_matches('\u{feff}').trim_end());
+    match first {
+        Some("+++") => None,
+        Some("---") => lines.position(|l| matches!(l.trim_end(), "---" | "...")).map(|at| at + 2),
+        _ => Some(0),
     }
-    lines.position(|l| matches!(l.trim_end(), "---" | "...")).map(|at| at + 2)
 }
 
 /// Whether a line carries markup that hides it from a reader.
@@ -133,16 +172,52 @@ fn hidden(line: &str) -> bool {
     ["aria-hidden", " hidden>", " hidden ", " hidden=", "display:none", "display: none"].iter().any(|cue| lower.contains(cue))
 }
 
-/// Markdown lines outside front matter and fences (closed only by the opener's character and
-/// length), with HTML comments removed; a comment may span lines. Unclosed front matter, or
-/// markup that hides text, refuses the whole document.
-fn statement_lines(text: &str) -> Option<Vec<(u32, String)>> {
+/// Text outside inline code spans: a run of backticks closes only at a run of the same length; an
+/// unmatched run is literal.
+fn without_code_spans(text: &str) -> String {
+    let mut out = String::new();
+    let mut rest = text;
+    while let Some(open) = rest.find('`') {
+        out.push_str(&rest[..open]);
+        let run = rest[open..].chars().take_while(|c| *c == '`').count();
+        let after = &rest[open + run..];
+        let mut search = after;
+        let mut close = None;
+        while let Some(at) = search.find('`') {
+            let len = search[at..].chars().take_while(|c| *c == '`').count();
+            let offset = after.len() - search.len() + at;
+            if len == run {
+                close = Some(offset + len);
+                break;
+            }
+            search = &search[at + len..];
+        }
+        match close {
+            Some(end) => {
+                out.push(' ');
+                rest = &after[end..];
+            }
+            None => {
+                out.push_str(&rest[open..open + run]);
+                rest = after;
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Visible Markdown prose: lines outside front matter, fences, indented code and block quotes,
+/// with HTML comments (which may span lines) and inline code spans removed. Every line is charged.
+fn statement_lines(text: &str, budget: &ScanBudget<'_>) -> Option<Vec<(u32, String)>> {
     let skip = front_matter(text)?;
     let mut fence: Option<(char, usize)> = None;
     let mut comment = false;
     let mut out = Vec::new();
     for (index, line) in text.lines().enumerate().skip(skip) {
-        if hidden(line) {
+        budget.charge_matches(1).ok()?;
+        budget.charge_bytes(line.len()).ok()?;
+        if line.len() > MAX_LINE || hidden(line) {
             return None;
         }
         if !comment {
@@ -157,6 +232,9 @@ fn statement_lines(text: &str) -> Option<Vec<(u32, String)>> {
                 }
                 (Some(_), _) => continue,
                 (None, None) => {}
+            }
+            if indent(line) > 3 || line.trim_start().starts_with('>') {
+                continue;
             }
         }
         let mut visible = String::new();
@@ -179,14 +257,81 @@ fn statement_lines(text: &str) -> Option<Vec<(u32, String)>> {
                 }
             }
         }
-        out.push((index as u32 + 1, visible));
+        out.push((index as u32 + 1, without_code_spans(&visible)));
     }
     Some(out)
 }
 
-fn first_cell(line: &str) -> Option<&str> {
-    let inner = line.trim().strip_prefix('|')?;
-    Some(inner.split('|').next()?.trim())
+/// The cells of a pipe table row; escaped pipes are not supported.
+fn cells(line: &str) -> Option<Vec<&str>> {
+    let inner = line.trim().strip_prefix('|')?.strip_suffix('|')?;
+    (!inner.contains("\\|")).then(|| inner.split('|').map(str::trim).collect())
+}
+
+fn separator(cell: &str) -> bool {
+    let dashes = cell.trim_start_matches(':').trim_end_matches(':');
+    dashes.len() >= 3 && dashes.bytes().all(|b| b == b'-')
+}
+
+/// A role cell: it names a host, server, client, reader, writer, producer or consumer, and its
+/// versions name exactly one requested version.
+fn role_cell(cell: &str, requested: &[Vec<&str>; 2], budget: &ScanBudget<'_>) -> Option<Option<usize>> {
+    let tokens = versions(cell, budget)?;
+    let Some(hit) = named(&tokens, requested) else {
+        return Some(None);
+    };
+    let role = words(cell).iter().any(|w| ROLES.contains(&w.as_str()));
+    Some(match hit {
+        [true, false] if role && tokens.len() == 1 => Some(0),
+        [false, true] if role && tokens.len() == 1 => Some(1),
+        _ => None,
+    })
+}
+
+/// A verified pairing table starting at `index`: header, separator and at least two rows, all
+/// returned and contiguous in the file, of one width, whose header and first-column role cells
+/// cover both requested versions. Returns the last line index, rows and version columns.
+fn table_at(
+    lines: &[(u32, String)],
+    index: usize,
+    seen: &BTreeSet<u32>,
+    requested: &[Vec<&str>; 2],
+    budget: &ScanBudget<'_>,
+) -> Option<Option<(usize, usize, usize)>> {
+    let (number, header) = &lines[index];
+    let Some(head) = cells(header) else { return Some(None) };
+    let contiguous = |at: usize| {
+        lines.get(at).is_some_and(|(n, _)| *n == number + (at - index) as u32 && seen.contains(n))
+    };
+    let separated = contiguous(index + 1)
+        && cells(&lines[index + 1].1).is_some_and(|sep| sep.len() == head.len() && sep.iter().all(|c| separator(c)));
+    if !separated || head.len() < 3 {
+        return Some(None);
+    }
+    let mut columns = [false; 2];
+    let mut versioned = 0;
+    for cell in &head[1..] {
+        if let Some(at) = role_cell(cell, requested, budget)? {
+            columns[at] = true;
+            versioned += 1;
+        }
+    }
+    let mut rows = [false; 2];
+    let mut count = 0;
+    let mut at = index + 2;
+    while contiguous(at) {
+        budget.charge_matches(1).ok()?;
+        let Some(row) = cells(&lines[at].1) else { break };
+        if row.len() != head.len() {
+            return Some(None);
+        }
+        if let Some(which) = role_cell(row[0], requested, budget)? {
+            rows[which] = true;
+        }
+        count += 1;
+        at += 1;
+    }
+    Some((columns == [true, true] && rows == [true, true] && count >= 2).then_some((at - 1, count, versioned)))
 }
 
 #[derive(Default)]
@@ -198,8 +343,8 @@ struct Found {
     failures: Vec<u32>,
 }
 
-/// One pass over the returned statement lines.
-fn scan(lines: &[(u32, String)], seen: &BTreeSet<u32>, wanted: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option<(Found, bool)> {
+/// One pass over the returned statement lines; `None` refuses the document.
+fn scan(lines: &[(u32, String)], seen: &BTreeSet<u32>, requested: &[Vec<&str>; 2], budget: &ScanBudget<'_>) -> Option<(Found, bool)> {
     let mut found = Found::default();
     let mut both_named = false;
     let mut index = 0;
@@ -210,43 +355,44 @@ fn scan(lines: &[(u32, String)], seen: &BTreeSet<u32>, wanted: &BTreeSet<u32>, b
             index += 1;
             continue;
         }
-        let lower = line.to_ascii_lowercase().replace(['’', '‘'], "'");
-        let line_majors = majors(line);
-        let names_both = wanted.is_subset(&line_majors);
+        budget.charge_bytes(line.len()).ok()?;
+        let tokens = versions(line, budget)?;
+        let hit = named(&tokens, requested)?;
+        let names_both = hit == [true, true];
         both_named |= names_both;
-        // A pairing table: a header row naming both majors, a separator, and rows whose first
-        // cells name both majors between them.
-        if line.trim_start().starts_with('|') && names_both && found.table.is_none() {
-            let separator = lines.get(index + 1).is_some_and(|(_, l)| l.trim().starts_with('|') && l.contains("---"));
-            let mut rows = Vec::new();
-            let mut end = index + 2;
-            while separator && end < lines.len() && lines[end].1.trim_start().starts_with('|') && seen.contains(&lines[end].0) {
-                rows.push(&lines[end].1);
-                end += 1;
-            }
-            let row_majors: BTreeSet<u32> = rows.iter().filter_map(|row| first_cell(row)).flat_map(majors).collect();
-            if separator && rows.len() >= 2 && wanted.is_subset(&row_majors) {
-                let columns = line.matches('|').count().saturating_sub(2);
-                found.table = Some((*number, lines[end - 1].0, rows.len(), columns));
-                index = end;
+        if line.trim_start().starts_with('|') {
+            if found.table.is_none()
+                && let Some((last, rows, columns)) = table_at(lines, index, seen, requested, budget)?
+            {
+                found.table = Some((*number, lines[last].0, rows, columns));
+                index = last + 1;
                 continue;
             }
+            index += 1;
+            continue;
         }
-        let line_words = words(line);
-        let negated = line_words.iter().any(|w| NEGATIONS.contains(&w.as_str()));
-        // Both kinds are read independently, so one line saying both refuses.
-        if ORDER_FREE.iter().any(|phrase| lower.contains(phrase)) {
-            found.order_free.push(*number);
+        let lower = line.to_ascii_lowercase().replace(['’', '‘'], "'");
+        let free = ORDER_FREE.iter().any(|phrase| lower.contains(phrase));
+        let required = ORDER_REQUIRED.iter().any(|phrase| lower.contains(phrase))
+            || lower.contains("flag day") && !lower.contains("no flag day");
+        if free || required {
+            // An order line must be unnegated (beyond the phrase "no flag day") and name no
+            // version other than the requested ones.
+            let other = tokens.iter().any(|t| !requested.iter().any(|wanted| names(t, wanted)));
+            if negated(&lower.replace("no flag day", " ")) || other {
+                return None;
+            }
+            if free {
+                found.order_free.push(*number);
+            }
+            if required {
+                found.order_required.push(*number);
+            }
         }
-        if ORDER_REQUIRED.iter().any(|phrase| lower.contains(phrase))
-            || lower.contains("flag day") && !lower.contains("no flag day")
-        {
-            found.order_required.push(*number);
-        }
-        if names_both && !negated {
+        if names_both && !negated(&lower) {
             if CAVEATS.iter().any(|cue| lower.contains(cue)) {
                 found.caveats.push(*number);
-            } else if line_words.iter().any(|w| FAILURES.contains(&w.as_str())) {
+            } else if words(&lower).iter().any(|w| FAILURES.contains(&w.as_str())) {
                 found.failures.push(*number);
             }
         }
@@ -262,8 +408,9 @@ struct Request<'a> {
 }
 
 fn prepare(root: &Path, request: &Request<'_>, budget: &ScanBudget<'_>) -> Option<VerifiedFact> {
-    let wanted: BTreeSet<u32> = request.versions.iter().map(|v| major_of(v)).collect::<Option<_>>()?;
-    if wanted.len() != 2 {
+    let requested: [Vec<&str>; 2] = [request.versions[0].split('.').collect(), request.versions[1].split('.').collect()];
+    // Two releases of one major cannot be told apart by this reader (recorded in A67).
+    if requested[0][0] == requested[1][0] {
         return None;
     }
     let returned = request.returned;
@@ -273,8 +420,8 @@ fn prepare(root: &Path, request: &Request<'_>, budget: &ScanBudget<'_>) -> Optio
     let text = evidence.load(&path).ok()??;
     budget.charge_bytes(text.len()).ok()?;
     let seen = generated::observed_lines(&text, &observed)?;
-    let lines = statement_lines(&text)?;
-    let (found, both_named) = scan(&lines, &seen, &wanted, budget)?;
+    let lines = statement_lines(&text, budget)?;
+    let (found, both_named) = scan(&lines, &seen, &requested, budget)?;
     let order_known = !found.order_free.is_empty() || !found.order_required.is_empty();
     let conflicting = !found.order_free.is_empty() && !found.order_required.is_empty();
     let over = [&found.order_free, &found.order_required, &found.caveats, &found.failures].iter().any(|v| v.len() > MAX_CITED);
@@ -331,12 +478,12 @@ fn render(wording: &Wording, path: &str, versions: &[String; 2], found: &Found) 
         t.literal(" version columns.")?;
     }
     if !found.caveats.is_empty() {
-        t.literal("\n- rollback or replacement caveat naming both versions: ")?;
+        t.literal("\n- unclassified references naming both versions with rollback or replacement wording: ")?;
         list(&mut t, &found.caveats)?;
         t.literal(".")?;
     }
     if !found.failures.is_empty() {
-        t.literal("\n- failure condition naming both versions: ")?;
+        t.literal("\n- unclassified references naming both versions with failure wording: ")?;
         list(&mut t, &found.failures)?;
         t.literal(".")?;
     }

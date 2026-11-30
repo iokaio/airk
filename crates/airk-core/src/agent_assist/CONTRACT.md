@@ -3109,49 +3109,79 @@ request that names exactly two distinct dotted product versions (two or three
 numeric parts) and one direct sentence that opens with review, check, assess,
 audit or evaluate (after an optional please, can you or could you) and names
 rollout, rolling, compatibility, rollback, downgrade, roll out, roll back or
-upgrade order. A sentence with a negation (typographic apostrophes read as
-straight ones) is not a request, and quoted or reported words never reach the
-detector (A64). An older service rejects the value and fails open. The event
-and reply fields and the persisted session format are unchanged. The two
-versions are an A64 `RolloutReview` task slot for the turn and working root,
-closed by an edit, new prompt or compaction.
+upgrade order. A dotted number after a section, chapter, step, page, figure,
+table, item, clause, appendix, paragraph or line word, after `§`, or before a
+time, size, percent or count unit is an operand, and any operand sets no
+intent. A sentence with a negation (typographic apostrophes read as straight
+ones) is not a request, and quoted or reported words never reach the detector
+(A64). An older service rejects the value and fails open. The event and reply
+fields and the persisted session format are unchanged. The two versions are an
+A64 `RolloutReview` task slot for the turn and working root, closed by an
+edit, new prompt or compaction.
 
 After the intent and a completed read of a Markdown file, the hook loads that
-file through `Evidence` and scans only its returned lines, outside closed front
-matter, code fences (closed only by the opener's character and at least its
-length) and HTML comments, under one `Resolution` with a charged, cancellable
-scan. Unclosed front matter, or a line with `aria-hidden`, a `hidden`
-attribute or `display: none`, refuses the document. It finds
-four closed kinds of statement:
+file through `Evidence` and scans only its returned lines under one
+`Resolution`. Only visible prose is evidence: closed YAML front matter, code
+fences (opened and closed with at most three columns of indentation, closed
+only by the opener's character and at least its length), indented code, block
+quotes, inline code spans (closed only by a backtick run of the same length)
+and HTML comments are dropped. Unclosed or TOML front matter, a line longer
+than 16 KiB, or a line with `aria-hidden`, a `hidden` attribute or
+`display: none` refuses the document. Every line, every dotted run (read once,
+linearly) and every table row is charged to the scan budget, and each charge
+checks cancellation and the deadline.
+
+A version token is a dotted run of two to four parts whose first part (after an
+optional `v`) and later parts are one to four digits or `x`; `net8.0`, `1.5x`
+and longer chains are not versions. A token names a requested version when
+their parts agree up to the shorter, or up to an `x`. A returned line with a
+token that shares a requested major but not its numbers (an older or other
+release line such as 7.9 for 7.0) refuses the document. It finds:
 
 - order: "in any order", "in whatever order", "no flag day", "nothing has to
   move in lockstep" or "order does not matter" say no order is required;
   "upgrade the hosts (clients, servers) first", "must be upgraded first",
-  "before upgrading the clients" or an unnegated "flag day" say one is;
-- a version pairing table: a Markdown header row naming both requested majors,
-  a separator, and at least two returned rows whose first cells name both;
-- a rollback or replacement caveat: an unnegated line naming both majors with
-  replace, downgrade, roll back, rollback, back out or revert;
-- a failure condition: an unnegated line naming both majors with fail, break
-  or reject.
+  "before upgrading the clients" or a "flag day" other than "no flag day" say
+  one is. An order line with a negation (beyond "no flag day") or naming any
+  version other than the requested ones refuses the document;
+- a version pairing table, only when verified: a header, a separator whose
+  cells are all dash runs, and at least two body rows, all returned and
+  contiguous in the file and of one cell count, where header cells and
+  first-column cells each pair a host, server, client, reader, writer,
+  producer or consumer role with exactly one requested version and together
+  cover both. Other tables are not evidence;
+- unclassified references: unnegated lines naming both requested versions
+  with rollback or replacement wording (replace, downgrade, roll back, back
+  out, revert), or else with failure wording (fail, break, reject). They are
+  rendered as references with that wording, never as a caveat or a failure
+  finding.
 
-A major is read from a dotted version token (`6.x`, `7.0`, `v6.0.1`) that ends
-at a non-alphanumeric character, so `net8.0` and `1.5x` are not versions.
-Delivery needs both majors on a returned line and an order statement; both
-order kinds, more than 6 lines of one kind, a stale, unreadable or over-bound
-file, a cancelled scan or a closed window deliver nothing. The fact names the
-two versions as guarded values and cites each statement by `path:line` (the
-table by its range, with row and column counts) through `render_token` and
-`render_citation`. It quotes no prose, says the statements are the document's
-and that the code paths they describe are not verified, and never orders
-operator steps. Admission accepts a `VerifiedFact` only and rechecks the slot.
+Delivery needs both requested versions on one returned line and an order
+statement; both order kinds, more than 6 lines of one kind, two requested
+versions of one major, a stale, unreadable or over-bound file, a cancelled scan
+or a closed window deliver nothing. The fact names the two versions as guarded
+values and cites each statement by `path:line` (the table by its range, with
+row and column counts) through `render_token` and `render_citation`. It quotes
+no prose, says the statements are the document's and that the code paths they
+describe are not verified, and never orders operator steps. Admission accepts a
+`VerifiedFact` only and rechecks the slot.
 
 Recorded exceptions: the public fixture lists no observation ranges, so the
 replay row reads the whole guide (`docs/migrating-to-v7.md` lines 1-117) and
-the control reads `docs/performance.md` lines 1-11. The back-out note at
+the control reads `docs/performance.md` lines 1-11; on the pinned guide the
+fact cites the order lines 9, 11 and 77, the table at 13-16, and line 101
+(replacement wording) and line 31 (failure wording). The back-out note at
 `docs/migrating-to-v7.md:88` names no version and is not cited, and the wire
-protocol and code locations the fixture lists are outside the read. A guide
-that states order only in prose this list does not name delivers nothing.
+protocol and code locations the fixture lists are outside the read. Scope is
+by version numbers only: an order rule written for another product or
+deployment mode that uses the same version numbers, or one scoped by a heading
+rather than its own line, cannot be told apart. Polarity is lexical: a
+negation elsewhere on an order line refuses even when it qualifies another
+clause, and a reference line's wording may describe another subject, which is
+why those lines are unclassified. Two releases of one major (for example
+2.1.0 and 2.2.0) are recognized in the prompt but always refused by the
+reader. A dotted operand with no section word or unit beside it ("budget of
+4.0") is read as a version.
 
 ## Decision A68: evidence and claim guards for the Bearing harvest
 
