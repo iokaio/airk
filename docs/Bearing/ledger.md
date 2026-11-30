@@ -907,3 +907,13 @@ The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N40-
 | --- | --- | --- | --- |
 | N5-fixture-claude-1 | Claude worker | `ctx_bb7bc1229880` | data-handling: active sink, redaction on another path, permitted identifier |
 | N18-fixture-copilot-1 | Copilot | `ctx_95ed13380b97` | documentation entry point: broken link, working redirect, release-root trap |
+
+**keys-grok-3 returned → sealed.** Three controls each:
+
+- **N12:** guarded claims are opt-in; startup failure is shipped; monetary billing is overstated.
+- **N13:** the 1.3→1.4 upgrade path; a fresh 1.4 install gets no upgrade steps; the checkpoint-restore shortcut is forbidden.
+- **N29:** the hash-only scale exercise may start; LENS-0 has an observable completion check; the fair-claim 23 ms figure is an estimate only.
+- **N35:** the PDF peaks come from one campaign; the allowance export has independent support; the Windows 10 s CPU cap is superseded by the Linux evidence.
+- **C5:** the seven-field completion reader still decodes; proto3 sentinels are retired; execution gets new tags.
+
+The coordinator checked `server/CHANGELOG.md` monetary-accounting text at 126-128. The keys are in the sealed Grok history. The register marks N12, N13, N29, N35 and C5 ready. Grok sealed N11 too? No: N11, N32, N33, N40 and N5/N18 (in progress) still need keys.
