@@ -2047,3 +2047,4 @@ C2 and C3 are migrated.
 - **N17 re-review:** code accepted with follow-ups (Claude3). The process blocker, a Copilot co-author trailer, is removed when the train applies M12. Reviewed so far: N32, N1, C9, N13, N20, C4, N12, N16, N18 and N17.
 - **N33 re-review: accept with follow-ups** (Claude3), with no blockers. Reviewed: 11 (N32, N1, C9, N13, N20, C4, N12, N16, N18, N17 and N33).
 - **N27 re-review: accept with follow-ups** (Claude3). F1 (a scoped absence sentence from an unchecked search) is fixed by Codex3 together with the C8 fix. The train restores the catalog 'as of' marker. Reviewed: 12.
+- **N31 re-review: accept with follow-ups** (Claude3). F1 is the same direct-return dispatcher defect as C4. The train fixes it and F2 during M34 and audits every dispatcher branch for the pattern. Reviewed: 13.
