@@ -2131,3 +2131,4 @@ The integration queue continues in parallel.
 - Grok2: N1, N10, N11, N12, N13, N32, N33.
 - Grok: N24, N26, N38, N39, N42, C4.
 The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N28, N29, N36, N41) migrate after they land. The integration train is the remaining serialization point.
+- **First 6A run on the merged head** (train, P6A stack plus SPDX `9e1718e7`): 322 scenarios; 186 pass, 20 known failures, 96 skipped (not landed), 13 quarantined (N8), 7 unexpected. Positive controls declined for N30, N31, N33, N35 and N38 (over-refusal on the merged code); `N24-b4-offset-overflow` emitted a timeline instead of silence (a real defect); `C7-B6` now passes (removed from the known list). No stack overflows. The suite lands as a measurement target, not a merge gate (native 32/32 passed), and stays red with those 6 items, each assigned to its 6C owner.
