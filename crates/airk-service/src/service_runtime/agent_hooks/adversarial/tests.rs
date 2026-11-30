@@ -6,8 +6,48 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 
-/// Names of the evaluation repositories and their owners. Scenarios are synthetic.
-const EVALUATION_LITERALS: [&str; 4] = ["munarium", "askthefiles", "servicewire", "tylerje"];
+/// The replay book's external sources: their repository names, pinned revisions and files.
+/// Scenarios are synthetic and must contain none of them (the same set the evaluation-literal
+/// ratchet uses), read from the book so no name is spelled here.
+fn evaluation_literals() -> Vec<(String, bool)> {
+    let book = Path::new(env!("CARGO_MANIFEST_DIR")).join("../airk-cli/tests/bearing/cases.toml");
+    let book: Table = fs::read_to_string(book).unwrap().parse().unwrap();
+    let mut literals = BTreeMap::new();
+    for source in book["sources"].as_table().unwrap().values() {
+        let source = source.as_table().unwrap();
+        let Some(name) = source.get("repository").and_then(Value::as_str) else {
+            continue;
+        };
+        literals.insert(name.to_ascii_lowercase(), false);
+        let mut values: Vec<&Value> = source.values().collect();
+        while let Some(value) = values.pop() {
+            match value {
+                Value::Table(table) => values.extend(table.values()),
+                Value::Array(array) => values.extend(array),
+                Value::String(text) if text.len() == 40 && text.bytes().all(|b| b.is_ascii_hexdigit()) => {
+                    literals.insert(text.to_ascii_lowercase(), false);
+                }
+                _ => {}
+            }
+        }
+        for file in source.get("files").and_then(Value::as_array).into_iter().flatten() {
+            literals.insert(file.as_str().unwrap().to_ascii_lowercase(), true);
+        }
+    }
+    assert!(literals.len() > 3, "the replay book names no external sources");
+    literals.into_iter().collect()
+}
+
+/// Whether `line` contains `literal`; a path matches only as a whole path spelling.
+fn contains(line: &str, literal: &str, path: bool) -> bool {
+    let joined = |byte: u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b'/' | b'\\');
+    line.match_indices(literal).any(|(at, hit)| {
+        let bytes = line.as_bytes();
+        !path
+            || (!at.checked_sub(1).is_some_and(|index| joined(bytes[index]))
+                && !bytes.get(at + hit.len()).copied().is_some_and(joined))
+    })
+}
 const REASONS: [&str; 4] = ["nothing_to_add", "already_supplied", "observed", "disabled"];
 
 fn directory() -> PathBuf {
@@ -115,6 +155,7 @@ fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) -> b
 fn adversarial_scenarios_are_well_formed_synthetic_and_reconciled() {
     let known_ids = case_ids();
     let mut ids = BTreeSet::new();
+    let evaluation = evaluation_literals();
     let mut files_seen = 0;
     let mut controls = BTreeSet::new();
     for entry in fs::read_dir(directory().join("scenarios")).unwrap() {
@@ -124,9 +165,16 @@ fn adversarial_scenarios_are_well_formed_synthetic_and_reconciled() {
         }
         files_seen += 1;
         let text = fs::read_to_string(&path).unwrap();
-        let lower = text.to_ascii_lowercase();
-        for literal in EVALUATION_LITERALS {
-            assert!(!lower.contains(literal), "{} contains the evaluation literal {literal}", path.display());
+        for (number, line) in text.lines().enumerate() {
+            let line = line.to_ascii_lowercase();
+            for (literal, is_path) in &evaluation {
+                assert!(
+                    !contains(&line, literal, *is_path),
+                    "{}:{} contains an evaluation literal from the replay book",
+                    path.display(),
+                    number + 1
+                );
+            }
         }
         let table: Table = text.parse().unwrap_or_else(|error| panic!("{}: {error}", path.display()));
         let case = string(&table, "case", &path.display().to_string());
