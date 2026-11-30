@@ -1432,3 +1432,16 @@ Each deferred case returns `incomplete_history` or an unsupported result.
 - cancellation inside the scans.
 
 They were sent back as `C6-impl-claude-2`. Findings 9–11 (the prompt-ticket race after an edit, a quoted request activating a case, and wiki-delimiter escaping) apply to every case module with a prompt slot or wiki rendering. They are tracked as **one cross-case follow-up**, to be fixed once in shared code before any switch defaults on. Finding 12 (native replay activation) is a follow-up.
+
+**Keys sealed: `keys-grok-5`** (Grok, `ctx_1f69e286a7b3`). Three held-out controls each for N20, N27, C10 and N7, all at munarium `9948345d`. They are stored in `artifacts/bearing/sealed/keys-grok-5.report.md` (`B725A66B`; the Orca message command that carried the report body) and in the session copy `grok-chat-history-keys-grok-5.jsonl`.
+
+| Case | The three controls |
+| --- | --- |
+| N20 | `MUNARIUM_MCP_EXECUTION` (unnamed profile, condition kept); a Helm chart that overrides the source-store default; named `MUNARIUM_AUTH_MODE=disabled` |
+| N27 | A current decision (424 refusal); a superseded constraint (repair generation); no recorded rationale (MCP call deadline, inferred) |
+| C10 | A removed objection (server CI triggers restored); a non-ancestor revert target; a later same-file edit to preserve |
+| N7 | Still open after a rename (login CSRF); truly fixed with a witness (refresh idle); witness gone (authoring forms removed) |
+
+**Register:** N20 is now ready for grading. N27, C10 and N7 are ready for implementation.
+
+**Grok's C7 tree:** Grok also applied the no-literals rule to C7 during this block. Its C7 diff will be reviewed again before integration.
