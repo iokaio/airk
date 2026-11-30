@@ -1155,3 +1155,14 @@ Report: `artifacts/bearing/returns/N1-fixture-claude-1.report.md` (`3BAC936F…`
 **Dispatched, moving producers from fixtures to implementation by evidence group:**
 - the Claude worker, on the 0D real-client proof for C2: `0D-client-claude-1`, `ctx_51f0aad3496d`. It asked for the build inputs, and the coordinator granted read access to the verified model and static ORT inputs.
 - Codex3, on the history-group design: `history-design-codex3-1`, `ctx_e013035b3a5d`.
+
+**1A part 2a committed as `3677cef6`.** Implementation packets dispatched on that base. Each producer has its own module, a default-off switch and a pre-assigned contract decision number, so that parallel hunks merge cleanly. The common rules are in `artifacts/bearing/packets/_impl-common-v1.md`.
+
+| Packet | Seat | Dispatch | Module, switch, intent, decision | Target |
+| --- | --- | --- | --- | --- |
+| `N8-impl-copilot-1` | Copilot | `ctx_9e01431815a3` | `claims.rs`, `hooks.facts.claimSources`, `fact_check`, A20 | `target-copilot` |
+| `C7-impl-grok-1` | Grok | `ctx_fbc453ebe9c1` | `diagnostic.rs`, `hooks.facts.diagnosticBranches`, `diagnose_error`, A19 | `target-grok` |
+| `N20-impl-codex2-1` | Codex2 | `ctx_c0581038e7eb` | `behavior.rs`, `hooks.facts.profileConditionals`, `explain_behavior`, A18 | `target-codex2` |
+| `1A-service-codex-1` | Codex | `ctx_6b14d5260b8a` | receipt cache and delivery, `hooks.facts.commandReceipts`, A21 | `target-codex` |
+
+**Separation rule check.** No seat implements a case whose key it sealed. Grok sealed N8, Copilot sealed C7, and Grok will seal N20. The N20 key is still pending. It will be sealed after Grok's C7 block and before N20 is graded.
