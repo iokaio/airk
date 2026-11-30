@@ -2119,3 +2119,15 @@ The integration queue continues in parallel.
 - **User pushed** feat/bearing to `bc137bd8` (30 November 2026). Standing instruction: push again when ready to begin the paid tests, before the first paid run.
 - **N4 free-order fix** (Claude, `59f70264`; the producer first reported the wrong hash, 1e70e27e): A67's five free-order phrases are matched before the negation check and render 'no rollout order is required'; other negated order lines still refuse. 371 tests. Train input M54c. N4 then counts as reviewed, pending its 6A positive control.
 - **6A part B reconciled** (Claude2, `ea3783f0` on `1efe3c10`): N16, N18, N26, N38 and N40 paths renamed to neutral spellings; ratchet at 0 adversarial hits; 21 known failures in total; controls never known failures. P6A is released to the train as a five-commit stack. **Possible flake:** one unexplained single N38 adversarial failure that did not recur. It is watched, not retried.
+
+**Phase 6C started early on landed cases** (30 November 2026). Waiting for the whole queue to drain was more serial than necessary, because only cases still in the queue need to wait. Packet `_6c-v1.md`: one commit per case in the producer's worktree; primitive adoption; the case's 6A positive control must fire (over-refusal fix); passing known failures are removed; the literal inventory shrinks. Seat-to-case assignment respects key sealing (no seat migrates a case it sealed):
+- Codex3: C8, N23, N31.
+- Codex4: N30, N37.
+- Codex: N5, C5, N25, N40, N17.
+- Codex2: C2, C3, C6, C9, N20.
+- Claude3: N3 with N34, then N6.
+- Claude2: N8, N19, N35.
+- Claude: N16, N18.
+- Grok2: N1, N10, N11, N12, N13, N32, N33.
+- Grok: N24, N26, N38, N39, N42, C4.
+The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N28, N29, N36, N41) migrate after they land. The integration train is the remaining serialization point.
