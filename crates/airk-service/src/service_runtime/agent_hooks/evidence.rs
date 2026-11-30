@@ -68,6 +68,9 @@ impl VerifiedEvidence {
     }
 }
 
+/// Proof of rechecking an invocation's worktree and command directory.
+pub(super) struct VerifiedInvocationRoot(());
+
 pub(super) fn valid_relative_path(path: &str) -> bool {
     path.len() <= 512
         && !path.contains(['\\', ':'])
@@ -106,7 +109,11 @@ impl<'a> Evidence<'a> {
         self.root.identity()
     }
 
-    fn open_directory_from(&self, root: &OpenedDirectory, relative: &Path) -> Option<OpenedDirectory> {
+    fn open_directory_from(
+        &self,
+        root: &OpenedDirectory,
+        relative: &Path,
+    ) -> Option<OpenedDirectory> {
         let mut dir = root.clone();
         for (index, part) in relative.components().enumerate() {
             self.token.checkpoint().ok()?;
@@ -122,7 +129,9 @@ impl<'a> Evidence<'a> {
     }
 
     pub(super) fn directory_identity(&self, relative: &Path) -> Option<ObjectIdentity> {
-        self.open_directory_from(&self.root, relative)?.identity().ok()
+        self.open_directory_from(&self.root, relative)?
+            .identity()
+            .ok()
     }
 
     /// A21 cites invocation labels. It verifies directory identity and makes no file claims.
@@ -131,20 +140,21 @@ impl<'a> Evidence<'a> {
         root: &Path,
         directory: &Path,
         expected: &ObjectIdentity,
-    ) -> Option<VerifiedEvidence> {
+    ) -> Option<VerifiedInvocationRoot> {
         self.token.checkpoint().ok()?;
         let relative = directory.strip_prefix(&self.original).ok()?;
         let fresh = OpenedDirectory::open(root).ok()?;
         if fresh.identity().ok()? != self.root.identity().ok()?
-            || &self.open_directory_from(&fresh, relative)?.identity().ok()? != expected
+            || &self
+                .open_directory_from(&fresh, relative)?
+                .identity()
+                .ok()?
+                != expected
         {
             return None;
         }
         self.token.checkpoint().ok()?;
-        Some(VerifiedEvidence {
-            root: self.original.clone(),
-            files: BTreeSet::new(),
-        })
+        Some(VerifiedInvocationRoot(()))
     }
 
     pub(super) fn token(&self) -> StopToken<'a> {

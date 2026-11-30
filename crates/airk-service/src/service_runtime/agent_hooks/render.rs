@@ -2,7 +2,7 @@
 //! Guard source text before admitting it to a bounded hook fact.
 
 use super::{
-    evidence::{VerifiedEvidence, valid_relative_path},
+    evidence::{VerifiedEvidence, VerifiedInvocationRoot, valid_relative_path},
     revision_history::VerifiedCommitId,
     search::CompleteSearch,
 };
@@ -200,6 +200,19 @@ impl VerifiedFact {
     }
 }
 
+/// A citation-free A21 receipt. It cannot be admitted as a verified file fact.
+pub(super) struct VerifiedInvocationFact(String);
+
+impl VerifiedInvocationFact {
+    pub(super) fn text(&self) -> &str {
+        &self.0
+    }
+
+    pub(super) fn into_text(self) -> String {
+        self.0
+    }
+}
+
 /// Pieces are compile-time literals, numeric values, or validated text.
 pub(super) struct FactText {
     limit: usize,
@@ -248,6 +261,16 @@ impl FactText {
             text: self.text,
             root: evidence.root().to_owned(),
         })
+    }
+
+    pub(super) fn finish_invocation(
+        self,
+        _verified: VerifiedInvocationRoot,
+    ) -> Option<VerifiedInvocationFact> {
+        if self.failed || self.text.is_empty() || !self.citations.is_empty() {
+            return None;
+        }
+        Some(VerifiedInvocationFact(self.text))
     }
 
     #[cfg(test)]

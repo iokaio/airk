@@ -42,6 +42,49 @@ fn citation_must_be_one_of_the_reopened_files() {
 }
 
 #[test]
+fn invocation_directory_proof_cannot_finish_a_citation() {
+    use super::super::{
+        budget::StopToken,
+        evidence::{Evidence, ReadLimits},
+    };
+    use std::{fs, path::Path, sync::atomic::AtomicBool};
+
+    let tree = tempfile::tempdir().unwrap();
+    fs::write(tree.path().join("visible.md"), "sample").unwrap();
+    let stop = AtomicBool::new(false);
+    let evidence = Evidence::open(
+        tree.path(),
+        StopToken::new(&stop, None),
+        ReadLimits {
+            files: 0,
+            file_bytes: 0,
+            total_bytes: 0,
+        },
+    )
+    .unwrap();
+    let identity = evidence.directory_identity(Path::new("")).unwrap();
+    let verify = || {
+        evidence
+            .verify_invocation_root(tree.path(), evidence.root(), &identity)
+            .unwrap()
+    };
+    assert!(evidence.verify_cited(tree.path()).is_none());
+
+    let mut cited = FactText::new(256);
+    cited
+        .push(&render_citation("visible.md", None, CitationStyle::Code).unwrap())
+        .unwrap();
+    assert!(cited.finish_invocation(verify()).is_none());
+
+    let mut invocation = FactText::new(256);
+    invocation.literal("Command result").unwrap();
+    assert_eq!(
+        invocation.finish_invocation(verify()).unwrap().text(),
+        "Command result",
+    );
+}
+
+#[test]
 fn citation_refuses_paths_outside_normalized_worktree_components() {
     for path in [
         "/home/a/item.md",

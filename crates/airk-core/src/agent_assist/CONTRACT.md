@@ -1085,7 +1085,9 @@ no persistent fact identifier. Shadow mode does not charge or consume it.
 A64 binds the request to a typed prompt slot in the physical worktree.
 The shared resolution reopens the root and recorded command directory before
 guarded admission. The fact claims directory identity and invocation data
-only. Executable labels pass through the value guard without citing files.
+only. The directory proof can finish only a citation-free receipt fact.
+Admission for file facts requires a separate proof that the evidence was
+reopened. Executable labels pass through the value guard without citing files.
 The reconciled live failure names its target and keeps the executable
 correlation digest internal.
 Admission rechecks the prompt slot, ticket and live cache token together.

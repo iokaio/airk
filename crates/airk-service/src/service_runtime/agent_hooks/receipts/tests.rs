@@ -409,11 +409,12 @@ fn receipt_reopens_the_cached_execution_directory_before_admission() {
     with_scan(|scan| {
         let evidence = Evidence::open(&root, scan.token(), READ_LIMITS).unwrap();
         let recorded = evidence.directory_identity(Path::new("command")).unwrap();
-        let verified = evidence
-            .verify_invocation_root(&root, &command, &recorded)
-            .unwrap();
-        assert_eq!(verified.root(), root);
-        assert!(!verified.contains_file("command"));
+        assert_eq!(evidence.root(), root);
+        assert!(
+            evidence
+                .verify_invocation_root(&root, &command, &recorded)
+                .is_some()
+        );
         assert!(
             evidence
                 .verify_invocation_root(&root, &replacement, &recorded)

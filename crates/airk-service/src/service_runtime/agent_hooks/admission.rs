@@ -5,7 +5,8 @@
 mod tests;
 
 use super::{
-    Context, HookReason, HookReply, Hooks, Policy, Sessions, receipts, render::VerifiedFact, repro,
+    Context, HookReason, HookReply, Hooks, Policy, Sessions, receipts,
+    render::{VerifiedFact, VerifiedInvocationFact}, repro,
     settings,
 };
 
@@ -82,14 +83,14 @@ pub(super) fn admit_legacy_after_read(
 pub(super) fn admit_receipt_after_read(
     cx: &Context<'_>,
     receipt: &receipts::DeliveryToken,
-    evidence: VerifiedFact,
+    evidence: VerifiedInvocationFact,
     deadline: tokio::time::Instant,
     still_relevant: impl FnOnce(&Sessions) -> bool,
 ) -> HookReply {
-    admit_after_read_fact(
+    apply_after_read(
         cx,
         AfterReadFact::Receipt(receipt),
-        evidence,
+        evidence.into_text(),
         deadline,
         still_relevant,
     )

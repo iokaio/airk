@@ -6,7 +6,7 @@ use super::{
     budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits},
     case_insensitive,
     evidence::{Evidence, ReadLimits, valid_relative_path},
-    render::{FactText, TokenKind, VerifiedFact, render_token},
+    render::{FactText, TokenKind, VerifiedInvocationFact, render_token},
 };
 use airk_core::{
     agent_assist::{
@@ -585,7 +585,10 @@ struct ReceiptEvent {
 }
 
 impl ReceiptEvent {
-    fn prepare(self, scan: &ScanBudget<'_>) -> Option<(TaskId, DeliveryToken, VerifiedFact)> {
+    fn prepare(
+        self,
+        scan: &ScanBudget<'_>,
+    ) -> Option<(TaskId, DeliveryToken, VerifiedInvocationFact)> {
         let root = Path::new(&self.folder.root);
         let cwd = Path::new(&self.ticket.cwd);
         let directory = self
@@ -644,7 +647,7 @@ impl ReceiptEvent {
         let text = render(&observation, &name, token.edited, self.max_bytes, scan)?;
         let verified =
             evidence.verify_invocation_root(root, &token.directory, &token.directory_identity)?;
-        let fact = text.finish(verified)?;
+        let fact = text.finish_invocation(verified)?;
         scan.charge_bytes(fact.text().len()).ok()?;
         Some((slot, token, fact))
     }
