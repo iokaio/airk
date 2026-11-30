@@ -6,7 +6,7 @@ The concrete task texts and their answer keys are sealed outside the checkout, i
 
 ## Decisions requested
 
-Approve or change these before the freeze. Each later section assumes the recommended choice.
+**Approved by the user on 30 November 2026:** all six recommended choices. (1) The baseline is the same candidate with every switch off. (2) The actor is Claude Code with Sonnet 5.5 at default effort. (3) Grading uses two blind Sonnet judges plus hidden checks, with blind coordinator adjudication. (4) The budget split is as in the cost model, with a USD 110 study ceiling. (5) Data transfer: hosted Anthropic actors and judges may read the pinned munarium, askthefiles and ServiceWire checkouts, for this study only. (6) One run per arm per task.
 
 1. **Baseline.** Recommended: use the same installed release candidate in both arms. The ordinary arm runs with every `hooks.facts.*` switch at its default (off); the Bearing arm runs with the integrated switch profile on. The two arms then differ only in the treatment. The alternative is the last ordinary AIRK release as the baseline. That would also measure unrelated changes made since that release.
 2. **Actor.** Recommended: Claude Code with `claude-sonnet-5-5` at default effort, matching the release-study arms that the [Haiku benchmark](product-roadmap.md#post-completion-benchmark-can-airk-let-a-smaller-model-do-the-work) reuses.
