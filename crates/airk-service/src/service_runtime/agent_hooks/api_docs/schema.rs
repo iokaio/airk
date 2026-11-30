@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read the documented declaration from a bounded Rust token stream.
 
-use super::super::behavior::syntax::{Kind, Token, lex};
-use airk_core::agent_assist::secret_marker;
-use std::{collections::BTreeSet, sync::atomic::AtomicBool};
+use super::{
+    super::{
+        behavior::syntax::{Kind, Token, lex},
+        budget::ScanBudget,
+        render::{CitationStyle, FactText, TokenKind, render_token},
+    },
+    cite,
+};
+use std::collections::BTreeSet;
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Attributes<'a> {
     default: Option<(Option<&'a str>, u32)>,
     skip_if: Option<(&'a str, u32)>,
     rename: Option<(&'a str, u32)>,
-    rename_all: Option<&'a str>,
+    rename_all: Option<(&'a str, u32)>,
     deny_unknown: Option<u32>,
     other: Option<u32>,
     tag: bool,
@@ -18,8 +24,11 @@ struct Attributes<'a> {
     derive_default: bool,
     deserialize: bool,
     custom: bool,
+    conditional: bool,
+    ambiguous_wire_name: bool,
 }
 
+#[derive(Clone, Copy)]
 struct Item<'a> {
     name: &'a str,
     name_at: usize,
@@ -34,12 +43,89 @@ struct Field<'a> {
     attributes: Attributes<'a>,
 }
 
-pub(super) struct Evidence {
+pub(super) struct Declaration {
     pub(super) owner: String,
     pub(super) field: String,
-    pub(super) rust_type: String,
+    pub(super) rust_type: Vec<String>,
     pub(super) line: u32,
-    pub(super) notes: Vec<(u32, String)>,
+    notes: Vec<(u32, Note)>,
+}
+
+enum Note {
+    Static(&'static str),
+    Identifier(&'static str, String, &'static str),
+    Label(&'static str, String),
+    Default(&'static str, DefaultValue),
+    Decode {
+        omitted: &'static str,
+        null: &'static str,
+        empty: &'static str,
+    },
+}
+
+#[derive(Clone)]
+enum DefaultValue {
+    Static(&'static str),
+    Number(String),
+    Variant(String),
+}
+
+impl Declaration {
+    pub(super) fn render_notes(
+        &self,
+        text: &mut FactText,
+        path: &str,
+        style: CitationStyle,
+        scan: &ScanBudget<'_>,
+    ) -> Option<()> {
+        for note in scan.iter(&self.notes) {
+            let (line, note) = note.ok()?;
+            cite(text, path, Some(*line), style)?;
+            text.literal(" — ")?;
+            match note {
+                Note::Static(statement) => text.literal(statement)?,
+                Note::Identifier(prefix, name, suffix) => {
+                    text.literal(prefix)?;
+                    text.push(&render_token(TokenKind::Identifier, name)?)?;
+                    text.literal(suffix)?;
+                }
+                Note::Label(prefix, name) => {
+                    text.literal(prefix)?;
+                    text.push(&render_token(TokenKind::Value, name)?)?;
+                    text.literal(".")?;
+                }
+                Note::Default(prefix, value) => {
+                    text.literal(prefix)?;
+                    text.literal(": ")?;
+                    match value {
+                        DefaultValue::Static(value) => text.literal(value)?,
+                        DefaultValue::Number(value) => {
+                            text.push(&render_token(TokenKind::Value, value)?)?
+                        }
+                        DefaultValue::Variant(name) => {
+                            text.push(&render_token(TokenKind::Identifier, name)?)?
+                        }
+                    }
+                    text.literal(".")?;
+                }
+                Note::Decode {
+                    omitted,
+                    null,
+                    empty,
+                } => {
+                    text.literal("Omitted: ")?;
+                    text.literal(omitted)?;
+                    text.literal(". Null: ")?;
+                    text.literal(null)?;
+                    text.literal(". Empty: ")?;
+                    text.literal(empty)?;
+                    text.literal(".")?;
+                }
+            }
+            text.literal("\n")?;
+        }
+        Some(())
+    }
 }
 
 fn identifier(text: &str) -> bool {
@@ -47,7 +133,7 @@ fn identifier(text: &str) -> bool {
         && text.len() <= 64
         && text.as_bytes()[0].is_ascii_alphabetic()
         && text.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-        && !secret_marker(text)
+        && render_token(TokenKind::Identifier, text).is_some()
 }
 
 fn split_items<'a>(tokens: &[Token<'a>], start: usize, end: usize) -> Vec<(usize, usize)> {
@@ -88,7 +174,7 @@ fn read_attributes<'a>(tokens: &[Token<'a>], start: usize, end: usize, attrs: &m
         return;
     }
     if matches!(name.text, "cfg" | "cfg_attr") {
-        attrs.custom = true;
+        attrs.conditional = true;
     }
     if name.text == "derive" {
         for (first, last) in split_items(tokens, start + 2, group.close) {
@@ -114,8 +200,13 @@ fn read_attributes<'a>(tokens: &[Token<'a>], start: usize, end: usize, attrs: &m
             ("default", 1, _) => attrs.default = Some((None, attr.line)),
             ("default", _, Some(v)) => attrs.default = Some((Some(v), attr.line)),
             ("skip_serializing_if", _, Some(v)) => attrs.skip_if = Some((v, attr.line)),
-            ("rename", _, Some(v)) => attrs.rename = Some((v, attr.line)),
-            ("rename_all", _, Some(v)) => attrs.rename_all = Some(v),
+            ("rename", _, Some(v)) => {
+                attrs.ambiguous_wire_name |= attrs.rename.replace((v, attr.line)).is_some();
+            }
+            ("rename_all", _, Some(v)) => {
+                attrs.ambiguous_wire_name |= attrs.rename_all.replace((v, attr.line)).is_some();
+            }
+            ("rename" | "rename_all", _, _) => attrs.ambiguous_wire_name = true,
             ("deny_unknown_fields", 1, _) => attrs.deny_unknown = Some(attr.line),
             ("other", 1, _) => attrs.other = Some(attr.line),
             ("tag", _, Some(_)) => attrs.tag = true,
@@ -158,56 +249,79 @@ fn before_item<'a>(tokens: &[Token<'a>], at: usize) -> Attributes<'a> {
     attributes(tokens, first, end).1
 }
 
-fn items<'a>(tokens: &[Token<'a>], kind: &str) -> Vec<Item<'a>> {
-    tokens
-        .iter()
-        .enumerate()
-        .filter_map(|(at, token)| {
-            if token.opaque || token.text != kind {
+fn items<'a>(tokens: &[Token<'a>], kind: &str, scan: &ScanBudget<'_>) -> Option<Vec<Item<'a>>> {
+    let mut found = Vec::new();
+    for item in scan.iter(tokens.iter().enumerate()) {
+        let (at, token) = item.ok()?;
+        if token.parent.is_some() || token.opaque || token.text != kind {
+            continue;
+        }
+        let Some([name, body]) = tokens.get(at + 1..at + 3) else {
+            continue;
+        };
+        if name.kind == Kind::Word && identifier(name.text) && body.text == "{" {
+            if found.len() == 64 {
                 return None;
             }
-            let tail = tokens.get(at + 1..at + 3)?;
-            (tail[0].kind == Kind::Word && identifier(tail[0].text) && tail[1].text == "{").then(
-                || Item {
-                    name: tail[0].text,
-                    name_at: at + 1,
-                    body: at + 2,
-                    attributes: before_item(tokens, at),
-                },
-            )
-        })
-        .collect()
-}
-
-fn fields<'a>(tokens: &'a [Token<'a>], item: &Item<'a>) -> Vec<Field<'a>> {
-    split_items(tokens, item.body + 1, tokens[item.body].close)
-        .into_iter()
-        .filter_map(|(start, end)| {
-            let (mut pos, attributes) = attributes(tokens, start, end);
-            if tokens.get(pos)?.text == "pub" {
-                pos += 1;
-                if tokens.get(pos)?.text == "(" {
-                    pos = tokens[pos].close + 1;
-                }
-            }
-            let [name, colon, ty @ ..] = tokens.get(pos..end)? else {
-                return None;
-            };
-            (name.kind == Kind::Word
-                && identifier(name.text)
-                && colon.text == ":"
-                && !ty.is_empty())
-            .then_some(Field {
+            found.push(Item {
                 name: name.text,
-                line: name.line,
-                ty,
-                attributes,
-            })
-        })
-        .collect()
+                name_at: at + 1,
+                body: at + 2,
+                attributes: before_item(tokens, at),
+            });
+        }
+    }
+    Some(found)
 }
 
-fn type_label(ty: &[Token<'_>]) -> Option<String> {
+fn fields<'a>(
+    tokens: &'a [Token<'a>],
+    item: &Item<'a>,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<Field<'a>>> {
+    let mut fields = Vec::new();
+    for span in scan.iter(split_items(tokens, item.body + 1, tokens[item.body].close)) {
+        let (start, end) = span.ok()?;
+        let (mut pos, attributes) = attributes(tokens, start, end);
+        if tokens.get(pos)?.text == "pub" {
+            pos += 1;
+            if tokens.get(pos)?.text == "(" {
+                pos = tokens[pos].close + 1;
+            }
+        }
+        let [name, colon, ty @ ..] = tokens.get(pos..end)? else {
+            return None;
+        };
+        if name.kind != Kind::Word || colon.text != ":" || ty.is_empty() {
+            return None;
+        }
+        fields.push(Field {
+            name: name.text,
+            line: name.line,
+            ty,
+            attributes,
+        });
+    }
+    Some(fields)
+}
+
+fn declaration_tokens<'a>(source: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> {
+    let tokens = lex(source, scan.token().flag())?;
+    for window in scan.iter(tokens.windows(4)) {
+        let window = window.ok()?;
+        if window[0].parent.is_none()
+            && window[0].text == "#"
+            && window[1].text == "!"
+            && window[2].text == "["
+            && matches!(window[3].text, "cfg" | "cfg_attr")
+        {
+            return None;
+        }
+    }
+    Some(tokens)
+}
+
+fn type_label(ty: &[Token<'_>]) -> Option<Vec<String>> {
     if ty.len() > 24
         || ty.iter().any(|t| match t.kind {
             Kind::Word => !identifier(t.text),
@@ -217,12 +331,18 @@ fn type_label(ty: &[Token<'_>]) -> Option<String> {
     {
         return None;
     }
-    Some(ty.iter().map(|t| t.text).collect())
+    Some(ty.iter().map(|t| t.text.to_owned()).collect())
 }
 
 fn base_type<'a>(ty: &'a [Token<'a>]) -> Option<(&'a str, &'a [Token<'a>])> {
     let head = ty.iter().position(|t| t.text == "<").unwrap_or(ty.len());
-    let name = ty.get(head.checked_sub(1)?)?.text;
+    let [name] = ty.get(..head)? else {
+        return None;
+    };
+    if name.kind != Kind::Word {
+        return None;
+    }
+    let name = name.text;
     let args = if head == ty.len() {
         &[][..]
     } else {
@@ -258,6 +378,22 @@ fn wire_name(name: &str, rule: Option<&str>, variant: bool) -> Option<String> {
         }
         (Some("lowercase"), true) => name.to_ascii_lowercase(),
         (Some("camelCase"), true) => format!("{}{}", name[..1].to_ascii_lowercase(), &name[1..]),
+        (Some("camelCase" | "PascalCase"), false) => {
+            let mut output = String::with_capacity(name.len());
+            let mut capital = rule == Some("PascalCase");
+            for ch in name.chars() {
+                if ch == '_' {
+                    capital = true;
+                } else {
+                    output.push(if capital { ch.to_ascii_uppercase() } else { ch });
+                    capital = false;
+                }
+            }
+            if rule == Some("camelCase") {
+                output.get_mut(..1)?.make_ascii_lowercase();
+            }
+            output
+        }
         _ => return None,
     };
     Some(label)
@@ -271,7 +407,7 @@ fn safe_wire(label: &str) -> bool {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-'))
         && label.bytes().filter(u8::is_ascii_digit).count() <= 4
         && !(label.len() >= 24 && label.bytes().all(|b| b.is_ascii_alphanumeric()))
-        && !secret_marker(label)
+        && render_token(TokenKind::Value, label).is_some()
 }
 
 struct EnumEvidence {
@@ -279,10 +415,17 @@ struct EnumEvidence {
     fallback: Option<(u32, String)>,
     literal_labels: bool,
     tagged: bool,
-    derived_default: Option<(u32, String)>,
+    derived_default: Option<(u32, DefaultValue)>,
 }
 
-fn enum_evidence(tokens: &[Token<'_>], item: &Item<'_>) -> Option<EnumEvidence> {
+fn enum_evidence(
+    tokens: &[Token<'_>],
+    item: &Item<'_>,
+    scan: &ScanBudget<'_>,
+) -> Option<EnumEvidence> {
+    if item.attributes.conditional || item.attributes.ambiguous_wire_name {
+        return None;
+    }
     let mut variants = Vec::new();
     let mut fallback = None;
     let mut labels = BTreeSet::new();
@@ -291,10 +434,15 @@ fn enum_evidence(tokens: &[Token<'_>], item: &Item<'_>) -> Option<EnumEvidence> 
     let mut literal_labels =
         item.attributes.deserialize && !item.attributes.custom && !item.attributes.tag;
     let mut derived_default = None;
-    for (first, end) in split_items(tokens, item.body + 1, tokens[item.body].close) {
+    for part in scan.iter(split_items(tokens, item.body + 1, tokens[item.body].close)) {
+        let (first, end) = part.ok()?;
         let (start, attrs) = attributes(tokens, first, end);
         let name = tokens.get(start)?;
-        if !identifier(name.text) || variants.len() >= 12 {
+        if !identifier(name.text)
+            || attrs.conditional
+            || attrs.ambiguous_wire_name
+            || variants.len() >= 12
+        {
             return None;
         }
         literal_labels &= start + 1 == end && !attrs.custom;
@@ -302,11 +450,15 @@ fn enum_evidence(tokens: &[Token<'_>], item: &Item<'_>) -> Option<EnumEvidence> 
             if derived_default.is_some() {
                 return None;
             }
-            derived_default = Some((name.line, name.text.to_owned()));
+            derived_default = Some((name.line, DefaultValue::Variant(name.text.to_owned())));
         }
         let label = match attrs.rename {
             Some((label, _)) => label.to_owned(),
-            None => wire_name(name.text, item.attributes.rename_all, true)?,
+            None => wire_name(
+                name.text,
+                item.attributes.rename_all.map(|(rule, _)| rule),
+                true,
+            )?,
         };
         if !safe_wire(&label) || !labels.insert(label.clone()) {
             return None;
@@ -328,21 +480,29 @@ fn enum_evidence(tokens: &[Token<'_>], item: &Item<'_>) -> Option<EnumEvidence> 
     })
 }
 
-fn literal(tokens: &[Token<'_>]) -> Option<(u32, String)> {
+fn literal(tokens: &[Token<'_>]) -> Option<(u32, DefaultValue)> {
     let [token] = tokens else { return None };
     let value = match token.kind {
-        Kind::Word if matches!(token.text, "None" | "true" | "false") => token.text.to_owned(),
+        Kind::Word if token.text == "None" => DefaultValue::Static("None"),
+        Kind::Word if token.text == "true" => DefaultValue::Static("true"),
+        Kind::Word if token.text == "false" => DefaultValue::Static("false"),
         Kind::Word if token.text.len() <= 9 && token.text.bytes().all(|b| b.is_ascii_digit()) => {
-            token.text.to_owned()
+            DefaultValue::Number(token.text.to_owned())
         }
-        Kind::Literal if token.text.is_empty() => "empty string".to_owned(),
-        Kind::Literal | Kind::Opaque => "string or opaque literal (value withheld)".to_owned(),
+        Kind::Literal if token.text.is_empty() => DefaultValue::Static("empty string"),
+        Kind::Literal | Kind::Opaque => {
+            DefaultValue::Static("string or opaque literal (value withheld)")
+        }
         _ => return None,
     };
     Some((token.line, value))
 }
 
-fn const_literal(tokens: &[Token<'_>], name: &str, parent: Option<usize>) -> Option<(u32, String)> {
+fn const_literal(
+    tokens: &[Token<'_>],
+    name: &str,
+    parent: Option<usize>,
+) -> Option<(u32, DefaultValue)> {
     let mut declarations = tokens.windows(3).enumerate().filter(|(_, parts)| {
         !parts[0].opaque
             && parts[0].parent == parent
@@ -351,7 +511,7 @@ fn const_literal(tokens: &[Token<'_>], name: &str, parent: Option<usize>) -> Opt
             && parts[2].text == ":"
     });
     let (start, _) = declarations.next()?;
-    if declarations.next().is_some() {
+    if declarations.next().is_some() || before_item(tokens, start).conditional {
         return None;
     }
     let end = (start + 3..tokens.len())
@@ -366,11 +526,15 @@ fn simple_value(
     tokens: &[Token<'_>],
     expression: &[Token<'_>],
     parent: Option<usize>,
-) -> Option<(u32, String)> {
+    scan: &ScanBudget<'_>,
+) -> Option<(u32, DefaultValue)> {
     literal(expression).or_else(|| {
         let [name] = expression else { return None };
         identifier(name.text)
-            .then(|| const_literal(tokens, name.text, parent))
+            .then(|| {
+                scan.charge_matches(tokens.len()).ok()?;
+                const_literal(tokens, name.text, parent)
+            })
             .flatten()
     })
 }
@@ -379,7 +543,9 @@ fn default_function(
     tokens: &[Token<'_>],
     name: &str,
     parent: Option<usize>,
-) -> Option<(u32, String)> {
+    scan: &ScanBudget<'_>,
+) -> Option<(u32, DefaultValue)> {
+    scan.charge_matches(tokens.len()).ok()?;
     let mut found = tokens.windows(3).enumerate().filter(|(_, part)| {
         !part[0].opaque
             && part[0].parent == parent
@@ -397,7 +563,7 @@ fn default_function(
     if tokens[body].text != "{" || tokens[body].close <= body {
         return None;
     }
-    if before_item(tokens, start).custom {
+    if before_item(tokens, start).conditional {
         return None;
     }
     let expression = &tokens[body + 1..tokens[body].close];
@@ -405,10 +571,16 @@ fn default_function(
         [first, inner @ .., last] if first.text == "return" && last.text == ";" => inner,
         _ => expression,
     };
-    simple_value(tokens, expression, parent)
+    simple_value(tokens, expression, parent, scan)
 }
 
-fn owner_default(tokens: &[Token<'_>], owner: &Item<'_>, field: &str) -> Option<(u32, String)> {
+fn owner_default(
+    tokens: &[Token<'_>],
+    owner: &Item<'_>,
+    field: &str,
+    scan: &ScanBudget<'_>,
+) -> Option<(u32, DefaultValue)> {
+    scan.charge_matches(tokens.len()).ok()?;
     let parent = tokens[owner.name_at].parent;
     let mut impls = tokens.windows(5).enumerate().filter(|(_, part)| {
         part[0].parent == parent
@@ -418,7 +590,7 @@ fn owner_default(tokens: &[Token<'_>], owner: &Item<'_>, field: &str) -> Option<
                 .eq(part.iter().map(|t| t.text))
     });
     let (start, _) = impls.next()?;
-    if impls.next().is_some() || before_item(tokens, start).custom {
+    if impls.next().is_some() || before_item(tokens, start).conditional {
         return None;
     }
     let implementation = start + 4;
@@ -436,7 +608,11 @@ fn owner_default(tokens: &[Token<'_>], owner: &Item<'_>, field: &str) -> Option<
     if methods.next().is_some() {
         return None;
     }
-    let method = implementation + 1 + offset + 6;
+    let method_start = implementation + 1 + offset;
+    if before_item(tokens, method_start).conditional {
+        return None;
+    }
+    let method = method_start + 6;
     let body = method + 2;
     if tokens.get(body)?.text != "{" || tokens[body].close + 1 != tokens[method].close {
         return None;
@@ -446,7 +622,7 @@ fn owner_default(tokens: &[Token<'_>], owner: &Item<'_>, field: &str) -> Option<
             continue;
         };
         if name.text == field && colon.text == ":" {
-            return simple_value(tokens, value, parent);
+            return simple_value(tokens, value, parent, scan);
         }
     }
     None
@@ -465,103 +641,118 @@ fn builtin_default(ty: &str) -> Option<&'static str> {
     }
 }
 
-fn describe(tokens: &[Token<'_>], owner: &Item<'_>, field: &Field<'_>) -> Option<Evidence> {
+fn describe(
+    tokens: &[Token<'_>],
+    owner: &Item<'_>,
+    field: &Field<'_>,
+    wire: Option<(&str, u32)>,
+    scan: &ScanBudget<'_>,
+) -> Option<Declaration> {
     let (outer, args) = base_type(field.ty)?;
     let optional = outer == "Option" && !args.is_empty();
     let inner = if optional { base_type(args)?.0 } else { outer };
     let parent = tokens[owner.name_at].parent;
-    let mut enum_types = items(tokens, "enum")
+    let mut enum_types = items(tokens, "enum", scan)?
         .into_iter()
         .filter(|item| item.name == inner && tokens[item.name_at].parent == parent);
     let enumeration = enum_types
         .next()
         .filter(|_| enum_types.next().is_none())
-        .and_then(|item| enum_evidence(tokens, &item));
+        .and_then(|item| enum_evidence(tokens, &item, scan));
     let attrs = &field.attributes;
     let container = &owner.attributes;
+    let determinate = container.deserialize && !container.custom && !attrs.custom;
     let mut notes = vec![(
         field.line,
-        format!("Option wrapper: {}.", if optional { "yes" } else { "no" }),
+        Note::Static(if optional {
+            "Option wrapper: yes."
+        } else {
+            "Option wrapper: no."
+        }),
     )];
-    if let Some((name, line)) = attrs.rename.filter(|(name, _)| safe_wire(name)) {
-        notes.push((line, format!("Serde field rename: {name}.")));
+    if let Some((name, line)) = wire {
+        let label = if attrs.rename.is_some() {
+            "Serde field rename: "
+        } else {
+            "Serde field name under rename_all: "
+        };
+        notes.push((line, Note::Label(label, name.to_owned())));
     }
     if let Some((name, line)) = attrs.skip_if {
-        let name = if name.split("::").all(identifier) {
-            name
-        } else {
-            "predicate"
-        };
         notes.push((
             line,
-            format!("Serde skips serialization when {name} returns true."),
+            Note::Identifier(
+                "Serde skips serialization when ",
+                name.to_owned(),
+                " returns true.",
+            ),
         ));
     }
     if let Some(line) = container.deny_unknown {
-        notes.push((line, "Serde container denies unknown object fields.".into()));
+        notes.push((
+            line,
+            Note::Static("Serde container denies unknown object fields."),
+        ));
     }
     let known_type =
         builtin_default(inner).is_some() || enumeration.as_ref().is_some_and(|e| e.literal_labels);
-    let default = || {
-        let default_of_type = || {
-            builtin_default(outer)
-                .map(|value| (field.line, value.to_owned()))
-                .or_else(|| {
-                    (!optional)
-                        .then(|| enumeration.as_ref()?.derived_default.clone())
-                        .flatten()
-                })
-        };
-        let default_of_owner = || {
-            owner_default(tokens, owner, field.name)
-                .or_else(|| container.derive_default.then(default_of_type).flatten())
-        };
-        if let Some((function, line)) = attrs.default {
-            let value = match function {
-                Some(name) => default_function(tokens, name, parent),
-                None => default_of_type(),
-            };
-            ("Serde field default", line, value)
-        } else if let Some((function, line)) = container.default {
-            let value = if function.is_none() {
-                default_of_owner()
-            } else {
-                None
-            };
-            ("Serde container default", line, value)
-        } else if optional {
-            (
-                "Serde implicit Option default",
-                field.line,
-                default_of_type(),
-            )
-        } else {
-            (
-                "Rust Default",
-                tokens[owner.name_at].line,
-                default_of_owner(),
-            )
-        }
+    let default_of_type = || {
+        builtin_default(outer)
+            .map(|value| (field.line, DefaultValue::Static(value)))
+            .or_else(|| {
+                (!optional)
+                    .then(|| enumeration.as_ref()?.derived_default.clone())
+                    .flatten()
+            })
     };
-    let (label, line, value) = default();
-    if let Some((Some(name), line)) = attrs.default {
-        let name = if name.split("::").all(identifier) {
-            name
-        } else {
-            "function"
+    let default_of_owner = || {
+        owner_default(tokens, owner, field.name, scan)
+            .or_else(|| container.derive_default.then(default_of_type).flatten())
+    };
+    let (label, line, value) = if let Some((function, line)) = attrs.default {
+        let value = match function {
+            Some(name) => default_function(tokens, name, parent, scan),
+            None => default_of_type(),
         };
-        notes.push((line, format!("Serde field default function: {name}.")));
+        ("Serde field default", line, value)
+    } else if let Some((function, line)) = container.default {
+        let value = if function.is_none() {
+            default_of_owner()
+        } else {
+            None
+        };
+        ("Serde container default", line, value)
+    } else if optional {
+        (
+            "Serde implicit Option default",
+            field.line,
+            default_of_type(),
+        )
+    } else {
+        (
+            "Rust Default",
+            tokens[owner.name_at].line,
+            default_of_owner(),
+        )
+    };
+    if let Some((Some(name), line)) = attrs.default {
+        notes.push((
+            line,
+            Note::Identifier("Serde field default function: ", name.to_owned(), "."),
+        ));
     }
-    let determinate = container.deserialize && !container.custom && !attrs.custom;
     if let Some((value_line, value)) = value
         .as_ref()
         .filter(|_| determinate || label == "Rust Default")
     {
-        notes.push((*value_line, format!("{label}: {value}.")));
+        notes.push((*value_line, Note::Default(label, value.clone())));
     } else {
         notes.push((
             line,
-            format!("{label}: not determined from the declaration."),
+            Note::Default(
+                label,
+                DefaultValue::Static("not determined from the declaration"),
+            ),
         ));
     }
     let (omitted, null, empty) = if determinate {
@@ -598,35 +789,47 @@ fn describe(tokens: &[Token<'_>], owner: &Item<'_>, field: &Field<'_>) -> Option
     };
     notes.push((
         line,
-        format!("Omitted: {omitted}. Null: {null}. Empty: {empty}."),
+        Note::Decode {
+            omitted,
+            null,
+            empty,
+        },
     ));
     if let Some(e) = enumeration {
+        let accepts_labels = determinate && e.literal_labels;
         for (line, label) in e.variants {
-            let label_type = if e.literal_labels {
-                "Accepted enum value"
+            let label_type = if accepts_labels {
+                "Accepted enum value: "
             } else {
-                "Declared enum label"
+                "Declared enum label: "
             };
-            notes.push((line, format!("{label_type}: {label}.")));
+            notes.push((line, Note::Label(label_type, label)));
         }
         if let Some((line, variant)) = e.fallback {
-            notes.push((line, format!("Serde other variant: {variant}.")));
-            if e.tagged {
+            notes.push((
+                line,
+                Note::Identifier("Serde other variant: ", variant, "."),
+            ));
+            if determinate && e.tagged {
                 notes.push((
                     line,
-                    "Unknown enum tags decode to the Serde other variant.".into(),
+                    Note::Static("Unknown enum tags decode to the Serde other variant."),
                 ));
             }
-        } else if e.literal_labels {
-            notes.push((field.line, "Unknown enum values are rejected.".into()));
+        } else if accepts_labels {
+            notes.push((
+                field.line,
+                Note::Static("Unknown enum values are rejected."),
+            ));
         } else {
             notes.push((
                 field.line,
-                "Unknown enum values: not determined from the declaration.".into(),
+                Note::Static("Unknown enum values: not determined from the declaration."),
             ));
         }
     }
-    Some(Evidence {
+    scan.charge_matches(0).ok()?;
+    Some(Declaration {
         owner: owner.name.into(),
         field: field.name.into(),
         rust_type: type_label(field.ty)?,
@@ -635,28 +838,45 @@ fn describe(tokens: &[Token<'_>], owner: &Item<'_>, field: &Field<'_>) -> Option
     })
 }
 
+fn assigned_wire_name(
+    field: &Field<'_>,
+    container: &Attributes<'_>,
+) -> Option<Option<(String, u32)>> {
+    if field.attributes.ambiguous_wire_name || container.ambiguous_wire_name {
+        return None;
+    }
+    if let Some((name, line)) = field.attributes.rename {
+        return Some(Some((name.to_owned(), line)));
+    }
+    let Some((rule, line)) = container.rename_all else {
+        return Some(None);
+    };
+    Some(Some((wire_name(field.name, Some(rule), false)?, line)))
+}
+
 pub(super) fn inspect(
     text: &str,
     selector: &str,
     observed: &BTreeSet<u32>,
-    cancel: &AtomicBool,
-) -> Option<Evidence> {
-    let tokens = lex(text, cancel)?;
+    scan: &ScanBudget<'_>,
+) -> Option<Declaration> {
+    let tokens = declaration_tokens(text, scan)?;
     let (owner, name) = selector
         .split_once('.')
         .map_or((None, selector), |(o, f)| (Some(o), f));
-    let mut result = None;
-    for item in items(&tokens, "struct")
-        .into_iter()
-        .filter(|item| owner.is_none_or(|o| o == item.name))
-    {
-        for field in fields(&tokens, &item) {
-            let wire = field
-                .attributes
-                .rename
-                .map(|(name, _)| name.to_owned())
-                .or_else(|| wire_name(field.name, item.attributes.rename_all, false));
-            if field.name != name && wire.as_deref() != Some(name) {
+    let mut selected = None;
+    for item in items(&tokens, "struct", scan)? {
+        if owner.is_some_and(|owner| owner != item.name) {
+            continue;
+        }
+        for field in fields(&tokens, &item, scan)? {
+            let assignment = assigned_wire_name(&field, &item.attributes);
+            if field.name != name
+                && assignment
+                    .as_ref()
+                    .and_then(Option::as_ref)
+                    .is_none_or(|(label, _)| label != name)
+            {
                 continue;
             }
             let start = field
@@ -666,31 +886,48 @@ pub(super) fn inspect(
             if observed.range(start..=field.line).next().is_none() {
                 continue;
             }
-            if result.is_some() {
+            if selected.is_some() || item.attributes.conditional || field.attributes.conditional {
                 return None;
             }
-            result = Some(describe(&tokens, &item, &field)?);
+            selected = Some((item, field, assignment?));
         }
     }
-    result
+    let (item, field, assignment) = selected?;
+    describe(
+        &tokens,
+        &item,
+        &field,
+        assignment
+            .as_ref()
+            .map(|(name, line)| (name.as_str(), *line)),
+        scan,
+    )
 }
 
 pub(super) fn history_line(
     text: &str,
-    evidence: &Evidence,
-    cancel: &AtomicBool,
+    declaration: &Declaration,
+    scan: &ScanBudget<'_>,
 ) -> Option<Option<u32>> {
-    let tokens = lex(text, cancel)?;
-    let found = items(&tokens, "struct")
-        .into_iter()
-        .filter(|item| item.name == evidence.owner)
-        .flat_map(|item| fields(&tokens, &item))
-        .filter(|field| field.name == evidence.field)
-        .map(|field| field.line)
-        .collect::<Vec<_>>();
-    match found.as_slice() {
-        [] => Some(None),
-        [line] => Some(Some(*line)),
-        _ => None,
+    let tokens = declaration_tokens(text, scan)?;
+    let mut line = None;
+    for item in items(&tokens, "struct", scan)? {
+        if item.name != declaration.owner {
+            continue;
+        }
+        for field in fields(&tokens, &item, scan)? {
+            if field.name != declaration.field {
+                continue;
+            }
+            if line.is_some()
+                || item.attributes.conditional
+                || field.attributes.conditional
+                || type_label(field.ty)? != declaration.rust_type
+            {
+                return None;
+            }
+            line = Some(field.line);
+        }
     }
+    Some(line)
 }

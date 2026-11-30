@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::budget::StopToken;
 use super::*;
 use crate::service_runtime::agent_hooks::revision_history::tests::Repo;
 use airk_core::agent_assist::{hook::line_sha256, settings::AssistSettings};
-use std::{fs, time::Duration};
+use std::{fs, sync::atomic::AtomicBool, time::Duration};
 
 const FILE: &str = "wire.rs";
 const FIRST: &str = r#"
@@ -57,14 +58,23 @@ fn resolve(
     tag: Option<&str>,
     observation: Observation,
 ) -> Option<String> {
+    let cancel = AtomicBool::new(false);
+    let cutoff = Instant::now() + Duration::from_secs(15);
+    let scan = ScanBudget::new(StopToken::new(&cancel, Some(cutoff)), SCAN_LIMITS);
     prepare(
         repo.root(),
-        field,
-        tag,
+        (field, tag),
         &[observation],
-        &AtomicBool::new(false),
-        Instant::now() + Duration::from_secs(15),
+        &scan,
+        cutoff,
+        Wording {
+            full: false,
+            prefix: false,
+            wiki: false,
+            max_bytes: 4096,
+        },
     )
+    .map(VerifiedFact::into_text)
 }
 
 #[test]
@@ -89,7 +99,7 @@ fn cites_option_wire_semantics_and_absence_in_latest_release() {
         "wire.rs:13 — Accepted enum value: list_ready.",
         "wire.rs:14 — Accepted enum value: wait_for_all.",
         "Unknown enum values are rejected.",
-        "Declaration absent at latest stable tag v1.4.0.",
+        "Declaration absent from this path at latest stable tag v1.4.0.",
     ] {
         assert!(fact.contains(statement), "{statement}\n{fact}");
     }
@@ -106,7 +116,7 @@ fn finds_first_tag_and_keeps_tagged_and_current_reads_separate() {
     repo.git(&["tag", "v2.0.0"]);
     let read = observation(SOURCE, "pub stage_policy");
     let fact = resolve(&repo, "stage_policy", Some("v2.0.0"), read.clone()).unwrap();
-    assert!(fact.contains("Source revision: v2.0.0 ("));
+    assert!(fact.contains("Source revision: v2.0.0 (verified file)."));
     assert!(
         fact.contains("wire.rs:6 — Earliest verified release containing the declaration: v1.10.0.")
     );
@@ -253,4 +263,91 @@ fn disabled_stale_dirty_and_over_bound_reads_stay_silent() {
     assert!(resolve(&repo, "stage_policy", None, read.clone()).is_none());
     install(&repo, &format!("{SOURCE}\n//{}", "x".repeat(192 * 1024)));
     assert!(resolve(&repo, "stage_policy", None, read).is_none());
+}
+
+#[test]
+fn container_rename_all_names_the_wire_key_and_field_override_takes_precedence() {
+    let repo = Repo::new();
+    let source = r#"
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Batch {
+    allow_empty: bool,
+    #[serde(rename = "name")]
+    internal_name: String,
+}
+"#;
+    install(&repo, source);
+    for field in ["Batch.allow_empty", "Batch.allowEmpty"] {
+        let fact = resolve(&repo, field, None, observation(source, "allow_empty:")).unwrap();
+        assert!(fact.contains("wire.rs:3 — Serde field name under rename_all: allowEmpty."));
+    }
+    let fact = resolve(&repo, "name", None, observation(source, "internal_name:")).unwrap();
+    assert!(fact.contains("wire.rs:6 — Serde field rename: name."));
+    assert!(!fact.contains("internalName"));
+}
+
+#[test]
+fn nested_and_conditionally_available_fields_are_not_cited() {
+    let repo = Repo::new();
+    for source in [
+        "#[cfg(test)] mod tests { #[derive(Deserialize)] struct T { rule: bool, } }",
+        "#[derive(Deserialize)] #[cfg(test)] struct T { rule: bool, }",
+        "#![cfg(test)]\n#[derive(Deserialize)] struct T { rule: bool, }",
+        "#[derive(Deserialize)] struct T { #[cfg_attr(test, serde(default))] rule: bool, }",
+    ] {
+        install(&repo, source);
+        assert!(resolve(&repo, "T.rule", None, observation(source, "rule:")).is_none());
+    }
+}
+
+#[test]
+fn historical_type_change_or_missing_path_does_not_prove_declaration_history() {
+    let changed = Repo::new();
+    install(&changed, &SOURCE.replace("Option<StagePolicy>", "bool"));
+    changed.git(&["tag", "v2.2.0"]);
+    install(&changed, SOURCE);
+    changed.git(&["tag", "v2.3.0"]);
+    let renamed = Repo::new();
+    install(&renamed, FIRST);
+    renamed.git(&["mv", FILE, "other.rs"]);
+    renamed.commit("move schema");
+    renamed.git(&["tag", "v2.2.0"]);
+    install(&renamed, SOURCE);
+    for repo in [&changed, &renamed] {
+        let fact = resolve(
+            repo,
+            "stage_policy",
+            None,
+            observation(SOURCE, "pub stage_policy"),
+        )
+        .unwrap();
+        assert!(fact.contains("Introduction release: not determined from the available tags."));
+        assert!(!fact.contains("Declaration absent"));
+        assert!(!fact.contains("Earliest verified release"));
+    }
+}
+
+#[test]
+fn credential_shaped_wire_names_decline_the_fact() {
+    let repo = Repo::new();
+    let source = format!(
+        "#[derive(Deserialize)] struct T {{ #[serde(rename = {:?})] rule: bool, }}",
+        ["ghp_", "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdabcdabcd"].concat()
+    );
+    install(&repo, &source);
+    assert!(resolve(&repo, "T.rule", None, observation(&source, "rule:")).is_none());
+}
+
+#[test]
+fn split_renames_and_qualified_lookalike_types_stay_silent() {
+    let repo = Repo::new();
+    for source in [
+        r#"#[derive(Deserialize)] #[serde(rename_all = "camelCase")]
+           struct T { #[serde(rename(deserialize = "real_key"))] my_rule: Option<String>, }"#,
+        "#[derive(Deserialize)] struct T { my_rule: other::Option<String>, }",
+    ] {
+        install(&repo, source);
+        assert!(resolve(&repo, "T.my_rule", None, observation(source, "my_rule:")).is_none());
+    }
 }

@@ -1776,6 +1776,16 @@
       ]
     },
     {
+      "id": "bearing/N11/batch-policy/positive",
+      "prompt": "Document the batch_policy field of BuildRequest.",
+      "expected": [
+        ["batch_policy", "BuildRequest"],
+        {"identifiers": ["batch_policy", "BuildRequest"]}
+      ],
+      "allowed_intent": "document_api",
+      "enabled_identifiers": ["BuildRequest.batch_policy"]
+    },
+    {
       "id": "bearing/N11/previous-public-text/positive",
       "prompt": "Document the collection_availability field of TurnRequest.",
       "expected": [

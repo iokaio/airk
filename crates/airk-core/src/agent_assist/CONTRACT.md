@@ -1594,21 +1594,27 @@ The strict trigger does not fire on the verified N11 public prompt, which
 begins with "Write the API reference entry". The public replay remains open
 with its original request.
 
-A completed, fingerprinted read of a supported declaration triggers the fact.
-The A22 reader verifies live text against HEAD or the explicitly named tag.
-The first slice reads one Rust path within 192 KiB and probes the same path
-at up to eight stable version tags. It can cite its earliest verified
-release, absence at the latest stable tag, or unavailable introduction
-evidence. Renames, moves and nonstable tags are outside this history slice.
+A completed, fingerprinted read of a supported file-scope declaration triggers
+the fact. Conditional declarations, nested modules and qualified or ambiguous
+type names are outside this slice.
+Rooted evidence supplies the live text. The A22 reader compares it against
+HEAD or the named stable tag and probes the same path at up to eight stable
+tags. The hook reads one Rust path within 192 KiB. Introduction evidence
+requires the same owner, field and syntactic type. A missing historical file
+or a type mismatch leaves introduction undetermined. A declaration absent
+from an existing file at the latest stable tag is stated with that path.
 
-The output cites the type, `Option`, recognized Serde attributes, literal
-or built-in defaults, enum labels and any fallback, and mechanically
-determined omission, null and empty behavior. Custom decoding or an
-unresolved default is labeled as undetermined. It withholds arbitrary
-literal values and source excerpts. Transport behavior depends on the
-transport's own evidence. The hook uses the shared deadline, atomic delivery,
-turn ticket and worktree-qualified deduplication, with ordinary handling
-available when the read or revision cannot be verified.
+The output cites types, recognized Serde attributes, field names derived from
+supported rename rules, literal or built-in defaults, enum labels and any
+fallback. It states omission, null and empty behavior only when determined
+from the supported declaration. It withholds arbitrary literals and
+excerpts. Transport behavior depends on the transport's own evidence. The
+source citation names the verified HEAD file or release tag.
+
+A64's prompt permit installs a typed task slot. One gated resolution bounds
+the source and Git work. The guarded fact requires a rooted evidence receipt.
+Admission checks the slot ID and turn ticket and deduplicates within the
+worktree. Refused results leave the ordinary path available.
 
 `hooks.facts.apiDeclarations` defaults off and enters the A14 settings digest.
 The hook event and reply fields and persisted session format are unchanged.

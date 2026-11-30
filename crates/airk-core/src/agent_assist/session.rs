@@ -99,8 +99,6 @@ pub struct Working {
     release_readiness: Option<(String, PromptClues)>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
-    /// N11's literal field and stable tag, bound to the pre-edit working root.
-    api_declaration: Option<(String, String, Option<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -187,6 +185,7 @@ pub enum TaskKind {
     ContributorOnboarding,
     /// N37 (A53): an explicit request to summarize decisions or action items.
     SpeakerAttribution,
+    ApiDeclaration,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -225,6 +224,7 @@ pub enum TaskPayload {
     SupportAnswer { version: String, term: Option<String> },
     ContributorOnboarding(Option<String>),
     SpeakerAttribution,
+    ApiDeclaration { field: String, tag: Option<String> },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -268,6 +268,7 @@ impl TaskPayload {
             Self::SupportAnswer { .. } => TaskKind::SupportAnswer,
             Self::ContributorOnboarding(_) => TaskKind::ContributorOnboarding,
             Self::SpeakerAttribution => TaskKind::SpeakerAttribution,
+            Self::ApiDeclaration { .. } => TaskKind::ApiDeclaration,
         }
     }
 }
@@ -694,7 +695,6 @@ impl Sessions {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.observations.clear();
             working.observation_lines = 0;
-            working.api_declaration = None;
         }
     }
 
@@ -843,31 +843,6 @@ impl Sessions {
         }
     }
 
-    pub fn set_api_declaration(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.api_declaration = clues
-                .api_declaration()
-                .map(|(field, tag)| (root.to_owned(), field.to_owned(), tag.map(str::to_owned)));
-        }
-    }
-
-    pub fn api_declaration(&self, key: &SessionKey, root: &str) -> Option<(&str, Option<&str>)> {
-        let (bound, field, tag) = self
-            .records
-            .get(key)?
-            .working
-            .as_ref()?
-            .api_declaration
-            .as_ref()?;
-        (bound == root).then_some((field.as_str(), tag.as_deref()))
-    }
-
-    pub fn close_api_declaration(&mut self, key: &SessionKey) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.api_declaration = None;
-        }
-    }
-
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
@@ -880,7 +855,6 @@ impl Sessions {
         self.close_release_notes(key);
         self.close_release_readiness(key);
         self.close_diagnose_root(key);
-        self.close_api_declaration(key);
     }
 
     /// The turn and working folder a delivery is about to be worked out against.

@@ -507,7 +507,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_release_notes(&key);
         hooks.sessions.close_release_readiness(&key);
         hooks.sessions.close_diagnose_root(&key);
-        hooks.sessions.close_api_declaration(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -640,6 +639,17 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::RequirementAudit,
                         });
                     }
+                    if s.fact_api_declarations
+                        && let Some((field, tag)) = clues.api_declaration()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ApiDeclaration {
+                                field: field.to_owned(),
+                                tag: tag.map(str::to_owned),
+                            },
+                        });
+                    }
                     if s.fact_contention_siblings && clues.fixes_contended_write() {
                         install.push(TaskInstall {
                             root,
@@ -752,11 +762,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_diagnose_root(&key, root, clues);
-                }
-                if current_prompt && s.fact_api_declarations
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_api_declaration(&key, root, clues);
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);

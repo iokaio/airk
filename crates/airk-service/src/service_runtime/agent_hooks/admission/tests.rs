@@ -31,7 +31,6 @@ fn walk(root: &Path, sources: &mut Vec<PathBuf>) {
 fn legacy_admission_is_confined_to_unmigrated_modules() {
     // Remove each caller as it migrates. Delete the compatibility entry point once this is empty.
     let allowed = [
-        "api_docs.rs",
         "diagnostic.rs",
         "revision_history.rs", // Legacy N12 and N33 dispatch only.
     ];

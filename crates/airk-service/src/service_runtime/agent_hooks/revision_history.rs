@@ -11,6 +11,7 @@ mod upgrade;
 
 pub(super) use upgrade::after_read as upgrade_after_read;
 
+use super::budget::ScanBudget;
 use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
 use airk_core::{
     agent_assist::{
@@ -175,7 +176,6 @@ pub(super) async fn readiness_after_read(
 
 /// Historical evidence for a declaration at a verified source revision.
 pub(super) struct DeclarationRevision {
-    pub(super) commit: String,
     pub(super) tag: Option<String>,
     pub(super) introduction: DeclarationIntroduction,
 }
@@ -251,30 +251,41 @@ fn declaration_introduction(
     Unknown
 }
 
-/// Check the live declaration's single path against HEAD or the requested
-/// release. Use the A22 reader for both the source check and the tag probes.
+pub(super) struct DeclarationRead<'a> {
+    pub(super) root: &'a Path,
+    pub(super) path: &'a str,
+    pub(super) requested: Option<&'a str>,
+    pub(super) source: &'a str,
+}
+
+/// Compare the rooted live declaration against HEAD or the requested release.
+/// Both the source check and tag probes use the A22 single-path Git reader.
 pub(super) fn declaration_history<T>(
-    root: &Path,
-    path: &str,
-    requested: Option<&str>,
-    cancel: &std::sync::atomic::AtomicBool,
+    read: DeclarationRead<'_>,
+    scan: &ScanBudget<'_>,
     cutoff: Instant,
     inspect: impl FnOnce(&str) -> Option<T>,
     declaration_line: impl Fn(&str, &T) -> Option<Option<u32>>,
 ) -> Option<(T, DeclarationRevision)> {
-    let mut store = store::Store::open(root, cancel, cutoff).ok()?;
+    let DeclarationRead {
+        root,
+        path,
+        requested,
+        source,
+    } = read;
+    let mut store = store::Store::open(root, scan.token().flag(), cutoff).ok()?;
     let tag_map = store.tags().ok()?;
     let head = store.resolve("HEAD").ok()?;
     let selected = match requested {
         Some(tag) => store.release_tag(tag, &tag_map).ok()?,
         None => head.clone(),
     };
-    let live = store.source(path).ok()??;
     let original = store.handoff_blob(selected.commit, path).ok()??;
-    if live.len() > DECLARATION_SOURCE_BYTES || original.len() > DECLARATION_SOURCE_BYTES {
+    scan.charge_bytes(original.len()).ok()?;
+    if original.len() > DECLARATION_SOURCE_BYTES {
         return None;
     }
-    let text = recognizers::normalized(&live)?;
+    let text = recognizers::normalized(source.as_bytes())?;
     if recognizers::normalized(&original)? != text {
         return None;
     }
@@ -283,13 +294,15 @@ pub(super) fn declaration_history<T>(
     let selected_version = requested
         .map(stable_version)
         .unwrap_or(Some([u32::MAX; 3]))?;
-    let mut tags = tag_map
-        .keys()
-        .filter_map(|tag| {
-            let version = stable_version(tag)?;
-            (version <= selected_version).then_some((tag.as_str(), version))
-        })
-        .collect::<Vec<_>>();
+    let mut tags = Vec::new();
+    for entry in scan.iter(tag_map.keys()) {
+        let tag = entry.ok()?;
+        if let Some(version) = stable_version(tag)
+            && version <= selected_version
+        {
+            tags.push((tag.as_str(), version));
+        }
+    }
     tags.sort_by_key(|(_, version)| *version);
     let selected_line = match requested {
         Some(tag) => Some((tag, declaration_line(&text, &facts)??)),
@@ -300,9 +313,8 @@ pub(super) fn declaration_history<T>(
     } else {
         declaration_introduction(&tags, selected_line, |tag| {
             let reference = store.release_tag(tag, &tag_map).ok()?;
-            let Some(blob) = store.handoff_blob(reference.commit, path).ok()? else {
-                return Some(None);
-            };
+            let blob = store.handoff_blob(reference.commit, path).ok()??;
+            scan.charge_bytes(blob.len()).ok()?;
             if blob.len() > DECLARATION_SOURCE_BYTES {
                 return None;
             }
@@ -310,7 +322,6 @@ pub(super) fn declaration_history<T>(
         })
     };
     if !store.same_root(root).ok()?
-        || store.source(path).ok()?? != live
         || store.resolve("HEAD").ok()? != head
         || store.tags().ok()? != tag_map
     {
@@ -320,7 +331,6 @@ pub(super) fn declaration_history<T>(
     Some((
         facts,
         DeclarationRevision {
-            commit: store::hex(selected.commit),
             tag: requested.map(str::to_owned),
             introduction,
         },
