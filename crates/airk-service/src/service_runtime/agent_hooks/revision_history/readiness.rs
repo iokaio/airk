@@ -1,302 +1,375 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Bearing N33. Resolve release evidence without recommending a decision.
+//! Bearing N33. Release and rollback evidence scoped to one committed component.
+
+mod catalog;
 
 use super::{
-    Observation, Path, SessionKey, Sessions, Ticket, framed_digest,
-    recognizers::{Comparison, ReceiptEvidence, normalized, read_anchor, read_receipt},
+    RESOLUTION,
+    recognizers::{Comparison, compare, compare_json, normalized},
+    stable_version,
     store::{self, Error, Id, Migration, Ref, Store},
 };
-use airk_core::agent_assist::{
-    history_receipt_selector, readiness_version, secret_marker, valid_history_ref,
+use crate::service_runtime::agent_hooks::{
+    Context, HookReason, HookReply, Wording, admit_after_read,
+    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits, Stop},
+    evidence::{Evidence, ReadFailure, ReadLimits},
+    render::{
+        CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+    },
 };
-use serde::Deserialize;
+use airk_core::{
+    agent_assist::{
+        history_receipt_selector,
+        hook::{Observation, line_sha256},
+        readiness_version,
+        session::{ReadinessRequest, SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
+    },
+    identity::framed_digest,
+};
+use catalog::{Document, Gate};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write,
-    sync::atomic::AtomicBool,
+    path::{Path, PathBuf},
 };
 use tokio::time::Instant;
 
 const MAX_OBSERVED_DOCUMENTS: usize = 4;
-const MAX_GATES: usize = 32;
 const MAX_UNKNOWN_IDS: usize = 8;
 const MAX_RECEIPTS: usize = 4;
+const SCAN_LIMITS: ScanLimits = ScanLimits {
+    matches: 64 * 1024,
+    bytes: 1024 * 1024,
+};
+const READ_LIMITS: ReadLimits = ReadLimits {
+    files: MAX_OBSERVED_DOCUMENTS + MAX_RECEIPTS + 1,
+    file_bytes: 128 * 1024,
+    total_bytes: 512 * 1024,
+};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) struct Request {
-    pub(super) candidate: String,
-    pub(super) rollback: Option<String>,
-}
-
-impl Request {
-    pub(super) fn still_requested(
-        &self,
-        sessions: &Sessions,
-        key: &SessionKey,
-        root: &str,
-    ) -> bool {
-        sessions.release_readiness(key, root)
-            == Some((self.candidate.as_str(), self.rollback.as_deref()))
-    }
-}
-
-pub(super) fn request_for(
-    enabled: bool,
-    sessions: &Sessions,
-    key: &SessionKey,
-    root: &str,
-    ticket: &Ticket,
-) -> Option<Request> {
-    if !enabled || sessions.ticket(key).as_ref() != Some(ticket) {
-        return None;
-    }
-    let (candidate, rollback) = sessions.release_readiness(key, root)?;
-    Some(Request {
-        candidate: candidate.to_owned(),
-        rollback: rollback.map(str::to_owned),
+fn checked<T>(item: Result<T, Stop>) -> Result<T, Error> {
+    item.map_err(|error| {
+        if error == Stop::Limit {
+            Error::Limit
+        } else {
+            Error::Late
+        }
     })
 }
 
-pub(super) fn eligible(path: &str) -> bool {
-    !path.starts_with("refs/") && valid_history_ref(path)
+fn safe_value(text: &str) -> bool {
+    render_token(TokenKind::Value, text).is_some()
 }
 
-#[derive(Deserialize)]
-struct Gate {
-    #[serde(alias = "gate_id", alias = "name", alias = "key")]
-    id: String,
-    required: Option<bool>,
-    #[serde(alias = "state")]
-    status: Option<String>,
-    receipt: Option<String>,
-}
-
-fn json_gates(store: &Store<'_>, live: &str) -> Result<Vec<Gate>, Error> {
-    use serde_json::Value;
-    let value: Value = serde_json::from_str(live).map_err(|_| Error::Corrupt)?;
-    let mut catalog = None;
-    let mut inspect = |entries: Vec<Value>| {
-        store.tick()?;
-        if entries.is_empty()
-            || !entries.iter().all(|entry| {
-                entry.as_object().is_some_and(|entry| {
-                    ["id", "gate_id", "name", "key"]
-                        .iter()
-                        .any(|key| entry.contains_key(*key))
-                        && ["required", "status", "state"]
-                            .iter()
-                            .any(|key| entry.contains_key(*key))
-                })
-            })
-        {
-            return Ok(());
-        }
-        if catalog.is_some() {
-            return Err(Error::AmbiguousRef);
-        }
-        if entries.len() > MAX_GATES {
-            return Err(Error::Limit);
-        }
-        let gates = serde_json::from_value(Value::Array(entries)).map_err(|_| Error::Corrupt)?;
-        catalog = Some(validate_gates(gates)?);
-        Ok(())
-    };
-    match value {
-        Value::Array(entries) => inspect(entries)?,
-        Value::Object(fields) => {
-            for value in fields.into_values() {
-                store.tick()?;
-                if let Value::Array(entries) = value {
-                    inspect(entries)?;
-                }
-            }
-        }
-        _ => return Err(Error::IncompleteHistory),
-    }
-    catalog.ok_or(Error::IncompleteHistory)
-}
-
-fn status_marker(text: &str) -> bool {
-    let text = text.trim();
-    (1..=48).contains(&text.len()) && !text.chars().any(char::is_control)
-}
-
-fn gate_id(id: &str) -> bool {
-    (1..=48).contains(&id.len())
-        && id.as_bytes()[0].is_ascii_alphanumeric()
-        && id
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
-        && !secret_marker(id)
-}
-
-fn validate_gates(gates: Vec<Gate>) -> Result<Vec<Gate>, Error> {
-    if gates.len() > MAX_GATES {
-        return Err(Error::Limit);
-    }
-    let mut seen = BTreeSet::new();
-    if gates.is_empty()
-        || gates.iter().any(|gate| {
-            !gate_id(&gate.id)
-                || (gate.required.is_none() && gate.status.is_none())
-                || gate
-                    .status
-                    .as_deref()
-                    .is_some_and(|status| !status_marker(status))
-                || !seen.insert(gate.id.as_str())
-                || gate
-                    .receipt
-                    .as_deref()
-                    .is_some_and(|name| history_receipt_selector(name).is_none())
-        })
-    {
-        return Err(Error::IncompleteHistory);
-    }
-    Ok(gates)
-}
-
-fn markdown_lines<'a>(store: &Store<'_>, input: &'a str) -> Result<Vec<(usize, &'a str)>, Error> {
-    let mut fence = None;
-    let mut lines = Vec::new();
-    for (index, line) in input.lines().enumerate() {
-        store.tick()?;
-        if index >= 16_384 {
-            return Err(Error::Limit);
-        }
-        if line.starts_with("    ") || line.starts_with('\t') {
-            continue;
-        }
-        let line = line.trim();
-        if let Some(mark @ (b'\x60' | b'~')) = line.as_bytes().first().copied() {
-            let width = line.bytes().take_while(|byte| *byte == mark).count();
-            if width >= 3 {
-                match fence {
-                    None => fence = Some((mark, width)),
-                    Some((opening, count))
-                        if mark == opening && width >= count && line[width..].trim().is_empty() =>
-                    {
-                        fence = None
-                    }
-                    _ => {}
-                }
-                continue;
-            }
-        }
-        if fence.is_none() {
-            lines.push((index + 1, line));
-        }
-    }
-    Ok(lines)
-}
-
-fn table_cells(line: &str) -> Option<Vec<&str>> {
-    if !line.contains('|') {
+fn request_for<'a>(
+    enabled: bool,
+    sessions: &'a Sessions,
+    key: &SessionKey,
+    root: &str,
+    ticket: &Ticket,
+) -> Option<(TaskId, &'a ReadinessRequest)> {
+    if !enabled || sessions.ticket(key).as_ref() != Some(ticket) {
         return None;
     }
-    let line = line.strip_prefix('|').unwrap_or(line);
-    let line = line.strip_suffix('|').unwrap_or(line);
-    Some(line.split('|').map(str::trim).collect())
+    let slot = sessions.task_slot(key, TaskKind::ReleaseReadiness, root)?;
+    let TaskPayload::ReleaseReadiness(request) = slot.payload else {
+        return None;
+    };
+    Some((slot.id, request))
 }
 
-fn inline_value(value: &str) -> &str {
-    value
-        .strip_prefix('\x60')
-        .and_then(|value| value.strip_suffix('\x60'))
-        .unwrap_or(value)
-}
-
-fn column(header: &[&str], names: &[&str]) -> Result<Option<usize>, Error> {
-    let mut matches = header.iter().enumerate().filter_map(|(index, value)| {
-        names
-            .iter()
-            .any(|name| value.eq_ignore_ascii_case(name))
-            .then_some(index)
-    });
-    let first = matches.next();
-    if matches.next().is_some() {
-        return Err(Error::AmbiguousRef);
+pub(in crate::service_runtime::agent_hooks) async fn after_read(
+    cx: &Context<'_>,
+    index: &str,
+    root: &str,
+    returned: &[Observation],
+    deadline: Instant,
+) -> Option<anyhow::Result<HookReply>> {
+    let ticket = cx.ticket.as_ref()?;
+    let (id, request, gate) = {
+        let hooks = cx.state.agent_hooks.lock().ok()?;
+        let (id, request) = request_for(
+            cx.s.fact_release_readiness,
+            &hooks.sessions,
+            cx.key,
+            root,
+            ticket,
+        )?;
+        (id, request.clone(), hooks.generated.clone())
+    };
+    if returned.is_empty() {
+        return None;
     }
-    Ok(first)
+    let ordinary = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    let deadline = deadline.min(Instant::now() + RESOLUTION + FALLBACK_RESERVE);
+    let Ok(mut resolution) =
+        Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE)
+    else {
+        return ordinary();
+    };
+    let cutoff = resolution.deadline();
+    let root_path = PathBuf::from(root);
+    let anchors = returned.to_vec();
+    let wording = cx.wording;
+    let Ok(Ok(fact)) = resolution
+        .blocking(SCAN_LIMITS, move |scan| {
+            prepare(&root_path, &request, &anchors, scan, cutoff, wording)
+        })
+        .await
+    else {
+        return ordinary();
+    };
+    let reply = admit_after_read(cx, &fact.id(index), fact.text, cutoff, |sessions| {
+        sessions
+            .task_slot(cx.key, TaskKind::ReleaseReadiness, root)
+            .is_some_and(|slot| slot.id == id)
+    });
+    if reply.reason == HookReason::Late {
+        ordinary()
+    } else {
+        Some(Ok(reply))
+    }
 }
 
-fn markdown_gates(store: &Store<'_>, lines: &[(usize, &str)]) -> Result<Option<Vec<Gate>>, Error> {
-    let mut catalog = None;
-    for (index, &(_, line)) in lines.iter().enumerate() {
-        store.tick()?;
-        let Some(header) = table_cells(line) else {
-            continue;
-        };
-        let Some(divider) = lines.get(index + 1).and_then(|(_, line)| table_cells(line)) else {
-            continue;
-        };
-        if !divider.iter().all(|cell| {
-            let dashes = cell.trim_matches(':');
-            dashes.len() >= 3 && dashes.bytes().all(|byte| byte == b'-')
-        }) {
+fn live_text(
+    evidence: &mut Evidence<'_>,
+    scan: &ScanBudget<'_>,
+    path: &str,
+) -> Result<Option<String>, Error> {
+    render_token(TokenKind::Path, path).ok_or(Error::IncompleteHistory)?;
+    let text = evidence.load(path).map_err(|failure| match failure {
+        ReadFailure::Limit | ReadFailure::PerFile => Error::Limit,
+        ReadFailure::Stopped => Error::Late,
+        ReadFailure::Unusable => Error::IncompleteHistory,
+    })?;
+    if let Some(text) = &text {
+        checked(scan.charge_bytes(text.len()))?;
+    }
+    Ok(text)
+}
+
+fn observed_document<'a>(
+    evidence: &mut Evidence<'_>,
+    scan: &ScanBudget<'_>,
+    observed: &'a [Observation],
+) -> Result<(&'a Observation, String, Document), Error> {
+    let mut distinct = BTreeSet::new();
+    let mut selected = None;
+    for item in scan.iter(observed) {
+        let anchor = checked(item)?;
+        if !anchor.valid()
+            || anchor.line_sha256.is_empty()
+            || !distinct.insert(anchor.path.as_str())
+        {
             continue;
         }
-        let Some(id) = column(&header, &["id", "gate id", "gate_id", "name", "key"])? else {
-            continue;
-        };
-        let required = column(&header, &["required"])?;
-        let status = column(&header, &["status", "state"])?;
-        if required.is_none() && status.is_none() {
-            continue;
+        if distinct.len() > MAX_OBSERVED_DOCUMENTS {
+            return Err(Error::Limit);
         }
-        let receipt = column(&header, &["receipt"])?;
-        if catalog.is_some() {
+        let text = live_text(evidence, scan, &anchor.path)?.ok_or(Error::IncompleteHistory)?;
+        let first = anchor.first_line.ok_or(Error::IncompleteHistory)? as usize;
+        let last = anchor.last_line.ok_or(Error::IncompleteHistory)? as usize;
+        let mut hashes = anchor.line_sha256.iter();
+        for line in scan.iter(text.split('\n').enumerate().take(last)) {
+            let (offset, line) = checked(line)?;
+            if offset + 1 >= first && hashes.next().is_none_or(|hash| line_sha256(line) != *hash) {
+                return Err(Error::IncompleteHistory);
+            }
+        }
+        if hashes.next().is_some() {
+            return Err(Error::IncompleteHistory);
+        }
+        match catalog::document(&text, scan) {
+            Ok(document) => {
+                if selected.replace((anchor, text, document)).is_some() {
+                    return Err(Error::AmbiguousRef);
+                }
+            }
+            Err(Error::IncompleteHistory) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    selected.ok_or(Error::IncompleteHistory)
+}
+
+fn tag_for(
+    store: &mut Store<'_>,
+    selector: &str,
+    tags: &BTreeMap<String, Id>,
+    scan: &ScanBudget<'_>,
+) -> Result<Option<Ref>, Error> {
+    if let Some(exact) = selector.strip_prefix("tag=") {
+        return tags
+            .contains_key(exact)
+            .then(|| store.release_tag(exact, tags))
+            .transpose();
+    }
+    let version = selector
+        .strip_prefix("version=")
+        .ok_or(Error::Unsupported)?;
+    let mut selected = None;
+    for name in scan.iter(tags.keys()) {
+        let name = checked(name)?;
+        if readiness_version(name) == Some(version) && selected.replace(name).is_some() {
             return Err(Error::AmbiguousRef);
         }
-        if divider.len() != header.len() {
-            return Err(Error::Corrupt);
-        }
-        let mut gates = Vec::new();
-        for &(_, row) in &lines[index + 2..] {
-            let Some(row) = table_cells(row) else { break };
-            if gates.len() >= MAX_GATES {
-                return Err(Error::Limit);
-            }
-            if row.len() != header.len() {
-                return Err(Error::Corrupt);
-            }
-            let required = required
-                .map(|column| match row[column].to_ascii_lowercase().as_str() {
-                    "true" | "yes" => Ok(Some(true)),
-                    "false" | "no" => Ok(Some(false)),
-                    "" | "-" => Ok(None),
-                    _ => Err(Error::Corrupt),
-                })
-                .transpose()?
-                .flatten();
-            let field = |column: Option<usize>| {
-                column
-                    .map(|column| inline_value(row[column]))
-                    .filter(|name| !matches!(*name, "" | "-"))
-                    .map(str::to_owned)
-            };
-            gates.push(Gate {
-                id: inline_value(row[id]).to_owned(),
-                required,
-                status: field(status),
-                receipt: field(receipt),
+    }
+    selected
+        .map(|name| store.release_tag(name, tags))
+        .transpose()
+}
+
+#[derive(PartialEq, Eq)]
+struct Package {
+    name: Option<String>,
+    version: String,
+}
+
+struct Component {
+    directory: String,
+    manifest: String,
+    package: Package,
+}
+
+fn package(data: &[u8]) -> Result<Option<Package>, Error> {
+    let utf8 = std::str::from_utf8(data).map_err(|_| Error::Corrupt)?;
+    let parsed: toml::Table = toml::from_str(utf8).map_err(|_| Error::Corrupt)?;
+    let package = parsed
+        .get("package")
+        .or_else(|| parsed.get("workspace")?.get("package"));
+    let Some(package) = package else {
+        return Ok(None);
+    };
+    let Some(version) = package.get("version").and_then(toml::Value::as_str) else {
+        return Ok(None);
+    };
+    Ok(Some(Package {
+        name: package
+            .get("name")
+            .and_then(toml::Value::as_str)
+            .map(str::to_owned),
+        version: version.to_owned(),
+    }))
+}
+
+fn component(store: &mut Store<'_>, commit: Id, path: &str) -> Result<Component, Error> {
+    let mut directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
+    for _ in 0..8 {
+        let manifest = if directory.is_empty() {
+            "Cargo.toml".to_owned()
+        } else {
+            format!("{directory}/Cargo.toml")
+        };
+        if let Some(blob) = store.handoff_blob(commit, &manifest)?
+            && let Some(package) = package(&blob)?
+        {
+            return Ok(Component {
+                directory: directory.to_owned(),
+                manifest,
+                package,
             });
         }
-        catalog = Some(validate_gates(gates)?);
+        if directory.is_empty() {
+            return Err(Error::IncompleteHistory);
+        }
+        directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
     }
-    Ok(catalog)
+    Err(Error::Limit)
 }
 
-struct Document {
-    gates: Option<Vec<Gate>>,
-    owners: Vec<(usize, String)>,
+fn package_at(
+    store: &mut Store<'_>,
+    tag: &Ref,
+    component: &Component,
+) -> Result<Option<Package>, Error> {
+    store
+        .handoff_blob(tag.commit, &component.manifest)?
+        .map(|bytes| package(&bytes))
+        .transpose()
+        .map(Option::flatten)
 }
 
-fn owner_handle(handle: &str) -> bool {
-    let Some(handle) = handle.strip_prefix('@') else {
-        return false;
-    };
-    (1..=64).contains(&handle.len())
-        && !secret_marker(handle)
+fn baseline(
+    store: &mut Store<'_>,
+    candidate: &Ref,
+    component: &Component,
+    tags: &BTreeMap<String, Id>,
+    scan: &ScanBudget<'_>,
+) -> Result<Ref, Error> {
+    let current = stable_version(&component.package.version).ok_or(Error::IncompleteHistory)?;
+    let mut eligible = BTreeMap::new();
+    for item in scan.iter(tags) {
+        let (name, raw) = checked(item)?;
+        let Some(version) = readiness_version(name) else {
+            continue;
+        };
+        if stable_version(version).is_none_or(|stable| stable >= current) {
+            continue;
+        }
+        let tag = store.release_tag(name, tags)?;
+        if package_at(store, &tag, component)?.is_some_and(|package| {
+            package.name == component.package.name && package.version == version
+        }) {
+            eligible.insert(name.clone(), *raw);
+        }
+    }
+    store.previous_tag_matching(candidate, &eligible, |_| true)
+}
+
+fn receipts(
+    evidence: &mut Evidence<'_>,
+    gates: Option<&[Gate]>,
+    head: &str,
+    scan: &ScanBudget<'_>,
+) -> Result<BTreeMap<String, Comparison>, Error> {
+    let mut receipts = BTreeMap::new();
+    for item in scan.iter(
+        gates
+            .into_iter()
+            .flatten()
+            .filter_map(|gate| gate.receipt.as_deref()),
+    ) {
+        let name = checked(item)?;
+        if receipts.contains_key(name) {
+            continue;
+        }
+        if receipts.len() >= MAX_RECEIPTS {
+            return Err(Error::Limit);
+        }
+        let (path, line) = history_receipt_selector(name).ok_or(Error::IncompleteHistory)?;
+        let mut status = Comparison::Unknown;
+        if let Some(text) = live_text(evidence, scan, path)? {
+            if path.ends_with(".json") {
+                status = compare_json(&text, head).unwrap_or(Comparison::Unknown);
+            } else if let Some(line) = line {
+                let lines = catalog::visible_lines(&text, scan)?;
+                for pair in scan.iter(lines.windows(2)) {
+                    let [label, value] = checked(pair)? else {
+                        continue;
+                    };
+                    if value.0 == u64::from(line)
+                        && label.0 + 1 == value.0
+                        && ["Built from:", "Source commit:", "Tested commit:"]
+                            .iter()
+                            .any(|word| label.1.eq_ignore_ascii_case(word))
+                        && let Some(oid) = value
+                            .1
+                            .strip_prefix('\x60')
+                            .and_then(|token| token.strip_suffix('\x60'))
+                    {
+                        status = compare(oid, false, head);
+                    }
+                }
+            }
+        }
+        receipts.insert(name.to_owned(), status);
+    }
+    Ok(receipts)
+}
+
+fn owner_handle(handle: &str) -> Option<&str> {
+    let handle = handle.strip_prefix('@')?;
+    ((1..=64).contains(&handle.len())
+        && safe_value(handle)
         && handle.split('/').count() <= 2
         && handle.split('/').all(|part| {
             part.as_bytes()
@@ -305,396 +378,424 @@ fn owner_handle(handle: &str) -> bool {
                 && part
                     .bytes()
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
-        })
+        }))
+    .then_some(handle)
 }
 
-fn document(store: &Store<'_>, live: &str) -> Result<Document, Error> {
-    if live.trim_start().starts_with(['[', '{']) {
-        return Ok(Document {
-            gates: Some(json_gates(store, live)?),
-            owners: Vec::new(),
-        });
-    }
-    let lines = markdown_lines(store, live)?;
-    let mut owners = Vec::new();
-    let mut eligible = false;
-    for &(line, content) in &lines {
-        store.tick()?;
-        if let Some(heading) = content.strip_prefix('#') {
-            let heading = heading.trim_start_matches('#').trim().to_ascii_lowercase();
-            eligible |= heading.contains("release checklist")
-                || matches!(
-                    heading.as_str(),
-                    "migrations" | "schema migrations" | "rollback plan"
-                );
-        }
-        let content = content.strip_prefix("- ").unwrap_or(content);
-        if let Some((label, owner)) = content.split_once(':')
-            && label.eq_ignore_ascii_case("release owner")
-            && owner_handle(inline_value(owner.trim()))
-        {
-            owners.push((line, inline_value(owner.trim()).to_owned()));
-        }
-    }
-    let gates = markdown_gates(store, &lines)?;
-    if !eligible && gates.is_none() {
-        return Err(Error::IncompleteHistory);
-    }
-    Ok(Document { gates, owners })
+struct Owner {
+    handle: String,
+    path: String,
+    line: u64,
+    declared: bool,
 }
 
-fn tag_for(
+fn owner(
     store: &mut Store<'_>,
-    selector: &str,
-    tags: &BTreeMap<String, Id>,
-) -> Result<Option<Ref>, Error> {
-    let name = if let Some(exact) = selector.strip_prefix("tag=") {
-        tags.contains_key(exact).then_some(exact)
-    } else {
-        let version = selector
-            .strip_prefix("version=")
-            .ok_or(Error::Unsupported)?;
-        let mut matches = tags
-            .keys()
-            .filter(|tag| readiness_version(tag) == Some(version));
-        let first = matches.next();
-        if matches.next().is_some() {
-            return Err(Error::AmbiguousRef);
-        }
-        first.map(String::as_str)
-    };
-    name.map(|name| store.release_tag(name, tags)).transpose()
-}
-
-fn component_version(data: &[u8]) -> Result<Option<String>, Error> {
-    let utf8 = std::str::from_utf8(data).map_err(|_| Error::Corrupt)?;
-    let parsed: toml::Table = toml::from_str(utf8).map_err(|_| Error::Corrupt)?;
-    Ok(parsed
-        .get("package")
-        .and_then(|package| package.get("version"))
-        .and_then(toml::Value::as_str)
-        .or_else(|| {
-            parsed
-                .get("workspace")?
-                .get("package")?
-                .get("version")?
-                .as_str()
-        })
-        .map(str::to_owned))
-}
-
-fn release_scope(
-    store: &mut Store<'_>,
-    commit: Id,
+    evidence: &mut Evidence<'_>,
+    scan: &ScanBudget<'_>,
+    head: Id,
     path: &str,
-    version: Option<&str>,
-) -> Result<String, Error> {
-    let mut directory = path.rsplit_once('/').map_or("", |(directory, _)| directory);
-    loop {
-        let path = if directory.is_empty() {
-            "Cargo.toml".into()
-        } else {
-            format!("{directory}/Cargo.toml")
-        };
-        if let Some(blob) = store.handoff_blob(commit, &path)? {
-            if version.is_none() {
-                return Ok(directory.to_owned());
-            }
-            if let Some(declared) = component_version(&blob)? {
-                return (Some(declared.as_str()) == version)
-                    .then(|| directory.to_owned())
-                    .ok_or(Error::IncompleteHistory);
-            }
-        }
-        if directory.is_empty() {
-            return if version.is_none() {
-                Ok(String::new())
-            } else {
-                Err(Error::IncompleteHistory)
-            };
-        }
-        directory = directory.rsplit_once('/').map_or("", |(parent, _)| parent);
+    declared: &[(u64, String)],
+) -> Result<Option<Owner>, Error> {
+    let declared = match declared {
+        [] => None,
+        [(line, handle)] => Some(Owner {
+            handle: handle.clone(),
+            path: path.to_owned(),
+            line: *line,
+            declared: true,
+        }),
+        _ => return Ok(None),
+    };
+    let Some((path, bytes)) = store.codeowners_blob(head)? else {
+        return Ok(declared);
+    };
+    let Some(live) = live_text(evidence, scan, path)? else {
+        return Ok(None);
+    };
+    if normalized(&bytes).as_deref() != Some(&live.replace("\r\n", "\n")) {
+        return Ok(None);
     }
-}
-
-fn receipts(
-    store: &mut Store<'_>,
-    gates: Option<&[Gate]>,
-    head: &str,
-) -> Result<BTreeMap<String, ReceiptEvidence>, Error> {
-    let mut evidence = BTreeMap::new();
-    for name in gates
-        .into_iter()
-        .flatten()
-        .filter_map(|gate| gate.receipt.as_deref())
-    {
-        if evidence.contains_key(name) {
+    let mut found = None;
+    for item in scan.iter(live.lines().enumerate()) {
+        let (line, raw) = checked(item)?;
+        let rule = raw.trim();
+        if rule.is_empty() || rule.starts_with('#') {
             continue;
         }
-        if evidence.len() >= MAX_RECEIPTS {
-            return Err(Error::Limit);
+        let mut fields = rule.split_ascii_whitespace();
+        let (Some("*"), Some(handle), None) = (fields.next(), fields.next(), fields.next()) else {
+            return Ok(declared);
+        };
+        let Some(handle) = owner_handle(handle) else {
+            return Ok(declared);
+        };
+        if found.replace((line, handle)).is_some() {
+            return Ok(None);
         }
-        store.tick()?;
-        evidence.insert(name.to_owned(), read_receipt(store, name, head));
     }
-    Ok(evidence)
+    Ok(match (declared, found) {
+        (Some(declared), None) => Some(declared),
+        (None, Some((line, handle))) => Some(Owner {
+            handle: handle.to_owned(),
+            path: path.to_owned(),
+            line: line as u64 + 1,
+            declared: false,
+        }),
+        _ => None,
+    })
+}
+
+fn value(text: &mut FactText, input: &str) -> Option<()> {
+    text.push(&render_token(TokenKind::Value, input)?)
+}
+
+fn count(text: &mut FactText, input: usize) -> Option<()> {
+    value(text, &input.to_string())
+}
+
+fn commit(text: &mut FactText, store: &Store<'_>, id: Id) -> Option<()> {
+    let hex = store::hex(id);
+    text.push(&render_token(
+        TokenKind::GitCommit(store.commit_proof(id)?),
+        &hex,
+    )?)
+}
+
+fn citation(text: &mut FactText, path: &str, line: u64, style: CitationStyle) -> Option<()> {
+    text.push(&render_citation(
+        path,
+        Some(LineAnchor {
+            first: line,
+            through: None,
+            outside: false,
+        }),
+        style,
+    )?)
 }
 
 fn render_gates(
-    text: &mut String,
-    path: &str,
-    at: u32,
-    catalog: Option<&[Gate]>,
-    receipts: &BTreeMap<String, ReceiptEvidence>,
-) {
-    let Some(gates) = catalog else {
-        let _ = write!(text, "\nGate catalog not observed at {path}:{at}.");
-        return;
+    text: &mut FactText,
+    anchor: &Observation,
+    style: CitationStyle,
+    gates: Option<&[Gate]>,
+    receipts: &BTreeMap<String, Comparison>,
+    scan: &ScanBudget<'_>,
+) -> Option<()> {
+    let line = u64::from(anchor.first_line?);
+    let Some(gates) = gates else {
+        text.literal("\nGate catalog not observed at ")?;
+        citation(text, &anchor.path, line, style)?;
+        return text.literal(".");
     };
     let mut matching = 0;
     let mut different = 0;
+    let mut required = 0;
+    let mut unspecified = 0;
     let mut unknown = Vec::new();
-    for gate in gates {
-        let comparison = gate
+    for gate in scan.iter(gates) {
+        let gate = gate.ok()?;
+        required += usize::from(gate.required == Some(true));
+        unspecified += usize::from(gate.required.is_none());
+        match gate
             .receipt
             .as_ref()
             .and_then(|name| receipts.get(name))
-            .map_or(Comparison::Unknown, |evidence| evidence.comparison);
-        match comparison {
+            .copied()
+            .unwrap_or(Comparison::Unknown)
+        {
             Comparison::Same => matching += 1,
             Comparison::Different => different += 1,
             Comparison::Unknown => unknown.push(gate.id.as_str()),
         }
     }
-    let required = gates
-        .iter()
-        .filter(|gate| gate.required == Some(true))
-        .count();
-    let unspecified = gates.iter().filter(|gate| gate.required.is_none()).count();
-    let _ = write!(
-        text,
-        "\nGates at {path}:{at}: {} declared, {required} required. Receipt source: {matching} same, {different} different, {} unknown.",
-        gates.len(),
-        unknown.len()
-    );
-    if unspecified > 0 {
-        let _ = write!(text, " Required flag unspecified for {unspecified}.");
+    text.literal("\nGates at ")?;
+    citation(text, &anchor.path, line, style)?;
+    text.literal(": ")?;
+    count(text, gates.len())?;
+    text.literal(" declared, ")?;
+    count(text, required)?;
+    text.literal(" required. Receipt source: ")?;
+    count(text, matching)?;
+    text.literal(" same, ")?;
+    count(text, different)?;
+    text.literal(" different, ")?;
+    count(text, unknown.len())?;
+    text.literal(" unknown.")?;
+    if unspecified != 0 {
+        text.literal(" Required flag unspecified for ")?;
+        count(text, unspecified)?;
+        text.literal(".")?;
     }
     if !unknown.is_empty() {
-        let count = unknown.len();
-        unknown.truncate(MAX_UNKNOWN_IDS);
-        let _ = write!(text, "\nUnknown gates: {}.", unknown.join(", "));
-        if count > unknown.len() {
-            let _ = write!(text, " {} more unknown.", count - unknown.len());
+        text.literal("\nUnknown gates: ")?;
+        for item in scan.iter(unknown.iter().take(MAX_UNKNOWN_IDS).enumerate()) {
+            let (index, id) = item.ok()?;
+            if index != 0 {
+                text.literal(", ")?;
+            }
+            value(text, id)?;
+        }
+        text.literal(".")?;
+        if unknown.len() > MAX_UNKNOWN_IDS {
+            text.literal(" ")?;
+            count(text, unknown.len() - MAX_UNKNOWN_IDS)?;
+            text.literal(" more unknown.")?;
         }
     }
+    Some(())
 }
 
-fn render_migrations(text: &mut String, migrations: &[Migration], scope: &str) {
-    let where_at = if scope.is_empty() { "." } else { scope };
-    let _ = write!(
-        text,
-        "\nMigrations in {where_at}: {} added.",
-        migrations.len()
-    );
-    let mut unpaired: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
-    for migration in migrations.iter().filter(|migration| !migration.has_reverse) {
-        if let Some((dir, name)) = migration.path.rsplit_once('/') {
-            unpaired.entry(dir).or_default().push(name);
-        }
-    }
-    if !unpaired.is_empty() {
-        text.push_str("\nIrreversible by file evidence (no paired down or revert filename):");
-        for (directory, names) in unpaired {
-            let _ = write!(text, "\n- {directory}/ {}", names.join(", "));
-        }
-    }
-}
-
-fn owner(
-    store: &mut Store<'_>,
-    head: Id,
-    source: &str,
-    declared: &[(usize, String)],
-) -> Result<Option<String>, Error> {
-    let code = store.codeowners_blob(head)?;
-    let mut matches = Vec::new();
-    if let Some((path, bytes)) = &code {
-        let body = std::str::from_utf8(bytes).map_err(|_| Error::Corrupt)?;
-        let entries: Vec<_> = body
-            .lines()
-            .enumerate()
-            .filter(|(_, line)| {
-                let line = line.trim();
-                !line.is_empty() && !line.starts_with('#')
-            })
-            .collect();
-        if let [(line, rule)] = entries.as_slice()
-            && let ["*", handle] = rule.split_whitespace().collect::<Vec<_>>().as_slice()
-            && owner_handle(handle)
+fn render_migrations(
+    text: &mut FactText,
+    migrations: &[Migration],
+    scan: &ScanBudget<'_>,
+) -> Option<()> {
+    let mut ordinals = BTreeSet::new();
+    let mut unpaired = Vec::new();
+    for item in scan.iter(migrations) {
+        let migration = item.ok()?;
+        render_token(TokenKind::Path, &migration.path)?;
+        let basename = migration.path.rsplit('/').next()?;
+        let (ordinal, _) = basename.split_once(['_', '-'])?;
+        if ordinal.is_empty()
+            || !ordinal.bytes().all(|byte| byte.is_ascii_digit())
+            || !ordinals.insert(ordinal)
         {
-            matches.push(format!(
-                "Code owner {handle} at {path}:{} (release authority unverified).",
-                line + 1
-            ));
+            return None;
+        }
+        if !migration.has_reverse {
+            unpaired.push(ordinal);
         }
     }
-    for (line, handle) in declared {
-        matches.push(format!(
-            "Declared release owner {handle} at {source}:{line}."
-        ));
+    text.literal("\nCommitted ordinal SQL migrations: ")?;
+    count(text, migrations.len())?;
+    text.literal(" added.")?;
+    if !unpaired.is_empty() {
+        text.literal("\nNo paired down or revert filename for migration ordinals: ")?;
+        for item in scan.iter(unpaired.iter().enumerate()) {
+            let (index, ordinal) = item.ok()?;
+            if index != 0 {
+                text.literal(", ")?;
+            }
+            value(text, ordinal)?;
+        }
+        text.literal(".")?;
     }
-    Ok(if matches.len() == 1 {
-        matches.pop()
+    Some(())
+}
+
+fn render_owner(text: &mut FactText, owner: Owner, style: CitationStyle) -> Option<()> {
+    text.literal(if owner.declared {
+        "\nDeclared release owner @"
     } else {
-        None
+        "\nCode owner @"
+    })?;
+    value(text, &owner.handle)?;
+    text.literal(" at ")?;
+    citation(text, &owner.path, owner.line, style)?;
+    text.literal(if owner.declared {
+        "."
+    } else {
+        " (release authority unverified)."
     })
 }
 
-pub(super) struct Fact {
+struct Fact {
     head: Id,
-    pub(super) text: String,
+    text: VerifiedFact,
 }
 
 impl Fact {
-    pub(super) fn id(&self, index: &str, root: &str) -> String {
+    fn id(&self, index: &str) -> String {
         format!(
             "n33:{}",
             framed_digest(
                 b"airk.bearing.n33/1",
                 &[
                     index.as_bytes(),
-                    root.as_bytes(),
+                    self.text.root().as_os_str().as_encoded_bytes(),
                     &self.head,
-                    self.text.as_bytes()
-                ]
+                    self.text.text().as_bytes()
+                ],
             )
         )
     }
 }
 
-pub(super) fn prepare(
-    root: &Path,
-    request: &Request,
-    observed: &[Observation],
-    cancel: &AtomicBool,
-    deadline: Instant,
-) -> Result<Fact, Error> {
-    let mut store = Store::open(root, cancel, deadline)?;
-    let mut failure = Error::IncompleteHistory;
-    for anchor in observed
-        .iter()
-        .filter(|item| eligible(&item.path))
-        .take(MAX_OBSERVED_DOCUMENTS)
-    {
-        store.tick()?;
-        match prepare_at(&mut store, root, request, anchor) {
-            Ok(fact) => return Ok(fact),
-            Err(error @ (Error::Late | Error::Limit)) => return Err(error),
-            Err(error) => failure = error,
-        }
-    }
-    Err(failure)
+struct Candidate<'a> {
+    head: &'a Ref,
+    untagged: Option<&'a str>,
+    latest: &'a Ref,
+    distance: usize,
+    rollback: Option<Option<Ref>>,
 }
 
-fn prepare_at(
-    store: &mut Store<'_>,
-    root: &Path,
-    request: &Request,
-    anchor: &Observation,
-) -> Result<Fact, Error> {
-    let live = read_anchor(store, anchor).ok_or(Error::IncompleteHistory)?;
-    let document = document(store, &live)?;
-    let tags = store.tags()?;
-    let resolved = tag_for(store, &request.candidate, &tags)?;
-    let checkout = if resolved.is_none() {
-        Some(store.resolve("HEAD")?)
+fn render_candidate(
+    text: &mut FactText,
+    store: &Store<'_>,
+    candidate: Candidate<'_>,
+) -> Option<()> {
+    if let Some(version) = candidate.untagged {
+        text.literal("Candidate ")?;
+        value(text, version)?;
+        text.literal(" not tagged. Source HEAD ")?;
     } else {
-        None
-    };
-    let candidate = resolved
-        .as_ref()
-        .or(checkout.as_ref())
-        .ok_or(Error::MissingRef)?;
-    let required_version = if resolved.is_none() {
-        Some(
-            request
-                .candidate
-                .strip_prefix("version=")
-                .ok_or(Error::MissingRef)?,
-        )
-    } else {
-        None
-    };
-    let scope = release_scope(store, candidate.commit, &anchor.path, required_version)?;
-    if store
-        .observed_blob(candidate.commit, &anchor.path)?
-        .and_then(|blob| normalized(&blob))
-        .as_ref()
-        != Some(&live)
-    {
-        return Err(Error::IncompleteHistory);
+        text.literal("Candidate tag ")?;
+        value(text, candidate.head.tag_name())?;
+        text.literal(" at ")?;
     }
-
-    let latest =
-        store.previous_tag_matching(candidate, &tags, |tag| readiness_version(tag).is_some())?;
-    let commits = store.range(&latest, candidate)?.commits.len();
-    let migrations = store.added_migrations(latest.commit, candidate.commit, &scope)?;
-    let head = store::hex(candidate.commit);
-    let receipt_evidence = receipts(store, document.gates.as_deref(), &head)?;
-    let owner = owner(store, candidate.commit, &anchor.path, &document.owners)?;
-    let mut text = match required_version {
-        Some(version) => format!("Candidate {version} not tagged. Source HEAD {head}."),
-        None => format!("Candidate tag {} at {head}.", candidate.tag_name()),
-    };
-    let unit = if commits == 1 { "commit" } else { "commits" };
-    let _ = write!(
-        text,
-        "\nLatest release tag {} at {}. Candidate is {commits} {unit} ahead.",
-        latest.tag_name(),
-        store::hex(latest.commit)
-    );
-    if let Some(requested) = &request.rollback {
-        if let Some(rollback) = tag_for(store, requested, &tags)? {
-            let _ = write!(
-                text,
-                "\nRollback target tag {} at {}.",
-                rollback.tag_name(),
-                store::hex(rollback.commit)
-            );
+    commit(text, store, candidate.head.commit)?;
+    text.literal(".\nLatest release tag ")?;
+    value(text, candidate.latest.tag_name())?;
+    text.literal(" at ")?;
+    commit(text, store, candidate.latest.commit)?;
+    text.literal(". Candidate is ")?;
+    count(text, candidate.distance)?;
+    text.literal(if candidate.distance == 1 {
+        " commit ahead."
+    } else {
+        " commits ahead."
+    })?;
+    if let Some(rollback) = candidate.rollback {
+        if let Some(rollback) = rollback {
+            text.literal("\nRollback target tag ")?;
+            value(text, rollback.tag_name())?;
+            text.literal(" at ")?;
+            commit(text, store, rollback.commit)?;
+            text.literal(".")?;
         } else {
-            text.push_str("\nNamed rollback target has no verified tag.");
+            text.literal("\nNamed rollback target has no verified tag for this component.")?;
         }
     }
-    render_gates(
-        &mut text,
-        &anchor.path,
-        anchor.first_line.ok_or(Error::IncompleteHistory)?,
-        document.gates.as_deref(),
-        &receipt_evidence,
-    );
-    render_migrations(&mut text, &migrations, &scope);
-    if let Some(owner) = owner {
-        text.push('\n');
-        text.push_str(&owner);
-    }
-    text.push_str("\nAn older signed artifact does not establish this candidate's readiness.");
+    text.literal("\nCandidate and migration counts describe committed revisions. Uncommitted and untracked changes are outside the assessment.")
+}
 
+fn prepare(
+    root: &Path,
+    request: &ReadinessRequest,
+    observed: &[Observation],
+    scan: &ScanBudget<'_>,
+    deadline: Instant,
+    wording: Wording,
+) -> Result<Fact, Error> {
+    let token = scan.token();
+    let mut evidence =
+        Evidence::open(root, token, READ_LIMITS).map_err(|_| Error::IncompleteHistory)?;
+    let (anchor, live, document) = observed_document(&mut evidence, scan, observed)?;
+    let mut store = Store::open_verified(root, token.flag(), deadline)?;
+    let tags = store.tags()?;
+    let mut folded = BTreeSet::new();
+    for tag in scan.iter(tags.keys()) {
+        if !folded.insert(checked(tag)?.to_ascii_lowercase()) {
+            return Err(Error::AmbiguousRef);
+        }
+    }
+    let resolved = tag_for(&mut store, &request.candidate, &tags, scan)?;
+    let version = request.candidate.strip_prefix("version=");
+    let (head, untagged) = match &resolved {
+        Some(tag) => (tag.clone(), None),
+        None => (
+            store.resolve("HEAD")?,
+            Some(version.ok_or(Error::MissingRef)?),
+        ),
+    };
+    let component = component(&mut store, head.commit, &anchor.path)?;
+    if version
+        .or_else(|| readiness_version(head.tag_name()))
+        .is_some_and(|version| version != component.package.version)
+    {
+        return Err(Error::IncompleteHistory);
+    }
+    render_token(TokenKind::Path, &component.manifest).ok_or(Error::IncompleteHistory)?;
+    let committed = store
+        .observed_blob(head.commit, &anchor.path)?
+        .ok_or(Error::IncompleteHistory)?;
+    checked(scan.charge_bytes(committed.len()))?;
+    if normalized(&committed).as_deref() != Some(&live.replace("\r\n", "\n")) {
+        return Err(Error::IncompleteHistory);
+    }
+    let latest = baseline(&mut store, &head, &component, &tags, scan)?;
+    let distance = store.range(&latest, &head)?.commits.len();
+    let migrations = store.added_migrations(latest.commit, head.commit, &component.directory)?;
+    let rollback = request
+        .rollback
+        .as_deref()
+        .map(|selector| {
+            let Some(tag) = tag_for(&mut store, selector, &tags, scan)? else {
+                return Ok(None);
+            };
+            let verified = package_at(&mut store, &tag, &component)?.is_some_and(|package| {
+                package.name == component.package.name
+                    && readiness_version(tag.tag_name())
+                        .is_none_or(|version| package.version == version)
+            });
+            Ok(verified.then_some(tag))
+        })
+        .transpose()?;
+    let receipts = receipts(
+        &mut evidence,
+        document.gates.as_deref(),
+        &store::hex(head.commit),
+        scan,
+    )?;
+    let owner = owner(
+        &mut store,
+        &mut evidence,
+        scan,
+        head.commit,
+        &anchor.path,
+        &document.owners,
+    )?;
+    let style = if wording.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Plain
+    };
+    let mut text = FactText::new(wording.max_bytes);
+    let built = || -> Option<()> {
+        render_candidate(
+            &mut text,
+            &store,
+            Candidate {
+                head: &head,
+                untagged,
+                latest: &latest,
+                distance,
+                rollback,
+            },
+        )?;
+        render_gates(
+            &mut text,
+            anchor,
+            style,
+            document.gates.as_deref(),
+            &receipts,
+            scan,
+        )?;
+        render_migrations(&mut text, &migrations, scan)?;
+        if let Some(owner) = owner {
+            render_owner(&mut text, owner, style)?;
+        }
+        text.literal("\nAn older signed artifact does not establish this candidate's readiness.")
+    };
+    built().ok_or(Error::IncompleteHistory)?;
     if !store.same_root(root)?
         || store.tags()? != tags
-        || read_anchor(store, anchor).as_ref() != Some(&live)
-        || receipts(store, document.gates.as_deref(), &head)? != receipt_evidence
+        || (untagged.is_some() && store.resolve("HEAD")? != head)
     {
         return Err(Error::IncompleteHistory);
     }
-    if let Some(checkout) = &checkout
-        && store.resolve("HEAD")? != *checkout
-    {
-        return Err(Error::IncompleteHistory);
-    }
-    store.tick()?;
+    let text = text
+        .finish(
+            evidence
+                .verify_cited(root)
+                .ok_or(Error::IncompleteHistory)?,
+        )
+        .ok_or(Error::IncompleteHistory)?;
+    checked(scan.charge_bytes(text.text().len()))?;
     Ok(Fact {
-        head: candidate.commit,
+        head: head.commit,
         text,
     })
 }

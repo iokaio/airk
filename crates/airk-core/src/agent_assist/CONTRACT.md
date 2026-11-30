@@ -1121,7 +1121,8 @@ activate the named-test prompt path.
   evidence leaves the ordinary hook path available.
 - Readers check zlib integrity, type, size and index/pack consistency.
   N32 and N12 also recompute the Git SHA-1 framing digest of every resolved
-  object before using it. Readers in the original mode retain the SHA-1
+  object before using it. N33 also recomputes the Git SHA-1 framing digest
+  of every resolved object before using it. Readers in the original mode retain the SHA-1
   exception.
   Linked worktrees,
   alternates, grafts, replace refs, shallow histories, commit graphs,
@@ -1498,40 +1499,41 @@ digest with this field changes from `58e266d3e74f3f1e` to
   `c5a8671168fb0221`. The closed **assess_release_readiness** intent takes
   an explicit readiness request naming a candidate version or tag and
   optionally a rollback target. Selectors occupy the existing identifiers
-  vector. The transient, worktree-bound slot closes on edits, later
-  prompts, compaction and session closure. These boundaries also invalidate
-  pending slot installation. Older peers fail open. Event, reply and
-  persisted shapes stay the same.
+  vector. The A64 permit and transient worktree-bound slot bind the request
+  to the current prompt. Edits, later prompts, compaction and session
+  closure invalidate the slot and pending installation. Older peers fail
+  open. Event, reply and persisted shapes stay the same.
 - Start after a completed read of a supported JSON gate catalog, a
   Markdown gate table or a release checklist or migration document.
-  Inspect up to four returned files under one deadline and Git read budget.
-  Line fingerprints must match the live file and its normalized contents
-  must match the candidate blob. Resolve a tag exactly or require a unique
-  tag matching the requested version. Untagged versions require a matching
-  literal version in a Cargo package or workspace manifest at HEAD. Count
-  the committed range from the closest earlier stable version tag by
-  ancestry. A named rollback tag gives an identity only.
+  Inspect up to four fingerprinted returned files under one A64 resolution.
+  Require one usable document and normalized equality with its verified
+  candidate Git blob. Resolve a tag exactly or require a unique tag matching
+  the requested version. Anchor the candidate to a literal Cargo package
+  or workspace package version. Choose the closest earlier stable ancestor
+  tag whose version matches the same component manifest. A rollback tag
+  for that component gives an identity only.
 - Recognize a gate catalog by document structure. A JSON array, or one
   such array in an object, holds at most 32 entries with unique IDs and
-  required or status fields. A Markdown table has corresponding ID and
-  Required or Status columns. The file name does not identify a catalog.
+  a required boolean or explicit gate IDs and a closed status. A Markdown
+  table has corresponding columns under an active release checklist, gate
+  catalog or release gates heading. Archived sections are ignored.
   An optional receipt names an A23 selector. Compare up to four distinct
   receipts. Report declared and required counts, same, different and
   unknown receipt counts, and up to eight unknown IDs with any omitted
   count. A read without a catalog supplies no gate count.
-- Compare candidate and earlier release trees under the anchored Cargo
-  component, or at the root for a tagged candidate without a manifest.
-  Skip identical trees and visit at most 128 differing directory pairs
-  with the A22 path and tree bounds. Count up to 32 added regular ordinal
-  SQL files in migration directories. Label an unpaired forward file
-  irreversible by file evidence. A same-directory down or revert with
-  the same stem gives naming evidence. SQL bodies remain unread.
-- Cite a sole declared release owner or sole global CODEOWNERS handle
-  from the candidate tree. Code ownership alone does not establish
-  release authority. Recheck the root, tags, applicable HEAD, observed
-  file and receipts before atomic admission. An older signed artifact
-  does not establish candidate readiness. The fact leaves the decision
-  and verified recovery eligibility to the owner.
+- Compare candidate and earlier release trees under the same Cargo
+  component. Skip identical trees and visit at most 128 differing directory
+  pairs with the A22 path and tree bounds. Count up to 32 committed ordinal
+  SQL additions and list the unique ordinals without paired down or revert
+  naming evidence. This count covers the supported filename convention.
+  SQL bodies and working-tree or untracked changes are outside the check.
+- Cite a sole active release owner or sole global CODEOWNERS handle whose
+  live record matches the candidate blob. Code ownership alone does not
+  establish release authority. Guard every rendered token and cite only
+  A64-reverified live files. Recheck refs and root before verified atomic
+  admission. An older signed artifact does not establish candidate
+  readiness. The decision and verified recovery eligibility remain with
+  the owner.
 
 ## Decision A31: what a prose rewrite must not lose (Bearing N17)
 

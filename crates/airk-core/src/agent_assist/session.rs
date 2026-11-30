@@ -108,7 +108,6 @@ pub struct Working {
     pub clues: PromptClues,
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
     receipt_test: Option<String>,
-    release_readiness: Option<(String, PromptClues)>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
 }
@@ -189,6 +188,7 @@ pub enum TaskKind {
     /// N42 (A61): an explicit demo request and its audience constraints.
     DemoCheckpoints,
     ReleaseNotes,
+    ReleaseReadiness,
     ReviewChange,
     ReportReconciliation,
     DataHandling,
@@ -246,6 +246,7 @@ pub enum TaskPayload {
     /// The closed audience codes of the request, such as `no-cloud-account`.
     DemoCheckpoints(Vec<String>),
     ReleaseNotes(ReleaseNotesRequest),
+    ReleaseReadiness(ReadinessRequest),
     ReviewChange { base: String, head: String },
     ReportReconciliation(Option<HeldReport>),
     /// N5's one named field (`Type.field` or a snake_case name), decision A37.
@@ -260,6 +261,12 @@ pub enum TaskPayload {
     ApiDeclaration { field: String, tag: Option<String> },
     MeasureCaption,
     Accessibility,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ReadinessRequest {
+    pub candidate: String,
+    pub rollback: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -302,6 +309,14 @@ impl TaskPayload {
         }))
     }
 
+    pub fn release_readiness(clues: &PromptClues) -> Option<Self> {
+        let (candidate, rollback) = clues.release_readiness()?;
+        Some(Self::ReleaseReadiness(ReadinessRequest {
+            candidate: candidate.to_owned(),
+            rollback: rollback.map(str::to_owned),
+        }))
+    }
+
     fn kind(&self) -> TaskKind {
         match self {
             Self::ConfigurationLaunch(_) => TaskKind::ConfigurationLaunch,
@@ -318,6 +333,7 @@ impl TaskPayload {
             Self::Reproduction(_) => TaskKind::Reproduction,
             Self::DemoCheckpoints(_) => TaskKind::DemoCheckpoints,
             Self::ReleaseNotes(_) => TaskKind::ReleaseNotes,
+            Self::ReleaseReadiness(_) => TaskKind::ReleaseReadiness,
             Self::ReviewChange { .. } => TaskKind::ReviewChange,
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
             Self::DataHandling(_) => TaskKind::DataHandling,
@@ -399,8 +415,6 @@ pub struct Sessions {
     next_generation: u64,
     next_hook_prompt: u64,
     pending_prompts: BTreeMap<SessionKey, PendingPrompt>,
-    next_readiness_prompt: u64,
-    pending_readiness: BTreeMap<SessionKey, u64>,
 }
 
 impl Sessions {
@@ -836,61 +850,6 @@ impl Sessions {
         self.records.get(key)?.working.as_ref()?.receipt_test.as_deref()
     }
 
-    /// A pending lookup cannot install a readiness request after its first edit.
-    pub fn reserve_readiness(&mut self, key: &SessionKey, capacity: usize) -> Option<u64> {
-        if capacity == 0 {
-            return None;
-        }
-        if self.pending_readiness.len() > capacity {
-            self.pending_readiness.clear();
-        } else if self.pending_readiness.len() == capacity {
-            let obsolete = self.pending_readiness.iter().min_by_key(|(_, stamp)| *stamp)?.0.clone();
-            self.pending_readiness.remove(&obsolete);
-        }
-        self.next_readiness_prompt = self.next_readiness_prompt.checked_add(1)?;
-        self.pending_readiness.insert(key.clone(), self.next_readiness_prompt);
-        Some(self.next_readiness_prompt)
-    }
-
-    pub fn take_readiness(&mut self, key: &SessionKey, permit: Option<u64>) -> bool {
-        if permit.is_none() || self.pending_readiness.get(key).copied() != permit {
-            return false;
-        }
-        self.pending_readiness.remove(key);
-        true
-    }
-
-    pub fn set_release_readiness(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if clues.release_readiness().is_some()
-            && let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
-        {
-            working.release_readiness = Some((root.to_owned(), clues.clone()));
-        }
-    }
-
-    pub fn release_readiness(&self, key: &SessionKey, root: &str) -> Option<(&str, Option<&str>)> {
-        let (bound, clues) = self.records.get(key)?.working.as_ref()?.release_readiness.as_ref()?;
-        (bound == root).then(|| clues.release_readiness()).flatten()
-    }
-
-    pub fn close_release_readiness(&mut self, key: &SessionKey) {
-        self.pending_readiness.remove(key);
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.release_readiness = None;
-        }
-    }
-
-    pub fn clear_release_readiness(&mut self, key: &SessionKey) {
-        let matches = |actor: &SessionKey| actor.client == key.client && actor.session == key.session
-            && (key.agent.is_none() || actor.agent == key.agent);
-        self.pending_readiness.retain(|actor, _| !matches(actor));
-        for (actor, record) in &mut self.records {
-            if matches(actor) && let Some(working) = &mut record.working {
-                working.release_readiness = None;
-            }
-        }
-    }
-
     /// Remember that this prompt asked to diagnose a failure in `root`.
     pub fn set_diagnose_root(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
@@ -921,7 +880,6 @@ impl Sessions {
             }
         }
         self.close_configuration_launch(key);
-        self.close_release_readiness(key);
         self.close_diagnose_root(key);
     }
 
@@ -1124,7 +1082,6 @@ impl Sessions {
     /// The client reported the session ended: its record and its sub-agents' records end now.
     pub fn end(&mut self, key: &SessionKey) {
         self.task_boundary(key, TaskBoundary::End);
-        self.clear_release_readiness(key);
         self.records.retain(|k, _| {
             !(k.client == key.client
                 && k.session == key.session
@@ -1138,9 +1095,6 @@ impl Sessions {
         self.pending_prompts.retain(|key, _| {
             which.is_some_and(|(client, session)| &key.client != client || key.session != session)
         });
-        self.pending_readiness.retain(|key, _| which.is_some_and(|(client, session)| {
-            &key.client != client || key.session != session
-        }));
         match which {
             Some((client, session)) => self
                 .records
@@ -1197,8 +1151,6 @@ impl Sessions {
     /// A first prompt can take a permit before the service loads its persisted facts.
     pub fn install_restored(&mut self, mut restored: Self) {
         restored.next_hook_prompt = self.next_hook_prompt;
-        restored.next_readiness_prompt = self.next_readiness_prompt;
-        restored.pending_readiness = std::mem::take(&mut self.pending_readiness);
         *self = restored;
     }
 

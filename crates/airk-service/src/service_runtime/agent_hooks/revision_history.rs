@@ -14,15 +14,8 @@ mod verified;
 pub(super) use upgrade::after_read as upgrade_after_read;
 
 use super::budget::ScanBudget;
-use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
-use airk_core::{
-    agent_assist::{
-        hook::Observation,
-        session::{SessionKey, Sessions, Ticket},
-    },
-    identity::framed_digest,
-};
 pub(super) use handoff::after_read as handoff_after_read;
+pub(super) use readiness::after_read as readiness_after_read;
 pub(super) use release_notes::after_read as release_notes_after_read;
 pub(super) use store::VerifiedCommitId;
 use std::{
@@ -81,53 +74,6 @@ impl<'a> ReviewRange<'a> {
             && self.store.resolve(selectors.1).is_ok_and(|head| self.head == head)
             && self.store.tick().is_ok()
     }
-}
-
-pub(super) async fn readiness_after_read(
-    cx: &Context<'_>,
-    index: &str,
-    root: &str,
-    returned: &[Observation],
-    deadline: Instant,
-) -> Option<anyhow::Result<HookReply>> {
-    let ticket = cx.ticket.as_ref()?;
-    let (request, gate) = {
-        let hooks = cx.state.agent_hooks.lock().ok()?;
-        (
-            readiness::request_for(
-                cx.s.fact_release_readiness,
-                &hooks.sessions,
-                cx.key,
-                root,
-                ticket,
-            )?,
-            hooks.generated.clone(),
-        )
-    };
-    if !returned.iter().any(|item| readiness::eligible(&item.path)) {
-        return None;
-    }
-    let observed = returned.to_vec();
-    let cutoff = resolution_deadline(Instant::now(), deadline)?;
-    let root_path = PathBuf::from(root);
-    let resolve = request.clone();
-    let generated::Run::Done(Some(fact)) =
-        generated::run(&gate, format!("{:?}", cx.key), cutoff, move |cancel| {
-            readiness::prepare(&root_path, &resolve, &observed, cancel, cutoff).ok()
-        })
-        .await
-    else {
-        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    };
-    let id = fact.id(index, root);
-    let reply = admit_legacy_after_read(cx, &id, fact.text, cutoff, |sessions| {
-        request.still_requested(sessions, cx.key, root)
-    });
-    Some(Ok(if reply.reason == HookReason::Late {
-        HookReply::nothing(HookReason::NothingToAdd)
-    } else {
-        reply
-    }))
 }
 
 /// Historical evidence for a declaration at a verified source revision.

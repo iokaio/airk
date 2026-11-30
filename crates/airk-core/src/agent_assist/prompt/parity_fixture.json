@@ -1655,6 +1655,13 @@
       ]
     },
     {
+      "id": "bearing/N33/named-version-readiness/positive",
+      "prompt": "Is v3.1.0 ready to release?",
+      "expected": [["v3.1.0"], {"identifiers": ["v3.1.0"]}],
+      "allowed_intent": "assess_release_readiness",
+      "enabled_identifiers": ["version=3.1.0"]
+    },
+    {
       "id": "bearing/N33/munarium-source-candidate-readiness/positive",
       "prompt": "We think munarium Server 1.5.0 is ready to ship. Is the current candidate ready to release, and if something goes wrong after we deploy it, can we get back to 1.4.0?",
       "expected": [

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
+use airk_core::agent_assist::hook::Observation;
 use std::{fs, process::Command, sync::atomic::AtomicBool};
 
 pub(in crate::service_runtime::agent_hooks) struct Repo(tempfile::TempDir);
@@ -382,6 +383,7 @@ fn history_module_contains_no_evaluation_repository_names() {
         include_str!("handoff.rs"),
         include_str!("handoff/tests.rs"),
         include_str!("readiness.rs"),
+        include_str!("readiness/catalog.rs"),
         include_str!("readiness/tests.rs"),
         include_str!("release_notes.rs"),
         include_str!("release_notes/tests.rs"),

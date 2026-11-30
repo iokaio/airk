@@ -451,7 +451,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 | HookEventKind::SessionStart { source: airk_core::agent_assist::hook::StartSource::Clear }
         ) {
             hooks.sessions.clear_receipt_intent(&key, true);
-            hooks.sessions.clear_release_readiness(&key);
             let boundary = if matches!(event.event, HookEventKind::SessionEnd) {
                 TaskBoundary::End
             } else {
@@ -462,23 +461,13 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     }
     // A prompt starts a new turn before any lookup, enabled or not, so a read still being
     // resolved for the previous turn cannot pass its ticket (decision A16).
-    let (prompt_permit, readiness_permit) = if let HookEventKind::UserPromptSubmit { clues, .. } =
-        &event.event
-        && let Ok(mut hooks) = state.agent_hooks.lock()
-    {
+    let prompt_permit = if is_prompt && let Ok(mut hooks) = state.agent_hooks.lock() {
         // A lazy state load must not replace the generation captured during intake.
         hooks.load(&control);
         let policy = hooks.policy.clone();
-        let prompt = hooks
-            .sessions
-            .begin_hook_prompt(&key, &event.cwd, &policy, now);
-        let readiness = clues.release_readiness().is_some() && prompt.is_some();
-        let permit = readiness
-            .then(|| hooks.sessions.reserve_readiness(&key, policy.max_sessions))
-            .flatten();
-        (prompt, permit)
+        hooks.sessions.begin_hook_prompt(&key, &event.cwd, &policy, now)
     } else {
-        (None, None)
+        None
     };
     if matches!(
         event.event,
@@ -511,7 +500,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             hooks.sessions.task_boundary(&key, TaskBoundary::Edit);
         }
         hooks.sessions.close_configuration_launch(&key);
-        hooks.sessions.close_release_readiness(&key);
         hooks.sessions.close_diagnose_root(&key);
     }
     let prompt_folder = if is_prompt {
@@ -526,7 +514,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     if !event_enabled(&s, &event.event) {
         if let Some(permit) = prompt_permit {
             let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-            hooks.sessions.take_readiness(&key, readiness_permit);
             if hooks.sessions.finish_hook_prompt(
                 &key,
                 permit,
@@ -684,6 +671,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             },
                         });
                     }
+                    if s.fact_release_readiness
+                        && let Some(payload) = TaskPayload::release_readiness(clues)
+                    {
+                        install.push(TaskInstall { root, payload });
+                    }
                     if s.fact_contention_siblings && clues.fixes_contended_write() {
                         install.push(TaskInstall {
                             root,
@@ -819,16 +811,9 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     },
                 );
                 if finish == PromptFinish::Stale {
-                    hooks.sessions.take_readiness(&key, readiness_permit);
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
                 let current_prompt = finish == PromptFinish::Tasks;
-                if hooks.sessions.take_readiness(&key, readiness_permit)
-                    && current_prompt && s.fact_release_readiness
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_release_readiness(&key, root, clues);
-                }
                 if current_prompt && s.fact_diagnostic_branches
                     && let Some((_, root)) = &prompt_folder
                 {

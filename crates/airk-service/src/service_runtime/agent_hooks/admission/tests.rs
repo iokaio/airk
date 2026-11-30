@@ -32,17 +32,11 @@ fn legacy_admission_is_confined_to_unmigrated_modules() {
     // Remove each caller as it migrates. Delete the compatibility entry point once this is empty.
     let allowed = [
         "diagnostic.rs",
-        "revision_history.rs", // Legacy N33 dispatch only.
     ];
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/service_runtime/agent_hooks");
     let owner = root.join("admission.rs");
     assert_eq!(references(&owner), 1, "the definition only");
     assert_eq!(references(&root.with_extension("rs")), 1, "the import only");
-    assert_eq!(
-        references(&root.join("revision_history.rs")),
-        2,
-        "the import and the N33 legacy call only"
-    );
 
     let mut sources = Vec::new();
     walk(&root, &mut sources);
