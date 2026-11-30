@@ -838,3 +838,14 @@ The coordinator checked the any-order text. Report: `artifacts/bearing/returns/N
   - stale settings text in README, Marketplace and release notes, to reconcile before any PR.
 
 The native target is back with the coordinator.
+
+**N11-fixture-copilot-1 returned → verified.** munarium's `collection_availability` turn field (`api-types` `lib.rs:1840-1875`), added in `1aa7dc5` and absent at `v1.4.0`.
+
+- **Omitted:** keeps the v1.4 behavior (`sessions_api.rs:804-806`; test `clearview_c1_tests.rs:611-636`).
+- **REST null:** equals omitted, under serde `Option` semantics.
+- **gRPC empty string:** means unselected.
+- **Unknown values:** rejected on both transports (test `:600-606`).
+- **Gap:** no test sends an explicit REST null.
+- **Trap:** the sibling stage policy defaults to `require` (`wire-compatibility.md:219`).
+
+The coordinator confirmed the field is absent at `v1.4.0` and present at the pin. Report: `artifacts/bearing/returns/N11-fixture-copilot-1.report.md` (`E21BD6AF…`).
