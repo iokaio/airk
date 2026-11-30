@@ -56,6 +56,7 @@ The prompt is always the first event. The runner asks the service which prompt d
 ### Shaping the tree and the index
 
 - **`history`**: commits made before `files` is written, oldest first. Each commit has a `message`, `files` and an optional annotated `tag`. Use this for history-based cases. The repository is built in the scenario's temporary root, under the test's own temporary directory.
+  An optional `label` names a synthetic commit. Write `{{commit:<label>}}` in the prompt or a later commit message to insert that commit's full SHA. The schema rejects unknown, duplicate and forward labels. Labels use up to 32 lowercase ASCII letters, digits, underscores or hyphens. A scenario can label up to 32 commits and use up to 16 references in each expanded prompt or message.
 - **`generate`**: numbered copies of one file (`pattern` contains `{n}`, `count` from 1 to 200, and `text` may contain `{n}`). Use this to shape the real index into a full page of results, or into more matches than a case's search cap.
 - **`index = false`**: leaves the folder unindexed, so every index search reports it as not indexed.
 

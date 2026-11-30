@@ -83,6 +83,23 @@ fn files(table: &Table, context: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
+fn check_commit_refs(text: &str, labels: &BTreeSet<&str>) -> bool {
+    if !text.contains("{{commit:") {
+        return true;
+    }
+    text.len() <= 16 * 1024 && text.split("{{commit:").skip(1).enumerate().all(|(i, operand)| {
+        i < 16 && operand.split_once("}}").is_some_and(|(label, _)| labels.contains(label))
+    })
+}
+
+#[test]
+fn history_schema_refuses_unknown_and_unterminated_commit_references() {
+    let labels = BTreeSet::from(["original"]);
+    assert!(check_commit_refs("restore {{commit:original}}", &labels));
+    assert!(!check_commit_refs("restore {{commit:unknown}}", &labels));
+    assert!(!check_commit_refs("restore {{commit:original", &labels));
+}
+
 /// Checks one scenario and returns whether it is a positive control.
 fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) -> bool {
     let id = string(scenario, "id", case);
@@ -92,7 +109,7 @@ fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) -> b
     let report = finding.contains("/reviews/") && finding.contains(".md");
     let playbook = finding.starts_with("docs/Bearing/coding-playbook.md#");
     assert!(report || playbook, "{id}: finding must name a review report or playbook case");
-    string(scenario, "prompt", id);
+    let prompt = string(scenario, "prompt", id);
     let mut tree = files(scenario, id);
     for generate in scenario.get("generate").and_then(Value::as_array).into_iter().flatten() {
         let generate = generate.as_table().unwrap_or_else(|| panic!("{id}: generate entry"));
@@ -104,11 +121,22 @@ fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) -> b
             tree.insert(pattern.replace("{n}", &n.to_string()), text.replace("{n}", &n.to_string()));
         }
     }
+    let mut labels = BTreeSet::new();
     for commit in scenario.get("history").and_then(Value::as_array).into_iter().flatten() {
         let commit = commit.as_table().unwrap_or_else(|| panic!("{id}: history entry"));
-        string(commit, "message", id);
+        assert!(check_commit_refs(string(commit, "message", id), &labels),
+            "{id}: invalid commit reference in history");
+        if commit.contains_key("label") {
+            let label = string(commit, "label", id);
+            assert!((1..=32).contains(&label.len())
+                && label.bytes().all(|byte| byte.is_ascii_lowercase()
+                    || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
+                && labels.len() < 32
+                && labels.insert(label), "{id}: invalid or duplicate commit label");
+        }
         tree.extend(files(commit, id));
     }
+    assert!(check_commit_refs(prompt, &labels), "{id}: invalid commit reference in prompt");
     let events = scenario.get("events").and_then(Value::as_array).unwrap_or_else(|| panic!("{id}: missing events"));
     assert!(!events.is_empty(), "{id}: no events");
     for event in events {

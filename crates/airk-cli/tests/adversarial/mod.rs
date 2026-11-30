@@ -72,6 +72,7 @@ struct Commit {
     files: BTreeMap<String, String>,
     #[serde(default)]
     tag: Option<String>,
+    label: Option<String>,
 }
 
 fn yes() -> bool {
@@ -231,7 +232,7 @@ fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
     Ok(())
 }
 
-fn git(root: &Path, args: &[&str]) -> Result<()> {
+fn git(root: &Path, args: &[&str]) -> Result<String> {
     let output = Command::new("git")
         .args([
             "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
@@ -241,16 +242,52 @@ fn git(root: &Path, args: &[&str]) -> Result<()> {
         .current_dir(root)
         .output()?;
     ensure!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
-    Ok(())
+    Ok(String::from_utf8(output.stdout)?)
 }
 
-fn tree(root: &Path, scenario: &Scenario) -> Result<()> {
+fn expand_commits(input: &str, revisions: &BTreeMap<String, String>) -> Result<String> {
+    let Some((prefix, mut rest)) = input.split_once("{{commit:") else {
+        return Ok(input.to_owned());
+    };
+    ensure!(input.len() <= 16 * 1024, "commit template exceeds byte bound");
+    let mut output = prefix.to_owned();
+    for _ in 0..16 {
+        let (label, tail) = rest.split_once("}}").context("unterminated commit reference")?;
+        output.push_str(revisions.get(label).context("unknown commit label")?);
+        if let Some((next, remainder)) = tail.split_once("{{commit:") {
+            output.push_str(next);
+            rest = remainder;
+        } else {
+            output.push_str(tail);
+            return Ok(output);
+        }
+    }
+    bail!("too many commit references")
+}
+
+fn tree(root: &Path, scenario: &Scenario) -> Result<String> {
+    let mut revisions = BTreeMap::new();
     if !scenario.history.is_empty() {
         git(root, &["init", "-q", "-b", "main"])?;
         for commit in &scenario.history {
             write(root, &commit.files)?;
             git(root, &["add", "-A"])?;
-            git(root, &["commit", "-q", "--allow-empty", "-m", &commit.message])?;
+            let message = expand_commits(&commit.message, &revisions)?;
+            git(root, &["commit", "-q", "--allow-empty", "-m", &message])?;
+            if let Some(label) = &commit.label {
+                ensure!(
+                    (1..=32).contains(&label.len())
+                        && label.bytes().all(|byte| byte.is_ascii_lowercase()
+                            || byte.is_ascii_digit() || matches!(byte, b'_' | b'-'))
+                        && revisions.len() < 32
+                        && !revisions.contains_key(label),
+                    "invalid or duplicate commit label"
+                );
+                let id = git(root, &["rev-parse", "--verify", "HEAD^{commit}"])?;
+                let id = id.trim();
+                ensure!(id.len() == 40 && id.bytes().all(|byte| byte.is_ascii_hexdigit()), "fixture commit is not a SHA-1");
+                revisions.insert(label.clone(), id.to_owned());
+            }
             if let Some(tag) = &commit.tag {
                 git(root, &["tag", "-a", tag, "-m", tag])?;
             }
@@ -264,7 +301,7 @@ fn tree(root: &Path, scenario: &Scenario) -> Result<()> {
             .collect();
         write(root, &copies)?;
     }
-    Ok(())
+    expand_commits(&scenario.prompt, &revisions)
 }
 
 /// The line fingerprints of a returned range, from the current tree.
@@ -446,7 +483,7 @@ fn send_event(
 fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
-    tree(root.path(), scenario)?;
+    let prompt = tree(root.path(), scenario)?;
     let service = common::Service::reviewed(root.path(), state.path(), COLLECTION);
     if scenario.index {
         common::call(root.path(), state.path(), COLLECTION, &["index"]).context("index scenario tree")?;
@@ -468,7 +505,7 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
             _ => bail!("missing prompt context"),
         }
     })?;
-    let (names, clues) = extract_prompt_with_detectors(&scenario.prompt, &detectors);
+    let (names, clues) = extract_prompt_with_detectors(&prompt, &detectors);
     if debug() {
         println!("debug {}: detectors {detectors:?}
   names {names:?}
@@ -676,4 +713,36 @@ cases! {
     n26 => "N26", n27 => "N27", n28 => "N28", n29 => "N29", n30 => "N30", n31 => "N31",
     n32 => "N32", n33 => "N33", n34 => "N34", n35 => "N35", n36 => "N36", n37 => "N37",
     n38 => "N38", n39 => "N39", n40 => "N40", n41 => "N41", n42 => "N42",
+}
+
+
+#[test]
+fn history_commit_references_resolve_to_full_shas() {
+    let root = tempfile::tempdir().unwrap();
+    let scenario: Scenario = toml::from_str(r#"
+        id = "contract-test"
+        finding = "fixture"
+        prompt = "Restore reverted commit {{commit:original}}"
+        events = []
+        files = {}
+        expect = { silent = [] }
+
+        [[history]]
+        label = "original"
+        message = "Original change"
+        files = { "code.rs" = "fn example() {}" }
+
+        [[history]]
+        message = "Recorded reversal\n\nThis reverts commit {{commit:original}}."
+        files = { "code.rs" = "" }
+    "#).unwrap();
+    let prompt = tree(root.path(), &scenario).unwrap();
+    let original = git(root.path(), &["rev-parse", "HEAD^"]).unwrap();
+    let original = original.trim();
+    assert_eq!(prompt, format!("Restore reverted commit {original}"));
+    let reversal = git(root.path(), &["log", "-1", "--format=%B"]).unwrap();
+    assert!(reversal.contains(&format!("This reverts commit {original}.")));
+    assert!(expand_commits("{{commit:missing}}", &BTreeMap::new()).is_err());
+    let revisions = BTreeMap::from([("a".into(), original.to_owned())]);
+    assert!(expand_commits(&"{{commit:a}}".repeat(17), &revisions).is_err());
 }
