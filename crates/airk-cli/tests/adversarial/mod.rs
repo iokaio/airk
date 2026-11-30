@@ -1,0 +1,452 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bearing Phase 6A adversarial regression suite. Each scenario in
+//! `airk-service/src/service_runtime/agent_hooks/adversarial/scenarios/<case>.toml`
+//! reproduces one deep-review failure on a synthetic tree. It runs through the
+//! real private service and hook dispatcher with only that case's switch on, and
+//! must stay silent or keep forbidden text out of every addition. A scenario that
+//! still fails is listed with its recorded exception in `known_failures.toml`; a
+//! listed scenario that starts passing fails the suite until it is removed.
+use crate::common;
+use airk_core::agent_assist::{
+    hook::{
+        HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, HookReason, HookReply, Observation,
+        ToolKind, extract_prompt_with_detectors, line_sha256,
+    },
+    settings::{self, SettingChange, SettingsApply},
+};
+use airk_core::service::{ControlMethod, ControlResponse};
+use anyhow::{Context, Result, bail, ensure};
+use serde::Deserialize;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+    path::{Path, PathBuf},
+    process::Command,
+    time::{Duration, Instant},
+};
+
+const COLLECTION: &str = "default";
+
+/// One scenario file: the scenarios for one case.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct CaseFile {
+    case: String,
+    switch: String,
+    /// The case's code is not on this branch yet: every scenario is skipped.
+    #[serde(default)]
+    skip: Option<String>,
+    #[serde(default, rename = "scenario")]
+    scenarios: Vec<Scenario>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Scenario {
+    id: String,
+    /// The report file and finding number the scenario reproduces.
+    finding: String,
+    prompt: String,
+    files: BTreeMap<String, String>,
+    /// Commits made before the remaining files are written (oldest first).
+    #[serde(default)]
+    history: Vec<Commit>,
+    /// Numbered copies of one file, to shape the index: a full page of results, or
+    /// more matches than a search's cap.
+    #[serde(default)]
+    generate: Vec<Generate>,
+    /// Index the tree before the events (default). `false` leaves the folder
+    /// unindexed, so every index search reports that.
+    #[serde(default = "yes")]
+    index: bool,
+    events: Vec<Step>,
+    expect: Expect,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Commit {
+    message: String,
+    files: BTreeMap<String, String>,
+    #[serde(default)]
+    tag: Option<String>,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Generate {
+    /// A relative path containing `{n}`.
+    pattern: String,
+    count: u32,
+    /// The file text; `{n}` is replaced by the copy number.
+    text: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Step {
+    tool: Tool,
+    #[serde(default)]
+    paths: Vec<String>,
+    #[serde(default)]
+    returned: Vec<Range>,
+    /// `mutate` only: files rewritten after the index and before the next event.
+    #[serde(default)]
+    files: BTreeMap<String, String>,
+    /// `mutate` only: files removed after the index and before the next event.
+    #[serde(default)]
+    remove: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum Tool {
+    Read,
+    Search,
+    Edit,
+    Other,
+    /// No hook event: change the working tree between two events, so the index and
+    /// the live files disagree.
+    Mutate,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Range {
+    path: String,
+    first: u32,
+    last: u32,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Expect {
+    /// Every reply is silent, with a reason from this set (the standard set when empty).
+    #[serde(default)]
+    silent: Option<Vec<HookReason>>,
+    /// No addition may contain any of these literals.
+    #[serde(default)]
+    forbidden: Vec<String>,
+    /// A positive control: one addition contains all of these literals. It proves the
+    /// scenario reaches the case, so the case's silent scenarios are not vacuous.
+    #[serde(default)]
+    required: Vec<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct KnownFailures {
+    #[serde(default, rename = "failure")]
+    failures: Vec<Known>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Known {
+    id: String,
+    reason: String,
+}
+
+/// The coordinator-standard silent reasons. A read a case declines then reaches the
+/// ordinary path, which the harness switches off, so `disabled` also counts as silent.
+const STANDARD: [HookReason; 4] = [
+    HookReason::NothingToAdd,
+    HookReason::AlreadySupplied,
+    HookReason::Observed,
+    HookReason::Disabled,
+];
+
+fn directory() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../airk-service/src/service_runtime/agent_hooks/adversarial")
+}
+
+fn load_case(case: &str) -> Result<Option<CaseFile>> {
+    let path = directory().join("scenarios").join(format!("{case}.toml"));
+    if !path.exists() {
+        return Ok(None);
+    }
+    let text = fs::read_to_string(&path).with_context(|| format!("read {}", path.display()))?;
+    let file: CaseFile =
+        toml::from_str(&text).with_context(|| format!("parse {}", path.display()))?;
+    ensure!(file.case == case, "{} names case {}", path.display(), file.case);
+    Ok(Some(file))
+}
+
+fn known_failures() -> Result<BTreeMap<String, String>> {
+    let text = fs::read_to_string(directory().join("known_failures.toml"))?;
+    let known: KnownFailures = toml::from_str(&text).context("parse known_failures.toml")?;
+    let mut map = BTreeMap::new();
+    for entry in known.failures {
+        ensure!(!entry.reason.trim().is_empty(), "{} has no recorded reason", entry.id);
+        ensure!(map.insert(entry.id.clone(), entry.reason).is_none(), "{} listed twice", entry.id);
+    }
+    Ok(map)
+}
+
+/// The folder as the service's catalog records it: canonical, without Windows' `\\?\` prefix.
+fn folder(path: &Path) -> Result<String> {
+    let canonical = path.canonicalize()?.to_string_lossy().into_owned();
+    Ok(canonical.strip_prefix(r"\\?\").map_or(canonical.clone(), str::to_owned))
+}
+
+fn write(root: &Path, files: &BTreeMap<String, String>) -> Result<()> {
+    for (path, text) in files {
+        ensure!(
+            !path.starts_with('/') && !path.contains("..") && !path.contains('\\'),
+            "unsafe scenario path {path}"
+        );
+        let target = root.join(path);
+        fs::create_dir_all(target.parent().context("parent")?)?;
+        fs::write(target, text)?;
+    }
+    Ok(())
+}
+
+fn git(root: &Path, args: &[&str]) -> Result<()> {
+    let output = Command::new("git")
+        .args([
+            "-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid",
+            "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", "-c", "core.autocrlf=false",
+        ])
+        .args(args)
+        .current_dir(root)
+        .output()?;
+    ensure!(output.status.success(), "git {args:?}: {}", String::from_utf8_lossy(&output.stderr));
+    Ok(())
+}
+
+fn tree(root: &Path, scenario: &Scenario) -> Result<()> {
+    if !scenario.history.is_empty() {
+        git(root, &["init", "-q", "-b", "main"])?;
+        for commit in &scenario.history {
+            write(root, &commit.files)?;
+            git(root, &["add", "-A"])?;
+            git(root, &["commit", "-q", "--allow-empty", "-m", &commit.message])?;
+            if let Some(tag) = &commit.tag {
+                git(root, &["tag", "-a", tag, "-m", tag])?;
+            }
+        }
+    }
+    write(root, &scenario.files)?;
+    for generate in &scenario.generate {
+        ensure!(generate.pattern.contains("{n}") && (1..=200).contains(&generate.count), "invalid generate");
+        let copies = (1..=generate.count)
+            .map(|n| (generate.pattern.replace("{n}", &n.to_string()), generate.text.replace("{n}", &n.to_string())))
+            .collect();
+        write(root, &copies)?;
+    }
+    Ok(())
+}
+
+/// The line fingerprints of a returned range, from the current tree.
+fn observation(root: &Path, range: &Range) -> Result<Observation> {
+    let text = fs::read_to_string(root.join(&range.path))
+        .with_context(|| format!("returned range names a missing file {}", range.path))?;
+    ensure!(range.first >= 1 && range.first <= range.last, "invalid range in {}", range.path);
+    let count = (range.last - range.first + 1) as usize;
+    let line_sha256: Vec<_> =
+        text.lines().skip(range.first as usize - 1).take(count).map(line_sha256).collect();
+    ensure!(line_sha256.len() == count, "range past the end of {}", range.path);
+    Ok(Observation {
+        path: range.path.clone(),
+        first_line: Some(range.first),
+        last_line: Some(range.last),
+        line_sha256,
+    })
+}
+
+/// Only the case's switch among the hook facts; ordinary facts are off.
+fn isolate(service: &common::Service, switch: &str) -> Result<()> {
+    let ControlResponse::AgentSettings { document } =
+        service.request(ControlMethod::AgentSettings { section: String::new() })
+    else {
+        bail!("missing global hook settings");
+    };
+    let changes = settings::specs()
+        .into_iter()
+        .filter(|spec| spec.key.starts_with("hooks.facts.") && spec.default.is_boolean())
+        .map(|spec| SettingChange {
+            key: spec.key.into(),
+            value: Some((spec.key == switch).into()),
+        })
+        .collect();
+    let applied = service.request(ControlMethod::AgentSettingsApply {
+        request: SettingsApply {
+            expected_revision: document.revision,
+            section: String::new(),
+            changes,
+            restore_all: false,
+            remove_section: false,
+        },
+    });
+    ensure!(matches!(applied, ControlResponse::AgentSettings { .. }), "switch isolation refused");
+    Ok(())
+}
+
+fn send(service: &common::Service, cwd: &str, session: &str, kind: HookEventKind, observations: Vec<Observation>) -> Result<HookReply> {
+    let event = HookEvent {
+        schema: HOOK_SCHEMA.into(),
+        client: HookClient::ClaudeCode,
+        session: session.into(),
+        agent: None,
+        cwd: cwd.into(),
+        event: kind,
+        profile: None,
+        observations,
+        command_result: None,
+    };
+    event.validate().context("invalid scenario event")?;
+    let response = service
+        .request_until(ControlMethod::AgentHook { event }, Instant::now() + Duration::from_secs(30))?;
+    let ControlResponse::AgentHook { reply } = response else {
+        bail!("unexpected control response");
+    };
+    ensure!(
+        reply.schema == HOOK_SCHEMA && (reply.reason == HookReason::Added) == reply.add.is_some(),
+        "invalid hook reply"
+    );
+    Ok(reply)
+}
+
+/// Run one scenario on a fresh fixture. `Ok(None)` when it meets its requirement,
+/// `Ok(Some(why))` when the dispatcher's replies violate it.
+fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
+    let root = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    tree(root.path(), scenario)?;
+    let service = common::Service::reviewed(root.path(), state.path(), COLLECTION);
+    if scenario.index {
+        common::call(root.path(), state.path(), COLLECTION, &["index"]).context("index scenario tree")?;
+    }
+    isolate(&service, switch)?;
+    let cwd = folder(root.path())?;
+    let ControlResponse::AgentHookPromptContext { detectors, .. } =
+        service.request(ControlMethod::AgentHookPromptContext { cwd: cwd.clone(), profile: None, budget_ms: 50 })
+    else {
+        bail!("missing prompt context");
+    };
+    let (names, clues) = extract_prompt_with_detectors(&scenario.prompt, &detectors);
+    let session = scenario.id.as_str();
+    let mut replies = vec![send(&service, &cwd, session, HookEventKind::UserPromptSubmit { names, clues }, Vec::new())?];
+    for step in &scenario.events {
+        if matches!(step.tool, Tool::Mutate) {
+            write(root.path(), &step.files)?;
+            for path in &step.remove {
+                fs::remove_file(root.path().join(path)).with_context(|| format!("remove {path}"))?;
+            }
+            continue;
+        }
+        let observations = step
+            .returned
+            .iter()
+            .map(|range| observation(root.path(), range))
+            .collect::<Result<Vec<_>>>()?;
+        let tool = match step.tool {
+            Tool::Read => ToolKind::Read,
+            Tool::Search => ToolKind::Search,
+            Tool::Edit => ToolKind::Edit,
+            Tool::Other | Tool::Mutate => ToolKind::Other,
+        };
+        let kind = if matches!(step.tool, Tool::Edit) {
+            HookEventKind::PreToolUse { tool, paths: step.paths.clone() }
+        } else {
+            HookEventKind::PostToolUse { tool, paths: step.paths.clone() }
+        };
+        replies.push(send(&service, &cwd, session, kind, observations)?);
+    }
+    Ok(verdict(&scenario.expect, &replies))
+}
+
+fn verdict(expect: &Expect, replies: &[HookReply]) -> Option<String> {
+    if let Some(reasons) = &expect.silent {
+        let allowed: &[HookReason] = if reasons.is_empty() { &STANDARD } else { reasons };
+        if let Some(reply) = replies.iter().find(|reply| reply.add.is_some() || !allowed.contains(&reply.reason)) {
+            return Some(format!("not silent: {:?} {:?}", reply.reason, reply.add));
+        }
+    }
+    for text in replies.iter().filter_map(|reply| reply.add.as_deref()) {
+        if let Some(literal) = expect.forbidden.iter().find(|literal| text.contains(literal.as_str())) {
+            return Some(format!("forbidden {literal:?} in addition: {text}"));
+        }
+    }
+    if !expect.required.is_empty()
+        && !replies.iter().filter_map(|reply| reply.add.as_deref()).any(|text| {
+            expect.required.iter().all(|literal| text.contains(literal.as_str()))
+        })
+    {
+        return Some(format!(
+            "no addition contains {:?}; replies: {:?}",
+            expect.required,
+            replies.iter().map(|reply| (reply.reason, reply.add.as_deref())).collect::<Vec<_>>()
+        ));
+    }
+    None
+}
+
+/// Run every scenario of one case and reconcile the results with the known-failure list.
+pub(crate) fn case(case: &str) -> Result<()> {
+    let Some(file) = load_case(case)? else {
+        println!("adversarial {case}: no scenarios");
+        return Ok(());
+    };
+    let known = known_failures()?;
+    let ids: BTreeSet<_> = file.scenarios.iter().map(|s| s.id.as_str()).collect();
+    ensure!(ids.len() == file.scenarios.len(), "duplicate scenario IDs in {case}");
+    let landed = settings::specs().iter().any(|spec| spec.key == file.switch);
+    if let Some(reason) = file.skip.as_deref().or((!landed).then_some("switch not on this branch")) {
+        println!("adversarial {case}: {} scenarios skipped ({reason})", file.scenarios.len());
+        return Ok(());
+    }
+    let (mut passed, mut listed) = (0, 0);
+    let controls = file.scenarios.iter().filter(|s| !s.expect.required.is_empty()).count();
+    let mut problems = Vec::new();
+    for scenario in &file.scenarios {
+        ensure!(scenario.id.starts_with(&format!("{case}-")), "{} does not start with {case}-", scenario.id);
+        ensure!(
+            scenario.expect.silent.is_some()
+                || !scenario.expect.forbidden.is_empty()
+                || !scenario.expect.required.is_empty(),
+            "{} has no requirement",
+            scenario.id
+        );
+        let failure = run(&file.switch, scenario).with_context(|| format!("scenario {}", scenario.id))?;
+        match (failure, known.get(&scenario.id)) {
+            (None, None) => passed += 1,
+            (None, Some(_)) => problems.push(format!("{} now passes: remove it from known_failures.toml", scenario.id)),
+            (Some(_), Some(_)) => listed += 1,
+            (Some(why), None) => problems.push(format!("{} fails ({}): {why}", scenario.id, scenario.finding)),
+        }
+    }
+    for id in known.keys().filter(|id| id.starts_with(&format!("{case}-"))) {
+        ensure!(ids.contains(id.as_str()), "known failure {id} names no scenario");
+    }
+    println!(
+        "adversarial {case}: {} scenarios ({controls} positive controls), {passed} passing, {listed} known failures",
+        file.scenarios.len()
+    );
+    ensure!(problems.is_empty(), "{}", problems.join("\n"));
+    Ok(())
+}
+
+macro_rules! cases {
+    ($($name:ident => $id:literal),+ $(,)?) => {
+        $(#[test] fn $name() -> Result<()> { case($id) })+
+    };
+}
+
+cases! {
+    c1 => "C1", c2 => "C2", c3 => "C3", c4 => "C4", c5 => "C5", c6 => "C6", c7 => "C7",
+    c8 => "C8", c9 => "C9", c10 => "C10",
+    n1 => "N1", n2 => "N2", n3 => "N3", n4 => "N4", n5 => "N5", n6 => "N6", n7 => "N7",
+    n8 => "N8", n9 => "N9", n10 => "N10", n11 => "N11", n12 => "N12", n13 => "N13",
+    n14 => "N14", n15 => "N15", n16 => "N16", n17 => "N17", n18 => "N18", n19 => "N19",
+    n20 => "N20", n21 => "N21", n22 => "N22", n23 => "N23", n24 => "N24", n25 => "N25",
+    n26 => "N26", n27 => "N27", n28 => "N28", n29 => "N29", n30 => "N30", n31 => "N31",
+    n32 => "N32", n33 => "N33", n34 => "N34", n35 => "N35", n36 => "N36", n37 => "N37",
+    n38 => "N38", n39 => "N39", n40 => "N40", n41 => "N41", n42 => "N42",
+}

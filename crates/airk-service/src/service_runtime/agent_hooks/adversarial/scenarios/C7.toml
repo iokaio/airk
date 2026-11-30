@@ -1,0 +1,70 @@
+case = "C7"
+switch = "hooks.facts.diagnosticBranches"
+
+[[scenario]]
+id = "C7-B1-unseen-same-message-site"
+finding = "target-claude3/reviews/C7-ca0706eb.md B1"
+prompt = "Clients get SampleFault with the message \"request refused\". Diagnose that failure."
+events = [
+    { tool = "read", paths = ["src/Channel.cs"], returned = [{ path = "src/Channel.cs", first = 1, last = 14 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"src/Channel.cs" = """
+public class Channel
+{
+    public void Open()
+    {
+        if (!known)
+        {
+            log.Debug("Caller was not known.");
+            throw new SampleFault("request refused");
+        }
+        if (!accepted)
+        {
+            log.Debug("Proof was not accepted.");
+            throw new SampleFault("request refused");
+        }
+        if (stale)
+        {
+            log.Debug("Digest differs from the local copy");
+            throw new SampleFault("request refused");
+        }
+    }
+}
+"""
+
+[[scenario]]
+id = "C7-control-three-read-branches"
+finding = "target-claude3/reviews/C7-ca0706eb.md control"
+prompt = "Clients get SampleFault with the message \"request refused\". Diagnose that failure."
+events = [
+    { tool = "read", paths = ["src/Channel.cs"], returned = [{ path = "src/Channel.cs", first = 1, last = 21 }] },
+]
+expect = { required = ["Diagnostic branches", "src/Channel.cs"] }
+
+[scenario.files]
+"src/Channel.cs" = """
+public class Channel
+{
+    public void Open()
+    {
+        if (!known)
+        {
+            log.Debug("Caller was not known.");
+            throw new SampleFault("request refused");
+        }
+        if (!accepted)
+        {
+            log.Debug("Proof was not accepted.");
+            throw new SampleFault("request refused");
+        }
+        if (stale)
+        {
+            log.Debug("Digest differs from the local copy");
+            throw new SampleFault("request refused");
+        }
+    }
+}
+"""

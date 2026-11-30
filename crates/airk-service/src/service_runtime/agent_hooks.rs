@@ -10,6 +10,8 @@
 //! and an `airk_covering_tests` reply are the same facts. Nothing here runs a
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
+#[cfg(test)]
+mod adversarial;
 mod attribution;
 mod admission;
 mod budget;

@@ -1,0 +1,4 @@
+# Scenarios that still fail against the current dispatcher. Each entry names the
+# scenario and the exception recorded in the case's contract decision, or the
+# finding that is still open. The suite fails when a listed scenario passes, so
+# remove the entry when a fix lands.
