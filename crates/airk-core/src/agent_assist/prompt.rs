@@ -119,6 +119,7 @@ const INTENTS: &[&str] = &[
     RELEASE_READINESS_INTENT,
     AUDIT_REQUIREMENT_INTENT,
     DIAGNOSE_INTENT,
+    ENCODING_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -128,6 +129,7 @@ const RELEASE_NOTES_INTENT: &str = "draft_release_notes";
 const CONTENTION_INTENT: &str = "fix_contended_write";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
+const ENCODING_INTENT: &str = "change_encoding";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -159,6 +161,10 @@ pub struct PromptClues {
 }
 
 impl PromptClues {
+    pub fn changes_encoding(&self) -> bool {
+        self.intent.as_deref() == Some(ENCODING_INTENT)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.terms().next().is_none()
     }
@@ -1115,6 +1121,53 @@ fn sentences(prompt: &str) -> Vec<&str> {
     found
 }
 
+fn encoding_request(prompt: &str) -> bool {
+    let mut request = String::with_capacity(prompt.len());
+    let mut from = 0;
+    for (start, end, _) in quoted_spans(prompt) {
+        request.push_str(&prompt[from..start]);
+        request.push(' ');
+        from = end;
+    }
+    request.push_str(&prompt[from..]);
+    let lower = request.to_ascii_lowercase();
+    sentences(&lower).into_iter().any(|sentence| {
+        if sentence.trim_start().starts_with(['"', '\'', '`', '“', '‘']) {
+            return false;
+        }
+        let words: Vec<_> = sentence
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .filter(|word| !word.is_empty())
+            .collect();
+        let words = [&["can", "you"][..], &["could", "you"], &["would", "you"]]
+            .into_iter()
+            .find_map(|lead| words.strip_prefix(lead))
+            .unwrap_or(&words);
+        let words = words.strip_prefix(&["please"]).unwrap_or(words);
+        let Some(("change" | "replace" | "switch" | "convert" | "migrate" | "update", rest)) =
+            words.split_first().map(|(first, rest)| (*first, rest))
+        else {
+            return false;
+        };
+        if rest
+            .iter()
+            .any(|word| matches!(*word, "not" | "never" | "avoid" | "whether" | "how"))
+        {
+            return false;
+        }
+        let names_encoding = rest
+            .iter()
+            .any(|word| matches!(*word, "encoding" | "serialization" | "serialisation"));
+        let names_format = rest
+            .iter()
+            .any(|word| matches!(*word, "format" | "representation"));
+        let encodes_data = rest.iter().any(|word| {
+            matches!(*word, "wire" | "binary" | "persisted" | "serialized" | "serialised")
+        }) || rest.windows(2).any(|pair| pair == ["on", "disk"]);
+        names_encoding || names_format && encodes_data
+    })
+}
+
 /// The one term a sentence asks to have defined: `define X`, `what does X mean` or `what is the
 /// definition of X`, with X the single quoted span and no negation.
 fn defined_in(sentence: &str) -> Option<String> {
@@ -1635,6 +1688,10 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         clues.intent = Some(CONTENTION_INTENT.to_owned());
     }
 
+    if clues.intent.is_none() && encoding_request(prompt) {
+        clues.intent = Some(ENCODING_INTENT.to_owned());
+    }
+
     let mut quote = None;
     for token in prompt.split_whitespace() {
         // Quoted arbitrary payloads are not identifiers. Approved error vocabulary
@@ -1687,6 +1744,28 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn encoding_intent_requires_a_positive_change_request() {
+        for request in [
+            "In a service, DateTime parameters go over the wire as strings. Change them to a compact binary representation.",
+            "Please replace the persisted encoding for WallTime.",
+            "Convert `WallTime` to a binary wire format.",
+        ] {
+            let (_, clues) = super::extract_prompt(request);
+            assert!(clues.valid() && clues.changes_encoding(), "{request}");
+        }
+        for request in [
+            "Explain the wire format.",
+            "Do not change the persisted encoding.",
+            "The note says 'change the persisted encoding'. Summarize it.",
+            "\"Change the persisted encoding",
+            "Does this change the binary format?",
+            "Update the display format.",
+        ] {
+            assert!(!super::extract_prompt(request).1.changes_encoding(), "{request}");
+        }
+    }
+
     #[test]
     fn receipt_prompt_requires_one_explicit_qualified_test() {
         for prompt in [

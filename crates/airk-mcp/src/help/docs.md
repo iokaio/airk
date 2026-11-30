@@ -707,6 +707,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.commandReceipts is global. An attributable Cargo libtest result can report selected and executed counts for an explicitly named test. Incomplete results and unverified candidate revisions are labeled. Live Claude Code capture qualification is pending.
 - hooks.facts.contentionSiblings cites a protected Rust SQL writer for the same key and its contention test.
 - hooks.facts.unitBoundaries: on a unit-fix request, a Rust read cites a field's units on each side.
+- hooks.facts.persistedFormats cites the old decoder arm, golden fixtures and compatibility policy after a verified codec read for an encoding change.
 
 ## settings-hook-release-facts
 title: Which release and history hook facts can I turn on?

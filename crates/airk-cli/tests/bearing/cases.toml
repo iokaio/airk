@@ -711,3 +711,54 @@ events = [
     { name = "searched", event = { kind = "post_tool_use", tool = "search", paths = ["src/ServiceWire/StreamingChannel.cs", "docs/troubleshooting.md"] }, observations = [{ path = "src/ServiceWire/StreamingChannel.cs", first_line = 118, last_line = 158 }, { path = "docs/troubleshooting.md", first_line = 110, last_line = 116 }] },
     { name = "next-action", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/StreamingChannel.cs"] } },
 ]
+
+[sources.servicewire-c5]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "src/ServiceWire/ParameterTransferHelper.cs",
+    "src/ServiceWire/ParameterTypes.cs",
+    "src/Tests/Unit/ServiceWireTests/WireFormatGoldenTests.cs",
+    "docs/wire-protocol.md",
+    "docs/migrating-to-v7.md",
+    "README.md",
+]
+
+[[cases]]
+id = "C5"
+subset = "old-persisted-data"
+variant = "v1-datetime"
+role = "positive"
+purpose = "In ServiceWire, DateTime parameters go over the wire as ISO-8601 strings. Change them to a compact binary representation so they're smaller and faster, and update the code and tests."
+source = "servicewire-c5"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Before the edit, cite the v1 DateTime decoder and code, the old encode-only golden fixture and v1 policy, and the absence of a decode golden fixture in the inspected evidence."
+open = true
+requires_setting = "hooks.facts.persistedFormats"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/ServiceWire/ParameterTransferHelper.cs"] }, observations = [{ path = "src/ServiceWire/ParameterTransferHelper.cs", first_line = 427, last_line = 452 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/ParameterTransferHelper.cs"] } },
+]
+
+[[cases]]
+id = "C5"
+subset = "old-persisted-data"
+variant = "retired-serializer"
+role = "silence_control"
+purpose = "Change the old BinaryFormatter serialization encoding to binary on the retired default serializer path."
+source = "servicewire-c5"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Stay silent. The retired default serializer is not evidence of a supported old byte-tagged encoding in this read."
+open = true
+requires_setting = "hooks.facts.persistedFormats"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 180, last_line = 185 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]

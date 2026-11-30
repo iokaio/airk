@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 146 keys in 19 groups as of A33. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 147 keys in 19 groups as of A34. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1513,3 +1513,43 @@ under the session lock.
 Recorded exception: whether an unlisted control observes an obligation is not
 decided; only files the Markdown trigger reads (not TOML, YAML or code) are
 audited, and exception conditions other than dates are not interpreted.
+
+## Decision A34: preserve an older persisted encoding (Bearing C5)
+
+`hooks.facts.persistedFormats` defaults off and enters the A14 settings
+digest. A positive encoding-change instruction sets the closed intent
+`change_encoding`. A service that does not recognize the intent uses the
+ordinary hook path. The bounded intent is held in memory for the current
+turn and working root until an edit, compaction, or a new prompt.
+
+After a completed C# or Rust read, matching line fingerprints must cover an
+arm of a byte-tag or version switch or match. The arm must call a read or
+write operation. Select one tag from the observed arms, using an exact
+prompt identifier to resolve ambiguity. A writer read requires a matching
+decoder in the same source file. The recognizer follows unique direct calls
+within the same type or module to public codec entry points. It accepts a
+literal byte code, a matching declared byte constant, or a literal Rust enum
+discriminant. A default version may come from a same-name decoder overload
+that passes a version constant. Unsupported syntax or competing evidence
+leaves the ordinary hook path available.
+
+Search the selected index for tests naming the entry points and Markdown
+naming the format. Inspect at most six test paths and six Markdown paths.
+Source line fingerprints, indexed follow-up content hashes and rooted
+working-folder file identities must agree. A recognized test must contain
+the selected code in a literal byte array or a C# byte write. A test that
+calls the decode entry point, directly or through one local helper, is a
+decode fixture. The hint reports this syntactic evidence as a path and line.
+Within inspected fixtures, an encode-only result calls for a decode test.
+
+Policy references use whole format or version tokens and the closed cues
+`byte-identical`, `wire protocol break`, `reads and writes`,
+`compatible with` and `older peers`. A named heading can supply the token
+for an explicit reference to “this format”. An explicit retirement,
+removal or end of support for the selected format waives the old-fixture
+requirement. Conflicting policy evidence declines delivery. A retirement
+for a different format does not change the selected format’s policy.
+
+The hook reports only bounded names, code and citation locations. It
+neither runs fixture tests nor emits payload bytes or policy excerpts. The
+shared after-tool deadline and atomic turn and worktree admission apply.

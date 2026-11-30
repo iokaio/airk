@@ -117,6 +117,8 @@ pub struct Working {
     release_readiness: Option<(String, PromptClues)>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
+    persisted_scope: Option<(String, Vec<String>)>,
+    persisted_closed: Option<std::time::Instant>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -731,6 +733,44 @@ impl Sessions {
         }
     }
 
+    /// Retain encoding clues for the current worktree, unless an edit closed the prompt
+    /// while its worktree lookup was pending.
+    pub fn set_persisted_scope(
+        &mut self,
+        key: &SessionKey,
+        root: &str,
+        clues: &PromptClues,
+        started: std::time::Instant,
+    ) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
+            && working
+                .persisted_closed
+                .is_none_or(|closed| closed < started)
+        {
+            working.persisted_scope = clues
+                .changes_encoding()
+                .then(|| (root.to_owned(), clues.identifiers.clone()));
+        }
+    }
+
+    pub fn persisted_scope(&self, key: &SessionKey, root: &str) -> Option<&[String]> {
+        let (worktree, names) = self
+            .records
+            .get(key)?
+            .working
+            .as_ref()?
+            .persisted_scope
+            .as_ref()?;
+        (worktree == root).then_some(names)
+    }
+
+    pub fn close_persisted_scope(&mut self, key: &SessionKey) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.persisted_scope = None;
+            working.persisted_closed = Some(std::time::Instant::now());
+        }
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
@@ -740,6 +780,7 @@ impl Sessions {
                 working.profile_conditional_scope = None;
                 working.review_change = None;
                 working.review_closed = false;
+                working.persisted_scope = None;
             }
         }
         self.close_configuration_launch(key);
@@ -1111,6 +1152,25 @@ mod admission_tests {
         sessions.observe(policy, key, "/work", 100);
         sessions.prompt(key);
         sessions.ticket(key).unwrap()
+    }
+
+    #[test]
+    fn persisted_scope_is_root_bound_and_an_edit_fences_pending_prompts() {
+        let mut sessions = Sessions::default();
+        let key = key("encoding");
+        started(&Policy::default(), &mut sessions, &key);
+        let (_, clues) =
+            crate::agent_assist::prompt::extract_prompt("Change the WallTime encoding.");
+        let opening = std::time::Instant::now();
+        sessions.set_persisted_scope(&key, "/work", &clues, opening);
+        assert_eq!(
+            sessions.persisted_scope(&key, "/work"),
+            Some(&["WallTime".to_owned()][..])
+        );
+        assert!(sessions.persisted_scope(&key, "/other").is_none());
+        sessions.close_persisted_scope(&key);
+        sessions.set_persisted_scope(&key, "/work", &clues, opening);
+        assert!(sessions.persisted_scope(&key, "/work").is_none());
     }
 
     #[test]

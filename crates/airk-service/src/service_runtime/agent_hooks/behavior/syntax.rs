@@ -37,7 +37,10 @@ fn raw_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
 }
 
 /// Shared with C6 (decision A25), which reads Rust through the same bounded token pass.
-pub(in crate::service_runtime::agent_hooks) fn lex<'a>(source: &'a str, cancel: &AtomicBool) -> Option<Vec<Token<'a>>> {
+pub(in crate::service_runtime::agent_hooks) fn lex<'a>(
+    source: &'a str,
+    cancel: &AtomicBool,
+) -> Option<Vec<Token<'a>>> {
     let bytes = source.as_bytes();
     let mut tokens: Vec<Token<'_>> = Vec::new();
     let mut nesting: Vec<usize> = Vec::new();

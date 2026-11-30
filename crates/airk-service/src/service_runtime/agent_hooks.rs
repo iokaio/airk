@@ -20,6 +20,7 @@ mod obligations;
 mod contention;
 mod prose;
 mod diagnostic;
+mod persisted;
 mod generated;
 mod receipts;
 mod regression;
@@ -419,6 +420,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_review_change(&key);
         hooks.sessions.close_release_readiness(&key);
         hooks.sessions.close_diagnose_root(&key);
+        hooks.sessions.close_persisted_scope(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -546,6 +548,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_diagnose_root(&key, root, clues);
                 }
+                if current_prompt
+                    && s.fact_persisted_formats
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks
+                        .sessions
+                        .set_persisted_scope(&key, root, clues, started.into_std());
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -561,8 +571,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 hooks.sessions.set_receipt_test(&key, name);
                 ticket = hooks.sessions.ticket(&key);
             }
-            HookEventKind::PreToolUse { .. } => {
+            HookEventKind::PreToolUse { tool, .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
+                if *tool == ToolKind::Edit {
+                    hooks.sessions.close_persisted_scope(&key);
+                }
                 if !s.prefetch {
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
@@ -580,8 +593,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             HookEventKind::SubagentStart { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
             }
-            HookEventKind::PostToolUse { .. } => {
+            HookEventKind::PostToolUse { tool, .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
+                if *tool == ToolKind::Edit {
+                    hooks.sessions.close_persisted_scope(&key);
+                }
                 ticket = hooks.sessions.ticket(&key);
             }
         }
@@ -1069,6 +1085,18 @@ async fn after_tool(
                 && let Some(outcome) = revision_history::readiness_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read
+                && s.fact_persisted_formats
+                && !read_inside.is_empty()
+                && let Some(outcome) =
+                    persisted::after_read(cx, &folder.index, &folder.root, &read_inside, deadline)
+                        .await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {

@@ -1,0 +1,378 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+use airk_core::agent_assist::hook::line_sha256;
+use std::time::Duration;
+
+const CODEC: &str = "src/BlockCodec.cs";
+const CODES: &str = "src/Codes.cs";
+const TESTS: &str = "tests/GoldenTests.cs";
+const POLICY: &str = "docs/layout.md";
+
+const CS: &str = r#"
+namespace Journal {
+    public class BlockCodec {
+        public object ReadBlock(Reader reader) { return ReadBlock(reader, FrameVersion.V1); }
+        private object ReadBlock(Reader reader, FrameVersion version) { return ReadValue(reader); }
+        private object ReadValue(Reader reader) {
+            byte typeByte = reader.ReadByte();
+            switch (typeByte) {
+                case Codes.WallTime: return ReadWallTime(reader);
+                case Codes.WallTime2: return reader.ReadInt64();
+            }
+            return null;
+        }
+        public void WriteBlock(Writer writer, object value) { WriteValue(writer, value); }
+        private void WriteValue(Writer writer, object value) {
+            byte typeByte = TypeOf(value);
+            switch (typeByte) {
+                case Codes.WallTime: writer.Write(value.ToString()); break;
+                case Codes.WallTime2: writer.Write(ToBinary(value)); break;
+            }
+        }
+    }
+}
+"#;
+
+const TAGS: &str = "namespace Journal { internal class Codes { internal const byte WallTime = 0x2a; internal const byte WallTime2 = 0x2b; } }";
+const GOLDEN: &str = r#"
+public class GoldenTests {
+    private byte[] Encode(params object[] values) {
+        var codec = new BlockCodec();
+        codec.WriteBlock(writer, values);
+        return writer.ToArray();
+    }
+
+    [Fact]
+    public void OldWallTime() {
+        var actual = Encode(Example, OtherValue);
+        var expected = Reference(w => { w.Write((byte)0x2a); w.Write("2002-06-12"); });
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void CurrentRoundTrip() {
+        var codec = new BlockCodec();
+        byte[] current = new byte[] { 0x2b, 0x00 };
+        Assert.Equal(Example, codec.ReadBlock(new Reader(current)));
+    }
+
+    [Fact]
+    public void DifferentCodec() {
+        var codec = new OtherCodec();
+        byte[] old = new byte[] { 0x2a, 0x01 };
+        Assert.Equal(Example, codec.ReadBlock(new Reader(old)));
+    }
+}
+"#;
+
+const DOC: &str = "# Block layout\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n";
+
+fn store(root: &Path, path: &str, source: &str) -> IndexedFile {
+    let file = root.join(path);
+    std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+    std::fs::write(file, source).unwrap();
+    IndexedFile {
+        path: path.into(),
+        hash: content_hash(source),
+    }
+}
+
+fn line(text: &str, needle: &str) -> u32 {
+    u32::try_from(text.lines().position(|line| line.contains(needle)).unwrap() + 1).unwrap()
+}
+
+fn read(path: &str, text: &str, first: u32, last: u32) -> Observation {
+    Observation {
+        path: path.into(),
+        first_line: Some(first),
+        last_line: Some(last),
+        line_sha256: text
+            .lines()
+            .skip(first as usize - 1)
+            .take((last - first + 1) as usize)
+            .map(line_sha256)
+            .collect(),
+    }
+}
+
+fn budget(cancel: &AtomicBool) -> Budget<'_> {
+    Budget {
+        cancel,
+        deadline: std::time::Instant::now() + Duration::from_secs(10),
+    }
+}
+
+fn source_candidate(
+    root: &Path,
+    source: &str,
+    needle: &str,
+    time: &Budget<'_>,
+) -> Option<Candidate> {
+    let first = line(source, needle);
+    prepare(
+        root,
+        &[read(CODEC, source, first, first + 1)],
+        &["WallTime".into()],
+        time,
+    )
+}
+
+#[test]
+fn public_shape_names_old_decoder_encoder_fixture_and_policy() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    assert!(source_candidate(root, CS, "case Codes.WallTime2: return", &time).is_none());
+    let tests = store(root, TESTS, GOLDEN);
+    let doc = store(root, POLICY, DOC);
+    for anchor in ["case Codes.WallTime: return", "case Codes.WallTime: writer"] {
+        let candidate = source_candidate(root, CS, anchor, &time).unwrap();
+        let result = finish(
+            root,
+            &candidate,
+            std::slice::from_ref(&tests),
+            std::slice::from_ref(&doc),
+            false,
+            &time,
+        )
+        .unwrap();
+        assert_eq!(
+            result.text,
+            format!(
+                "Old format \x60v1\x60, \x60WallTime\x60 (0x2a).\n- Decoder arm at \x60{CODEC}\x60:9.\n- Golden fixture (encode-only) at \x60{TESTS}\x60:10.\n- Compatibility policy at \x60{POLICY}\x60:6.\n- Compatibility policy at \x60{POLICY}\x60:8.\n- Among the inspected golden fixtures, no fixture decodes the old form: add a decode test before changing it."
+            )
+        );
+    }
+}
+
+#[test]
+fn old_decode_test_counts_and_current_code_does_not() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    let doc = store(root, POLICY, DOC);
+    let changed = GOLDEN.replace("0x2b, 0x00", "0x2a, 0x00");
+    let old = store(root, TESTS, &changed);
+    let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
+    let result = finish(root, &candidate, &[old], &[doc], true, &time).unwrap();
+    assert!(result.text.contains(&format!(
+        "Golden fixture (decode) at [[{TESTS}]]:{}",
+        line(GOLDEN, "CurrentRoundTrip()")
+    )));
+    assert!(!result.text.contains("add a decode test"));
+    assert!(
+        !result
+            .text
+            .contains(&format!("[[{TESTS}]]:{}", line(GOLDEN, "DifferentCodec()")))
+    );
+}
+
+#[test]
+fn retired_default_serializer_without_a_decoder_arm_is_silent() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let source =
+        "class Serializer { public byte[] Encode(string value) { return Text.Serialize(value); } }";
+    store(root, CODEC, source);
+    store(root, POLICY, "OldSerializer is retired.\n");
+    assert!(
+        prepare(
+            root,
+            &[read(CODEC, source, 1, 1)],
+            &["OldSerializer".into()],
+            &budget(&clock)
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn explicitly_retired_format_waives_the_requirement() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    let retired = store(
+        root,
+        POLICY,
+        "# Old frame\n\nFormat v1 is no longer supported.\n",
+    );
+    let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
+    let result = finish(root, &candidate, &[], &[retired], false, &time).unwrap();
+    assert_eq!(
+        result.text,
+        format!(
+            "format \x60v1\x60 is retired at \x60{POLICY}\x60:3, so it imposes no requirement."
+        )
+    );
+}
+
+#[test]
+fn rust_uses_literal_tag_tests_and_format_policy() {
+    const RUST: &str = "\
+enum Code { Legacy = 0x17, Current = 0x18 }
+pub fn decode(tag: Code, reader: Reader) -> Value {
+    match tag {
+        Code::Legacy => read_text(reader),
+        Code::Current => read_binary(reader),
+    }
+}
+";
+    const TEST: &str = "\
+use codec::decode;
+#[test]
+fn old_fixture() {
+    let bytes = [0x17, 0x02];
+    let value = decode(&bytes);
+    assert_eq!(value, old_value());
+}
+";
+    let root = tempfile::tempdir().unwrap();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    store(root.path(), "src/codec.rs", RUST);
+    let test = store(root.path(), "tests/golden.rs", TEST);
+    let guide = store(
+        root.path(),
+        POLICY,
+        "The Legacy format is compatible with older peers.\n",
+    );
+    let candidate = prepare(root.path(), &[read("src/codec.rs", RUST, 4, 4)], &[], &time).unwrap();
+    let result = finish(root.path(), &candidate, &[test], &[guide], false, &time).unwrap();
+    assert!(
+        result
+            .text
+            .contains("Decoder arm at \x60src/codec.rs\x60:4.")
+    );
+    assert!(
+        result
+            .text
+            .contains("Golden fixture (decode) at \x60tests/golden.rs\x60:3.")
+    );
+}
+
+#[test]
+fn switch_is_off_and_only_source_reads_are_eligible() {
+    let observation = read(CODEC, CS, 9, 9);
+    let mut settings = AssistSettings::default();
+    assert!(!eligible(&settings, std::slice::from_ref(&observation)));
+    settings.fact_persisted_formats = true;
+    assert!(eligible(&settings, &[observation]));
+    assert!(!eligible(&settings, &[read(POLICY, DOC, 1, 1)]));
+}
+
+#[test]
+fn rust_literal_and_module_byte_constant_tags_are_supported() {
+    let tree = tempfile::tempdir().unwrap();
+    let time_flag = AtomicBool::new(false);
+    let time = budget(&time_flag);
+    let codec = "src/codec.rs";
+    for (label, format, declaration) in [
+        ("0x17", "0x17", ""),
+        ("LEGACY", "LEGACY", "const LEGACY: u8 = 0x17;"),
+    ] {
+        let source = format!(
+            "{declaration}\npub fn decode(tag: u8) -> Value {{\n    match tag {{\n        {label} => read_text(),\n        _ => no_value(),\n    }}\n}}"
+        );
+        store(tree.path(), codec, &source);
+        let candidate = prepare(tree.path(), &[read(codec, &source, 4, 4)], &[], &time).unwrap();
+        assert_eq!(candidate.code, 0x17);
+        assert_eq!(candidate.format, format);
+    }
+}
+
+#[test]
+fn failed_evidence_and_stale_index_paths_decline() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    let doc = store(root, POLICY, DOC);
+    let fixture = store(root, TESTS, GOLDEN);
+    let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
+    assert!(
+        finish(
+            root,
+            &candidate,
+            std::slice::from_ref(&fixture),
+            &[],
+            false,
+            &time
+        )
+        .is_none()
+    );
+    assert!(
+        finish(
+            root,
+            &candidate,
+            &[],
+            std::slice::from_ref(&doc),
+            false,
+            &time
+        )
+        .is_none()
+    );
+    store(root, TESTS, &format!("{GOLDEN}\n"));
+    assert!(finish(root, &candidate, &[fixture], &[doc], false, &time).is_none());
+    assert!(prepare(root, &[read(CODEC, "mismatched", 1, 1)], &[], &time).is_none());
+}
+
+#[test]
+fn file_count_size_and_cancellation_are_bounded() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
+    let oversized = format!("{GOLDEN}\n//{}\n", "x".repeat(130 * 1024));
+    let large = store(root, TESTS, &oversized);
+    let docs = store(root, POLICY, DOC);
+    assert!(finish(root, &candidate, &[large], &[docs], false, &time).is_none());
+    let too_many: Vec<_> = (0..7)
+        .map(|n| store(root, &format!("tests/{n}.cs"), GOLDEN))
+        .collect();
+    assert!(finish(root, &candidate, &too_many, &[], false, &time).is_none());
+    clock.store(true, Ordering::Relaxed);
+    assert!(source_candidate(root, CS, "case Codes.WallTime: return", &time).is_none());
+}
+
+#[test]
+fn source_and_policy_canaries_never_appear() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    let canary = "sk_live_FIXTURECANARY";
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    let fixture = store(root, TESTS, &GOLDEN.replace("2002-06-12", canary));
+    let docs = store(
+        root,
+        POLICY,
+        &format!("{DOC}\nThe v1 path is compatible with {canary}.\n"),
+    );
+    let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
+    let result = finish(root, &candidate, &[fixture], &[docs], false, &time).unwrap();
+    assert!(!result.text.contains(canary));
+}
+
+#[test]
+fn examples_and_negated_compatibility_do_not_supply_policy() {
+    let cancel = AtomicBool::new(false);
+    let text = "\x60\x60\x60text\nv1 is compatible with older peers\n\x60\x60\x60\n> v1 is compatible with older peers\nv1 is not compatible with older peers.\n<!-- v1 reads and writes -->\n";
+    let found = policy(text, "v1", &budget(&cancel)).unwrap();
+    assert!(found.compatible.is_empty() && found.retired.is_empty());
+}
