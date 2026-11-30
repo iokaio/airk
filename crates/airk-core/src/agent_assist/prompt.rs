@@ -2834,6 +2834,9 @@ fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
 }
 
 fn change_review_request(prompt: &str) -> Option<Vec<String>> {
+    if !cue::has_request_cue(prompt, &["review"], &["change", "changes"]) {
+        return None;
+    }
     let mut words = prompt.split_whitespace();
     let mut verb = words.next()?;
     if verb.eq_ignore_ascii_case("please") {

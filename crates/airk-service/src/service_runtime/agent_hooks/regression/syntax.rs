@@ -3,16 +3,21 @@
 
 use super::super::{
     behavior::syntax::{Kind, Token, lex},
-    budget::ScanBudget,
+    budget::{ScanBudget, checked_u64},
+    text::{self, TextFormat},
 };
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 
 const MAX_FUNCTIONS: usize = 64;
 
 pub(super) struct Code<'a> {
     module: &'a str,
+    source: &'a str,
     tokens: Vec<Token<'a>>,
     functions: BTreeMap<&'a str, Function>,
+    /// Byte ranges of live source. Comments and string operands are gaps.
+    live: Vec<Range<usize>>,
 }
 
 struct Function {
@@ -34,9 +39,24 @@ pub(super) fn identifier(word: &str) -> bool {
         && word.bytes().all(|b| b == b'_' || b.is_ascii_alphanumeric())
 }
 
+/// Inclusive one-based line count, matching `text::live_spans`.
+fn physical_lines(source: &str) -> usize {
+    if source.is_empty() {
+        return 1;
+    }
+    let newlines = source.bytes().filter(|byte| *byte == b'\n').count();
+    if source.ends_with('\n') {
+        newlines
+    } else {
+        newlines + 1
+    }
+}
+
 impl<'a> Code<'a> {
     pub(super) fn parse(module: &'a str, text: &'a str, scan: &ScanBudget<'_>) -> Option<Self> {
-        let tokens = lex(text.trim_start_matches('\u{feff}'), scan.token().flag())?;
+        let source = text.trim_start_matches('\u{feff}');
+        let live = live_ranges(source, scan)?;
+        let tokens = lex(source, scan.token().flag())?;
         for token in scan.iter(&tokens) {
             let token = token.ok()?;
             if token.kind == Kind::Punct && token.text == "#" {
@@ -45,8 +65,10 @@ impl<'a> Code<'a> {
         }
         let mut code = Self {
             module,
+            source,
             tokens,
             functions: BTreeMap::new(),
+            live,
         };
         let mut start = 0;
         // Require only ordinary top-level functions. Imports, re-exports, and
@@ -64,17 +86,41 @@ impl<'a> Code<'a> {
         Some(code)
     }
 
+    fn eligible(&self, token: &Token<'_>) -> bool {
+        let base = self.source.as_ptr() as usize;
+        let Some(start) = (token.raw.as_ptr() as usize).checked_sub(base) else {
+            return false;
+        };
+        let end = start + token.raw.len();
+        self.live
+            .iter()
+            .any(|range| range.start <= start && end <= range.end)
+    }
+
     fn is(&self, i: usize, text: &str) -> bool {
         self.tokens.get(i).is_some_and(|token| {
-            matches!(token.kind, Kind::Punct | Kind::Word) && token.text == text
+            self.eligible(token)
+                && matches!(token.kind, Kind::Punct | Kind::Word)
+                && token.text == text
         })
     }
 
     fn word(&self, i: usize) -> Option<&'a str> {
-        self.tokens
-            .get(i)
-            .filter(|token| token.kind == Kind::Word && identifier(token.text))
-            .map(|token| token.text)
+        self.tokens.get(i).and_then(|token| {
+            (self.eligible(token) && token.kind == Kind::Word && identifier(token.text))
+                .then_some(token.text)
+        })
+    }
+
+    fn integer(&self, token: &Token<'_>) -> Option<u64> {
+        if !self.eligible(token)
+            || token.kind != Kind::Word
+            || !token.text.starts_with(|ch: char| ch.is_ascii_digit())
+            || token.text.len() > 24
+        {
+            return None;
+        }
+        checked_u64(&token.text.replace('_', ""))
     }
 
     fn function(&self, start: usize) -> Option<(&'a str, Function)> {
@@ -107,11 +153,15 @@ impl<'a> Code<'a> {
         let first = function.body + 1;
         // A closed simple guard has no bindings, calls, macros or nested expressions.
         let test = first + 1;
-        let operator = self.tokens.get(test + 1)?.text;
+        let operator = self.tokens.get(test + 1).filter(|token| self.eligible(token))?;
         (self.is(first, "if")
             && self.word(test).is_some()
-            && matches!(operator, "<" | ">" | "==" | "!=")
-            && integer(self.tokens.get(test + 2)?).is_some()
+            && matches!(operator.text, "<" | ">" | "==" | "!=")
+            && self
+                .tokens
+                .get(test + 2)
+                .and_then(|token| self.integer(token))
+                .is_some()
             && self.is(test + 3, "{"))
         .then_some(test + 1..test + 3)
     }
@@ -184,7 +234,10 @@ impl<'a> Code<'a> {
                 continue;
             };
             let (a, b) = (&old[offset], &new[offset]);
-            let integer_change = integer(a).zip(integer(b)).is_some_and(|(l, r)| l != r);
+            let integer_change = base
+                .integer(a)
+                .zip(self.integer(b))
+                .is_some_and(|(l, r)| l != r);
             let different_comparator = a.kind == Kind::Punct && b.kind == Kind::Punct;
             let old_site = base_fn.body + 1 + offset;
             let new_site = head_fn.body + 1 + offset;
@@ -263,7 +316,7 @@ impl<'a> Code<'a> {
                 let (i, token) = argument.ok()?;
                 if if i.is_multiple_of(2) {
                     token.kind != Kind::Word
-                        || !(identifier(token.text) || integer(token).is_some())
+                        || !(identifier(token.text) || self.integer(token).is_some())
                 } else {
                     token.kind != Kind::Punct || token.text != ","
                 } {
@@ -279,12 +332,23 @@ impl<'a> Code<'a> {
     }
 }
 
-fn integer(token: &Token<'_>) -> Option<u64> {
-    if token.kind != Kind::Word
-        || !token.text.starts_with(|ch: char| ch.is_ascii_digit())
-        || token.text.len() > 24
-    {
-        return None;
+fn live_ranges(source: &str, scan: &ScanBudget<'_>) -> Option<Vec<Range<usize>>> {
+    let spans = text::live_spans(
+        source.as_bytes(),
+        1..=physical_lines(source),
+        TextFormat::Rust,
+        scan,
+    )
+    .ok()?;
+    let base = source.as_ptr() as usize;
+    let mut ranges = Vec::with_capacity(spans.len());
+    for span in spans {
+        let start = (span.text.as_ptr() as usize).checked_sub(base)?;
+        let end = start.checked_add(span.text.len())?;
+        if end > source.len() {
+            return None;
+        }
+        ranges.push(start..end);
     }
-    token.text.replace('_', "").parse().ok()
+    Some(ranges)
 }
