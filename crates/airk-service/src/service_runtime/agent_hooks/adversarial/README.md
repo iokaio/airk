@@ -85,6 +85,8 @@ A rewrite *during* one hook call (between the case's read and its delivery) cann
 
 Before the events, the runner sets every boolean `hooks.facts.*` setting off except the case's switch, including the default-on covering, related and sub-agent map facts. It also raises `hooks.deadlineMs.afterTool` and `hooks.deadlineMs.afterToolWithModel` to their 60-second limit. A fresh service's first index lookups can otherwise exceed the default 3-second window, and the outcome would depend on timing. If the switch is not in this build's settings catalog, the case's code has not landed, and the case is skipped with that reason instead of failing.
 
+The runner then waits for the prompt probe to confirm the switch. On a fresh service, the adapter's 50 ms prompt probe (`AgentHookPromptContext`) can return no detectors before the catalog is warm. The first prompt then falls back to ordinary clues; this is the probe's A64-W fail-open behaviour, not a configuration. The runner resolves the detectors that the isolated settings enable, from a private settings file given the same changes. It then repeats the probe under a 30-second deadline until the service reports exactly that set, and extracts the scenario's prompt with the confirmed answer. No sleep is involved. The suite therefore tests case logic, not cold start. If the probe never confirms by the deadline, the scenario fails and the message names the last answer. The `harness_*` self-tests cover the expected set and the wait.
+
 ## Known failures
 
 A scenario that fails is listed in `known_failures.toml`:

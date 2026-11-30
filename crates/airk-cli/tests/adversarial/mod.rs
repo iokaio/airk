@@ -12,12 +12,12 @@ use crate::common;
 use airk_core::agent_assist::{
     hook::{
         HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, HookReason, HookReply, Observation,
-        ToolKind, extract_prompt_with_detectors, line_sha256,
+        PromptDetector, ToolKind, extract_prompt_with_detectors, line_sha256,
     },
     settings::{self, SettingChange, SettingsApply},
 };
 use airk_core::service::{ControlMethod, ControlResponse};
-use anyhow::{Context, Result, bail, ensure};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use serde::Deserialize;
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -287,13 +287,8 @@ fn observation(root: &Path, range: &Range) -> Result<Observation> {
 /// Only the case's switch among the hook facts; ordinary facts are off. The after-tool
 /// deadlines are raised to their limit, so a fresh service's first index lookups cannot
 /// turn a scenario's result into a timing outcome.
-fn isolate(service: &common::Service, switch: &str) -> Result<()> {
-    let ControlResponse::AgentSettings { document } =
-        service.request(ControlMethod::AgentSettings { section: String::new() })
-    else {
-        bail!("missing global hook settings");
-    };
-    let changes = settings::specs()
+fn isolation(switch: &str) -> Vec<SettingChange> {
+    settings::specs()
         .into_iter()
         .filter(|spec| spec.key.starts_with("hooks.facts.") && spec.default.is_boolean())
         .map(|spec| SettingChange {
@@ -304,7 +299,19 @@ fn isolate(service: &common::Service, switch: &str) -> Result<()> {
             key: key.into(),
             value: Some(60_000.into()),
         }))
-        .collect();
+        .collect()
+}
+
+/// Apply the isolation to the service. Returns the prompt detectors those settings enable,
+/// resolved from a private store given the same changes, for [`confirmed`] to wait on.
+fn isolate(service: &common::Service, switch: &str) -> Result<Vec<PromptDetector>> {
+    let ControlResponse::AgentSettings { document } =
+        service.request(ControlMethod::AgentSettings { section: String::new() })
+    else {
+        bail!("missing global hook settings");
+    };
+    let changes = isolation(switch);
+    let expected = expected_detectors(&changes)?;
     let applied = service.request(ControlMethod::AgentSettingsApply {
         request: SettingsApply {
             expected_revision: document.revision,
@@ -315,7 +322,51 @@ fn isolate(service: &common::Service, switch: &str) -> Result<()> {
         },
     });
     ensure!(matches!(applied, ControlResponse::AgentSettings { .. }), "switch isolation refused");
-    Ok(())
+    Ok(expected)
+}
+
+/// The prompt detectors that `changes` enable, from a private settings file in the target's
+/// temporary folder: the same catalog, apply and resolution the service uses.
+fn expected_detectors(changes: &[SettingChange]) -> Result<Vec<PromptDetector>> {
+    let folder = tempfile::tempdir()?;
+    let store = settings::Store::new(folder.path().join(settings::SETTINGS_FILE));
+    let revision = store.document("").revision;
+    store
+        .apply(&SettingsApply {
+            expected_revision: revision,
+            section: String::new(),
+            changes: changes.to_vec(),
+            restore_all: false,
+            remove_section: false,
+        })
+        .map_err(|(code, detail)| anyhow!("expected settings refused: {code}: {detail}"))?;
+    let settings = store.resolve(None, None).settings;
+    Ok(if settings.hooks_user_prompt { PromptDetector::configured(&settings) } else { Vec::new() })
+}
+
+/// How long a fresh service has to confirm the isolated detectors.
+const CONFIRM_DEADLINE: Duration = Duration::from_secs(30);
+
+/// Wait until `probe` reports `expected`, or fail at `deadline`. A fresh service answers the
+/// adapter's 50 ms prompt probe with no detectors when its first catalog read outlasts the
+/// budget, which is the probe's documented fail-quiet answer, not a configuration. The scenario's
+/// prompt is extracted with the confirmed answer, never with an answer the budget cut short.
+fn confirmed<T: PartialEq + std::fmt::Debug>(
+    expected: &[T],
+    deadline: Instant,
+    now: impl Fn() -> Instant,
+    mut probe: impl FnMut() -> Result<Vec<T>>,
+) -> Result<Vec<T>> {
+    loop {
+        let answer = probe()?;
+        if answer == expected {
+            return Ok(answer);
+        }
+        ensure!(
+            now() < deadline,
+            "the prompt probe did not report the isolated detectors {expected:?} by its deadline; last answer {answer:?}"
+        );
+    }
 }
 
 /// The typed A21 receipt of a `command` step, as the host capture would supply it.
@@ -400,7 +451,7 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
     if scenario.index {
         common::call(root.path(), state.path(), COLLECTION, &["index"]).context("index scenario tree")?;
     }
-    isolate(&service, switch)?;
+    let expected = isolate(&service, switch)?;
     let cwd = folder(root.path())?;
     // `AIRK_ADVERSARIAL_PROBE="find --kind uses name|search --mode lexical words"` runs those
     // evidence reads on the scenario's index and prints the raw replies.
@@ -411,11 +462,12 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
             println!("probe {probe}: {}", reply.map_or_else(|error| format!("{error:#}"), |value| value.to_string()));
         }
     }
-    let ControlResponse::AgentHookPromptContext { detectors, .. } =
-        service.request(ControlMethod::AgentHookPromptContext { cwd: cwd.clone(), profile: None, budget_ms: 50 })
-    else {
-        bail!("missing prompt context");
-    };
+    let detectors = confirmed(&expected, Instant::now() + CONFIRM_DEADLINE, Instant::now, || {
+        match service.request(ControlMethod::AgentHookPromptContext { cwd: cwd.clone(), profile: None, budget_ms: 50 }) {
+            ControlResponse::AgentHookPromptContext { detectors, .. } => Ok(detectors),
+            _ => bail!("missing prompt context"),
+        }
+    })?;
     let (names, clues) = extract_prompt_with_detectors(&scenario.prompt, &detectors);
     if debug() {
         println!("debug {}: detectors {detectors:?}
@@ -568,6 +620,44 @@ pub(crate) fn case(case: &str) -> Result<()> {
     );
     ensure!(problems.is_empty(), "{}", problems.join("\n"));
     Ok(())
+}
+
+// Harness self-tests: the expected detectors follow the isolated switch, and the probe wait
+// returns the confirmed answer or fails at its deadline.
+
+#[test]
+fn harness_expects_only_the_switch_detector() -> Result<()> {
+    assert_eq!(
+        expected_detectors(&isolation("hooks.facts.contributorPins"))?,
+        vec![PromptDetector::ContributorOnboarding]
+    );
+    // A switch with no prompt detector leaves the probe's answer empty.
+    assert_eq!(expected_detectors(&isolation("hooks.facts.related"))?, Vec::<PromptDetector>::new());
+    Ok(())
+}
+
+#[test]
+fn harness_waits_for_the_probe_to_confirm() -> Result<()> {
+    let start = Instant::now();
+    let deadline = start + Duration::from_secs(1);
+    let mut answers = vec![vec![1], vec![], vec![]];
+    let got = confirmed(&[1], deadline, || start, || Ok(answers.pop().unwrap_or_default()))?;
+    assert_eq!(got, vec![1]);
+    assert!(answers.is_empty(), "the wait returned before the probe confirmed");
+    Ok(())
+}
+
+#[test]
+fn harness_probe_wait_fails_at_its_deadline() {
+    let deadline = Instant::now();
+    let mut calls = 0;
+    let error = confirmed(&[1], deadline, || deadline, || {
+        calls += 1;
+        Ok(Vec::new())
+    })
+    .unwrap_err();
+    assert_eq!(calls, 1);
+    assert!(error.to_string().contains("by its deadline"), "{error}");
 }
 
 macro_rules! cases {
