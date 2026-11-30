@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::budget::StopToken;
 use super::*;
 use airk_core::agent_assist::hook::line_sha256;
 use serde_json::json;
 use std::sync::atomic::AtomicBool;
 
 const DOC: &str = "docs/plan.md";
-const CODE: Style = Style { wiki: false, prefix: true, max_bytes: 8192 };
+const EXTERNAL: &str = "docs/handoff.md";
+const HEADER: &str = "| ID | Status | Prerequisites | Completion |\n| --- | --- | --- | --- |\n";
+const STYLE: Style = Style { wiki: false, max_bytes: 8192 };
 
 fn put(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -13,10 +16,10 @@ fn put(root: &Path, path: &str, text: &str) {
     std::fs::write(path, text).unwrap();
 }
 
-fn worktree(doc: &str) -> tempfile::TempDir {
-    let root = tempfile::tempdir().unwrap();
-    put(root.path(), DOC, doc);
-    root
+fn worktree(text: &str) -> tempfile::TempDir {
+    let tree = tempfile::tempdir().unwrap();
+    put(tree.path(), DOC, text);
+    tree
 }
 
 fn whole(text: &str) -> Observation {
@@ -28,196 +31,190 @@ fn whole(text: &str) -> Observation {
     }
 }
 
-fn plan_of(root: &Path, text: &str) -> Option<Plan> {
-    plan(root, &[whole(text)], &AtomicBool::new(false))
+fn plan(root: &Path, text: &str) -> Option<Plan> {
+    let stop = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&stop, None), DISCOVERY);
+    plan_bounded(root, &[whole(text)], &budget)
 }
 
-fn candidates(docs: &[(&str, &[&str])]) -> Candidates {
-    Candidates {
-        docs: docs.iter().map(|(id, paths)| ((*id).to_owned(), paths.iter().map(|p| (*p).to_owned()).collect())).collect(),
-    }
-}
-
-fn deliver(root: &Path, plan: &Plan, found: &Candidates) -> Option<String> {
-    let searched = plan.unresolved.clone();
-    finish(root, CODE, plan, found, &searched, &AtomicBool::new(false)).map(|fact| fact.text().to_owned())
+fn finish(root: &Path, plan: &Plan, docs: &Candidates) -> Option<String> {
+    let stop = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&stop, None), VERIFY);
+    finish_bounded(root, plan, docs, STYLE, &budget).map(|fact| fact.into_text())
 }
 
 fn review(text: &str) -> Option<String> {
-    let tree = worktree(text);
-    let plan = plan_of(tree.path(), text)?;
-    deliver(tree.path(), &plan, &Candidates::default())
+    let root = worktree(text);
+    finish(root.path(), &plan(root.path(), text)?, &Candidates::new())
 }
 
 #[test]
-fn an_open_prerequisite_without_a_condition_is_reported_and_the_order_is_kept() {
-    let text = "# Plan\n\n- [ ] P2: Wire the importer. Depends on P1.\n- [ ] P1: Build the schema.\n";
-    let got = review(text).unwrap();
-    assert!(got.contains("dependent items: 1; documents consulted: 0"), "{got}");
-    assert!(got.contains("P1") && got.contains("is not marked complete (cue depends on"), "{got}");
-    assert!(got.contains("no observable completion condition stated for"), "{got}");
-    assert!(got.contains("`docs/plan.md:3`") && got.contains("`docs/plan.md:4`"), "{got}");
-    assert!(got.contains("does not reorder the plan or estimate a duration"), "{got}");
+fn a_fact_cites_the_explicit_status_and_dependency_in_ledger_order() {
+    let text = format!(
+        "# Plan\n\n{HEADER}| P9 | open | depends on P1 | - |\n| P1 | pending | - | test `schema_check` passes |\n| P2 | open | requires P1 | - |\n"
+    );
+    let got = review(&text).unwrap();
+    assert_eq!(
+        got,
+        "Prerequisites stated in the read ledger:\n- P9 `docs/plan.md:5` is marked open\n  Prerequisite P1 `docs/plan.md:6` is marked pending. The cited row records a test criterion.\n- P2 `docs/plan.md:7` is marked open\n  Prerequisite P1 `docs/plan.md:6` is marked pending. The cited row records a test criterion."
+    );
 }
 
 #[test]
-fn a_complete_prerequisite_with_a_verification_beside_a_name_leaves_nothing_to_report() {
-    let text = "# Plan\n\n- [ ] P2: Wire the importer. Depends on P1.\n- [x] P1: Schema; `schema_check` passes.\n";
-    assert_eq!(review(text), None);
+fn a_status_source_cannot_be_borrowed_from_another_table_or_heading() {
+    let text = format!(
+        "# Past migration\n\n{HEADER}| Step 1 | done | - | test `smoke` passes |\n\n# Active migration\n\n{HEADER}| Step 2 | pending | after Step 1 | - |\n"
+    );
+    assert!(review(&text).is_none());
+    let text = format!("# Active migration\n\n## Step 1 complete\n\n{HEADER}| Step 2 | pending | after Step 1 | - |\n");
+    assert!(review(&text).is_none());
+    let text = format!(
+        "# Active\n\n{HEADER}| P1 | done | - | - |\n| P1 | pending | - | - |\n| P2 | pending | after P1 | - |\n"
+    );
+    assert!(review(&text).is_none());
 }
 
 #[test]
-fn a_negated_or_quoted_dependency_is_refused() {
-    for line in [
-        "- P2: Wire it. Does not depend on P1.",
-        "- P2: Wire it. This no longer requires P1.",
-        "- P2: Wire it. The note \"depends on P1\" is stale.",
-        "- P2: Wire it. Never blocked by P1.",
+fn prose_conflicts_checklists_and_alternative_dependencies_cannot_certify_status() {
+    for cell in ["last completed run", "done, review not complete", "pending. tests still required", "[x]"] {
+        let text = format!("# Plan\n\n{HEADER}| P2 | open | after P1 | - |\n| P1 | {cell} | - | - |\n");
+        assert!(review(&text).is_none(), "{cell}");
+    }
+    let old = "# Plan\n\n- [x] P1: reviewer approval not complete.\n- P2: runs after P1.\n";
+    assert!(review(old).is_none());
+    for dep in ["after P1 or P2", "after P1 if enabled", "does not depend on P1", "\"requires P1\""] {
+        let text =
+            format!("# Plan\n\n{HEADER}| P3 | open | {dep} | - |\n| P1 | pending | - | - |\n| P2 | done | - | - |\n");
+        assert!(review(&text).is_none(), "{dep}");
+    }
+}
+
+#[test]
+fn unrelated_test_words_and_mixed_durations_do_not_become_evidence() {
+    let text = format!(
+        "# Plan\n\n{HEADER}| P2 | open | after P1 | - |\n| P1 | done | - | Notes in logs/run.md; test history follows. |\n\nDone after two reviewers sign. Previous run took 2 hours; reserve 3 days.\n"
+    );
+    let fact = review(&text).unwrap();
+    assert!(fact.contains("P1 `docs/plan.md:6` is marked complete"));
+    for unsupported in ["criterion", "no observable", "hours", "days", "duration", "logs/run.md"] {
+        assert!(!fact.contains(unsupported), "{fact}");
+    }
+}
+
+fn result(path: &str) -> Value {
+    json!({"path":path,"line":5,"kind":"text","role":"document","live":"current"})
+}
+
+fn reply(id: &str, hit: Value) -> Value {
+    json!({"schema":FIND_SCHEMA,"query":id,"kind":"text","outcome":"found","revision":"index","results":[hit],"total":1,"dropped":0})
+}
+
+#[test]
+fn incomplete_index_envelopes_refuse_before_resolving_paths() {
+    let id = "P1";
+    let hit = result(EXTERNAL);
+    let good = reply(id, hit.clone());
+    assert_eq!(docs_of(good.clone(), id), Some(BTreeSet::from([EXTERNAL.to_owned()])));
+    for (field, value) in [
+        ("outcome", json!("not_indexed")),
+        ("limit_reached", json!("time")),
+        ("dropped", json!(1)),
+        ("total", json!(0)),
+        ("total", json!(2)),
+        ("results", json!([{"line":5,"kind":"text","role":"document","live":"current"}])),
+        ("results", json!([result("docs/api_key_handoff.md")])),
+        ("results", json!([{"path":EXTERNAL,"line":5,"kind":"text","role":"document","live":"moved"}])),
+        ("query", json!("P9")),
     ] {
-        let text = format!("# Plan\n\n{line}\n- [x] P1: Schema.\n");
-        let tree = worktree(&text);
-        assert!(plan_of(tree.path(), &text).is_none(), "{line}");
+        let mut partial = good.clone();
+        partial[field] = value;
+        assert!(docs_of(partial, id).is_none(), "{field}");
+    }
+    let mut full = good;
+    full["results"] = json!(vec![hit; SEARCH_LIMIT]);
+    full["total"] = json!(SEARCH_LIMIT);
+    assert!(docs_of(full, id).is_none());
+}
+
+#[test]
+fn only_the_explicitly_linked_and_confirmed_external_row_can_answer() {
+    let text = format!("# Plan\n\n{HEADER}| P2 | open | after [P1](handoff.md) | - |\n");
+    let folder = worktree(&text);
+    let plan = plan(folder.path(), &text).unwrap();
+    let pending = format!("# Handoff\n\n{HEADER}| P1 | pending | - | test `handoff_check` passes |\n");
+    let unrelated = format!("# Other\n\n{HEADER}| P1 | done | - | test `other_check` passes |\n");
+    put(folder.path(), EXTERNAL, &pending);
+    put(folder.path(), "docs/other.md", &unrelated);
+    let mut candidates = Candidates::from([("P1".into(), BTreeSet::from(["docs/other.md".into()]))]);
+    assert!(finish(folder.path(), &plan, &candidates).is_none());
+    candidates.get_mut("P1").unwrap().insert(EXTERNAL.into());
+    let got = finish(folder.path(), &plan, &candidates).unwrap();
+    assert!(got.contains("P1 `docs/handoff.md:5` is marked pending"), "{got}");
+    assert!(!got.contains("docs/other.md"));
+    put(folder.path(), EXTERNAL, &format!("{pending}\n{unrelated}"));
+    assert!(finish(folder.path(), &plan, &candidates).is_none());
+    std::fs::remove_file(folder.path().join(EXTERNAL)).unwrap();
+    assert!(finish(folder.path(), &plan, &candidates).is_none());
+}
+
+#[test]
+fn inert_or_uncertain_markup_cannot_supply_a_ledger() {
+    let ledger = format!("{HEADER}| P2 | open | after P1 | - |\n| P1 | pending | - | - |\n");
+    for text in [
+        format!("<!--\n{ledger}-->\n"),
+        format!("````md\n```\n{ledger}````\n"),
+        format!("```md\n    ```\n{ledger}```\n"),
+        format!("<div aria-hidden=true>\n{ledger}</div>\n"),
+        format!("---\n{ledger}---\n"),
+        format!("+++\n{ledger}+++\n"),
+        ledger.lines().map(|line| format!("    {line}\n")).collect(),
+        ledger.lines().map(|line| format!("> {line}\n")).collect(),
+    ] {
+        assert!(review(&text).is_none(), "{text}");
     }
 }
 
 #[test]
-fn a_negated_status_never_counts_as_complete() {
-    for status in ["- P1: Schema. Not accepted yet.", "- P1: Schema. Done is rejected.", "- P1: Schema - not complete."] {
-        let text = format!("# Plan\n\n- P2: Wire it. Depends on P1.\n{status}\n");
-        let got = review(&text).unwrap();
-        assert!(got.contains("is not marked complete"), "{status}: {got}");
-        assert!(!got.contains("is marked complete"), "{status}: {got}");
-    }
+fn bounds_and_cancellation_refuse_dense_rows_and_long_lines() {
+    let repeated = "after P1, ".repeat(600);
+    let body = format!("{HEADER}| P2 | open | {repeated}P1 | - |\n| P1 | pending | - | - |\n");
+    assert!(review(&body).is_none());
+    let dense = format!("{HEADER}| P9 | open | after P1, P2, P3, P4, P5, P6, P7 | - |\n");
+    assert!(review(&dense).is_none());
+    let text = format!("{HEADER}| P2 | open | after P1 | - |\n| P1 | pending | - | - |\n");
+    let folder = worktree(&text);
+    let stop = AtomicBool::new(true);
+    let budget = ScanBudget::new(StopToken::new(&stop, None), DISCOVERY);
+    assert!(plan_bounded(folder.path(), &[whole(&text)], &budget).is_none());
+    let stop = AtomicBool::new(false);
+    let tiny = ScanLimits { matches: 3, ..DISCOVERY };
+    let budget = ScanBudget::new(StopToken::new(&stop, None), tiny);
+    assert!(plan_bounded(folder.path(), &[whole(&text)], &budget).is_none());
 }
 
 #[test]
-fn a_long_table_cell_is_prose_not_a_status() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P1.\n\n| ID | Notes | State |\n| --- | --- | --- |\n| P1 | No test exists for `schema_check` and it is done soon | open |\n";
-    let got = review(text).unwrap();
-    assert!(got.contains("is not marked complete"), "{got}");
-    assert!(got.contains("status open at"), "{got}");
-    assert!(got.contains("no observable completion condition stated for"), "{got}");
+fn stale_plan_or_unobserved_dependent_row_refuse() {
+    let text = format!("{HEADER}| P2 | open | after P1 | - |\n| P1 | pending | - | - |\n");
+    let folder = worktree(&text);
+    let plan = plan(folder.path(), &text).unwrap();
+    put(folder.path(), DOC, &format!("{text}\nchanged\n"));
+    assert!(finish(folder.path(), &plan, &Candidates::new()).is_none());
+    put(folder.path(), DOC, &text);
+    let stop = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&stop, None), DISCOVERY);
+    let seen = Observation {
+        path: DOC.into(),
+        first_line: Some(4),
+        last_line: Some(4),
+        line_sha256: vec![line_sha256("| P1 | pending | - | - |")],
+    };
+    assert!(plan_bounded(folder.path(), &[seen], &budget).is_none());
 }
 
 #[test]
-fn a_negated_condition_line_states_no_condition() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P1.\n- [x] P1: Schema. No test exists for `schema_check`.\n";
-    let got = review(text).unwrap();
-    assert!(got.contains("is marked complete"), "{got}");
-    assert!(got.contains("no observable completion condition stated for"), "{got}");
-}
-
-#[test]
-fn a_cue_far_from_any_name_is_not_a_condition() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P1.\n- [x] P1: Schema. All tests pass once the long-running migration finishes later in the quarter after review.\n";
-    assert!(review(text).unwrap().contains("no observable completion condition stated for"));
-}
-
-#[test]
-fn a_prerequisite_defined_in_a_returned_document_is_read_and_a_contradiction_is_ambiguous() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P9.\n";
-    let tree = worktree(text);
-    put(tree.path(), "docs/a.md", "- [x] P9: Done; `nine_check` passes.\n");
-    put(tree.path(), "docs/b.md", "- [ ] P9: Open.\n");
-    let plan = plan_of(tree.path(), text).unwrap();
-    assert_eq!(plan.unresolved, ["P9"]);
-
-    assert_eq!(deliver(tree.path(), &plan, &candidates(&[("P9", &["docs/a.md"])])), None);
-    let one = deliver(tree.path(), &plan, &candidates(&[("P9", &["docs/b.md"])])).unwrap();
-    assert!(one.contains("documents consulted: 1") && one.contains("is not marked complete"), "{one}");
-    assert!(one.contains("`docs/b.md:1`"), "{one}");
-    let both = deliver(tree.path(), &plan, &candidates(&[("P9", &["docs/a.md", "docs/b.md"])])).unwrap();
-    assert!(both.contains("defined more than once"), "{both}");
-    assert!(!both.contains("is marked complete"), "{both}");
-    let none = deliver(tree.path(), &plan, &Candidates::default()).unwrap();
-    assert!(none.contains("no definition found"), "{none}");
-}
-
-#[test]
-fn more_candidates_than_the_read_limit_leave_the_prerequisite_not_established() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P9.\n";
-    let tree = worktree(text);
-    let names: Vec<String> = (0..MAX_DOCS + 1).map(|n| format!("docs/c{n}.md")).collect();
-    for (n, name) in names.iter().enumerate() {
-        let body = if n == 0 { "- [x] P9: Done; `nine_check` passes.\n" } else { "- [x] P1: Unrelated.\n" };
-        put(tree.path(), name, body);
-    }
-    let plan = plan_of(tree.path(), text).unwrap();
-    let refs: Vec<&str> = names.iter().map(String::as_str).collect();
-    let got = deliver(tree.path(), &plan, &candidates(&[("P9", &refs)])).unwrap();
-    assert!(got.contains("not established"), "{got}");
-}
-
-#[test]
-fn a_changed_or_deleted_document_makes_the_hook_refuse() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P9.\n";
-    let tree = worktree(text);
-    put(tree.path(), "docs/a.md", "- [ ] P9: Open.\n");
-    let plan = plan_of(tree.path(), text).unwrap();
-    let found = candidates(&[("P9", &["docs/a.md"])]);
-    assert!(deliver(tree.path(), &plan, &found).is_some());
-    std::fs::remove_file(tree.path().join("docs/a.md")).unwrap();
-    assert_eq!(deliver(tree.path(), &plan, &found), None);
-    put(tree.path(), "docs/a.md", "- [ ] P9: Open.\n");
-    put(tree.path(), DOC, "# Plan\n\n- P2: Wire it. Depends on P9.\nedited\n");
-    assert_eq!(deliver(tree.path(), &plan, &found), None);
-}
-
-#[test]
-fn a_credential_shaped_candidate_path_is_refused() {
-    let reply = json!({"results": [{"path": "docs/plan.md"}, {"path": "docs/api-secret-token.md"}]});
-    assert_eq!(docs_of(&reply, DOC), None);
-    let fine = json!({"results": [{"path": "docs/plan.md"}, {"path": "docs/other.md"}, {"path": "docs/other.md"}, {"path": "src/x.rs"}]});
-    assert_eq!(docs_of(&fine, DOC), Some(vec!["docs/other.md".to_owned()]));
-}
-
-#[test]
-fn an_estimate_is_flagged_unless_the_same_line_measures_it() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P1.\n- [ ] P1: Schema.\nEstimated 3 weeks, actual unknown.\nThe schema took 4 days, measured.\nRollout is 2 weeks.\n";
-    let got = review(text).unwrap();
-    assert!(got.contains("duration stated without comparable evidence: an estimate (`docs/plan.md:5`)"), "{got}");
-    assert!(got.contains("`docs/plan.md:7`"), "{got}");
-    assert!(!got.contains("`docs/plan.md:6`"), "{got}");
-}
-
-#[test]
-fn more_than_the_bounded_number_of_ids_or_dependencies_is_refused() {
-    let many = "- P2: Wire it. Depends on P1, P3, P4, P5, P6, P7, P8.\n";
-    let text = format!("# Plan\n\n{many}");
-    let tree = worktree(&text);
-    assert!(plan_of(tree.path(), &text).is_none());
-    let own = "- P1 P2 P3 P4 P5: Wire it. Depends on P9.\n";
-    let text = format!("# Plan\n\n{own}");
-    let tree = worktree(&text);
-    assert!(plan_of(tree.path(), &text).is_none());
-}
-
-#[test]
-fn a_cancelled_plan_yields_nothing() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P1.\n- [ ] P1: Schema.\n";
-    let tree = worktree(text);
-    assert!(plan(tree.path(), &[whole(text)], &AtomicBool::new(true)).is_none());
-}
-
-#[test]
-fn a_step_number_is_an_identifier_in_any_case() {
-    let text = "# Plan\n\n1. step 4 Wire it. Depends on Step 3.\n2. Step 3 Schema.\n";
-    let tree = worktree(text);
-    let plan = plan_of(tree.path(), text);
-    assert!(plan.is_some(), "no plan");
-    let got = deliver(tree.path(), &plan.unwrap(), &Candidates::default()).expect("no fact");
-    assert!(got.contains("Step 4") && got.contains("Step 3"), "{got}");
-}
-
-#[test]
-fn only_the_returned_span_carries_dependencies() {
-    let text = "# Plan\n\n- P2: Wire it. Depends on P1.\n- [ ] P1: Schema.\n- P3: Later. Depends on P2.\n";
-    let tree = worktree(text);
-    let mut seen = whole(text);
-    seen.last_line = Some(4);
-    seen.line_sha256.truncate(4);
-    let plan = plan(tree.path(), &[seen], &AtomicBool::new(false)).unwrap();
-    let got = deliver(tree.path(), &plan, &Candidates::default()).unwrap();
-    assert!(got.contains("dependent items: 1"), "{got}");
-    assert!(!got.contains("P3"), "{got}");
+fn credential_canary_is_omitted_from_an_emitted_fact() {
+    let text = format!("{HEADER}| P2 | open | after P1 | - |\n| P1 | pending | - | test `SECRET_CANARY` passes |\n");
+    let got = review(&text).unwrap();
+    assert!(got.contains("is marked pending"));
+    assert!(!got.contains("CANARY") && !got.contains("criterion"));
 }

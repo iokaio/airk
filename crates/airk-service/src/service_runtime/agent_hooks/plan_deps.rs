@@ -1,771 +1,439 @@
 // SPDX-License-Identifier: Apache-2.0
-//! N29, decision A49: state each plan item's prerequisites, their status and completion condition.
-//!
-//! After an explicit `plan_implementation` request and a completed read of a Markdown plan, roadmap
-//! or contract document, the lines of the returned span are scanned mechanically for items that
-//! carry an identifier (a table row, a list or checklist item or a heading) and for their positive
-//! dependency cues from a closed set: "after", "depends on", "requires", "blocked by", "following"
-//! and "once". The identifiers after a cue are the item's prerequisites. A negated, quoted or
-//! over-long dependency clause is ambiguous and delivers nothing. Each prerequisite is resolved in
-//! the same document, then in at most four prose documents that an index search for the identifier
-//! returned (at most four searches), to:
-//!
-//! - a status: a checkbox, a done, complete or accepted word, or an open, pending or incomplete word
-//!   on the defining line. A negated or rejected line, or one that holds both, is unmarked;
-//! - whether the defining line states a completion condition: a positive verification cue (passes,
-//!   test, receipt, verified, merged or released) within a short distance of a path or a backticked
-//!   name, with no negation on the line. A condition in other words is not detected.
-//!
-//! An identifier defined more than once in the documents of one precedence, or whose candidate
-//! documents exceed the read bound, is reported as ambiguous or not established, never as a status.
-//! Every search runs inside one resolution; the plan and every document read after the searches are
-//! reopened through the rooted reader, so an unreadable, missing, over-bound or changed file
-//! delivers nothing. Output holds item identifiers, paths, lines and closed words, never prose. A
-//! duration stated as a number of days, weeks or hours is called an estimate unless that same line
-//! pairs it with a measured cue and no estimate cue. The plan's order is kept; the hook never
-//! reorders items and never proposes a duration.
+//! Bearing N29 (A49). A prerequisite is proved by explicit cells in one ledger table.
+//! A link may name an external ledger row only after a complete index reply confirms the
+//! linked file as a candidate. Status is an explicit row marker, never inferred from prose.
 
-use super::budget::{Resolution, ScanBudget, ScanLimits};
+use super::budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
-use super::definitions::{Markers, Status, statuses};
 use super::evidence::{Evidence, ReadLimits};
-use super::layout;
 use super::proposals;
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
     hook::Observation,
-    secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
+    tools::{FIND_SCHEMA, FindKind, FindReply, Live, Outcome},
 };
 use airk_core::identity::framed_digest;
 use serde_json::Value;
-use std::collections::{BTreeMap, BTreeSet};
-use std::path::Path;
-use std::time::Duration;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+};
 use tokio::time::Instant;
 
 const MAX_ITEMS: usize = 200;
 const MAX_DEPENDENTS: usize = 8;
 const MAX_DEPS: usize = 6;
-const MAX_OWN_IDS: usize = 4;
 const MAX_DOCS: usize = 4;
 const MAX_SEARCHES: usize = 4;
 const SEARCH_LIMIT: usize = 8;
-const MAX_DURATIONS: usize = 3;
-const MAX_LINES: usize = 60_000;
-const SCAN: ScanLimits = ScanLimits { matches: 2 * MAX_LINES + 4096, bytes: 8 * 1024 * 1024 };
-const DOC_READS: ReadLimits = ReadLimits { files: 1, file_bytes: MAX_DOC_BYTES, total_bytes: MAX_DOC_BYTES };
-const FETCH_READS: ReadLimits = ReadLimits {
-    files: 1 + MAX_DOCS,
-    file_bytes: MAX_DOC_BYTES,
-    total_bytes: (1 + MAX_DOCS as u64) * MAX_DOC_BYTES,
-};
-const CUES: [&str; 7] = ["depends on", "blocked by", "requires", "require", "following", "after", "once"];
-const CONDITION_CUES: [&str; 9] =
-    ["passes", "pass", "test", "tests", "receipt", "receipts", "verified", "merged", "released"];
-const NEGATIONS: [&str; 17] = [
-    "not", "no", "never", "without", "cannot", "nor", "neither", "none", "nothing", "unless", "instead",
-    "rejected", "declined", "withdrawn", "superseded", "cancelled", "canceled",
-];
-const MEASURED_BEFORE: [&str; 4] = ["took", "elapsed", "measured", "recorded"];
-const MEASURED_AFTER: [&str; 4] = ["measured", "elapsed", "recorded", "actual"];
-const ESTIMATE_CUES: [&str; 11] = [
-    "estimate", "estimated", "estimates", "expect", "expected", "approx", "approximately", "about", "planned",
-    "target", "forecast",
-];
-const UNITS: [&str; 6] = ["day", "days", "week", "weeks", "hour", "hours"];
+const MAX_LINE_BYTES: usize = 4_096;
+const DISCOVERY: ScanLimits = ScanLimits { matches: 32_768, bytes: MAX_DOC_BYTES as usize };
+const VERIFY: ScanLimits = ScanLimits { matches: 100_000, bytes: MAX_DOC_BYTES as usize * (1 + MAX_DOCS) };
+const PLAN_READ: ReadLimits = ReadLimits { files: 1, file_bytes: MAX_DOC_BYTES, total_bytes: MAX_DOC_BYTES };
+const LEDGER_READS: ReadLimits =
+    ReadLimits { files: 1 + MAX_DOCS, file_bytes: MAX_DOC_BYTES, total_bytes: VERIFY.bytes as u64 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum State {
-    Done,
+enum Status {
+    Complete,
+    Pending,
     Open,
-    Unmarked,
 }
 
-impl State {
-    fn word(self) -> &'static str {
+impl Status {
+    fn parse(text: &str) -> Option<Self> {
+        match text.to_ascii_lowercase().as_str() {
+            "done" | "complete" | "completed" => Some(Self::Complete),
+            "pending" | "incomplete" => Some(Self::Pending),
+            "open" | "todo" => Some(Self::Open),
+            _ => None,
+        }
+    }
+
+    fn phrase(self) -> &'static str {
         match self {
-            Self::Done => "done",
-            Self::Open => "open",
-            Self::Unmarked => "unmarked",
+            Self::Complete => "marked complete",
+            Self::Pending => "marked pending",
+            Self::Open => "marked open",
         }
     }
 }
 
-struct Dep {
+#[derive(Clone, PartialEq, Eq, PartialOrd, Ord)]
+struct Dependency {
     id: String,
-    cue: &'static str,
+    path: Option<String>,
 }
 
-struct Item {
+struct Row {
+    id: String,
     line: u32,
-    in_span: bool,
-    ids: Vec<String>,
-    state: State,
+    status: Status,
     condition: bool,
-    deps: Vec<Dep>,
+    dependencies: Vec<Dependency>,
 }
 
-struct Scanned {
-    items: Vec<Item>,
-    /// Lines of the span that state a duration with no same-line measurement.
-    durations: Vec<u32>,
-    more_durations: bool,
-}
+type Ledger = BTreeMap<String, Row>;
 
 struct Plan {
-    doc: String,
+    path: String,
     digest: String,
-    items: Vec<Item>,
-    durations: Vec<u32>,
-    more_durations: bool,
-    /// Prerequisites the read document does not define, in order of appearance.
-    unresolved: Vec<String>,
+    ledgers: Vec<Ledger>,
+    observed: BTreeSet<u32>,
+    queries: BTreeSet<String>,
 }
 
-/// What the searches returned for the prerequisites that the read document leaves unresolved.
-#[derive(Default)]
-struct Candidates {
-    /// The prose documents of each searched identifier, in index order.
-    docs: BTreeMap<String, Vec<String>>,
-}
-
-enum Found<'a> {
-    Def(&'a str, &'a Item),
-    Ambiguous,
-    NotEstablished,
-    Missing,
-}
+type Candidates = BTreeMap<String, BTreeSet<String>>;
 
 #[derive(Clone, Copy)]
 struct Style {
     wiki: bool,
-    prefix: bool,
     max_bytes: usize,
 }
 
-/// An item identifier as guarded tokens: `Step` is fixed text before its number; a code
-/// identifier such as `SEC-3` is a value. Each part keeps the value guard.
-fn push_id(out: &mut FactText, id: &str) -> Option<()> {
-    match id.strip_prefix("Step ") {
-        Some(number) => {
-            out.literal("Step ")?;
-            out.push(&render_token(TokenKind::Value, number)?)
-        }
-        None => out.push(&render_token(TokenKind::Value, id)?),
+fn ledger_path(path: &str) -> bool {
+    safe_path(path)
+        && is_prose(path)
+        && path
+            .split('/')
+            .all(|p| !p.starts_with('.') && !["temp", "target"].iter().any(|name| p.eq_ignore_ascii_case(name)))
+        && render_token(TokenKind::Path, path).is_some()
+}
+
+fn item_id(text: &str) -> Option<String> {
+    if let Some((step, digits)) = text.split_once(' ')
+        && step.eq_ignore_ascii_case("step")
+        && (1..=3).contains(&digits.len())
+        && digits.bytes().all(|b| b.is_ascii_digit())
+    {
+        return Some(format!("Step {digits}"));
     }
+    ((2..=16).contains(&text.len())
+        && text.as_bytes()[0].is_ascii_uppercase()
+        && text.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        && text.bytes().any(|b| b.is_ascii_digit())
+        && render_token(TokenKind::Value, text).is_some())
+    .then(|| text.to_owned())
 }
 
-fn code_id(word: &str) -> bool {
-    (2..=16).contains(&word.len())
-        && word.as_bytes()[0].is_ascii_uppercase()
-        && word.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
-        && word.bytes().any(|b| b.is_ascii_digit())
-}
-
-fn step_number<'a>(word: &str, next: Option<&&'a str>) -> Option<&'a str> {
-    next.copied().filter(|n| word.eq_ignore_ascii_case("step") && n.len() <= 3 && n.bytes().all(|b| b.is_ascii_digit()))
-}
-
-/// The identifier tokens of a text: `SEC-3`, `R-12`, and "Step 4" in any case as `Step 4`. `None`
-/// when more than `limit` distinct identifiers appear.
-fn id_tokens(text: &str, limit: usize) -> Option<Vec<String>> {
-    let words: Vec<&str> = text
-        .split(|c: char| !(c.is_ascii_alphanumeric() || c == '-'))
-        .map(|w| w.trim_matches('-'))
-        .filter(|w| !w.is_empty())
-        .collect();
-    let mut found: Vec<String> = Vec::new();
-    for (at, word) in words.iter().enumerate() {
-        let id = if code_id(word) {
-            (*word).to_owned()
-        } else if let Some(number) = step_number(word, words.get(at + 1)) {
-            format!("Step {number}")
-        } else {
-            continue;
-        };
-        if !found.contains(&id) {
-            if found.len() >= limit {
-                return None;
+fn link_path(document: &str, target: &str) -> Option<String> {
+    if target.starts_with('/') || target.contains(['#', ':', '\\']) {
+        return None;
+    }
+    let mut parts: Vec<&str> = document.split('/').collect();
+    parts.pop();
+    for part in target.split('/') {
+        match part {
+            "." => {}
+            ".." => {
+                parts.pop()?;
             }
-            found.push(id);
+            "" => return None,
+            _ => parts.push(part),
         }
     }
-    Some(found)
+    let linked = parts.join("/");
+    (linked != document && ledger_path(&linked)).then_some(linked)
 }
 
-fn list_text(line: &str) -> Option<&str> {
-    let line = line.trim_start();
-    if let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|marker| line.strip_prefix(marker)) {
-        return Some(rest.trim_start());
+fn dependencies(cell: &str, document: &str, budget: &ScanBudget<'_>) -> Option<Vec<Dependency>> {
+    if matches!(cell, "" | "-") {
+        return Some(Vec::new());
     }
-    let (number, rest) = line.split_once(['.', ')'])?;
-    (!number.is_empty() && number.len() <= 3 && number.bytes().all(|b| b.is_ascii_digit()) && rest.starts_with(' '))
-        .then(|| rest.trim_start())
-}
-
-fn separator(line: &str) -> bool {
-    line.bytes().all(|b| matches!(b, b'|' | b'-' | b':' | b' '))
-}
-
-/// The identifiers an item names at its start, such as `P1 \u{b7} Step 4` or `R-12:`, after any
-/// anchor and emphasis. Reading stops at the first word that is not part of the identifier. `None`
-/// when more than `MAX_OWN_IDS` are named.
-fn own_ids(text: &str) -> Option<Vec<String>> {
-    let mut plain = String::new();
-    let mut tag = false;
-    for c in text.chars() {
-        match c {
-            '<' => tag = true,
-            '>' if tag => tag = false,
-            _ if tag => {}
-            '*' | '`' | '[' | ']' => plain.push(' '),
-            _ => plain.push(c),
-        }
-    }
-    let words: Vec<&str> = plain
-        .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| ",.:;()".contains(c)))
-        .filter(|w| !w.is_empty())
-        .collect();
-    let mut found: Vec<String> = Vec::new();
-    let mut at = 0;
-    while let Some(word) = words.get(at) {
-        let id = if code_id(word) {
-            (*word).to_owned()
-        } else if let Some(number) = step_number(word, words.get(at + 1)) {
-            at += 1;
-            format!("Step {number}")
-        } else if !found.is_empty() && matches!(*word, "\u{b7}" | "-" | "\u{2013}" | "\u{2014}" | "/") {
-            at += 1;
-            continue;
-        } else {
-            break;
-        };
-        if !found.contains(&id) {
-            if found.len() >= MAX_OWN_IDS {
-                return None;
-            }
-            found.push(id);
-        }
-        at += 1;
-    }
-    Some(found)
-}
-
-/// The part of a line that names the item: a table row's first cell, a heading or a list item
-/// without its checkbox. `None` for any other line.
-fn region(line: &str) -> Option<&str> {
-    let line = line.trim();
-    if let Some(rest) = line.strip_prefix('|') {
-        return (!separator(line)).then(|| rest.split('|').next().unwrap_or(""));
-    }
-    if let Some((_, title)) = super::definitions::heading(line) {
-        return Some(title);
-    }
-    let text = list_text(line)?;
-    let text = ["[x] ", "[X] ", "[ ] "].iter().find_map(|box_| text.strip_prefix(box_)).unwrap_or(text);
-    Some(text)
-}
-
-fn checkbox(line: &str) -> Option<State> {
-    let text = list_text(line.trim())?;
-    if text.starts_with("[x] ") || text.starts_with("[X] ") {
-        Some(State::Done)
-    } else if text.starts_with("[ ] ") {
-        Some(State::Open)
-    } else {
-        None
-    }
-}
-
-fn words_of(lower: &str) -> Vec<&str> {
-    lower.split(|c: char| !(c.is_ascii_alphanumeric() || c == '\'' || c == '\u{2019}')).filter(|w| !w.is_empty()).collect()
-}
-
-/// Whether a lower-case text carries a negation or a rejection.
-fn negated(lower: &str) -> bool {
-    lower.contains("n't")
-        || lower.contains("n\u{2019}t")
-        || lower.contains("not yet")
-        || words_of(lower).iter().any(|w| NEGATIONS.contains(w))
-}
-
-/// The text that can state a status: every list or heading line, and only the short cells (three
-/// words or fewer, after the first) of a table row, because a longer cell is prose.
-fn status_text(line: &str) -> String {
-    let trimmed = line.trim();
-    if !trimmed.starts_with('|') {
-        return trimmed.to_ascii_lowercase();
-    }
-    trimmed
-        .trim_matches('|')
-        .split('|')
-        .skip(1)
-        .filter(|cell| cell.split_whitespace().count() <= 3)
-        .collect::<Vec<_>>()
-        .join(" ")
-        .to_ascii_lowercase()
-}
-
-fn state_of(line: &str, number: u32, markers: &Markers) -> State {
-    if let Some(state) = checkbox(line) {
-        return state;
-    }
-    let lower = line.to_ascii_lowercase();
-    let cells = status_text(line);
-    let words = words_of(&cells);
-    let has = |set: &[&str]| words.iter().any(|w| set.contains(w));
-    let mut done = has(&["done", "complete", "completed", "accepted"]);
-    let mut open = has(&["open", "pending", "incomplete", "todo"]);
-    let mut other = false;
-    for (at, status) in markers {
-        if *at == number {
-            match status {
-                Status::Accepted | Status::Decided => done = true,
-                Status::Proposed | Status::Draft => open = true,
-                _ => other = true,
-            }
-        }
-    }
-    match (done, open) {
-        _ if negated(&lower) || other => {
-            if open && !done { State::Open } else { State::Unmarked }
-        }
-        (true, false) => State::Done,
-        (false, true) => State::Open,
-        _ => State::Unmarked,
-    }
-}
-
-/// A byte offset in the lower-case line at which a word starts, and the word.
-fn word_offsets(lower: &str) -> Vec<(usize, &str)> {
-    let mut found = Vec::new();
-    let mut start: Option<usize> = None;
-    for (at, c) in lower.char_indices() {
-        let word = c.is_ascii_alphanumeric() || c == '\'' || c == '\u{2019}';
-        match (word, start) {
-            (true, None) => start = Some(at),
-            (false, Some(begin)) => {
-                found.push((begin, &lower[begin..at]));
-                start = None;
-            }
-            _ => {}
-        }
-    }
-    if let Some(begin) = start {
-        found.push((begin, &lower[begin..]));
-    }
-    found
-}
-
-fn path_word(word: &str) -> bool {
-    let word = word.trim_matches(|c: char| ",;()".contains(c));
-    let path = word.rsplit_once(':').map_or(word, |(path, line)| {
-        if !line.is_empty() && line.bytes().all(|b| b.is_ascii_digit() || b == b'-') { path } else { word }
-    });
-    !path.is_empty()
-        && !path.starts_with("http")
-        && (path.contains('/')
-            || path.rsplit_once('.').is_some_and(|(stem, ext)| {
-                !stem.is_empty() && (1..=5).contains(&ext.len()) && ext.bytes().all(|b| b.is_ascii_alphabetic())
-            }))
-}
-
-/// The byte offsets of the targets a verification can name: a backticked span or a path.
-fn targets(line: &str) -> Vec<usize> {
-    let mut found = Vec::new();
-    let mut offset = 0;
-    for (index, part) in line.split('`').enumerate() {
-        if index % 2 == 1 && !part.trim().is_empty() {
-            found.push(offset);
-        } else if index % 2 == 0 {
-            let mut at = 0;
-            for word in part.split_whitespace() {
-                let start = part[at..].find(word).map_or(at, |n| at + n);
-                if path_word(word) {
-                    found.push(offset + start);
-                }
-                at = start + word.len();
-            }
-        }
-        offset += part.len() + 1;
-    }
-    found
-}
-
-/// A positive verification cue within sixty bytes of a path or backticked name, with no negation
-/// anywhere on the line.
-fn condition(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    if negated(&lower) {
-        return false;
-    }
-    let targets = targets(line);
-    word_offsets(&lower)
-        .iter()
-        .filter(|(_, word)| CONDITION_CUES.contains(word))
-        .any(|(at, _)| targets.iter().any(|t| at.abs_diff(*t) <= 60))
-}
-
-/// The prerequisites named after each positive dependency cue. `None` when a clause with a
-/// prerequisite is negated or quoted, or names more than `MAX_DEPS`.
-fn deps_of(line: &str, own: &[String]) -> Option<Vec<Dep>> {
-    let lower = line.to_ascii_lowercase();
-    let mut hits: Vec<(usize, &'static str)> = Vec::new();
-    for cue in CUES {
-        for (at, _) in lower.match_indices(cue) {
-            let before = lower[..at].chars().next_back();
-            let after = lower[at + cue.len()..].chars().next();
-            if !before.is_some_and(|c| c.is_ascii_alphanumeric()) && !after.is_some_and(|c| c.is_ascii_alphanumeric()) {
-                hits.push((at, cue));
-            }
-        }
-    }
-    hits.sort_unstable();
-    let mut found: Vec<Dep> = Vec::new();
-    for (index, (at, cue)) in hits.iter().enumerate() {
-        // A cue governs the text up to the next cue, the end of its sentence or its table cell.
-        let start = at + cue.len();
-        let next = hits.get(index + 1).map_or(line.len(), |(next, _)| *next);
-        let rest = &line[start..next.max(start)];
-        let rest = &rest[..rest.find([';', '|']).unwrap_or(rest.len())];
-        let rest = rest.split(". ").next().unwrap_or(rest);
-        let ids: Vec<String> = id_tokens(rest, MAX_DEPS + 1)?.into_iter().filter(|id| !own.contains(id)).collect();
-        if ids.is_empty() {
-            continue;
-        }
-        let lead = lower[..*at].rfind([';', '|']).map_or(0, |n| n + 1);
-        let lead = lower[lead..*at].rfind(". ").map_or(lead, |n| lead + n + 2);
-        let quoted = lower[..*at].bytes().filter(|b| matches!(b, b'`' | b'"')).count() % 2 == 1;
-        if quoted || negated(&lower[lead..start + rest.len()]) {
+    let list = ["after ", "depends on ", "requires "].iter().find_map(|cue| cell.strip_prefix(cue))?;
+    let mut deps = Vec::new();
+    for item in budget.iter(list.split(',')) {
+        if deps.len() >= MAX_DEPS {
             return None;
         }
-        for id in ids {
-            if !found.iter().any(|dep| dep.id == id) {
-                if found.len() >= MAX_DEPS {
+        let item = item.ok()?.trim();
+        let dep = if let Some(link) = item.strip_prefix('[') {
+            let (id, target) = link.split_once("](")?;
+            Dependency { id: item_id(id)?, path: Some(link_path(document, target.strip_suffix(')')?)?) }
+        } else {
+            Dependency { id: item_id(item)?, path: None }
+        };
+        if deps.contains(&dep) {
+            return None;
+        }
+        deps.push(dep);
+    }
+    Some(deps)
+}
+
+fn fields(line: &str) -> Option<Vec<&str>> {
+    Some(line.strip_prefix('|')?.strip_suffix('|')?.split('|').take(5).map(str::trim).collect())
+}
+
+fn explicit_test(cell: &str) -> bool {
+    cell.strip_prefix("test `")
+        .and_then(|tail| tail.strip_suffix("` passes"))
+        .is_some_and(|name| render_token(TokenKind::Identifier, name).is_some())
+}
+
+/// The accepted ledger grammar is a table with ID, Status, Prerequisites and an optional
+/// Completion column. Blank/non-table lines close it; an unsupported row refuses the scan.
+fn scan(document: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Ledger>> {
+    let mut ledgers = Vec::new();
+    let mut current: Option<Ledger> = None;
+    let mut width = 0;
+    let mut needs_separator = false;
+    let mut items = 0;
+    let mut fence: Option<(u8, usize)> = None;
+    let mut opening = true;
+    for item in budget.iter(text.lines().enumerate()) {
+        let (index, raw) = item.ok()?;
+        if raw.len() > MAX_LINE_BYTES {
+            return None;
+        }
+        let raw = raw.trim_start_matches('\u{feff}');
+        let line = raw.trim();
+        let indent = raw.len() - raw.trim_start_matches(' ').len();
+        let mark = line.as_bytes().first().copied().filter(|b| matches!(b, b'`' | b'~'));
+        let len = mark.map_or(0, |b| line.bytes().take_while(|c| *c == b).count());
+        if let Some((c, n)) = fence {
+            if mark == Some(c) && len >= n && indent <= 3 && line[len..].is_empty() {
+                fence = None;
+            }
+            continue;
+        }
+        if !line.is_empty() {
+            if indent >= 4
+                || raw.trim_start_matches(' ').starts_with('\t')
+                || line.contains(['<', '>'])
+                || line.contains("{{")
+                || line.contains("{%")
+                || (opening && (matches!(line, "---" | "+++") || line.starts_with('{')))
+            {
+                return None;
+            }
+            opening = false;
+        }
+        let record = fields(line);
+        if let Some(ledger) = current.as_mut() {
+            if let Some(cells) = record.as_deref() {
+                if cells.len() != width || line.contains("\\|") {
                     return None;
                 }
-                found.push(Dep { id, cue });
-            }
-        }
-    }
-    Some(found)
-}
-
-fn duration_at(words: &[&str]) -> Option<usize> {
-    (0..words.len().saturating_sub(1)).find(|k| {
-        words[*k].bytes().any(|b| b.is_ascii_digit())
-            && words[*k].bytes().all(|b| b.is_ascii_digit() || b == b'-')
-            && UNITS.contains(&words[k + 1])
-    })
-}
-
-/// A duration whose own number carries a measured cue right beside it, with no estimate cue,
-/// negation or unknown on the line.
-fn measured(words: &[&str], at: usize) -> bool {
-    if words.iter().any(|w| ESTIMATE_CUES.contains(w) || *w == "unknown" || *w == "tbd") || negated(&words.join(" ")) {
-        return false;
-    }
-    let before = &words[at.saturating_sub(3)..at];
-    let after = &words[(at + 2).min(words.len())..(at + 4).min(words.len())];
-    before.iter().any(|w| MEASURED_BEFORE.contains(w)) || after.iter().any(|w| MEASURED_AFTER.contains(w))
-}
-
-/// The items of a document outside code fences, comments, block quotes and templates. With a
-/// span, only those lines are `in_span` and only their items carry dependencies.
-fn scan(text: &str, span: Option<&BTreeSet<u32>>, budget: &ScanBudget<'_>) -> Option<Scanned> {
-    let lay = layout::layout(text, MAX_LINES, |_| false, budget)?;
-    let (markers, _) = statuses(text);
-    let mut items: Vec<Item> = Vec::new();
-    let mut durations: Vec<u32> = Vec::new();
-    let mut more_durations = false;
-    for (index, each) in budget.iter(lay.lines.iter().zip(&lay.meta)).enumerate() {
-        let (line, meta) = each.ok()?;
-        if !meta.usable {
-            continue;
-        }
-        budget.charge_bytes(line.len()).ok()?;
-        let number = u32::try_from(index + 1).ok()?;
-        let in_span = span.is_none_or(|s| s.contains(&number));
-        if in_span && span.is_some() {
-            let lower = line.to_ascii_lowercase();
-            let words = words_of(&lower);
-            if let Some(at) = duration_at(&words)
-                && !measured(&words, at)
-            {
-                if durations.len() < MAX_DURATIONS {
-                    durations.push(number);
-                } else {
-                    more_durations = true;
+                if needs_separator {
+                    if !cells.iter().all(|c| c.len() >= 3 && c.bytes().all(|b| b == b'-')) {
+                        return None;
+                    }
+                    needs_separator = false;
+                    continue;
                 }
+                let row = Row {
+                    id: item_id(cells[0])?,
+                    status: Status::parse(cells[1])?,
+                    dependencies: dependencies(cells[2], document, budget)?,
+                    condition: cells.get(3).is_some_and(|cell| explicit_test(cell)),
+                    line: u32::try_from(index + 1).ok()?,
+                };
+                items += 1;
+                if items > MAX_ITEMS || ledger.insert(row.id.clone(), row).is_some() {
+                    return None;
+                }
+                continue;
             }
+            if needs_separator || line.contains('|') {
+                return None;
+            }
+            ledgers.push(current.take()?);
         }
-        let Some(part) = region(line) else {
-            continue;
-        };
-        let ids = own_ids(part)?;
-        if ids.is_empty() {
+        if let Some(c) = mark
+            && len >= 3
+        {
+            fence = Some((c, len));
             continue;
         }
-        if items.len() >= MAX_ITEMS {
+        if line.contains("```") || line.contains("~~~") {
             return None;
         }
-        let deps = if in_span && span.is_some() { deps_of(line, &ids)? } else { Vec::new() };
-        items.push(Item {
-            line: number,
-            in_span,
-            state: state_of(line, number, &markers),
-            condition: condition(line),
-            deps,
-            ids,
-        });
+        if let Some(cells) = record {
+            let names: Vec<_> = cells.iter().map(|name| name.to_ascii_lowercase()).collect();
+            if names == ["id", "status", "prerequisites"] || names == ["id", "status", "prerequisites", "completion"] {
+                if ledgers.len() >= MAX_ITEMS {
+                    return None;
+                }
+                width = names.len();
+                current = Some(BTreeMap::new());
+                needs_separator = true;
+            }
+        }
     }
-    Some(Scanned { items, durations, more_durations })
+    if fence.is_some() || needs_separator {
+        return None;
+    }
+    ledgers.extend(current);
+    Some(ledgers)
 }
 
-fn find<'a>(id: &str, items: &'a [Item]) -> Vec<&'a Item> {
-    items.iter().filter(|item| item.ids.iter().any(|known| known == id)).collect()
-}
-
-/// The plan's own document answers first; otherwise every candidate document is consulted and a
-/// definition counts only when it is the sole one, or when the candidates were not all read.
-fn resolve<'a>(id: &str, plan: &'a Plan, extra: &'a [(String, Vec<Item>)], capped: bool) -> Found<'a> {
-    match find(id, &plan.items).as_slice() {
-        [item] => return Found::Def(&plan.doc, item),
-        [] => {}
-        _ => return Found::Ambiguous,
-    }
-    let all: Vec<(&str, &Item)> = extra
-        .iter()
-        .flat_map(|(path, items)| find(id, items).into_iter().map(move |item| (path.as_str(), item)))
-        .collect();
-    match (all.as_slice(), capped) {
-        ([_, _, ..], _) => Found::Ambiguous,
-        (_, true) => Found::NotEstablished,
-        ([(path, item)], false) => Found::Def(path, item),
-        ([], false) => Found::Missing,
-    }
-}
-
-fn doc_digest(text: &str) -> String {
+fn digest(text: &str) -> String {
     framed_digest(b"plan-document/1", &[text.as_bytes()]).to_string()
 }
 
 fn plan_bounded(root: &Path, returned: &[Observation], budget: &ScanBudget<'_>) -> Option<Plan> {
-    let mut reader = Evidence::open(root, budget.token(), DOC_READS).ok()?;
-    let doc = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
-    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc).cloned().collect();
-    let text = reader.load(&doc).ok()??;
+    let mut files = Evidence::open(root, budget.token(), PLAN_READ).ok()?;
+    let path = returned.iter().find(|r| ledger_path(&r.path))?.path.clone();
+    let observed_docs: Vec<_> = returned.iter().filter(|r| r.path == path).cloned().collect();
+    let text = files.load(&path).ok()??;
     budget.charge_bytes(text.len()).ok()?;
-    let span = generated::observed_lines(&text, &observed)?;
-    let Scanned { items, durations, more_durations } = scan(&text, Some(&span), budget)?;
-
-    let dependents: Vec<&Item> = items.iter().filter(|i| i.in_span && !i.deps.is_empty()).collect();
-    if dependents.is_empty() || dependents.len() > MAX_DEPENDENTS {
-        return None;
-    }
-    let screened = dependents.iter().flat_map(|i| i.ids.iter().chain(i.deps.iter().map(|d| &d.id)));
-    if secret_marker(&doc) || screened.into_iter().any(|id| secret_marker(id)) {
-        return None;
-    }
-    let mut unresolved: Vec<String> = Vec::new();
-    for dep in dependents.iter().flat_map(|i| &i.deps) {
-        budget.token().checkpoint().ok()?;
-        if find(&dep.id, &items).is_empty() && !unresolved.contains(&dep.id) {
-            unresolved.push(dep.id.clone());
+    let observed = generated::observed_lines(&text, &observed_docs)?;
+    let ledgers = scan(&path, &text, budget)?;
+    let mut queries = BTreeSet::new();
+    let mut documents = BTreeSet::new();
+    let mut dependents = 0;
+    for ledger in budget.iter(&ledgers) {
+        let ledger = ledger.ok()?;
+        for row in budget.iter(ledger.values()) {
+            let row = row.ok()?;
+            if !observed.contains(&row.line) || row.dependencies.is_empty() {
+                continue;
+            }
+            dependents += 1;
+            if dependents > MAX_DEPENDENTS {
+                return None;
+            }
+            for dep in &row.dependencies {
+                if dep.id == row.id {
+                    return None;
+                }
+                if let Some(target) = &dep.path {
+                    queries.insert(dep.id.clone());
+                    documents.insert(target);
+                } else if !ledger.contains_key(&dep.id) {
+                    return None;
+                }
+            }
         }
     }
-    Some(Plan { doc, digest: doc_digest(&text), items, durations, more_durations, unresolved })
+    if dependents == 0 || queries.len() > MAX_SEARCHES || documents.len() > MAX_DOCS {
+        return None;
+    }
+    Some(Plan { path, digest: digest(&text), ledgers, observed, queries })
 }
 
-/// The prose documents of one search reply, without the plan itself. `None` when a path is
-/// credential-shaped, because a document left out could hold a contradicting definition.
-fn docs_of(reply: &Value, doc: &str) -> Option<Vec<String>> {
-    let mut found: Vec<String> = Vec::new();
-    for item in reply.get("results").and_then(Value::as_array).into_iter().flatten().take(SEARCH_LIMIT) {
-        let Some(path) = item.get("path").and_then(Value::as_str) else {
-            continue;
-        };
-        if path == doc || !is_prose(path) || !safe_path(path) {
-            continue;
-        }
-        if secret_marker(path) {
+fn docs_of(reply: Value, id: &str) -> Option<BTreeSet<String>> {
+    let reply: FindReply = serde_json::from_value(reply).ok()?;
+    let outcome = if reply.results.is_empty() { Outcome::NothingFound } else { Outcome::Found };
+    if reply.schema != FIND_SCHEMA
+        || reply.query != id
+        || reply.kind != Some(FindKind::Text)
+        || reply.outcome != outcome
+        || reply.total != reply.results.len()
+        || reply.total >= SEARCH_LIMIT
+        || reply.dropped != 0
+        || reply.limit_reached.is_some()
+        || !reply.changed.is_empty()
+    {
+        return None;
+    }
+    let mut documents = BTreeSet::new();
+    for hit in reply.results {
+        if hit.kind != FindKind::Text || hit.line == 0 || hit.live != Live::Current || !safe_path(&hit.path) {
             return None;
         }
-        if !found.iter().any(|p| p == path) {
-            found.push(path.to_owned());
-        }
-    }
-    Some(found)
-}
-
-/// The documents to read after the searches (at most `MAX_DOCS`, in order) and the identifiers
-/// whose candidates do not all fit.
-fn read_set(candidates: &Candidates, searched: &[String]) -> (Vec<String>, BTreeSet<String>) {
-    let mut paths: Vec<String> = Vec::new();
-    for id in searched {
-        for path in candidates.docs.get(id).into_iter().flatten() {
-            if paths.len() < MAX_DOCS && !paths.contains(path) {
-                paths.push(path.clone());
+        if is_prose(&hit.path) {
+            if !ledger_path(&hit.path) {
+                return None;
             }
+            documents.insert(hit.path);
         }
     }
-    let capped = searched
-        .iter()
-        .filter(|id| candidates.docs.get(*id).into_iter().flatten().any(|path| !paths.contains(path)))
-        .cloned()
-        .collect();
-    (paths, capped)
+    Some(documents)
 }
 
-/// Reopen the plan and every candidate document after the searches, then render and verify.
+fn push_id(fact: &mut FactText, id: &str) -> Option<()> {
+    if let Some(number) = id.strip_prefix("Step ") {
+        fact.literal("Step ")?;
+        fact.push(&render_token(TokenKind::Value, number)?)
+    } else {
+        fact.push(&render_token(TokenKind::Value, id)?)
+    }
+}
+
+fn write_row(fact: &mut FactText, path: &str, row: &Row, style: CitationStyle) -> Option<()> {
+    push_id(fact, &row.id)?;
+    fact.literal(" ")?;
+    let line = LineAnchor { first: u64::from(row.line), through: None, outside: false };
+    fact.push(&render_citation(path, Some(line), style)?)?;
+    fact.literal(" is ")?;
+    fact.literal(row.status.phrase())
+}
+
+/// Read only the explicitly linked ledgers. A same-name row in another file is no witness.
 fn finish_bounded(
     root: &Path,
-    style: Style,
     plan: &Plan,
     candidates: &Candidates,
-    searched: &[String],
+    style: Style,
     budget: &ScanBudget<'_>,
 ) -> Option<VerifiedFact> {
-    let mut reader = Evidence::open(root, budget.token(), FETCH_READS).ok()?;
-    let text = reader.load(&plan.doc).ok()??;
+    let mut files = Evidence::open(root, budget.token(), LEDGER_READS).ok()?;
+    let text = files.load(&plan.path).ok()??;
     budget.charge_bytes(text.len()).ok()?;
-    if doc_digest(&text) != plan.digest {
+    if digest(&text) != plan.digest {
         return None;
     }
-    let (paths, capped) = read_set(candidates, searched);
-    let mut extra: Vec<(String, Vec<Item>)> = Vec::new();
-    for path in &paths {
-        let body = reader.load(path).ok()??;
-        budget.charge_bytes(body.len()).ok()?;
-        extra.push((path.clone(), scan(&body, None, budget)?.items));
-    }
-
-    let cite_style = if style.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
-    let at = |path: &str, line: u32| {
-        render_citation(path, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), cite_style)
-    };
-    let dependents: Vec<&Item> = plan.items.iter().filter(|i| i.in_span && !i.deps.is_empty()).collect();
-    let mut out = FactText::new(style.max_bytes);
-    out.literal("Plan prerequisites in ")?;
-    out.push(&render_citation(&plan.doc, None, CitationStyle::Code)?)?;
-    if style.prefix {
-        out.literal(" (AIRK, read from the working folder)")?;
-    }
-    out.literal("; dependent items: ")?;
-    out.push(&render_token(TokenKind::Value, &dependents.len().to_string())?)?;
-    out.literal("; documents consulted: ")?;
-    out.push(&render_token(TokenKind::Value, &extra.len().to_string())?)?;
-    out.literal(".")?;
-    let mut findings = plan.durations.len();
-    for item in &dependents {
-        budget.token().checkpoint().ok()?;
-        out.literal("\n- ")?;
-        for (index, id) in item.ids.iter().enumerate() {
-            if index > 0 {
-                out.literal(" \u{b7} ")?;
+    let style_cite = if style.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+    let mut extra = BTreeMap::<&str, Vec<Ledger>>::new();
+    let mut fact = FactText::new(style.max_bytes);
+    fact.literal("Prerequisites stated in the read ledger:")?;
+    let mut findings = false;
+    for ledger in budget.iter(&plan.ledgers) {
+        let ledger = ledger.ok()?;
+        let mut rows: Vec<_> = ledger.values().collect();
+        rows.sort_unstable_by_key(|row| row.line);
+        for candidate in budget.iter(rows) {
+            let row = candidate.ok()?;
+            if !plan.observed.contains(&row.line) || row.dependencies.is_empty() {
+                continue;
             }
-            push_id(&mut out, id)?;
-        }
-        out.literal(" ")?;
-        out.push(&at(&plan.doc, item.line)?)?;
-        out.literal("; status ")?;
-        out.literal(item.state.word())?;
-        for dep in &item.deps {
-            let id = dep.id.as_str();
-            let head = |out: &mut FactText, words: &'static str| -> Option<()> {
-                out.literal("\n  prerequisite ")?;
-                push_id(out, id)?;
-                out.literal(words)?;
-                out.literal(dep.cue)
-            };
-            match resolve(&dep.id, plan, &extra, capped.contains(&dep.id)) {
-                Found::Def(path, def) => {
-                    let place = at(path, def.line)?;
-                    if def.state == State::Done {
-                        head(&mut out, " is marked complete (cue ")?;
-                    } else {
-                        findings += 1;
-                        head(&mut out, " is not marked complete (cue ")?;
+            fact.literal("\n- ")?;
+            write_row(&mut fact, &plan.path, row, style_cite)?;
+            for item in budget.iter(&row.dependencies) {
+                let dep = item.ok()?;
+                let (path, prerequisite) = if let Some(path) = dep.path.as_deref() {
+                    if !candidates.get(&dep.id)?.contains(path) {
+                        return None;
                     }
-                    out.literal(match def.state {
-                        State::Done => "; ",
-                        State::Open => "; status open at ",
-                        State::Unmarked => "; no status marker at ",
-                    })?;
-                    out.push(&place)?;
-                    out.literal(")")?;
-                    if !def.condition {
-                        findings += 1;
-                        out.literal("\n  no observable completion condition stated for ")?;
-                        push_id(&mut out, id)?;
-                        out.literal(" ")?;
-                        out.push(&place)?;
+                    if let std::collections::btree_map::Entry::Vacant(entry) = extra.entry(path) {
+                        let body = files.load(path).ok()??;
+                        budget.charge_bytes(body.len()).ok()?;
+                        entry.insert(scan(path, &body, budget)?);
                     }
-                }
-                Found::Ambiguous => {
-                    findings += 1;
-                    head(&mut out, " is not marked complete (cue ")?;
-                    out.literal("; defined more than once)")?;
-                }
-                Found::NotEstablished => {
-                    findings += 1;
-                    head(&mut out, " is not marked complete (cue ")?;
-                    out.literal("; not established: more matching documents than the read limit)")?;
-                }
-                Found::Missing => {
-                    findings += 1;
-                    head(&mut out, " is not marked complete (cue ")?;
-                    out.literal(if plan.unresolved.contains(&dep.id) && !searched.contains(&dep.id) {
-                        "; not searched: search limit)"
-                    } else {
-                        "; no definition found in the read or returned documents)"
-                    })?;
+                    let mut found = None;
+                    for candidate in budget.iter(extra.get(path)?) {
+                        if let Some(one) = candidate.ok()?.get(&dep.id)
+                            && found.replace(one).is_some()
+                        {
+                            return None;
+                        }
+                    }
+                    (path, found?)
+                } else {
+                    (plan.path.as_str(), ledger.get(&dep.id)?)
+                };
+                findings |= prerequisite.status != Status::Complete || !prerequisite.condition;
+                fact.literal("\n  Prerequisite ")?;
+                write_row(&mut fact, path, prerequisite, style_cite)?;
+                if prerequisite.condition {
+                    fact.literal(". The cited row records a test criterion.")?;
                 }
             }
         }
     }
-    if findings == 0 {
+    if !findings {
         return None;
     }
-    for line in &plan.durations {
-        out.literal("\nduration stated without comparable evidence: an estimate (")?;
-        out.push(&at(&plan.doc, *line)?)?;
-        out.literal(")")?;
-    }
-    if plan.more_durations {
-        out.literal("\nmore durations are stated than listed (limit)")?;
-    }
-    out.literal("\nThe document's own order is kept; Bearing does not reorder the plan or estimate a duration.")?;
-    out.literal("\nA completion condition is detected only as a verification cue beside a path or backticked name.")?;
-    out.finish(reader.verify_cited(root)?)
+    fact.finish(files.verify_cited(root)?)
 }
 
-#[cfg(test)]
-fn plan(root: &Path, returned: &[Observation], cancel: &std::sync::atomic::AtomicBool) -> Option<Plan> {
-    let budget = ScanBudget::new(super::budget::StopToken::new(cancel, None), SCAN);
-    plan_bounded(root, returned, &budget)
-}
-
-#[cfg(test)]
-fn finish(
-    root: &Path,
-    style: Style,
-    plan: &Plan,
-    candidates: &Candidates,
-    searched: &[String],
-    cancel: &std::sync::atomic::AtomicBool,
-) -> Option<VerifiedFact> {
-    let budget = ScanBudget::new(super::budget::StopToken::new(cancel, None), SCAN);
-    finish_bounded(root, style, plan, candidates, searched, &budget)
-}
-
-/// Whether this event may start a plan: the switch and a prose read.
 fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
-    settings.fact_plan_prerequisites && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
+    settings.fact_plan_prerequisites && returned.iter().any(|observation| ledger_path(&observation.path))
 }
 
 pub(in crate::service_runtime::agent_hooks) async fn after_read(
@@ -789,14 +457,14 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE) else {
         return nothing();
     };
     let cutoff = job.deadline();
     let root_path = Path::new(root).to_owned();
     let observed = returned.to_vec();
     let Ok(Some(plan)) = job
-        .blocking(SCAN, {
+        .blocking(DISCOVERY, {
             let root_path = root_path.clone();
             move |budget| plan_bounded(&root_path, &observed, budget)
         })
@@ -804,25 +472,19 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     else {
         return nothing();
     };
-    let searched: Vec<String> = plan.unresolved.iter().take(MAX_SEARCHES).cloned().collect();
-    let mut candidates = Candidates::default();
-    for id in &searched {
-        // A failed search cannot support "no definition found".
-        let Ok(Some(Some(reply))) = job.search(Box::pin(proposals::find(cx, index, id, "text", SEARCH_LIMIT, cutoff))).await else {
+    let mut candidates = Candidates::new();
+    for id in &plan.queries {
+        let Ok(Some(Some(reply))) =
+            job.search(Box::pin(proposals::find(cx, index, id, "text", SEARCH_LIMIT, cutoff))).await
+        else {
             return nothing();
         };
-        let Some(docs) = docs_of(&reply, &plan.doc) else {
-            return nothing();
-        };
-        candidates.docs.insert(id.clone(), docs);
+        let Some(docs) = docs_of(reply, id) else { return nothing() };
+        candidates.insert(id.clone(), docs);
     }
-    let style = Style { wiki: cx.wording.wiki, prefix: cx.wording.prefix, max_bytes: cx.wording.max_bytes };
-    let Ok(Some(fact)) = job
-        .blocking(SCAN, {
-            let searched = searched.clone();
-            move |budget| finish_bounded(&root_path, style, &plan, &candidates, &searched, budget)
-        })
-        .await
+    let style = Style { wiki: cx.wording.wiki, max_bytes: cx.wording.max_bytes };
+    let Ok(Some(fact)) =
+        job.blocking(VERIFY, move |budget| finish_bounded(&root_path, &plan, &candidates, style, budget)).await
     else {
         return nothing();
     };
@@ -834,11 +496,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {
         sessions.task_slot(cx.key, TaskKind::PlanCheck, root).is_some_and(|slot| slot.id == slot_id)
     });
-    Some(Ok(if reply.reason == HookReason::Late {
-        HookReply::nothing(HookReason::NothingToAdd)
-    } else {
-        reply
-    }))
+    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
 }
 
 #[cfg(test)]

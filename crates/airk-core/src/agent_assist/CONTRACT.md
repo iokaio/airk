@@ -2509,55 +2509,40 @@ event and reply fields and the persisted session format are unchanged. The
 request is a transient, root-bound `PlanCheck` session slot that closes at the
 first edit; its identity is rechecked at admission.
 
-After the intent and a completed read of a Markdown plan, roadmap or contract
-document, the hook examines the returned span through the shared layout
-(outside code fences, comments, quotes and templates). An item is a table row,
-a list or checklist item or a heading that opens with an identifier (a token
-such as `R-12` or `P1-T2`, or "Step 4"; its leading identifiers are its own).
-Its prerequisites are the identifiers after a dependency cue from the closed
-set "after", "depends on", "requires", "require", "blocked by", "following" and
-"once", up to the next cue, the end of the sentence or the table cell. A
-dependency clause that is negated, quoted or names more than 6 identifiers
-makes the hook deliver nothing.
+After a completed Markdown read, the resolver accepts explicit ledger tables
+with ID, Status and Prerequisites columns in that order, plus an optional
+Completion column. Only observed dependent rows nominate prerequisites. A
+status is an exact complete, pending or open marker in the row's Status
+cell. The Prerequisites cell must state a positive after, depends on or
+requires cue followed by a comma-separated list of IDs. An alternative,
+negation, extra qualifier or conflicting row leaves the fact ineligible.
 
-Each prerequisite resolves to the plan's own document first, then to all of at
-most 4 prose documents that at most 4 index searches returned. More than one
-definition is reported as defined more than once; more matching documents than
-the read limit leave it not established; none is reported as not found. A
-status comes from a checkbox or a done, complete, completed, accepted, open,
-pending, incomplete or todo word on its line (in a table row only a cell of
-three words or fewer after the first counts), or an A27 marker on that line. A
-negation or rejection on the line makes the status unmarked, or open when an
-open word is present. A completion condition is a verification cue (passes,
-test, tests, receipt, receipts, verified, merged or released) within 60 bytes
-of a path or backticked name on a line with no negation; the detector finds no
-other wording. A duration of days, weeks or hours is reported as an estimate
-unless the same line carries a measured cue (took, elapsed, measured, recorded
-or actual) beside the number and no estimate cue, negation or "unknown"; at most
-3 are listed.
+A bare ID resolves only in the dependent row's own table. A relative
+Markdown link can bind an ID to a unique row in a different ledger, but
+only after the index confirms the named file with a complete reply. Missing
+or malformed search metadata, NotIndexed, drops, a limit marker, mismatched
+totals, a full page, changed hits and unchecked hits all refuse. An id found
+only in an unlinked file establishes no status. There are at most four
+boxed searches and four external files. Discovery, searches and final
+verification share one A64 resolution window. The plan digest is checked
+again before final file-identity and content verification.
 
-Delivery goes through the shared evidence, budget, resolution and rendering
-primitives (A64), without the legacy admission. It prints each dependent item
-with `path:line` and status, each prerequisite with its cue, "is marked
-complete" or "is not marked complete" with the status line, "no observable
-completion condition stated for <id>" and the estimate label. It keeps the
-document's order, never reorders the plan, proposes no duration and never
-quotes prose. The plan and every candidate document are reopened after the
-searches; a deleted, changed or over-bound file, a credential-shaped
-candidate path, a failed search, nothing to report or a closed window delivers
-nothing. The fact ID is `plan:` plus a digest of the plan document and is
-admitted once under the session lock.
+The fact cites the row that states each dependency and each status, in
+document order. A Completion cell of the exact form test `name` passes
+can establish a recorded test criterion. The fact claims neither that the
+test ran nor that an unrecognized condition is absent. Long or ambiguous
+lines, hidden markup and uncertain front matter refuse. Fences are matched
+by character, length and indentation. The guard and atomic admission retain
+the same task, turn and worktree binding.
 
-Recorded exceptions: ordering that a document states only by position names no
-cue and yields no prerequisite; a plan kept in TOML, YAML or code is not read.
-The commit label of the earlier implementation is dropped. The public replay
-row keeps the verified task text.
-
-Recorded gap: the hook finds a completion condition only as a verification cue
-next to a path or backticked name, so it misses the conditions that the
-handoff document states in other words (deletion matching, exact revisions,
-CLI and real-peer results, reviewer confirmations). On the replay row it
-reports only what the ledger row states and does not supply the condition.
+**Known exceptions.** The hook leaves checklist and heading items, reused
+IDs without a binding, inferred ordering, general prose conditions and
+unstructured or mixed durations unresolved. It neither estimates a duration
+nor classifies one as measured from nearby wording. The public replay row is
+verbatim and can stay silent because its ledger uses a combined status and
+evidence column and its handoff conditions are written in prose. The index
+reply cannot attest to search cuts it does not disclose; a link and unique
+live row are still required.
 
 ## Decision A50: count summaries of one experiment once (Bearing N35)
 

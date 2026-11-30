@@ -800,7 +800,7 @@ title: Which plan prerequisite hook fact can I turn on?
 words: plan prerequisites, plan next step, completion condition, dependency order, plan implementation, estimate duration, hooks.facts.planPrerequisites
 
 This switch defaults off and enters the settings digest.
-- hooks.facts.planPrerequisites. After an explicit request to plan, reading a Markdown plan lists up to eight dependent items with path:line and status, each prerequisite as marked complete or not, whether a completion condition is stated beside a path or backticked name, and any duration stated without a same-line measurement as an estimate. A negated, quoted or ambiguous dependency, or a changed or deleted document, delivers nothing. The plan's order is kept and no duration is proposed.
+- hooks.facts.planPrerequisites. After a plan request, cite prerequisites and their marked status from explicit ledger rows. Ambiguous rows and partial searches deliver nothing.
 
 ## settings-events
 title: How do I turn a hook event off, or change hook timeouts?

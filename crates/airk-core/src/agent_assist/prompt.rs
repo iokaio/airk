@@ -1998,8 +1998,11 @@ const AUDIT_OBJECT_CUES: &[&str] = &[
 /// A sentence that opens with "plan" and names a plan object, with no negation. Unlike the other
 /// requests it may follow a sentence of context, because a plan request states its situation first.
 fn plan_implementation_request(lower: &str) -> bool {
-    lower.split(['.', '?', '!', '\n', ':']).any(|sentence| {
+    lower.split(['.', '?', '!', '\n', ':', ';']).any(|sentence| {
         let sentence = sentence.trim();
+        if sentence.contains("n't") || sentence.contains("n\u{2019}t") {
+            return false;
+        }
         if sentence.starts_with(['"', '\'', '`', '\u{201c}', '\u{2018}']) {
             return false;
         }
@@ -4227,6 +4230,8 @@ mod tests {
             "\"Plan the rollout\"",
             "Do not plan the migration; just fix the bug.",
             "What is a plan for work?",
+            "Plan; the rollout checklist is already drafted.",
+            "Please plan the rollout, but don\u{2019}t plan it for me.",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.plan_implementation(), "{prompt}");
