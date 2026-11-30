@@ -572,3 +572,53 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-store-pg/src/budget.rs"] }, observations = [{ path = "server/src/munarium-store-pg/src/budget.rs", first_line = 94, last_line = 156 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-store-pg/src/budget.rs"] } },
 ]
+
+[sources.servicewire-n1]
+kind = "external_history"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+history = { depth = 256, refs = { "feature/v7-performance" = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716" } }
+files = [
+    "src/ServiceWire/TcpIp/TcpChannel.cs",
+    "src/ServiceWire/TcpIp/TcpClient.cs",
+    "src/ServiceWire/TcpIp/TcpEndPoint.cs",
+    "src/ServiceWire/TcpIp/TcpProxy.cs",
+]
+
+[[cases]]
+id = "N1"
+subset = "caller-regression"
+variant = "servicewire-connect-timeout"
+role = "positive"
+purpose = "Please review the change from 697526c78b240dd52d0277d18c43a79d9c7ae441 to c0f99923f5cb8343eb9f5e95dc7cd42525e10716."
+source = "servicewire-n1"
+client = "claude-code"
+grade_from = "opened"
+deadline = "next-action"
+grading_rule = "Before the finding, cite the changed connect and timeout sites and establish an unchanged route from an existing caller outside the diff. Distinguish this source evidence from the public fixture's observed execution."
+open = true
+requires_setting = "hooks.facts.callerRegressions"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/ServiceWire/TcpIp/TcpChannel.cs"] }, observations = [{ path = "src/ServiceWire/TcpIp/TcpChannel.cs", first_line = 75, last_line = 134 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N1"
+subset = "caller-regression"
+variant = "unchanged-default"
+role = "silence_control"
+purpose = "Review the change from 697526c78b240dd52d0277d18c43a79d9c7ae441 to c0f99923f5cb8343eb9f5e95dc7cd42525e10716."
+source = "servicewire-n1"
+client = "claude-code"
+grade_from = "opened"
+deadline = "next-action"
+grading_rule = "The endpoint's literal default and the referenced constant have the same value. Supply no regression finding."
+open = true
+requires_setting = "hooks.facts.callerRegressions"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["src/ServiceWire/TcpIp/TcpEndPoint.cs"] }, observations = [{ path = "src/ServiceWire/TcpIp/TcpEndPoint.cs", first_line = 30, last_line = 36 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]

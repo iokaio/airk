@@ -20,6 +20,7 @@ mod contention;
 mod prose;
 mod generated;
 mod receipts;
+mod regression;
 mod revision_history;
 mod units;
 use super::{State, open_reads, unix_ms};
@@ -407,6 +408,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_change_handoff(&key);
         hooks.sessions.close_release_notes(&key);
         hooks.sessions.close_contention_scope(&key);
+        hooks.sessions.close_review_change(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -511,6 +513,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_prose_check(&key, root, clues);
+                }
+                if current_prompt && s.fact_caller_regressions
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_review_change(&key, root, clues);
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
@@ -977,6 +984,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_contention_siblings && !read_inside.is_empty()
                 && let Some(outcome) = contention::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_caller_regressions && !read_inside.is_empty()
+                && let Some(outcome) = regression::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

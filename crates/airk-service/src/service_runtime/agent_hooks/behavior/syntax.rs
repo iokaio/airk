@@ -24,7 +24,7 @@ pub(in crate::service_runtime::agent_hooks) struct Token<'a> {
     pub(in crate::service_runtime::agent_hooks) line: u32,
     pub(in crate::service_runtime::agent_hooks) parent: Option<usize>,
     pub(in crate::service_runtime::agent_hooks) close: usize,
-    opaque: bool,
+    pub(in crate::service_runtime::agent_hooks) opaque: bool,
 }
 
 fn raw_prefix(bytes: &[u8]) -> Option<(usize, usize)> {

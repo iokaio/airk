@@ -110,6 +110,8 @@ pub struct Working {
     /// C6's explicit unit-fix request: the working root and the prompt's identifiers, open until
     /// the first edit.
     unit_fix: Option<(String, Vec<String>)>,
+    review_change: Option<(String, PromptClues)>,
+    review_closed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -228,6 +230,7 @@ impl Sessions {
                 working.receipt_test = None;
                 working.change_handoff = None;
                 working.release_notes = None;
+                working.review_change = None;
             }
         }
     }
@@ -608,6 +611,27 @@ impl Sessions {
         }
     }
 
+    /// Bind the ordered review selectors to the current worktree.
+    pub fn set_review_change(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
+            && !working.review_closed
+        {
+            working.review_change = clues.review_change().map(|_| (root.to_owned(), clues.clone()));
+        }
+    }
+
+    pub fn review_change(&self, key: &SessionKey, root: &str) -> Option<(&str, &str)> {
+        let (bound, clues) = self.records.get(key)?.working.as_ref()?.review_change.as_ref()?;
+        (bound == root).then(|| clues.review_change()).flatten()
+    }
+
+    pub fn close_review_change(&mut self, key: &SessionKey) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.review_change = None;
+            working.review_closed = true;
+        }
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
@@ -615,6 +639,8 @@ impl Sessions {
             if let Some(working) = &mut record.working {
                 working.receipt_test = None;
                 working.profile_conditional_scope = None;
+                working.review_change = None;
+                working.review_closed = false;
             }
         }
         self.close_configuration_launch(key);

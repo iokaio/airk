@@ -718,6 +718,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.termDefinitions. After a quoted-term request, a Markdown read lists definition sites with status markers.
 - hooks.facts.proposalDecisions. After an explicit review of a proposal, reading a Markdown proposal lists up to six cited decisions with status, path:line, superseded-by and exception sites, and the implementation of each accepted invariant. A superseded decision cannot block. Unresolved citations get nothing.
 - hooks.facts.proseInvariants. After an explicit request to shorten or reword prose, reading a Markdown span lists, with path:line, its defined terms, exception clauses, placeholders and MUST/SHALL/SHOULD/MAY keywords, to keep when rewriting. A span without any gets nothing.
+- hooks.facts.callerRegressions. After a base/head review request, cite a changed conditional or constant and unchanged direct callers. Behavior is unobserved.
 
 ## settings-events
 title: How do I turn a hook event off, or change hook timeouts?

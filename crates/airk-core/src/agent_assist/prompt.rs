@@ -115,6 +115,7 @@ const INTENTS: &[&str] = &[
     CONTENTION_INTENT,
     EDIT_PROSE_INTENT,
     UNIT_FIX_INTENT,
+    REVIEW_CHANGE_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -122,6 +123,7 @@ pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
 const CHANGE_HANDOFF_INTENT: &str = "prepare_change_handoff";
 const RELEASE_NOTES_INTENT: &str = "draft_release_notes";
 const CONTENTION_INTENT: &str = "fix_contended_write";
+const REVIEW_CHANGE_INTENT: &str = "review_change";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -160,7 +162,7 @@ impl PromptClues {
             .iter()
             .filter(|_| !matches!(
                 self.intent.as_deref(),
-                Some(CHANGE_HANDOFF_INTENT | RELEASE_NOTES_INTENT)
+                Some(CHANGE_HANDOFF_INTENT | RELEASE_NOTES_INTENT | REVIEW_CHANGE_INTENT)
             ))
             .chain(&self.errors)
             .chain(&self.symptoms)
@@ -296,6 +298,18 @@ impl PromptClues {
         self.intent.as_deref() == Some(UNIT_FIX_INTENT)
     }
 
+    /// Ordered revision selectors for an explicit comparison of a change.
+    pub fn review_change(&self) -> Option<(&str, &str)> {
+        if self.intent.as_deref() != Some(REVIEW_CHANGE_INTENT) {
+            return None;
+        }
+        let [base, head] = self.identifiers.as_slice() else {
+            return None;
+        };
+        (base != head && valid_history_ref(base) && valid_history_ref(head))
+            .then_some((base.as_str(), head.as_str()))
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -310,6 +324,9 @@ impl PromptClues {
                     && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
             } else if self.intent.as_deref() == Some(RELEASE_NOTES_INTENT) {
                 self.release_notes().is_some()
+                    && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
+            } else if self.intent.as_deref() == Some(REVIEW_CHANGE_INTENT) {
+                self.review_change().is_some()
                     && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
             } else {
                 self.identifiers.iter().enumerate().all(|(index, s)| {
@@ -1248,6 +1265,33 @@ fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
     Some(options)
 }
 
+fn change_review_request(prompt: &str) -> Option<Vec<String>> {
+    let mut words = prompt.split_whitespace();
+    let mut verb = words.next()?;
+    if verb.eq_ignore_ascii_case("please") {
+        verb = words.next()?;
+    }
+    if !verb.eq_ignore_ascii_case("review") {
+        return None;
+    }
+    let mut scope = words.next()?;
+    if scope.eq_ignore_ascii_case("the") {
+        scope = words.next()?;
+    }
+    if !matches!(scope.to_ascii_lowercase().as_str(), "change" | "changes")
+        || !words.next()?.eq_ignore_ascii_case("from")
+    {
+        return None;
+    }
+    let base = code_literal(words.next()?);
+    if !words.next()?.eq_ignore_ascii_case("to") {
+        return None;
+    }
+    let head = code_literal(words.next()?.trim_end_matches('.'));
+    (words.next().is_none() && base != head && valid_history_ref(base) && valid_history_ref(head))
+        .then(|| vec![base.to_owned(), head.to_owned()])
+}
+
 /// Preserve client spelling of safe code identifiers and relative paths; error phrases, symptoms,
 /// constraints and intent use a closed vocabulary. A credential-bearing prompt gives no clues.
 pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
@@ -1271,6 +1315,13 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         return (names, PromptClues {
             identifiers,
             intent: Some(RELEASE_NOTES_INTENT.to_owned()),
+            ..PromptClues::default()
+        });
+    }
+    if let Some(identifiers) = change_review_request(prompt) {
+        return (names, PromptClues {
+            identifiers,
+            intent: Some(REVIEW_CHANGE_INTENT.to_owned()),
             ..PromptClues::default()
         });
     }

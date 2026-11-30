@@ -24,7 +24,7 @@ use tokio::time::Instant;
 const RESOLUTION: Duration = Duration::from_millis(500);
 const FALLBACK: Duration = Duration::from_millis(100);
 
-fn resolution_deadline(now: Instant, deadline: Instant) -> Option<Instant> {
+pub(super) fn resolution_deadline(now: Instant, deadline: Instant) -> Option<Instant> {
     let cutoff = deadline.checked_sub(FALLBACK)?.min(now + RESOLUTION);
     (now < cutoff).then_some(cutoff)
 }
@@ -182,5 +182,51 @@ pub(super) async fn release_notes_after_read(
     Some(Ok(reply))
 }
 
+/// A22 history view for N1's bounded roster of index-nominated paths.
+pub(super) struct ReviewRange<'a> {
+    store: store::Store<'a>,
+    base: store::Ref,
+    head: store::Ref,
+}
+
+impl<'a> ReviewRange<'a> {
+    pub(super) fn open(
+        root: &Path,
+        selectors: (&str, &str),
+        cancel: &'a std::sync::atomic::AtomicBool,
+        deadline: Instant,
+    ) -> Option<Self> {
+        let mut store = store::Store::open(root, cancel, deadline).ok()?;
+        let base = store.resolve(selectors.0).ok()?;
+        let head = store.resolve(selectors.1).ok()?;
+        if store.range(&base, &head).ok()?.commits.is_empty() {
+            return None;
+        }
+        Some(Self { store, base, head })
+    }
+
+    pub(super) fn commits(&self) -> [String; 2] {
+        [store::hex(self.base.commit), store::hex(self.head.commit)]
+    }
+
+    pub(super) fn blobs(&mut self, path: &str) -> Option<(Vec<u8>, Vec<u8>)> {
+        Some((
+            self.store.handoff_blob(self.base.commit, path).ok()??,
+            self.store.handoff_blob(self.head.commit, path).ok()??,
+        ))
+    }
+
+    pub(super) fn matches_live(&mut self, path: &str, expected: &[u8]) -> bool {
+        self.store.source(path).is_ok_and(|bytes| bytes.as_deref() == Some(expected))
+    }
+
+    pub(super) fn current(&mut self, root: &Path, selectors: (&str, &str)) -> bool {
+        self.store.same_root(root) == Ok(true)
+            && self.store.resolve(selectors.0).is_ok_and(|base| self.base == base)
+            && self.store.resolve(selectors.1).is_ok_and(|head| self.head == head)
+            && self.store.tick().is_ok()
+    }
+}
+
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

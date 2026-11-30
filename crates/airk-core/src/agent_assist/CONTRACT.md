@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 142 keys in 19 groups as of A25 and A31. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 143 keys in 19 groups as of A31. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1310,6 +1310,44 @@ under the session lock.
 
 Recorded exception: list-numbered decisions without an ADR or Decision label,
 and superseded text that exists only in Git history, are out of scope.
+
+## Decision A29: caller review evidence (Bearing N1)
+
+An explicit `review_change` prompt of the form “Review the change from BASE
+to HEAD” records two validated A22 selectors in the current worktree and
+turn. A completed Rust or C# read must carry matching line fingerprints
+inside the changed function, and its full live file must match the head blob.
+An edit or a new turn closes the request. An older service refuses the new
+closed A14 intent and the adapter falls through without retrying.
+
+N1 uses A22 to resolve an ancestor range and read each nominated path at
+base and head. It follows at most eight distinct paths, including the
+observed file, with no tree enumeration. A22's existing commit, object
+and aggregate byte limits apply. Syntax is capped at 128 KiB per blob,
+32,768 tokens and 64 recognized functions per file. One shared gate covers
+the bounded references query and source checks inside the after-tool window.
+The query supplies at most 24 candidate lines. A report cites at most six
+unchanged direct calls.
+
+The recognizer pairs a unique public function with the same signature
+at both revisions. It supports braced C# static methods and Rust
+module-level functions. It cites one changed integer or comparator in
+the first conditional, or a changed literal integer returned directly.
+A reference only nominates a path and line. The caller must have identical
+base, head and live bytes and contain a sole, explicitly qualified return
+call in a supported public function. Dead or guarded call shapes, ambiguous
+symbols, unsupported compiler context, pure renames and moves, and missing
+or unverified evidence supply no hint. Reflection and transitive callers
+are outside this slice.
+
+The reply contains revision IDs, path and line ranges, and the kind of
+changed site. It requests caller reasoning or execution to establish
+behavior and states that Bearing did not observe it. Source excerpts,
+identifiers and secret values do not enter the reply. Root, ref and source
+checks precede worktree-qualified atomic admission against the turn ticket.
+The switch `hooks.facts.callerRegressions` defaults off. The A14 default
+digest with this field changes from `58e266d3e74f3f1e` to
+`0d46799a9e926262`.
 
 ## Decision A31: what a prose rewrite must not lose (Bearing N17)
 

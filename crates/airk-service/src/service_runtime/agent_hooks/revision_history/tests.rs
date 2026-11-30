@@ -2,10 +2,10 @@
 use super::*;
 use std::{fs, process::Command, sync::atomic::AtomicBool};
 
-struct Repo(tempfile::TempDir);
+pub(in crate::service_runtime::agent_hooks) struct Repo(tempfile::TempDir);
 
 impl Repo {
-    fn new() -> Self {
+    pub(in crate::service_runtime::agent_hooks) fn new() -> Self {
         // Use the compilation target even when the surrounding test runner
         // has a machine-wide temporary directory.
         let executable = std::env::current_exe().unwrap();
@@ -17,7 +17,7 @@ impl Repo {
         repo
     }
 
-    fn root(&self) -> &Path {
+    pub(in crate::service_runtime::agent_hooks) fn root(&self) -> &Path {
         self.0.path()
     }
 
@@ -42,7 +42,7 @@ impl Repo {
         command
     }
 
-    fn git(&self, args: &[&str]) -> String {
+    pub(in crate::service_runtime::agent_hooks) fn git(&self, args: &[&str]) -> String {
         let output = self.command().args(args).output().unwrap();
         assert!(
             output.status.success(),
@@ -52,7 +52,7 @@ impl Repo {
         String::from_utf8(output.stdout).unwrap().trim().to_owned()
     }
 
-    fn commit(&self, message: &str) -> String {
+    pub(in crate::service_runtime::agent_hooks) fn commit(&self, message: &str) -> String {
         self.git(&[
             "-c",
             "commit.gpgSign=false",
