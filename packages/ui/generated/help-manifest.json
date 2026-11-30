@@ -2360,6 +2360,24 @@
       "body": "# Which evidence and measurement hook facts can I turn on?\n\nEach of these switches defaults off and enters the settings digest.\n- hooks.facts.reportReconciliation. After an explicit request to reconcile reported numbers, reading two Markdown or SVG sources in one turn pairs their percent and ratio figures with the same metric, unit and direction. A pair that agrees at the coarser precision with the same stated scope is rounding only; otherwise both values and their qualifiers are cited by path:line, with no cause.\n- hooks.facts.speakerAttribution. After a request to summarize decisions or action items, reading Markdown or text notes cites who spoke at each line by path:line. A decision needs an explicit decision cue, and an owner needs a first-person commitment, with a due date only when one valid date is stated. Questions, proposals and replies never count as approval.\n- hooks.facts.captionMeasures: for an audience brief, a headline or chart claim is compared with its linked source's denominator, scope and opposite result.\n- hooks.facts.renderedAccessibility: on an accessibility review, says whether alt or aria-label names an image as embedded; a rendered check must confirm.\n- hooks.facts.demoCheckpoints. After a request to prepare a demo or workshop that states an audience constraint (no cloud account, no GPU, Linux, a length in minutes), reading a Markdown doc lists its prerequisites, install version pins and learner-visible outcome lines by path:line. It flags a cloud-account, Windows-only or GPU prerequisite that conflicts with the constraint, and an unpinned install. It never chooses the demo."
     },
     {
+      "id": "engine.settings-hook-log-facts",
+      "title": "Engine: Which log hook facts can I turn on?",
+      "area": "engine",
+      "aliases": [
+        "settings-hook-log-facts",
+        "settings",
+        "hook",
+        "log",
+        "facts"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "settings-hook-log-facts"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# Which log hook facts can I turn on?\n\nEach of these switches defaults off and enters the settings digest.\n- hooks.facts.incidentTimeline. After a timeline request, two to four timestamped logs read in that turn group events by shared ID and cite stated clock offsets. Only a verified counter increment orders events across logs."
+    },
+    {
       "id": "engine.settings-hook-test-facts",
       "title": "Engine: Which testing hook facts can I turn on?",
       "area": "engine",
@@ -18271,6 +18289,11 @@
         "id": "settings-hook-evidence-facts",
         "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.reportReconciliation. After an explicit request to reconcile reported numbers, reading two Markdown or SVG sources in one turn pairs their percent and ratio figures with the same metric, unit and direction. A pair that agrees at the coarser precision with the same stated scope is rounding only; otherwise both values and their qualifiers are cited by path:line, with no cause.\n- hooks.facts.speakerAttribution. After a request to summarize decisions or action items, reading Markdown or text notes cites who spoke at each line by path:line. A decision needs an explicit decision cue, and an owner needs a first-person commitment, with a due date only when one valid date is stated. Questions, proposals and replies never count as approval.\n- hooks.facts.captionMeasures: for an audience brief, a headline or chart claim is compared with its linked source's denominator, scope and opposite result.\n- hooks.facts.renderedAccessibility: on an accessibility review, says whether alt or aria-label names an image as embedded; a rendered check must confirm.\n- hooks.facts.demoCheckpoints. After a request to prepare a demo or workshop that states an audience constraint (no cloud account, no GPU, Linux, a length in minutes), reading a Markdown doc lists its prerequisites, install version pins and learner-visible outcome lines by path:line. It flags a cloud-account, Windows-only or GPU prerequisite that conflicts with the constraint, and an unpinned install. It never chooses the demo.",
         "title": "Which evidence and measurement hook facts can I turn on?"
+      },
+      {
+        "id": "settings-hook-log-facts",
+        "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.incidentTimeline. After a timeline request, two to four timestamped logs read in that turn group events by shared ID and cite stated clock offsets. Only a verified counter increment orders events across logs.",
+        "title": "Which log hook facts can I turn on?"
       },
       {
         "id": "settings-hook-test-facts",

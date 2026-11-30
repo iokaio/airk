@@ -2222,6 +2222,24 @@
         {}
       ],
       "allowed_intent": "design_test_matrix"
+    },
+    {
+      "id": "prompt-tests/N24-positive-01",
+      "prompt": "Please build a timeline of the outage from these logs.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "build_timeline"
+    },
+    {
+      "id": "prompt-tests/N24-positive-02",
+      "prompt": "Can you reconstruct the timeline of this builder incident from the two logs and the clock-offset note? I need to know what happened first and which timings we can rely on.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "build_timeline"
     }
   ]
 }

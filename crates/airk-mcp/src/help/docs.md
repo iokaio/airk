@@ -764,6 +764,13 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.renderedAccessibility: on an accessibility review, says whether alt or aria-label names an image as embedded; a rendered check must confirm.
 - hooks.facts.demoCheckpoints. After a request to prepare a demo or workshop that states an audience constraint (no cloud account, no GPU, Linux, a length in minutes), reading a Markdown doc lists its prerequisites, install version pins and learner-visible outcome lines by path:line. It flags a cloud-account, Windows-only or GPU prerequisite that conflicts with the constraint, and an unpinned install. It never chooses the demo.
 
+## settings-hook-log-facts
+title: Which log hook facts can I turn on?
+words: log facts, incident timeline, clock offsets, hooks.facts.incidentTimeline
+
+Each of these switches defaults off and enters the settings digest.
+- hooks.facts.incidentTimeline. After a timeline request, two to four timestamped logs read in that turn group events by shared ID and cite stated clock offsets. Only a verified counter increment orders events across logs.
+
 ## settings-hook-test-facts
 title: Which testing hook facts can I turn on?
 words: testing facts, test matrix, QA matrix, combinations, hooks.facts

@@ -148,6 +148,7 @@ const INTENTS: &[&str] = &[
     UPGRADE_GUIDE_INTENT,
     RECONCILE_REPORTS_INTENT,
     DATA_HANDLING_INTENT,
+    TIMELINE_INTENT,
     SUMMARIZE_DECISIONS_INTENT,
 ];
 
@@ -191,6 +192,7 @@ const PREPARE_DEMO_INTENT: &str = "prepare_demo";
 /// `minutes-N`.
 const DEMO_AUDIENCE: &str = "audience.";
 const RECONCILE_REPORTS_INTENT: &str = "reconcile_reports";
+const TIMELINE_INTENT: &str = "build_timeline";
 const SUMMARIZE_DECISIONS_INTENT: &str = "summarize_decisions";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
 const REVIEW_ACCEPTANCE_INTENT: &str = "review_acceptance";
@@ -377,6 +379,11 @@ impl PromptClues {
     /// An explicit request to design a QA or test matrix (A44).
     pub fn design_test_matrix(&self) -> bool {
         self.intent.as_deref() == Some(TEST_MATRIX_INTENT)
+    }
+
+    /// An explicit request to reconstruct an incident timeline (A58).
+    pub fn build_timeline(&self) -> bool {
+        self.intent.as_deref() == Some(TIMELINE_INTENT)
     }
 
     pub fn edit_prose(&self) -> bool {
@@ -1752,6 +1759,52 @@ fn test_matrix_request(keywords: &str) -> bool {
         })
 }
 
+/// Recognize an explicit request to reconstruct an incident timeline (A58): one direct clause that
+/// starts (after `please`, `can you` or `could you`) with `build`, `construct`, `reconstruct`,
+/// `create`, `draft`, `produce`, `write` or `make`, names a timeline or chronology, and names
+/// incident evidence (an incident, outage, failure, postmortem, logs or events, or what happened).
+/// A user-interface timeline or any negation is not a request.
+fn timeline_request(lower: &str) -> bool {
+    if lower.contains("don't") || lower.contains("do not") || lower.contains("never") {
+        return false;
+    }
+    lower.split(['.', '?', '!', '\n', ';']).any(|sentence| {
+        let words: Vec<&str> = sentence
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| ",:()'\"".contains(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let mut rest: &[&str] = &words;
+        for polite in [&["please"][..], &["can", "you"], &["could", "you"]] {
+            if let Some(tail) = rest.strip_prefix(polite) {
+                rest = tail;
+            }
+        }
+        let verb = rest.first().is_some_and(|verb| {
+            matches!(
+                *verb,
+                "build" | "construct" | "reconstruct" | "create" | "draft" | "produce" | "write"
+                    | "make"
+            )
+        });
+        let named = rest.iter().any(|w| matches!(*w, "timeline" | "timelines" | "chronology"));
+        let evidence = rest.iter().any(|w| {
+            matches!(
+                *w,
+                "incident" | "incidents" | "outage" | "outages" | "failure" | "failures"
+                    | "postmortem" | "post-mortem" | "logs" | "log" | "events" | "happened"
+            )
+        });
+        let interface = rest.iter().any(|w| {
+            matches!(
+                *w,
+                "widget" | "component" | "ui" | "view" | "page" | "react" | "chart" | "css"
+            )
+        });
+        verb && named && evidence && !interface
+    })
+}
+
 fn prose_edit_request(lower: &str) -> bool {
     let lower = lower.trim();
     if lower.starts_with(['"', '\'', '`', '“', '‘']) {
@@ -2851,6 +2904,7 @@ pub enum PromptDetector {
     ReportReconciliation,
     DataHandling,
     AcceptanceReview,
+    Timeline,
     SpeakerAttribution,
     DemoCheckpoints,
     Benchmark,
@@ -2889,6 +2943,7 @@ impl PromptDetector {
         Self::ReportReconciliation,
         Self::DataHandling,
         Self::AcceptanceReview,
+        Self::Timeline,
         Self::SpeakerAttribution,
         Self::DemoCheckpoints,
         Self::Benchmark,
@@ -2931,6 +2986,7 @@ impl PromptDetector {
             Self::ReportReconciliation => settings.fact_report_reconciliation,
             Self::DataHandling => settings.fact_data_sinks,
             Self::AcceptanceReview => settings.fact_acceptance_criteria,
+            Self::Timeline => settings.fact_incident_timeline,
             Self::SpeakerAttribution => settings.fact_speaker_attribution,
             Self::DemoCheckpoints => settings.fact_demo_checkpoints,
             Self::Benchmark => settings.fact_measure_denominators,
@@ -3169,6 +3225,13 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         }
         benchmark_request(in_.view.selectors(), &in_.lower)
             .map(|packed| supplemental(BENCHMARK_INTENT, packed))
+    }),
+    (PromptDetector::Timeline, |in_| {
+        flag(
+            TIMELINE_INTENT,
+            matches!(in_.ordinary, None | Some("trace" | "investigate"))
+                && timeline_request(&in_.lower),
+        )
     }),
 ];
 
@@ -3533,6 +3596,36 @@ mod tests {
         assert!(!clues.valid());
         // With the detector off, the request keeps the ordinary clues.
         assert_eq!(extract_prompt_with_detectors(request, &[]).1.intent, None);
+    }
+
+    #[test]
+    fn build_timeline_intent_requires_an_incident_timeline_request() {
+        for prompt in [
+            "Can you reconstruct the timeline of this builder incident from the two logs and the clock-offset note? I need to know what happened first.",
+            "Please build a timeline of the outage from these logs.",
+            "Reconstruct the chronology of the failure events.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.build_timeline(), "{prompt}");
+        }
+        for prompt in [
+            "Build the timeline widget with React.",
+            "Build a timeline view for the incident page.",
+            "Don't build a timeline of the incident yet.",
+            "The note says 'build a timeline of the incident'. Summarize it.",
+            "What does the timeline show?",
+            "Fix the timeline of the outage logs.",
+            "Build the index for these logs.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.build_timeline(), "{prompt}");
+        }
+        assert!(
+            !extract_prompt_with_detectors("Please build a timeline of the outage from these logs.", &[])
+                .1
+                .build_timeline()
+        );
     }
 
     #[test]

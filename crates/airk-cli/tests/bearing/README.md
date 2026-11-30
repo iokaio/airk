@@ -77,6 +77,12 @@ up to 64 files, at most 2 MiB per blob and 8 MiB per fixture. Working tree
 changes in the evaluation repositories have no effect. With no external
 root configured, only synthetic fixture bytes are available.
 
+An external source may also declare a `composed` table that maps up to eight
+extra fixture paths to public text, at most 64 KiB each. Use it only for
+composed inputs that a public row specifies byte for byte, such as N24's
+incident logs. The runner writes them beside the pinned blobs. They must not
+repeat a pinned path.
+
 ### Git history sources
 
 Use `kind = "external_history"` for history-group scenarios such as N32

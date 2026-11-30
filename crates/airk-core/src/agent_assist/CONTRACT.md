@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 165 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 166 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2553,6 +2553,44 @@ sentence. The case future and its dispatcher call are boxed.
 Known exception: hiding by an ancestor, a stylesheet class or script is not
 detected beyond the page-wide markers, so the closing rendered check remains
 required.
+
+## Decision A58: order incident events across logs (Bearing N24)
+
+`hooks.facts.incidentTimeline` defaults off and enters the settings digest.
+An explicit timeline request adds the closed `build_timeline` intent: one
+direct clause that starts with a construction verb, names a timeline or
+chronology and names incident evidence. A user-interface timeline or a
+negated request is not one. The intent installs an A64 typed task slot
+stamped with the current session turn. Older receivers reject the intent
+and follow ordinary hook handling.
+
+After a completed read, the resolver considers only files the session
+returned in that turn or later, so an earlier incident in the same session
+cannot join. It verifies each returned line against the live file. Two to
+four non-code files whose lines start with a full RFC 3339 timestamp and a
+zone are sources. A source is labeled by its single `host=` value, or by its
+file stem when no line names a host. A malformed timestamp, mixed hosts, an
+overlong line or any bound refuses the whole fact.
+
+A clock offset counts only from a returned non-source line that names a
+source label as a whole word, a clock, an offset or skew, and exactly one
+signed value in seconds or minutes. When every source has one, events closer
+than twice the largest offset cannot be ordered by timestamp across sources.
+
+Events in different sources that share one `id` or `*_id` value form a
+group. The value itself is never rendered. Within a group, a counter field
+(`attempts`, `attempt`, `generation`, `seq`, `sequence`) orders events only
+when a returned code line increments that field by one, or a unique
+`let F = recv.G;` alias maps it to a field with such an increment. The
+increment or alias must sit within ten lines of the group's ID field. When the
+printed timestamps disagree with the counter order, the fact says so.
+Without that authority, differing counter values are reported as unused.
+
+Delivery lists the sources and zones, cited offsets, groups by path:line,
+the counter order with its mapping and increment sites, and the
+within-source order. It never states a cause. A64 provides one resolution
+with work charges, guarded rendering, live-file verification of every cited
+line and verified admission; admission also rechecks the task slot.
 
 ## Decision A61: what a demo document needs and shows (Bearing N42)
 

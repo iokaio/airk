@@ -52,8 +52,15 @@ impl Tree {
                 repository,
                 commit,
                 files,
+                composed,
             } => Ok(repository_path(repository_root, *repository)
-                .and_then(|repository| Self::pinned(&repository, commit, files))),
+                .and_then(|repository| Self::pinned(&repository, commit, files))
+                .map(|mut tree| {
+                    for (path, text) in composed {
+                        tree.0.insert(path.clone(), text.as_bytes().to_vec());
+                    }
+                    tree
+                })),
             Source::ExternalHistory {
                 repository,
                 commit,

@@ -102,6 +102,8 @@ pub struct Working {
     /// Returned filenames and ranges qualified by working tree. Never serialized.
     observations: BTreeMap<(String, String), BTreeMap<u32, String>>,
     observation_lines: usize,
+    /// The latest session turn in which each observed file was returned (A58).
+    observed_turns: BTreeMap<(String, String), u64>,
     /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
     pub names: BTreeSet<String>,
     /// Bounded clues from the current prompt, kept in working memory only.
@@ -212,6 +214,8 @@ pub enum TaskKind {
     MeasureCaption,
     /// N39 (A54): an explicit accessibility review.
     Accessibility,
+    /// N24 (A58): an explicit timeline request.
+    Timeline,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -264,6 +268,7 @@ pub enum TaskPayload {
     ApiDeclaration { field: String, tag: Option<String> },
     MeasureCaption,
     Accessibility,
+    Timeline,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -326,6 +331,7 @@ impl TaskPayload {
             Self::ChangeHandoff(_) => TaskKind::ChangeHandoff,
             Self::UnitFix(_) => TaskKind::UnitFix,
             Self::RequirementAudit => TaskKind::RequirementAudit,
+            Self::Timeline => TaskKind::Timeline,
             Self::Contention => TaskKind::Contention,
             Self::MeasureComparison(_) => TaskKind::MeasureComparison,
             Self::DocLinkRepair => TaskKind::DocLinkRepair,
@@ -366,11 +372,14 @@ struct ScopedTaskSlot {
     id: TaskId,
     root: String,
     payload: TaskPayload,
+    /// The session turn the slot was installed in (A58 binds evidence to it).
+    turn: u64,
 }
 
 pub struct TaskSlotRef<'a> {
     pub id: TaskId,
     pub payload: &'a TaskPayload,
+    pub turn: u64,
 }
 
 #[derive(Clone, Copy)]
@@ -494,20 +503,20 @@ impl Sessions {
         if !pending.tasks_open {
             return PromptFinish::Ordinary;
         }
-        if let Some(working) = self
-            .records
-            .get_mut(key)
-            .and_then(|record| record.working.as_mut())
-        {
-            for TaskInstall { root, payload } in update.tasks {
-                working.tasks.insert(
-                    payload.kind(),
-                    ScopedTaskSlot {
-                        id: TaskId(permit.0),
-                        root: root.to_owned(),
-                        payload,
-                    },
-                );
+        if let Some(record) = self.records.get_mut(key) {
+            let turn = record.turn;
+            if let Some(working) = record.working.as_mut() {
+                for TaskInstall { root, payload } in update.tasks {
+                    working.tasks.insert(
+                        payload.kind(),
+                        ScopedTaskSlot {
+                            id: TaskId(permit.0),
+                            root: root.to_owned(),
+                            payload,
+                            turn,
+                        },
+                    );
+                }
             }
         }
         PromptFinish::Tasks
@@ -578,6 +587,7 @@ impl Sessions {
         (slot.root == root).then_some(TaskSlotRef {
             id: slot.id,
             payload: &slot.payload,
+            turn: slot.turn,
         })
     }
 
@@ -699,7 +709,11 @@ impl Sessions {
         root: &str,
         new: Observation,
     ) {
-        let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) else {
+        let Some(record) = self.records.get_mut(key) else {
+            return;
+        };
+        let turn = record.turn;
+        let Some(working) = record.working.as_mut() else {
             return;
         };
         if !new.valid() {
@@ -710,6 +724,7 @@ impl Sessions {
         {
             return;
         }
+        working.observed_turns.insert(id.clone(), turn);
         let lines = working.observations.entry(id).or_default();
         if let Some(first) = new.first_line {
             for (offset, digest) in new.line_sha256.into_iter().enumerate() {
@@ -797,10 +812,45 @@ impl Sessions {
             .collect()
     }
 
+    /// Like `matching_observations`, but only files returned in turn `since` or later (A58).
+    pub fn observations_since(
+        &self,
+        key: &SessionKey,
+        root: &str,
+        since: u64,
+        matches: impl Fn(&str) -> bool,
+        max_paths: usize,
+        max_lines: usize,
+    ) -> BTreeMap<String, BTreeMap<u32, String>> {
+        self.records
+            .get(key)
+            .and_then(|record| record.working.as_ref())
+            .into_iter()
+            .flat_map(|working| {
+                working.observations.iter().filter(move |(id, _)| {
+                    working.observed_turns.get(*id).is_some_and(|turn| *turn >= since)
+                })
+            })
+            .filter(|((folder, path), _)| folder == root && matches(path))
+            .take(max_paths)
+            .map(|((_, path), lines)| {
+                (
+                    path.clone(),
+                    lines
+                        .iter()
+                        .take(max_lines)
+                        .map(|(line, digest)| (*line, digest.clone()))
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
     pub fn forget_observations(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.observations.clear();
             working.observation_lines = 0;
+            working.observed_turns.clear();
         }
     }
 

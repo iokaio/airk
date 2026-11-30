@@ -303,6 +303,7 @@ fn private_worker_returns_only_the_grade_status() -> Result<()> {
         repository: format::Repository::Munarium,
         commit: "0".repeat(40),
         files: vec!["private-path-canary.rs".into()],
+        composed: Default::default(),
     };
     assert_eq!(
         private_replay(case, &source, label, alias, None),

@@ -47,6 +47,7 @@ mod regression;
 mod revision_history;
 mod support;
 mod test_matrix;
+mod timeline;
 mod accessibility;
 mod measure_caption;
 mod units;
@@ -681,6 +682,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                         && let Some(payload) = TaskPayload::release_readiness(clues)
                     {
                         install.push(TaskInstall { root, payload });
+                    }
+                    if s.fact_incident_timeline && clues.build_timeline() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::Timeline,
+                        });
                     }
                     if s.fact_contention_siblings && clues.fixes_contended_write() {
                         install.push(TaskInstall {
@@ -1570,6 +1577,18 @@ async fn after_tool(
                 && let Some(outcome) = Box::pin(test_matrix::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N24 (decision A58) claims the shared window only for an explicit timeline request.
+            if tool == ToolKind::Read
+                && s.fact_incident_timeline
+                && !read_inside.is_empty()
+                && let Some(outcome) =
+                    Box::pin(timeline::after_read(cx, &folder.root, &read_inside, deadline)).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {

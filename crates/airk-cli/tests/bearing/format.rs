@@ -27,6 +27,9 @@ pub(super) enum Source {
         repository: Repository,
         commit: String,
         files: Vec<String>,
+        /// Public composed inputs written beside the pinned blobs, keyed by fixture path.
+        #[serde(default)]
+        composed: BTreeMap<String, String>,
     },
     ExternalHistory {
         repository: Repository,
@@ -36,6 +39,8 @@ pub(super) enum Source {
     },
 }
 
+const MAX_COMPOSED_FILES: usize = 8;
+const MAX_COMPOSED_BYTES: usize = 64 * 1024;
 const MAX_HISTORY_COMMITS: usize = 1_024;
 const MAX_HISTORY_OBJECTS: usize = 16_384;
 const MAX_HISTORY_BYTES: usize = 256 * 1024 * 1024;
@@ -244,10 +249,28 @@ impl CaseBook {
         for source in self.sources.values() {
             let files = match source {
                 Source::Synthetic { .. } => continue,
-                Source::External { commit, files, .. } => {
+                Source::External {
+                    commit,
+                    files,
+                    composed,
+                    ..
+                } => {
                     ensure!(
                         matches!(commit.len(), 40 | 64) && object_id(commit),
                         "external source must name a complete commit hash"
+                    );
+                    let pinned: BTreeSet<_> =
+                        files.iter().map(|path| path.to_ascii_lowercase()).collect();
+                    let mut names = BTreeSet::new();
+                    ensure!(
+                        composed.len() <= MAX_COMPOSED_FILES
+                            && composed.iter().all(|(path, text)| {
+                                fixture_path(path)
+                                    && text.len() <= MAX_COMPOSED_BYTES
+                                    && !pinned.contains(&path.to_ascii_lowercase())
+                                    && names.insert(path.to_ascii_lowercase())
+                            }),
+                        "composed inputs must be at most {MAX_COMPOSED_FILES} distinct portable paths outside the pinned files, each at most {MAX_COMPOSED_BYTES} bytes"
                     );
                     files
                 }

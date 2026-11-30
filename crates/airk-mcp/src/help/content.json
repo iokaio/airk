@@ -7905,6 +7905,11 @@
       "title": "Which evidence and measurement hook facts can I turn on?"
     },
     {
+      "id": "settings-hook-log-facts",
+      "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.incidentTimeline. After a timeline request, two to four timestamped logs read in that turn group events by shared ID and cite stated clock offsets. Only a verified counter increment orders events across logs.",
+      "title": "Which log hook facts can I turn on?"
+    },
+    {
       "id": "settings-hook-test-facts",
       "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.testMatrix. After a request to design a QA or test matrix, reading a Markdown table with at least two named dimensions (platform, OS, version, mode, database and similar) lists each combination a row states, with the Rust tests whose names contain both values by path:line, or says no inspected test is named for it. Incomplete searches, ignored or cfg-gated tests and prose without a table give nothing. It never names an oracle.",
       "title": "Which testing hook facts can I turn on?"

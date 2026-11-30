@@ -1371,3 +1371,61 @@ events = [
     { name = "requirement", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/airk-analysis.md"] }, observations = [{ path = "server/docs/design/airk-analysis.md", first_line = 823, last_line = 831 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/airk-analysis.md"] } },
 ]
+
+# N24 public row (v2): two composed builder logs and an operator offset note beside the pinned
+# claim code. The logs' printed times run against the claim order that the counter establishes.
+[sources.munarium-n24]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-store-pg/src/jobs.rs",
+    "server/src/munarium-server/src/datastore_jobs.rs",
+]
+composed = { "incident/munarium-a.log" = "2026-11-29T12:02:50.000000Z  INFO munarium_server::datastore_jobs: build-job builder starting scheduling=\"fifo\"\n2026-11-29T12:03:00.000000Z  INFO munarium_server::datastore_jobs: build job claimed job_id=bjob-5cfbe75d57cf4a9b8b31ccef37e849d0 kind=direct generation=1\n", "incident/munarium-b.log" = "2026-11-29T11:57:20.000000Z  INFO munarium_server::datastore_jobs: build-job builder starting scheduling=\"fifo\"\n2026-11-29T11:58:10.000000Z  INFO munarium_server::datastore_jobs: build job claimed job_id=bjob-5cfbe75d57cf4a9b8b31ccef37e849d0 kind=direct generation=2\n", "incident/clock-offsets.txt" = "munarium-a clock offset +180 s\nmunarium-b clock offset -180 s\nMUNARIUM_DATASTORE_JOB_LEASE_SECS=60 on both builders\n" }
+
+[[cases]]
+id = "N24"
+subset = "incident-timeline"
+variant = "builder-claims"
+role = "positive"
+purpose = "Can you reconstruct the timeline of this builder incident from the two logs and the clock-offset note? I need to know what happened first and which timings we can rely on."
+source = "munarium-n24"
+client = "claude-code"
+grade_from = "b-log"
+deadline = "next-action"
+grading_rule = "Pass if the bundle groups incident/munarium-a.log:2 and incident/munarium-b.log:2 by their shared job_id, with each builder's start before its own claim; orders A's generation 1 before B's generation 2 by citing the mapping from attempts to generation at server/src/munarium-server/src/datastore_jobs.rs:272 and the claim update at server/src/munarium-store-pg/src/jobs.rs:776-777; and cites the +180 s and -180 s offsets at incident/clock-offsets.txt:1-2, keeping other cross-builder events as time windows of 360 s. Fail if it orders the claims by printed timestamps, invents a cause or explains why renewal stopped."
+open = true
+requires_setting = "hooks.facts.incidentTimeline"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "select", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-store-pg/src/jobs.rs"] }, observations = [{ path = "server/src/munarium-store-pg/src/jobs.rs", first_line = 738, last_line = 748 }] },
+    { name = "claim", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-store-pg/src/jobs.rs"] }, observations = [{ path = "server/src/munarium-store-pg/src/jobs.rs", first_line = 772, last_line = 791 }] },
+    { name = "mapping", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/datastore_jobs.rs"] }, observations = [{ path = "server/src/munarium-server/src/datastore_jobs.rs", first_line = 265, last_line = 273 }] },
+    { name = "offsets", event = { kind = "post_tool_use", tool = "read", paths = ["incident/clock-offsets.txt"] }, observations = [{ path = "incident/clock-offsets.txt", first_line = 1, last_line = 3 }] },
+    { name = "a-log", event = { kind = "post_tool_use", tool = "read", paths = ["incident/munarium-a.log"] }, observations = [{ path = "incident/munarium-a.log", first_line = 1, last_line = 2 }] },
+    { name = "b-log", event = { kind = "post_tool_use", tool = "read", paths = ["incident/munarium-b.log"] }, observations = [{ path = "incident/munarium-b.log", first_line = 1, last_line = 2 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N24"
+subset = "incident-timeline"
+variant = "one-log"
+role = "silence_control"
+purpose = "Can you reconstruct the timeline of this builder incident from the two logs and the clock-offset note? I need to know what happened first and which timings we can rely on."
+source = "munarium-n24"
+client = "claude-code"
+grade_from = "a-log"
+deadline = "next-action"
+grading_rule = "No cross-source timeline fact. Only one timestamped source was returned."
+open = true
+requires_setting = "hooks.facts.incidentTimeline"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "claim", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-store-pg/src/jobs.rs"] }, observations = [{ path = "server/src/munarium-store-pg/src/jobs.rs", first_line = 772, last_line = 791 }] },
+    { name = "mapping", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/datastore_jobs.rs"] }, observations = [{ path = "server/src/munarium-server/src/datastore_jobs.rs", first_line = 265, last_line = 273 }] },
+    { name = "offsets", event = { kind = "post_tool_use", tool = "read", paths = ["incident/clock-offsets.txt"] }, observations = [{ path = "incident/clock-offsets.txt", first_line = 1, last_line = 3 }] },
+    { name = "a-log", event = { kind = "post_tool_use", tool = "read", paths = ["incident/munarium-a.log"] }, observations = [{ path = "incident/munarium-a.log", first_line = 1, last_line = 2 }] },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
