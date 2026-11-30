@@ -1050,3 +1050,5 @@ The coordinator confirmed `ce5fa96` and that `920` is absent from `README.md` at
 - **Cleanup:** the copy (167 files, 5,321,945 bytes) was removed and no headless Chrome is left running. The coordinator confirmed the alt text, that the copy is gone, and that no headless Chrome process remains.
 
 Report: `artifacts/bearing/returns/N39-fixture-claude-1.report.md` (`5B5D4B82…`). **All 7 of the Claude worker's cases now have fixtures.**
+
+**Dispatch — C6-fixture-claude-1.** Claude worker, dispatch `ctx_b65b44604a09`. Unit-mismatch fixture covering the producer and consumer units, an independent known value, a seeded mismatch, and a control for double conversion. The Claude worker now authors fixtures for Codex cases.
