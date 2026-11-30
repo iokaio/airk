@@ -185,6 +185,8 @@ pub enum TaskKind {
     /// N26 (A39): an explicit request to draft a support answer for one product version.
     SupportAnswer,
     ContributorOnboarding,
+    /// N37 (A53): an explicit request to summarize decisions or action items.
+    SpeakerAttribution,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -222,6 +224,7 @@ pub enum TaskPayload {
     /// The requested product version and the first search term.
     SupportAnswer { version: String, term: Option<String> },
     ContributorOnboarding(Option<String>),
+    SpeakerAttribution,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,6 +267,7 @@ impl TaskPayload {
             Self::PersistedEncoding(_) => TaskKind::PersistedEncoding,
             Self::SupportAnswer { .. } => TaskKind::SupportAnswer,
             Self::ContributorOnboarding(_) => TaskKind::ContributorOnboarding,
+            Self::SpeakerAttribution => TaskKind::SpeakerAttribution,
         }
     }
 }

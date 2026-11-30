@@ -10,6 +10,7 @@
 //! and an `airk_covering_tests` reply are the same facts. Nothing here runs a
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
+mod attribution;
 mod admission;
 mod budget;
 mod evidence;
@@ -713,6 +714,13 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::ContributorOnboarding(component.map(str::to_owned)),
                         });
                     }
+                    // N37 (decision A53): an explicit decision-summary request for this root.
+                    if s.fact_speaker_attribution && clues.summarize_decisions() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::SpeakerAttribution,
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1377,6 +1385,17 @@ async fn after_tool(
                 && s.fact_contributor_pins
                 && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(onboarding::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N37 (decision A53) claims the shared window only for an explicit decision summary.
+            if tool == ToolKind::Read && s.fact_speaker_attribution && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(attribution::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

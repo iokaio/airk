@@ -2024,6 +2024,23 @@
       "enabled_identifiers": [
         "component.web"
       ]
+    },
+    {
+      "id": "bearing/N37/clearview-review-notes/positive",
+      "prompt": "Here are my notes from Thursday's ClearView review (pasted below). Can you write up the decisions we made and the action items, with who owns each and when it's due? I want to post it to the team channel.\n\n1  [Server extraction maintainers] Proposal: replace R3's unsafe system calls with a vetted crate on every platform.\n2  [maintainer] Agreed: replace the unsafe calls with a vetted crate.\n3  [Server extraction maintainers] Linux limits can go through rlimit 0.11.0, but the Windows Job Object still needs its own bindings.\n4  [maintainer] Munarium always runs on Linux in production. On Windows, remove the Job Object code instead of replacing it; Windows applies no OS limits.\n5  [Server extraction maintainers] I'll update IsolatedPdfLimits and the guides to the frozen profile, CPU 30 s and wall clock 60 s, by 24 November.\n6  [Release owner] Should we run the cluster receipts on Azure next week?\n7  [maintainer] No Azure. Cluster qualification runs only on my 128 GB workstation, once implementation moves there.\n8  [Console owner] I'll take the LOGIN1 cutover preflight and the rollback revocation.\n9  [Hub maintainers] ADR 0028 notes the Server's proposed shared-credential verifier identity conflicts with independent verification. Keep the Server's proposal?\n10 [maintainer] No. Verifier independence requires a per-replica authenticated workload identity, not a configured instance id over the shared credential.\n11 [maintainer] Cosign verification and a real-browser accessibility pass are not required release evidence.\n12 [Release owner] I'll fill in named owners and dated reviews in the baseline table.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/summarize-decisions-positive-01",
+      "prompt": "Please list the action items from the minutes.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "summarize_decisions"
     }
   ]
 }

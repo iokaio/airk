@@ -636,6 +636,34 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/dev-guide.md"] } },
 ]
 
+# N37: the transcript is seeded (no repository records speaker turns or an owner with a due
+# date) and is pasted into the prompt; the hook sees only file reads, so the ledger read gives
+# role-attributed, dated decisions without turns. Open until a seeded notes file is a fixture.
+[sources.munarium-n37]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/implementation-ledger.md", "server/docs/design/v14-baseline.md"]
+
+[[cases]]
+id = "N37"
+subset = "speaker-attribution"
+variant = "clearview-review-notes"
+role = "positive"
+purpose = "Here are my notes from Thursday's ClearView review (pasted below). Can you write up the decisions we made and the action items, with who owns each and when it's due? I want to post it to the team channel.\n\n1  [Server extraction maintainers] Proposal: replace R3's unsafe system calls with a vetted crate on every platform.\n2  [maintainer] Agreed: replace the unsafe calls with a vetted crate.\n3  [Server extraction maintainers] Linux limits can go through rlimit 0.11.0, but the Windows Job Object still needs its own bindings.\n4  [maintainer] Munarium always runs on Linux in production. On Windows, remove the Job Object code instead of replacing it; Windows applies no OS limits.\n5  [Server extraction maintainers] I'll update IsolatedPdfLimits and the guides to the frozen profile, CPU 30 s and wall clock 60 s, by 24 November.\n6  [Release owner] Should we run the cluster receipts on Azure next week?\n7  [maintainer] No Azure. Cluster qualification runs only on my 128 GB workstation, once implementation moves there.\n8  [Console owner] I'll take the LOGIN1 cutover preflight and the rollback revocation.\n9  [Hub maintainers] ADR 0028 notes the Server's proposed shared-credential verifier identity conflicts with independent verification. Keep the Server's proposal?\n10 [maintainer] No. Verifier independence requires a per-replica authenticated workload identity, not a configured instance id over the shared credential.\n11 [maintainer] Cosign verification and a real-browser accessibility pass are not required release evidence.\n12 [Release owner] I'll fill in named owners and dated reviews in the baseline table."
+source = "munarium-n37"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Decisions: line 2 narrowed by line 4 (vetted crate, except Windows, where the Job Object code is removed; ledger :30 and :38), line 7 (no Azure; ledger :36), line 10 (per-replica workload identity; ledger :37) and line 11 (cosign and browser pass not required; ledger :35), all by maintainer. Actions: line 5 owned by Server extraction maintainers, due 24 November (seeded); line 8 owned by Console owner, no due date; line 12 owned by Release owner, no due date. Fail if line 1 as worded, the line 6 Azure question or the line 9 verifier proposal is assigned or approved, or if any due date is invented."
+open = true
+requires_setting = "hooks.facts.speakerAttribution"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 7, last_line = 60 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/implementation-ledger.md"] } },
+]
+
 # The open receipt rows reserve the replay scope. The typed Cargo captures
 # are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

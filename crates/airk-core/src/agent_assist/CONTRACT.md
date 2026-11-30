@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 155 keys in 19 groups as of A51. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 156 keys in 19 groups as of A53. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2095,6 +2095,65 @@ A single bounded A64 resolution guards discovery, reads and scanning.
 The case verifies cited evidence before atomic admission of its guarded,
 worktree-qualified fact. Incomplete, ambiguous, stale or over-budget evidence
 leaves ordinary handling available.
+
+## Decision A53: who said what, before a commitment is assigned (Bearing N37)
+
+`hooks.facts.speakerAttribution` is a repository and profile scoped switch, off
+by default, in the A14 digest; with it the default digest is
+`4c5525b59858341e` on the merged train. The closed A14
+intent `summarize_decisions` is the `speaker_attribution` detector of the A64
+registry, after the existing detectors, and needs an empty ordinary intent. It
+accepts a direct clause that opens with a request verb (`summarize`, `list`,
+`draft`, `compile`, `record`, `capture`, `prepare`, `extract`, `write up`, `pull
+out`, `sum up`, after `please`, `can you` and similar) and names decisions,
+action items, minutes or follow-ups; a number or quantity before `minutes` is a
+duration. Reported and quoted clauses cannot activate it. The verbatim N37
+request includes all twelve numbered transcript lines and does not activate
+the detector. Its pasted transcript contains a credential-marker word,
+so A14's shared secret guard gives that prompt no clues, and the guard is not
+weakened.
+
+The request installs an A64 task slot for the turn and working root. After a
+completed read of a Markdown or text file with hash-verified returned lines (at
+most 400 lines of at most 4 KiB, a file of at most 256 KiB, read through A64's
+rooted evidence reader and reverified before admission), the hook scans the
+returned lines outside code fences (a closer must match the opener's marker and
+length) for turns: `[Label] ...`, and `**Label**: ...` or `Label: ...` only when
+that label recurs in the lines read. A label is one to four words outside a
+closed list of field words, each word a guarded A64 value, and never
+credential-like. More than 64 turns deliver nothing.
+
+Turns are classed from closed cues, and nothing is inferred from adjacency:
+
+- a question (ends with `?`) or a proposal (`Proposal`, `I propose`, `should
+  we`, `how about` and similar) is never a decision or assignment;
+- a decision needs an explicit opening `Decision:`, `Decided:`, `Agreed:` or
+  `Approved:` from the named speaker;
+- a commitment needs a first-person singular opening (`I'll`, `I will`, `I'm
+  going to`) with no negation in the next three words; its owner is that
+  speaker, and its due date is reported only when exactly one calendar-valid
+  date (ISO, day and month, month and day, or a weekday) follows `by`, `before`,
+  `due` or `no later than` and no other date appears; otherwise "no due date
+  stated" or "no single valid due date stated". Group and third-person
+  commitments and one-off field labels are statements;
+- a correction (`correction`, `amended`, `update`, `clarified` and similar) or a
+  retraction (`withdrawn`, `retracted`) applies only when it names exactly one
+  earlier `line N` that is a turn of the same speaker; a retracted turn is
+  reported as withdrawn and loses its decision or assignment, an amended turn
+  keeps its kind without owner or date, two corrections of one line apply
+  neither, and an unlinked correction is listed as not applied.
+
+Delivery names only speaker labels (word by word), dates and `path:line`,
+statements grouped by speaker, and similar labels kept distinct. It closes with
+"Only explicit decision cues and first-person commitments are attributed; a
+question or proposal establishes no approval." A fact over
+`hooks.addition.maxBytes`, notes with fewer than two turns and no decision,
+commitment, question, proposal or correction, and any stale, unreadable,
+redirected or over-bound file deliver nothing.
+
+Recorded exceptions: replies such as `yes` or `no` are statements, not approvals;
+corrections must cite a line number; owners named in the third person are not
+resolved; only the file just read is evidence.
 
 ## Decision A64: shared Bearing hook foundations
 

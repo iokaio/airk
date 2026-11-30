@@ -139,6 +139,7 @@ const INTENTS: &[&str] = &[
     UPGRADE_GUIDE_INTENT,
     RECONCILE_REPORTS_INTENT,
     DATA_HANDLING_INTENT,
+    SUMMARIZE_DECISIONS_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -166,6 +167,7 @@ const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
 const RECONCILE_REPORTS_INTENT: &str = "reconcile_reports";
+const SUMMARIZE_DECISIONS_INTENT: &str = "summarize_decisions";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
 const REVIEW_ACCEPTANCE_INTENT: &str = "review_acceptance";
 const DIAGNOSE_INTENT: &str = "diagnose_error";
@@ -293,6 +295,11 @@ impl PromptClues {
             .first()
             .map(String::as_str)
             .filter(|name| qualified_field(name) || field_name(name))
+    }
+
+    /// An explicit request to summarize the decisions or action items of notes (A53).
+    pub fn summarize_decisions(&self) -> bool {
+        self.intent.as_deref() == Some(SUMMARIZE_DECISIONS_INTENT)
     }
 
     pub fn edit_prose(&self) -> bool {
@@ -1240,6 +1247,55 @@ fn field_word(name: &str) -> bool {
             .bytes()
             .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_')
         && !secret_marker(name)
+}
+
+/// A53: a direct clause that opens with a request verb (after `please`, `can you` and similar)
+/// and names decisions, action items, minutes or follow-ups as what to produce. `10 minutes` is a
+/// duration, not minutes. Reported and quoted clauses are opaque here.
+fn decision_summary_request(keywords: &str) -> bool {
+    let lower = keywords.to_ascii_lowercase();
+    lower
+        .split(['.', '?', '!', ';', '\n'])
+        .filter(|clause| !clause.contains("airk-opaque-request-text"))
+        .any(|clause| {
+            let words: Vec<&str> = clause
+                .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'' && c != '-')
+                .filter(|w| !w.is_empty())
+                .collect();
+            let mut rest: &[&str] = &words;
+            for polite in [
+                &["please"][..],
+                &["can", "you"],
+                &["could", "you"],
+                &["would", "you"],
+                &["i", "need", "you", "to"],
+                &["i", "want", "you", "to"],
+                &["please"],
+            ] {
+                if let Some(tail) = rest.strip_prefix(polite) {
+                    rest = tail;
+                }
+            }
+            let object = match rest {
+                ["write" | "pull" | "sum", "up" | "out", object @ ..] => object,
+                [
+                    "summarize" | "summarise" | "list" | "draft" | "compile" | "record" | "capture"
+                    | "prepare" | "extract",
+                    object @ ..,
+                ] => object,
+                _ => return false,
+            };
+            object.iter().enumerate().any(|(at, word)| {
+                let duration = at.checked_sub(1).map(|b| object[b]).is_some_and(|w| {
+                    w.parse::<u32>().is_ok()
+                        || matches!(w, "few" | "several" | "many" | "some" | "ten" | "five" | "twenty" | "thirty")
+                });
+                matches!(*word, "decisions" | "follow-ups" | "followups")
+                    || (*word == "minutes" && !duration)
+                    || (matches!(*word, "action" | "actions")
+                        && matches!(object.get(at + 1), Some(&"items" | &"item")))
+            })
+        })
 }
 
 fn prose_edit_request(lower: &str) -> bool {
@@ -2264,6 +2320,7 @@ pub enum PromptDetector {
     ReportReconciliation,
     DataHandling,
     AcceptanceReview,
+    SpeakerAttribution,
 }
 
 impl PromptDetector {
@@ -2293,6 +2350,7 @@ impl PromptDetector {
         Self::ReportReconciliation,
         Self::DataHandling,
         Self::AcceptanceReview,
+        Self::SpeakerAttribution,
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
@@ -2326,6 +2384,7 @@ impl PromptDetector {
             Self::ReportReconciliation => settings.fact_report_reconciliation,
             Self::DataHandling => settings.fact_data_sinks,
             Self::AcceptanceReview => settings.fact_acceptance_criteria,
+            Self::SpeakerAttribution => settings.fact_speaker_attribution,
         }
     }
 }
@@ -2488,6 +2547,12 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             RECONCILE_REPORTS_INTENT,
             matches!(in_.ordinary, None | Some("explain" | "investigate"))
                 && reconcile_request(in_.view.keywords(), in_.view.leading_clause()),
+        )
+    }),
+    (PromptDetector::SpeakerAttribution, |in_| {
+        flag(
+            SUMMARIZE_DECISIONS_INTENT,
+            in_.ordinary.is_none() && decision_summary_request(in_.view.keywords()),
         )
     }),
     (PromptDetector::Encoding, |in_| {
