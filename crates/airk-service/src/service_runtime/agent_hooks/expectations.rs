@@ -869,12 +869,19 @@ fn corroboration(text: &str, path: &str, rows: &[Row], budget: &ScanBudget<'_>) 
     }
 
     let mut disqualified = BTreeSet::new();
-    for span in budget.iter(&spans.live) {
-        let span = span.ok()?;
-        let lower = span.text.to_ascii_lowercase();
+    let prose = spans.live.iter().map(|span| (span.line, Some(span.text)));
+    let operands = spans.operands.iter().map(|operand| {
+        (
+            operand.line,
+            (operand.kind == OperandKind::InlineCode).then_some(operand.text),
+        )
+    });
+    for item in budget.iter(prose.chain(operands)) {
+        let (line, Some(text)) = item.ok()? else { continue };
+        let lower = text.to_ascii_lowercase();
         for word in budget.iter(DISQUALIFIERS) {
             if token_in(&lower, word.ok()?, budget)? {
-                disqualified.insert(span.line);
+                disqualified.insert(line);
                 break;
             }
         }

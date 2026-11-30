@@ -566,6 +566,10 @@ fn table_evidence_uses_live_cells_and_intentional_inline_operands() {
         ("| `busy` | `wait_more` | <!-- deprecated -->\n", true),
         ("| `busy` | <!-- `wait_more` --> |\n", false),
         ("| `busy` | `wait_more` | Deprecated. |\n", false),
+        (
+            "| Slug | Action | Status |\n| --- | --- | --- |\n| `busy` | `wait_more` | `deprecated` |\n",
+            false,
+        ),
         ("| `busy|wait_more` | unrelated |\n", false),
         ("~~~markdown\n| `busy` | `wait_more` |\n~~~\n", false),
         ("<pre>\n| `busy` | `wait_more` |\n</pre>\n", false),
