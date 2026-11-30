@@ -187,6 +187,8 @@ pub enum TaskKind {
     SpeakerAttribution,
     ApiDeclaration,
     Tutorial,
+    /// N38 (A48): an explicit request to brief a named audience.
+    MeasureCaption,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -227,6 +229,7 @@ pub enum TaskPayload {
     ContributorOnboarding(Option<String>),
     SpeakerAttribution,
     ApiDeclaration { field: String, tag: Option<String> },
+    MeasureCaption,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -279,6 +282,7 @@ impl TaskPayload {
             Self::SpeakerAttribution => TaskKind::SpeakerAttribution,
             Self::ApiDeclaration { .. } => TaskKind::ApiDeclaration,
             Self::Tutorial(_) => TaskKind::Tutorial,
+            Self::MeasureCaption => TaskKind::MeasureCaption,
         }
     }
 }

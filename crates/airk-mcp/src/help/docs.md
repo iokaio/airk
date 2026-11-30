@@ -756,6 +756,7 @@ words: evidence facts, measurement facts, reconcile reports, report reconciliati
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.reportReconciliation. After an explicit request to reconcile reported numbers, reading two Markdown or SVG sources in one turn pairs their percent and ratio figures with the same metric, unit and direction. A pair that agrees at the coarser precision with the same stated scope is rounding only; otherwise both values and their qualifiers are cited by path:line, with no cause.
 - hooks.facts.speakerAttribution. After a request to summarize decisions or action items, reading Markdown or text notes cites who spoke at each line by path:line. A decision needs an explicit decision cue, and an owner needs a first-person commitment, with a due date only when one valid date is stated. Questions, proposals and replies never count as approval.
+- hooks.facts.captionMeasures: for an audience brief, a headline or chart claim is compared with its linked source's denominator, scope and opposite result.
 
 ## settings-hook-acceptance-facts
 title: Which acceptance review hook fact can I turn on?

@@ -37,6 +37,7 @@ mod reconcile;
 mod regression;
 mod revision_history;
 mod support;
+mod measure_caption;
 mod units;
 mod data_sinks;
 use super::{State, open_reads, unix_ms};
@@ -741,6 +742,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::SpeakerAttribution,
                         });
                     }
+                    if s.fact_caption_measures && clues.measure_caption() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::MeasureCaption,
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1247,6 +1254,17 @@ async fn after_tool(
             // N26 (decision A39) claims the shared window only for an explicit support-answer turn.
             if tool == ToolKind::Read && s.fact_support_sources && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(support::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N38 (decision A48) claims the shared window only for an explicit audience brief.
+            if tool == ToolKind::Read && s.fact_caption_measures && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(measure_caption::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

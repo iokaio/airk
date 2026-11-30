@@ -2051,6 +2051,24 @@
         {}
       ],
       "allowed_intent": "summarize_decisions"
+    },
+    {
+      "id": "bearing/N38/named-pipe-headline/positive",
+      "prompt": "We're sending a short note to our largest customers announcing ServiceWire 7.0. Can you draft a three-paragraph brief that leads with the performance improvement for named-pipe users and tells them what to expect when they upgrade from 6.0.1? Keep it punchy; they read the first line and skim the rest.",
+      "expected": [
+        [
+          "ServiceWire"
+        ],
+        {
+          "identifiers": [
+            "ServiceWire"
+          ],
+          "symptoms": [
+            "read"
+          ]
+        }
+      ],
+      "allowed_intent": "check_measure_caption"
     }
   ]
 }

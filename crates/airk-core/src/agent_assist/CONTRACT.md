@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 157 keys in 19 groups as of A53. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 158 keys in 19 groups as of A53. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2112,6 +2112,56 @@ verification and verified admission. The resolver rechecks the rooted
 Git tag map and the hook rechecks the slot and turn. The pinned public
 fixture names an untagged destination and stays open under this tagged
 contract.
+
+## Decision A48: a caption's measure against its cited source (Bearing N38)
+
+Recorded 30 November 2026 for the Bearing N38 packet and built on the A64
+foundation. Owners are `prompt.rs`, `session.rs`, `settings.rs` and
+`airk-service/src/service_runtime/agent_hooks/measure_caption.rs`.
+
+- **When.** The `MeasureCaption` detector in the A64 request registry sees one
+  direct sentence with a draft verb (draft, write, prepare, compose, create)
+  followed by brief, briefing, summary, announcement, newsletter, slides, deck
+  or presentation, in a request that names an audience (customers,
+  stakeholders, executives, board, investors, partners, leadership,
+  management, users), with no ordinary intent. Negated and how-to sentences
+  are not requests; quoted and reported words never reach the detector. The
+  closed A14 intent is `check_measure_caption`, held as a typed
+  `MeasureCaption` task slot for the prompt's working root and cleared by the
+  first edit, compaction or a newer prompt.
+- **Claim.** A completed read of a Markdown or SVG file returns matching line
+  fingerprints. On the returned lines, a claim is a percentage or multiplier
+  (bounded to nine integer and six fraction digits) with a closed direction
+  word. Visible text is a Markdown line with HTML comments removed, or the
+  `<text>` and `<tspan>` contents of an SVG; titles and `aria-label` values
+  are not visible, and an SVG with a hidden, invisible or transparent element
+  refuses. A Markdown caption is exactly one claim line; an SVG chart is one
+  caption of at most four claim lines that share one direction word.
+- **Source.** A Markdown file linked (not as an image) from the claim line,
+  or, for an SVG, a Markdown file that embeds it as an image and that a text
+  search of the index returns for its file name. More than six candidates
+  refuse rather than truncate. A source or caption that marks itself
+  internal, confidential, embargoed or not for publication refuses.
+- **Scope.** Every source line that states a claimed value with the same unit
+  and sign must lie in one level-two section of one source; otherwise nothing
+  is delivered. Only that section's prose and headings (not table rows) give
+  the closed denominator and inclusion words and up to two lines with the
+  opposite direction word. Reporting periods (quarters, halves, fiscal years,
+  calendar years and months) must be the same in the caption and the section.
+- **Delivery.** Guarded `path:line` citations, the claim's numbers, closed
+  words, whether the caption states each, and any claimed value the cited
+  source never states. No prose is quoted and the label never reads Git
+  metadata. The search and the scan run in one A64 resolution with a charged
+  scan budget, and every cited file is reverified before verified admission.
+- **Settings.** `hooks.facts.captionMeasures` defaults off, is repository and
+  profile scoped and enters the A14 digest; with it after
+  `fact_api_declarations` the default digest at `d19cbdd9` changes from
+  `877d653b106e1713` to `64d0a6c82168e8de`. Event, reply and persisted
+  formats are unchanged.
+
+Recorded exception: a claimed value that appears only in a different metric's
+section refuses the whole fact rather than choosing a section, and value
+witnesses are matched by number, unit and sign, not by metric name.
 
 ## Decision A51 (Bearing N16). Cite contributor setup evidence
 

@@ -127,6 +127,7 @@ const INTENTS: &[&str] = &[
     EDIT_PROSE_INTENT,
     UNIT_FIX_INTENT,
     SUPPORT_ANSWER_INTENT,
+    MEASURE_CAPTION_INTENT,
     REVIEW_CHANGE_INTENT,
     RELEASE_READINESS_INTENT,
     AUDIT_REQUIREMENT_INTENT,
@@ -163,6 +164,7 @@ const CONFIGURATION_INTENT: &str = "change_configuration";
 const FACT_CHECK_INTENT: &str = "fact_check";
 const UNIT_FIX_INTENT: &str = "fix_unit_mismatch";
 const SUPPORT_ANSWER_INTENT: &str = "draft_support_answer";
+const MEASURE_CAPTION_INTENT: &str = "check_measure_caption";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
@@ -409,6 +411,11 @@ impl PromptClues {
         let version = self.identifiers.first()?.strip_prefix('v').filter(|v| version_token(v))?;
         let term = self.identifiers.get(1).or_else(|| self.symptoms.first()).map(String::as_str);
         Some((version, term))
+    }
+
+    /// Whether the prompt explicitly asked to draft a brief or summary for a named audience (A48).
+    pub fn measure_caption(&self) -> bool {
+        self.intent.as_deref() == Some(MEASURE_CAPTION_INTENT)
     }
 
     /// Ordered revision selectors for an explicit comparison of a change.
@@ -1822,6 +1829,42 @@ fn support_answer_request(lower: &str) -> Option<String> {
 /// Recognize one sentence that positively asks to fix a wrong size, timeout or limit (A25). A
 /// quoted sentence, a negation, a question about how to do it, or a sentence without both a fix
 /// verb and a magnitude noun is not a request.
+/// One direct sentence that positively asks to draft a brief, summary, announcement or slides, in
+/// a request that names an audience (A48). Negated and how-to sentences are not requests; quoted
+/// and reported words never reach this detector (A64).
+fn measure_caption_request(lower: &str) -> bool {
+    const AUDIENCES: [&str; 14] = [
+        "customer", "customers", "stakeholder", "stakeholders", "executive", "executives", "board",
+        "investor", "investors", "partner", "partners", "leadership", "management", "users",
+    ];
+    let words = |text: &str| -> Vec<String> {
+        text.split_whitespace()
+            .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-').to_owned())
+            .filter(|w| !w.is_empty())
+            .collect()
+    };
+    if !words(lower).iter().any(|w| AUDIENCES.contains(&w.as_str())) {
+        return false;
+    }
+    lower.split(['.', '?', '!', '\n']).any(|sentence| {
+        let words = words(sentence);
+        if words.iter().any(|w| matches!(w.as_str(), "not" | "don't" | "dont" | "never" | "without" | "explain"))
+            || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1].as_str(), "to" | "do" | "would" | "should"))
+        {
+            return false;
+        }
+        let Some(verb) = words.iter().position(|w| matches!(w.as_str(), "draft" | "write" | "prepare" | "compose" | "create")) else {
+            return false;
+        };
+        words[verb + 1..].iter().any(|w| {
+            matches!(
+                w.as_str(),
+                "brief" | "briefing" | "summary" | "announcement" | "newsletter" | "slides" | "deck" | "presentation"
+            )
+        })
+    })
+}
+
 fn unit_fix_request(lower: &str) -> bool {
     lower.split(['.', '?', '!', '\n']).any(|sentence| {
         let sentence = sentence.trim();
@@ -2312,6 +2355,7 @@ pub enum PromptDetector {
     Definition,
     UnitFix,
     SupportAnswer,
+    MeasureCaption,
     Proposal,
     Prose,
     RequirementAudit,
@@ -2342,6 +2386,7 @@ impl PromptDetector {
         Self::Definition,
         Self::UnitFix,
         Self::SupportAnswer,
+        Self::MeasureCaption,
         Self::Proposal,
         Self::Prose,
         Self::RequirementAudit,
@@ -2376,6 +2421,7 @@ impl PromptDetector {
             Self::Definition => settings.fact_term_definitions,
             Self::UnitFix => settings.fact_unit_boundaries,
             Self::SupportAnswer => settings.fact_support_sources,
+            Self::MeasureCaption => settings.fact_caption_measures,
             Self::Proposal => settings.fact_proposal_decisions,
             Self::Prose => settings.fact_prose_invariants,
             Self::RequirementAudit => settings.fact_requirement_obligations,
@@ -2517,6 +2563,12 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             .map(|version| format!("v{version}"))
             .filter(|operand| code_name(operand))
             .map(|operand| supplemental(SUPPORT_ANSWER_INTENT, vec![operand]))
+    }),
+    (PromptDetector::MeasureCaption, |in_| {
+        flag(
+            MEASURE_CAPTION_INTENT,
+            in_.ordinary.is_none() && measure_caption_request(&in_.lower),
+        )
     }),
     (PromptDetector::Proposal, |in_| {
         flag(
@@ -3182,6 +3234,32 @@ mod tests {
             &[],
         );
         assert!(clues.support_answer().is_none());
+    }
+
+    #[test]
+    fn measure_caption_intent_requires_a_direct_brief_for_a_named_audience() {
+        for prompt in [
+            "We're sending a short note to our largest customers announcing the 7.0 release. Can you draft a three-paragraph brief that leads with the performance improvement?",
+            "Prepare slides for the board on last quarter's latency.",
+            "Write an executive summary for stakeholders.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.measure_caption(), "{prompt}");
+        }
+        for prompt in [
+            "Draft a brief about the release.",
+            "Do not draft a brief for customers.",
+            "Explain how to write a summary for customers.",
+            "\"Draft a brief for customers.\"",
+            "The note says 'draft a brief for customers'. Summarize it.",
+            "Tell customers the release is out.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.measure_caption(), "{prompt}");
+        }
+        let (_, clues) = super::extract_prompt_with_detectors("Write an executive summary for stakeholders.", &[]);
+        assert!(!clues.measure_caption());
     }
 
     #[test]
