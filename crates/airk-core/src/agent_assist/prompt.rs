@@ -2779,20 +2779,6 @@ fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
     {
         return None;
     }
-    // The question can name a quoted subject before its predicate.
-    // Replace the mask with an inert noun, without restoring the quoted words.
-    let question = lower.replace(request::OPAQUE, " operand ");
-    if !cue::has_request_cue(
-        &question,
-        &["does", "how", "is", "what", "which", "when", "why", "explain"],
-        &[
-            "run", "runs", "behave", "behavior", "behaviour", "happen", "happens",
-            "work", "works", "mode", "profile",
-        ],
-    ) {
-        return None;
-    }
-
     let mut value = None;
     let mut revision = None;
     let mut setting = None;
@@ -2857,6 +2843,53 @@ fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
                 setting = Some(key);
             }
         }
+    }
+
+    // A validated mode or revision modifier may sit between the subject and
+    // predicate. Mask just its exact spelling, leaving clause boundaries and
+    // unvalidated prepositions for the shared cue to handle.
+    let mut question = prompt.to_ascii_lowercase();
+    let mut omit = |modifier: String| {
+        if question.contains(&modifier) {
+            question = question.replace(&modifier, " operand ");
+        }
+    };
+    if let Some(value) = value {
+        let value = value.to_ascii_lowercase();
+        for preposition in ["with", "in", "for"] {
+            for key in ["profile", "mode"] {
+                omit(format!(" {preposition} {key}={value} "));
+                omit(format!(" {preposition} `{key}={value}` "));
+                omit(format!(" {preposition} {key} {value} "));
+                omit(format!(" {preposition} {value} {key} "));
+                omit(format!(" {preposition} the {value} {key} "));
+            }
+            if let Some(key) = setting {
+                let key = key.to_ascii_lowercase();
+                omit(format!(" {preposition} {key}={value} "));
+                omit(format!(" {preposition} `{key}={value}` "));
+            }
+        }
+    }
+    if let Some(revision) = revision {
+        let revision = revision.to_ascii_lowercase();
+        for label in ["at", "at revision", "at commit"] {
+            omit(format!(" {label} {revision} "));
+            omit(format!(" {label} `{revision}` "));
+        }
+    }
+    // Quoted subjects stay inert, including any words that look like predicates.
+    let view = RequestView::new(&question)?;
+    let question = view.keywords().replace(request::OPAQUE, " operand ");
+    if !cue::has_request_cue(
+        &question,
+        &["does", "how", "is", "what", "which", "when", "why", "explain"],
+        &[
+            "run", "runs", "behave", "behavior", "behaviour", "happen", "happens",
+            "work", "works", "mode", "profile",
+        ],
+    ) {
+        return None;
     }
 
     let mut options = Vec::new();
@@ -4423,6 +4456,26 @@ mod tests {
             ("Does the renderer run in its own process?", None, None),
             ("How does `DISPLAY_MODE` work?", None, None),
             (
+                "How does the renderer with profile=quiet run?",
+                Some("quiet"),
+                None,
+            ),
+            (
+                "How does the renderer with `profile=quiet` run?",
+                Some("quiet"),
+                None,
+            ),
+            (
+                "How does the renderer with the quiet profile run?",
+                Some("quiet"),
+                None,
+            ),
+            (
+                "How does the renderer at revision v2.3.1 run?",
+                None,
+                Some("v2.3.1"),
+            ),
+            (
                 "Which process runs with the quiet profile at revision 12abcde?",
                 Some("quiet"),
                 Some("12abcde"),
@@ -4443,6 +4496,9 @@ mod tests {
             "Do not explain how it works.",
             "Is the process working?",
             "How does the process \"work\"?",
+            "How does the renderer with profile=quiet ; run?",
+            "How does the renderer with profile=quiet \"run\"?",
+            "How does the renderer with extra logs run?",
             "\"Explain how it works.\"",
             "Explain how the engine works with profile=wide or profile=quiet.",
         ] {
