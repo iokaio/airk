@@ -29,6 +29,7 @@ use super::{
     render::{
         CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
     },
+    text::{FenceLanguage, OperandKind, TextFormat, structural_spans},
 };
 use airk_core::agent_assist::{
     hook::Observation,
@@ -45,6 +46,8 @@ const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_FINDINGS: usize = 64;
 
 const MAX_SPAN_LINES: usize = 400;
+/// Charged steps for one structural read and the walks over its spans.
+const MAX_SCAN_STEPS: usize = 1 << 18;
 const MAX_PREREQUISITES: usize = 10;
 const MAX_INSTALLS: usize = 12;
 const MAX_OUTCOMES: usize = 8;
@@ -108,7 +111,6 @@ const OUTCOME_CUES: [&str; 11] = [
     "ends with",
     "the output is",
 ];
-const OUTPUT_FENCES: [&str; 6] = ["output", "text", "stdout", "log", "plaintext", "result"];
 
 #[derive(Clone, Debug, PartialEq)]
 struct Prerequisite {
@@ -411,80 +413,12 @@ fn installs(line: u32, command: &str) -> Option<Vec<Install>> {
     Some(found)
 }
 
-fn inline_code(line: &str) -> impl Iterator<Item = &str> {
-    let mut after = line.split('`');
-    after.next();
-    std::iter::from_fn(move || {
-        let code = after.next()?;
-        after.next()?;
-        (!code.is_empty()).then_some(code)
-    })
-}
-
 fn heading(line: &str) -> Option<String> {
     let line = line.trim_start();
     let rest = line.trim_start_matches('#');
     let markers = line.len() - rest.len();
     ((1..=6).contains(&markers) && rest.starts_with([' ', '\t']))
         .then(|| rest.trim().to_lowercase())
-}
-
-/// A fence opener or closer: its marker character, length and whether it carries no info string.
-fn fence_marker(line: &str) -> Option<(char, usize, bool)> {
-    if line.starts_with("    ") || line.starts_with('\t') {
-        return None;
-    }
-    let line = line.trim_start();
-    let marker = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let length = line.chars().take_while(|c| *c == marker).count();
-    (length >= 3).then(|| (marker, length, line[length..].trim().is_empty()))
-}
-
-#[derive(Clone, Copy)]
-enum LineRole {
-    Prose,
-    Command,
-    OutputOpening,
-    Inert,
-}
-
-#[derive(Default)]
-struct Fences {
-    open: Option<(char, usize, LineRole)>,
-}
-
-impl Fences {
-    fn advance(&mut self, raw: &str) -> LineRole {
-        match (self.open, fence_marker(raw)) {
-            (None, Some((marker, length, _))) => {
-                let info = raw.trim_start()[length..].trim_start();
-                let lang = info.split([' ', ',', '{']).next().unwrap_or("");
-                let commands = matches!(
-                    lang,
-                    "console" | "shell" | "sh" | "bash" | "powershell" | "pwsh" | "ps1" | "zsh"
-                );
-                let kind = if commands {
-                    LineRole::Command
-                } else {
-                    LineRole::Inert
-                };
-                self.open = Some((marker, length, kind));
-                if OUTPUT_FENCES.contains(&lang) {
-                    LineRole::OutputOpening
-                } else {
-                    LineRole::Inert
-                }
-            }
-            (Some((marker, length, _)), Some((m, l, bare)))
-                if m == marker && l >= length && bare =>
-            {
-                self.open = None;
-                LineRole::Inert
-            }
-            (Some((_, _, kind)), _) => kind,
-            (None, None) => LineRole::Prose,
-        }
-    }
 }
 
 #[derive(Debug, PartialEq)]
@@ -516,79 +450,138 @@ fn scan(
         installs: Vec::new(),
         outcomes: Vec::new(),
     };
-    let mut fences = Fences::default();
+    if first_line_is_front_matter(text) {
+        return None;
+    }
+    let layout = structural_spans(text.as_bytes(), TextFormat::Markdown, budget).ok()?;
+    let base = text.as_ptr() as usize;
+    let at_line_start = |span: &str| {
+        let offset = span.as_ptr() as usize - base;
+        offset == 0
+            || text.as_bytes()[offset - 1] == b'\n'
+            || (offset == '\u{feff}'.len_utf8() && text.starts_with('\u{feff}'))
+    };
     let mut section = false;
-    for (index, raw) in text.split('\n').take(last as usize).enumerate() {
-        let number = index as u32 + 1;
-        budget.charge_bytes(raw.len()).ok()?;
-        let raw = raw.trim_end_matches('\r');
-        let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
-        if (index == 0 && matches!(trimmed.trim_end(), "---" | "+++"))
-            || raw.contains("<!--")
-            || raw.contains("-->")
-            || trimmed.starts_with('<')
-        {
-            return None;
+    let mut previous = 0;
+    for span in &layout.live {
+        budget.charge_matches(1).ok()?;
+        let number = u32::try_from(span.line).ok()?;
+        if number > last {
+            break;
         }
-        let role = fences.advance(raw);
+        // Prose is the first live span of a line that starts the line, as before.
+        if number == previous || !at_line_start(span.text) {
+            continue;
+        }
+        previous = number;
         if number < first {
             continue;
         }
-        budget.charge_matches(1).ok()?;
-        if raw.len() > MAX_LINE_BYTES {
+        if span.text.len() > MAX_LINE_BYTES {
             return Some(Scanned::Over);
         }
-        match role {
-            LineRole::OutputOpening => found.outcomes.push(number),
-            LineRole::Command => found
-                .installs
-                .extend(installs(number, raw).unwrap_or_default()),
-            LineRole::Inert => {}
-            LineRole::Prose => {
-                if raw.starts_with("    ") || raw.starts_with('\t') || trimmed.starts_with('>') {
-                    continue;
-                }
-                if let Some(title) = heading(raw) {
-                    section = PREREQUISITE_HEADINGS
-                        .iter()
-                        .any(|tag| title.trim_end_matches(['s', ':']) == *tag);
-                    continue;
-                }
-                if !raw.contains("``") {
-                    for code in inline_code(raw) {
-                        budget.token().checkpoint().ok()?;
-                        found
-                            .installs
-                            .extend(installs(number, code).unwrap_or_default());
-                    }
-                }
-                let prose = raw
-                    .split(['`', '"', '\u{201c}', '\u{201d}'])
-                    .next()?
-                    .to_lowercase();
-                let w = words(&prose);
-                if !w.iter().any(|word| NEGATIONS.contains(word))
-                    && OUTCOME_CUES.iter().any(|cue| contains_cue(&w, cue))
-                {
-                    found.outcomes.push(number);
-                }
-                let listed = section
-                    && ["- ", "* ", "+ "]
-                        .iter()
-                        .any(|prefix| trimmed.starts_with(prefix));
-                if let Some(item) = prerequisite(number, &prose, listed, audience) {
-                    found.prerequisites.push(item);
-                }
-            }
+        if heading_section(span.text, &mut section) {
+            continue;
         }
-        if found.prerequisites.len() > MAX_FINDINGS
-            || found.installs.len() > MAX_FINDINGS
-            || found.outcomes.len() > MAX_FINDINGS
+        let prose = span
+            .text
+            .split(['"', '\u{201c}', '\u{201d}'])
+            .next()?
+            .to_lowercase();
+        let w = words(&prose);
+        if !w.iter().any(|word| NEGATIONS.contains(word))
+            && OUTCOME_CUES.iter().any(|cue| contains_cue(&w, cue))
         {
+            found.outcomes.push(number);
+        }
+        let listed = section
+            && ["- ", "* ", "+ "]
+                .iter()
+                .any(|prefix| span.text.trim_start().starts_with(prefix));
+        if let Some(item) = prerequisite(number, &prose, listed, audience) {
+            found.prerequisites.push(item);
+        }
+        if found.prerequisites.len() > MAX_FINDINGS || found.outcomes.len() > MAX_FINDINGS {
             return Some(Scanned::Over);
         }
     }
+    for operand in &layout.operands {
+        budget.charge_matches(1).ok()?;
+        let opener = u32::try_from(operand.line).ok()?;
+        match operand.kind {
+            OperandKind::Fence(FenceLanguage::Output) => {
+                let opener = opener.checked_sub(1)?;
+                if (first..=last).contains(&opener) {
+                    found.outcomes.push(opener);
+                }
+            }
+            OperandKind::Fence(_) => {
+                for (offset, raw) in operand.text.split('\n').enumerate() {
+                    budget.charge_matches(1).ok()?;
+                    let number = opener.checked_add(u32::try_from(offset).ok()?)?;
+                    if number > last {
+                        break;
+                    }
+                    if number < first {
+                        continue;
+                    }
+                    let raw = raw.trim_end_matches('\r');
+                    if raw.len() > MAX_LINE_BYTES {
+                        return Some(Scanned::Over);
+                    }
+                    found
+                        .installs
+                        .extend(installs(number, raw).unwrap_or_default());
+                    if found.installs.len() > MAX_FINDINGS {
+                        return Some(Scanned::Over);
+                    }
+                }
+            }
+            OperandKind::InlineCode => {
+                let number = opener;
+                if (first..=last).contains(&number)
+                    && !operand.text.is_empty()
+                    && !operand.text.contains('\n')
+                {
+                    found
+                        .installs
+                        .extend(installs(number, operand.text).unwrap_or_default());
+                    if found.installs.len() > MAX_FINDINGS {
+                        return Some(Scanned::Over);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    found.outcomes.sort_unstable();
+    if found.outcomes.len() > MAX_FINDINGS {
+        return Some(Scanned::Over);
+    }
     Some(Scanned::Found(found))
+}
+
+/// Records whether a heading opens a prerequisite section, and reports whether `line` was one.
+fn heading_section(line: &str, section: &mut bool) -> bool {
+    let Some(title) = heading(line) else {
+        return false;
+    };
+    *section = PREREQUISITE_HEADINGS
+        .iter()
+        .any(|tag| title.trim_end_matches(['s', ':']) == *tag);
+    true
+}
+
+/// A leading `---` or `+++` line opens front matter, which is not demo prose.
+fn first_line_is_front_matter(text: &str) -> bool {
+    let head = &text.as_bytes()[..text.len().min(MAX_LINE_BYTES)];
+    let end = head.iter().position(|byte| *byte == b'\n').unwrap_or(head.len());
+    str::from_utf8(&head[..end]).is_ok_and(|line| {
+        matches!(
+            line.trim_start_matches('\u{feff}').trim(),
+            "---" | "+++"
+        )
+    })
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -892,7 +885,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let Ok(Some(Some(fact))) = job
         .blocking(
             ScanLimits {
-                matches: MAX_SPAN_LINES,
+                matches: MAX_SCAN_STEPS,
                 bytes: MAX_FILE_BYTES as usize,
             },
             move |budget| prepare(&root_path, &doc, &observed, &audience, style, budget),

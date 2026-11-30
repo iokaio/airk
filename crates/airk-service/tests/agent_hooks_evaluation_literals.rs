@@ -55,9 +55,6 @@ crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|deplo
 crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|deploy/compose.private.yaml|3
 crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|deploy/compose.yaml|8
 crates/airk-service/src/service_runtime/agent_hooks/configuration/tests.rs|munarium|4
-crates/airk-service/src/service_runtime/agent_hooks/demo/tests.rs|askthefiles|1
-crates/airk-service/src/service_runtime/agent_hooks/demo/tests.rs|munarium|1
-crates/airk-service/src/service_runtime/agent_hooks/demo/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/diagnostic/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/diagnostic/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/diagnostic/tests.rs|servicewire|1

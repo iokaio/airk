@@ -96,7 +96,7 @@ fn run(
     let budget = ScanBudget::new(
         StopToken::new(cancel, None),
         ScanLimits {
-            matches: MAX_SPAN_LINES,
+            matches: MAX_SCAN_STEPS,
             bytes: MAX_FILE_BYTES as usize,
         },
     );
@@ -456,6 +456,14 @@ fn command_option_values_and_markup_examples_do_not_supply_installs_or_outcomes(
 }
 
 #[test]
+fn a_comment_or_a_span_sharing_a_line_with_markup_is_not_demo_evidence() {
+    let hidden = "# Demo\n\n<!--\n```text\nok\n```\n-->\n\nVisible prose.\n";
+    assert!(delivered(LAB, hidden, &["linux"]).is_none());
+    let shared = "# Demo\n\n`pip` You should see a result.\n";
+    assert!(delivered(LAB, shared, &["linux"]).is_none());
+}
+
+#[test]
 fn a_gapped_read_and_an_over_budget_prelude_do_not_supply_evidence() {
     let doc = "# Demo\n## Prerequisites\n- Configuration file.\nYou should see a result.";
     let root = worktree(LAB, doc);
@@ -506,18 +514,4 @@ fn excess_visible_outcomes_are_counted() {
         "{text}"
     );
     assert!(text.contains(", and 1 more"), "{text}");
-}
-
-#[test]
-fn module_source_has_no_evaluation_repository_literals() {
-    let source = include_str!("../demo.rs");
-    for word in [
-        "munarium",
-        "askthefiles",
-        "ServiceWire",
-        "halvard",
-        "Ollama",
-    ] {
-        assert!(!source.contains(word), "{word}");
-    }
 }
