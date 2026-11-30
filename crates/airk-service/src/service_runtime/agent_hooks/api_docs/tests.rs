@@ -117,12 +117,41 @@ fn finds_first_tag_and_keeps_tagged_and_current_reads_separate() {
     let read = observation(SOURCE, "pub stage_policy");
     let fact = resolve(&repo, "stage_policy", Some("v2.0.0"), read.clone()).unwrap();
     assert!(fact.contains("Source revision: v2.0.0 (verified file)."));
-    assert!(
-        fact.contains("wire.rs:6 — Earliest verified release containing the declaration: v1.10.0.")
-    );
+    assert!(fact.contains(
+        "wire.rs — Earliest verified release: BuildRequest.stage_policy at line 6 of v1.10.0."
+    ));
     assert!(resolve(&repo, "stage_policy", Some("v1.9.0"), read.clone()).is_none());
     install(&repo, &SOURCE.replace("WaitForAll", "WaitForSome"));
     assert!(resolve(&repo, "stage_policy", Some("v1.10.0"), read).is_none());
+}
+
+#[test]
+fn introduction_line_at_a_tag_is_never_a_live_anchor() {
+    let repo = Repo::new();
+    install(&repo, SOURCE);
+    repo.git(&["tag", "v1.2.0"]);
+
+    let moved = format!("{}{SOURCE}", "\n".repeat(10));
+    install(&repo, &moved);
+    let fact = resolve(
+        &repo,
+        "BuildRequest.stage_policy",
+        None,
+        observation(&moved, "pub stage_policy"),
+    )
+    .unwrap();
+
+    assert!(
+        fact.contains("wire.rs:16 — Rust declaration BuildRequest.stage_policy"),
+        "{fact}"
+    );
+    assert!(
+        fact.contains(
+            "wire.rs — Earliest verified release: BuildRequest.stage_policy at line 6 of v1.2.0."
+        ),
+        "{fact}"
+    );
+    assert!(!fact.contains("wire.rs:6"), "{fact}");
 }
 
 #[test]

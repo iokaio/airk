@@ -84,8 +84,14 @@ fn render(
     declaration.render_notes(text, path, style, scan)?;
     match revision.introduction {
         DeclarationIntroduction::Present { tag, line } => {
-            cite(text, path, Some(line), style)?;
-            text.literal(" — Earliest verified release containing the declaration: ")?;
+            cite(text, path, None, style)?;
+            text.literal(" — Earliest verified release: ")?;
+            text.push(&render_token(TokenKind::Identifier, &declaration.owner)?)?;
+            text.literal(".")?;
+            text.push(&render_token(TokenKind::Identifier, &declaration.field)?)?;
+            text.literal(" at line ")?;
+            text.push(&render_token(TokenKind::Value, &line.to_string())?)?;
+            text.literal(" of ")?;
             text.push(&render_token(TokenKind::Value, &tag)?)?;
             text.literal(".")?;
         }

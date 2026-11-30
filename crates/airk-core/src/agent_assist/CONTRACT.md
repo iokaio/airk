@@ -1609,12 +1609,21 @@ supported rename rules, literal or built-in defaults, enum labels and any
 fallback. It states omission, null and empty behavior only when determined
 from the supported declaration. It withholds arbitrary literals and
 excerpts. Transport behavior depends on the transport's own evidence. The
-source citation names the verified HEAD file or release tag.
+source citation names the verified HEAD file or release tag. Introduction
+evidence cites the path without a line anchor and gives the historical
+position as the declaration name, line number and tag. Line anchors require
+verified live bytes.
 
 A64's prompt permit installs a typed task slot. One gated resolution bounds
 the source and Git work. The guarded fact requires a rooted evidence receipt.
 Admission checks the slot ID and turn ticket and deduplicates within the
 worktree. Refused results leave the ordinary path available.
+
+Known exceptions: a busy resolution or late admission falls through and
+leaves the ordinary hook to report the outcome. Serde aliases leave decode
+behavior undetermined and are omitted from the displayed field and enum
+names. A missing intermediate tag blob leaves the introduction undetermined
+because this same-path reader cannot verify a historical rename or absence.
 
 `hooks.facts.apiDeclarations` defaults off and enters the A14 settings digest.
 The hook event and reply fields and persisted session format are unchanged.
