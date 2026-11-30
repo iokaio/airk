@@ -193,10 +193,10 @@ impl Reported {
     fn text(self) -> &'static str {
         match self {
             Self::Resolved => {
-                "Recorded witness: failed at the base and passed at the candidate. The receipt supports resolution under this witness."
+                "passed at the candidate. This reported pass supports resolution under this witness."
             }
             Self::Open => {
-                "Recorded witness: failed at the base and failed at the candidate. The finding remains open under this witness."
+                "failed at the candidate. This reported failure supports keeping the finding open under this witness."
             }
         }
     }
@@ -305,11 +305,10 @@ fn prepare(
             }
         }
         if let Some((path, outcome)) = outcome {
-            text.literal("\n")?;
-            text.literal(outcome.text())?;
-            text.literal(" Receipt ")?;
+            text.literal("\nThe receipt at ")?;
             text.push(&render_citation(path, None, style)?)?;
-            text.literal(".")?;
+            text.literal(" reports that the witness failed at the base and ")?;
+            text.literal(outcome.text())?;
         } else {
             text.literal(" Finding status unknown. A comparable recorded result is required.")?;
         }

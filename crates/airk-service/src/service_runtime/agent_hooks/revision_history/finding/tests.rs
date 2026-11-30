@@ -114,11 +114,13 @@ fn the_original_witness_can_support_resolution_after_source_moves() {
         fact.text()
             .contains("Candidate witness at tests/queue.rs:1.")
     );
-    assert!(
-        fact.text()
-            .contains("The receipt supports resolution under this witness.")
+    assert_eq!(
+        fact.text().lines().last(),
+        Some(concat!(
+            "The receipt at review/witness.json reports that the witness failed at the base and passed at the candidate. ",
+            "This reported pass supports resolution under this witness."
+        ))
     );
-    assert!(fact.text().contains("Receipt review/witness.json."));
     assert_eq!(fact.root(), repo.root().canonicalize().unwrap());
     assert!(!fact.text().contains("assert_eq!"));
     assert!(!fact.text().contains(WITNESS_SHA));
@@ -130,11 +132,13 @@ fn moving_and_reformatting_source_cannot_close_a_still_failing_witness() {
     let (base, head) = case(&repo, false, false);
     write(&repo, RECEIPT, &receipt(&base, &head, false).to_string());
     let fact = check(&repo, &request(&base, "HEAD"), WITNESS).unwrap();
-    assert!(
-        fact.text()
-            .contains("failed at the base and failed at the candidate.")
+    assert_eq!(
+        fact.text().lines().last(),
+        Some(concat!(
+            "The receipt at review/witness.json reports that the witness failed at the base and failed at the candidate. ",
+            "This reported failure supports keeping the finding open under this witness."
+        ))
     );
-    assert!(fact.text().contains("remains open under this witness"));
     assert!(!fact.text().contains("supports resolution"));
 }
 
