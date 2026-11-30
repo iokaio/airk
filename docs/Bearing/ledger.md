@@ -876,3 +876,5 @@ The coordinator confirmed the field is absent at `v1.4.0` and present at the pin
 - **Notes:** no workflow at the pin owns the release. The `server-1.4` checklist lists cosign signing, which conflicts with a maintainer decision that it is not required.
 
 Report: `artifacts/bearing/returns/N33-fixture-copilot-1.report.md` (`7B51AA13…`).
+
+**Dispatch — N32-fixture-copilot-1.** Copilot, dispatch `ctx_66ed062092eb`. Change-handoff fixture: base and head, matching receipts, a stale pass, the unfinished step, and unrelated edits.
