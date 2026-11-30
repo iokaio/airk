@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N38"
 switch = "hooks.facts.captionMeasures"
 # Caption measures (codex2 N38-b5838489).

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # N10 release parameters. Findings from target-claude3/reviews/N10-52f19b74.md (B1).
 case = "N10"
 switch = "hooks.facts.releaseParameters"

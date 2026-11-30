@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # N3 acceptance criteria. Findings from target-claude3/reviews/N3-cead088f.md (B1, B2)
 # and target-codex/reviews/N3-e96a278b.md (1-6).
 # Not representable as a dispatcher scenario:

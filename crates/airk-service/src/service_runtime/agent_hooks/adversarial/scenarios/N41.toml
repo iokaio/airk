@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N41"
 switch = "hooks.facts.dependencyUpgrade"
 # Dependency upgrade (claude3 N41-f48c5b54 B1; claude3 N41-eda2e38f reports no blockers). Not on

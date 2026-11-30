@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N12"
 switch = "hooks.facts.releaseNotes"
 # The claude3 review (N12-8e56f5ad) reports no release blockers. One guard for follow-up F2

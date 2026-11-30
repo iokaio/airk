@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N32"
 switch = "hooks.facts.changeHandoff"
 skip = "the only guard and the control need named branches; the runner builds tagged commits only"

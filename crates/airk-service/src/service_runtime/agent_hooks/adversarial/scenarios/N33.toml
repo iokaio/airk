@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N33"
 switch = "hooks.facts.releaseReadiness"
 # Release readiness (copilot N33-6fcbcb32 B1; claude3 N33-b5753d01 reports no blockers).

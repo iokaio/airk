@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # C4 dependency targets. Findings from target-claude/reviews/C4-8d6ef3e4.md (B1).
 case = "C4"
 switch = "hooks.facts.dependencyTargets"

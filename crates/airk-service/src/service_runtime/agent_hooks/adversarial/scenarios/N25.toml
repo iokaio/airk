@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N25"
 switch = "hooks.facts.measureDenominators"
 # Benchmark comparability (codex2 N25-6841a321). On feat/bearing after its narrow pass.

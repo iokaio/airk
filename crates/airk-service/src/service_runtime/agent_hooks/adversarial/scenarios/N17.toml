@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N17"
 switch = "hooks.facts.proseInvariants"
 # codex N17-3ed99cd5 #1 (replay purpose) and claude3 N17-c6d85310 B1 (commit trailer) are

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N21"
 switch = "hooks.facts.issueRouting"
 # Issue routing (claude2 N21-9e77ef0d, claude3 N21-9338a1e8). Not on feat/bearing.

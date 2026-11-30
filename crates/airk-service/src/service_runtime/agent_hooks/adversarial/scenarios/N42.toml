@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N42"
 switch = "hooks.facts.demoCheckpoints"
 # Demo checkpoints (codex N42-c5c3913c).

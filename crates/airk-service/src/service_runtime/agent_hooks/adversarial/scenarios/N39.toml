@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N39"
 switch = "hooks.facts.renderedAccessibility"
 # Rendered accessibility (codex2 N39-43175aae).

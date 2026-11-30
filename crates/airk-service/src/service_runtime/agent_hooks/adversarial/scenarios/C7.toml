@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # C7 diagnostic branches. Findings from target-claude3/reviews/C7-ca0706eb.md (B1-B6)
 # and target-codex/reviews/C7-30cc4505.md (1-9).
 # Not representable as a dispatcher scenario:

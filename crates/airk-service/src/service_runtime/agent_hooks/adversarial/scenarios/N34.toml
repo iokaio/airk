@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N34"
 switch = "hooks.facts.requirementObligations"
 # Requirement obligations (claude3 N34-15580856 B1-B3; codex N34-0731151d #2-#7). codex #1 is a

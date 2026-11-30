@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N35"
 switch = "hooks.facts.researchSources"
 # Research sources (codex N35-174d9dc8 on the first draft; codex2 N35-50b87edc on 50b87edc; the

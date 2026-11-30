@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # N4 rollout compatibility. Findings from target-codex2/reviews/N4-22ad464e.md (1-7).
 # Not representable as a dispatcher scenario: 5 (quadratic version scanning), a work bound.
 case = "N4"

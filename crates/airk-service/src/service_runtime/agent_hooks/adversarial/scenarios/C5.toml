@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # C5 persisted formats. Findings from target-claude3/reviews/C5-dafb64de.md (B1, B2).
 # A truncated search reply cannot be forced; the file-cap form of B1 is used.
 case = "C5"

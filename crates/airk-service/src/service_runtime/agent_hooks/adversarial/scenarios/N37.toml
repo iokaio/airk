@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N37"
 switch = "hooks.facts.speakerAttribution"
 # Speaker attribution (codex N37-5d56c0f3). #7 (cancellation during a long scan) cannot be timed

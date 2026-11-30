@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N22"
 switch = "hooks.facts.logCause"
 # Log cause (claude N22-0f712bc0, claude2 N22-1bf0d91b). Not on feat/bearing. The parity-fixture

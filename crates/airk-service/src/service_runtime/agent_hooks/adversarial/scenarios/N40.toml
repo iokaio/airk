@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N40"
 switch = "hooks.facts.reportReconciliation"
 # Report reconciliation (codex2 N40-a50528e4). Prompt shape follows the public request: two

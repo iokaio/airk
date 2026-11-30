@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N20"
 switch = "hooks.facts.profileConditionals"
 # The claude3 review (N20-80defac0) reports no release blockers. One guard for follow-up F1

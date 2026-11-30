@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # C1 named test execution. Findings from target-claude3/reviews/C1-8ee5e5a5.md (B1).
 case = "C1"
 switch = "hooks.facts.namedTestExecution"

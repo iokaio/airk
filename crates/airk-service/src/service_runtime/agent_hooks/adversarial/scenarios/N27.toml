@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N27"
 switch = "hooks.facts.decisionRationale"
 # Decision rationale (claude2 N27-deee905d; claude3 N27-8bff12c9 reports no blockers).

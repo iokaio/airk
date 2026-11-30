@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N15"
 switch = "hooks.facts.processBoundaries"
 # Architecture process boundaries (grok N15-ba9a3982). Not on feat/bearing.

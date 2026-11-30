@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # N9 resource bounds. Findings from target-claude/reviews/N9-29cd84b4.md (B1-B5).
 # Not representable as a dispatcher scenario: B1 (a composed public fixture), a
 # fixture-integrity finding.

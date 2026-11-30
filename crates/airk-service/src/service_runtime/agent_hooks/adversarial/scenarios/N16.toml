@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N16"
 switch = "hooks.facts.contributorPins"
 # Findings the schema cannot run here (named, not dropped):

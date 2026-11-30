@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N31"
 switch = "hooks.facts.optionEvidence"
 # Option evidence (codex N31-9f37804a; claude3 N31-5899d87f reports no blockers). In the train

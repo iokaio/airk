@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N29"
 switch = "hooks.facts.planPrerequisites"
 # Plan prerequisites (codex N29-6f59be86, codex2 N29-1daf0117; the narrow-pass and grok reviews

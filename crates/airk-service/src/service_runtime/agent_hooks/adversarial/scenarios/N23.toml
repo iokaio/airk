@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N23"
 switch = "hooks.facts.reviewSize"
 # The claude3 review (N23-99a21884) reports no release blockers, so this case has no scenarios.

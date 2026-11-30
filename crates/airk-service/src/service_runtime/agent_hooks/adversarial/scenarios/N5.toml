@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # N5 data sinks. Findings from target-codex2/reviews/N5-b38d3478.md (1-9) and
 # target-codex/reviews/N5-cbc2fbd8.md (1-3).
 # Not representable as a dispatcher scenario: b38 9 (per-stage budgets and an

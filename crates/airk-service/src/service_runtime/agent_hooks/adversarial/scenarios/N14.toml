@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N14"
 switch = "hooks.facts.runbookRecovery"
 # Runbook recovery (claude3 N14-6f1a8d7b). Not on feat/bearing; skipped until it lands.

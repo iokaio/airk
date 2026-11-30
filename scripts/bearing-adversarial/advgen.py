@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Small helpers to write adversarial scenario files. Usage: import from case scripts."""
 import json
 
@@ -68,7 +69,8 @@ class CaseFile:
         self.count += 1
 
     def write(self):
-        open(ROOT + self.case + ".toml", "w", encoding="utf-8", newline="").write("".join(self.parts))
+        contents = "# SPDX-License-Identifier: Apache-2.0\n" + "".join(self.parts)
+        open(ROOT + self.case + ".toml", "w", encoding="utf-8", newline="").write(contents)
         print(self.case, self.count, "scenarios")
 
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # C9 contention siblings. Findings from target-copilot/reviews/C9-0dd527dc.md (1);
 # target-claude3/reviews/C9-9d0a2614.md had no release blocker.
 case = "C9"

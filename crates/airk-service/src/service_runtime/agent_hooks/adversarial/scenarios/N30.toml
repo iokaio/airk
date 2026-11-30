@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N30"
 switch = "hooks.facts.testMatrix"
 # Test matrix (codex N30-bf067165, codex4 N30-0fea59d6). Not on feat/bearing. codex #1 is a

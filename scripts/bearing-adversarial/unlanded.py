@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 """Cases whose code is still in the integration queue. Their files carry the case's own
 switch, so the runner skips them as not landed until that switch is in the catalog."""
 import os

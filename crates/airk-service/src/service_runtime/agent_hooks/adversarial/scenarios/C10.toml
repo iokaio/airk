@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 # C10 reverted change. Findings from target-claude3/reviews/C10-e99ada86.md (B1, B2);
 # C10-dcf0ed7c.md had no release blocker.
 # Not representable as a dispatcher scenario: B2 (the restore recognizer changes other

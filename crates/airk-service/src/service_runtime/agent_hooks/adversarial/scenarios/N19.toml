@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N19"
 switch = "hooks.facts.termDefinitions"
 # Three codex2 reviews: cfb3a7db, ff3d9fb4 and f3d2cbb7. Findings that need an index reply

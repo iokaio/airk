@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N26"
 switch = "hooks.facts.supportSources"
 # Support sources (codex4 N26-a8c0a271; codex N26-ba8dc923 re-review: #2 and #7 remain).

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N28"
 switch = "hooks.facts.commandReceipts"
 skip = "no release blockers; a command-receipt control needs a captured Cargo run, which the runner cannot send"

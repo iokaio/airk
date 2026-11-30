@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: Apache-2.0
 case = "N18"
 switch = "hooks.facts.docLinks"
 # codex N18-73c2d8bf #1 is a replay-row finding with no dispatcher scenario. The claude3 review
