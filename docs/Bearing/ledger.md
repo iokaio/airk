@@ -1988,3 +1988,11 @@ C2 and C3 are migrated.
 - **Five seats were idle** after their native receipts, with no next start sent: Codex, Codex2, Claude, Claude2 and Claude3. Each now has an explicit start: Codex on the N1 fix and then N10, Codex2 on N20, Claude on N26, Claude2 on N25 and Claude3 on N37.
 - **Correction to the N1 revision decision.** Codex3's N32 migration `738e21c5` (native 31/31, Nextest 365/365) already adds `TokenKind::GitCommit(VerifiedCommitId)`. Its proof comes only from a decoded commit whose content hashes to the ID. This is the single typed path for verified commit IDs, and the separate `ResolvedRevision` is dropped. N1 stacks on `738e21c5` and renders only proven IDs. N32 is train input M14, ahead of M9–M12.
 - **M7 (N8/N19) and M8 (N40) were built before `35a15166`.** On the current head they fail Clippy (E0308: `TokenKind::Prose` now needs a declared phrase set). The guard stays unchanged. Copilot and Claude3 are rebasing them, rendering dynamic terms as `Identifier` or `Value`. The train checks M9–M12 for the same pattern and applies only the clean inputs. N13 (`44ae72ff`, Codex4, native 31/31) is M13. Codex4 has started N16.
+- **The Copilot seat has run out of its monthly quota** and has been stopped. Its queue is reassigned under the key-sealing rule: Grok sealed N6, N19, N30, N31 and N35, and Grok2 sealed N18.
+  - Claude2 rebases N8, N19 and N6 (train M7 and M10) onto the post-`35a15166` API first, then does N25 and N24, then N35.
+  - Claude3 takes N30 after N42.
+  - Codex4 takes N18 (new) after N41.
+  - Copilot2 shares the subscription; if it stops too, N31 moves to a Codex or Claude seat.
+- **C8 migrated** (`399f9a64`, native 31/31): train input M17. Its public prompt is restored to the verbatim fixture text. Because the parity row's `expected` changed with it, the train checks it against `extract_prompt` at the baseline `3677cef6` before accepting.
+- **N29** `728be936`: the grading rule is rewritten from the fixture. The implementation-shaped rule was a release blocker. The detector's limitation is recorded in A49. It is train input M15. N20 `80defac0` (Codex2) is M16, and N40 is replaced by `67c75450` (Claude3, rebased, native 31/31).
+- **N1** `a29619d8` uses N32's `GitCommit(VerifiedCommitId)` and replaces M6, after M14. Native 31/31.
