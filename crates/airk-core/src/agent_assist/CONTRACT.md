@@ -1027,6 +1027,36 @@ render is omitted, and a finding that cannot render is dropped whole. Admission
 takes only the `VerifiedFact` and rechecks the slot id. The document line
 citation keeps the established `` `path`:line `` form.
 
+Narrow pass (Codex2 review of `af2ee232`). Each change refuses rather than
+guesses:
+- **Helper binding.** A helper default counts only when the helper is defined
+  once as `fn helper(key, fallback, ..)`, every `env::var`/`env::var_os` read in
+  its body takes exactly its first parameter, its second parameter is used, and
+  its body holds no raw string. A quoted name whose only occurrence lies in a
+  raw string literal is not a live read.
+- **Source listing.** The listing refuses an unreadable entry, a link, an entry
+  that is neither file nor directory, and a directory whose canonical path is
+  not its own place under the root. Every listed directory is listed again just
+  before verification; any added, removed or replaced entry refuses the fact.
+- **Markdown visibility.** A fence closes only on the same character, at least
+  as long, with nothing after it. Headings inside fences or comments do not take
+  part in the released-version ancestor walk.
+- **Qualifier polarity and binding.** A fail-closed line with a negation (not,
+  never, no longer, no, `n't`) or the word unstable refuses the row; "stable"
+  counts only as a whole word. A `NAME=value requires TARGET` message counts
+  only when it is returned as an error (`return Err(`, `Err(`, `bail!(`,
+  `anyhow!(`) directly under an `if` guard; otherwise the row is refused.
+- **Bounded rescans.** Each lookup, helper check and prefix probe charges one
+  unit per source file and per 4 KiB and checks cancellation per file, within a
+  400,000-unit lookup allowance.
+
+Recorded exceptions: the guard above a requirement message is not proved to
+test the same values; a helper that reaches the environment through another
+helper is not followed; a directory replaced and restored between the two
+listings is not detected; and the source listing uses path names checked by
+canonical path rather than pinned directory handles, because the shared
+evidence reader has no rooted listing.
+
 ## Decision A21: invocation-only command receipts (Bearing 1A receipts)
 
 `hooks.facts.commandReceipts` is a global switch, off by default, in the

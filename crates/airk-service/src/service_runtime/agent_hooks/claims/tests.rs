@@ -48,7 +48,7 @@ fn run(root: &Path, returned: &[Observation], stop: &AtomicBool) -> Option<Strin
     let shown = Shown { style: CitationStyle::Code, prefix: true, limit: 8192 };
     let budget = ScanBudget::new(
         StopToken::new(stop, None),
-        ScanLimits { matches: MAX_ENTRIES + MAX_FILES + 64, bytes: MAX_TOTAL_BYTES as usize },
+        limits(),
     );
     prepare(root, &shown, returned, &budget).map(VerifiedFact::into_text)
 }
@@ -409,8 +409,8 @@ fn a_cancelled_row_check_proves_nothing() {
     )];
     let row = row("| `ACME_WAIT_SECS` | 10 | n |", 1).unwrap();
     let (idle, stopped) = (AtomicBool::new(false), AtomicBool::new(true));
-    assert_eq!(check_row(&row, &sources, StopToken::new(&idle, None)).len(), 1);
-    assert!(check_row(&row, &sources, StopToken::new(&stopped, None)).is_empty());
+    assert_eq!(check_row(&row, &sources, &ScanBudget::new(StopToken::new(&idle, None), ScanLimits { matches: MAX_LOOKUP_WORK, bytes: 1 })).len(), 1);
+    assert!(check_row(&row, &sources, &ScanBudget::new(StopToken::new(&stopped, None), ScanLimits { matches: MAX_LOOKUP_WORK, bytes: 1 })).is_empty());
 }
 
 #[test]
@@ -421,4 +421,107 @@ fn comments_are_masked_without_moving_offsets() {
     assert_eq!(masked.lines().count(), text.lines().count());
     assert!(!masked.contains('x') && !masked.contains("b\n") && !masked.contains("end"));
     assert!(masked.contains("/// doc") && masked.contains("\"// not\"") && masked.contains('d'));
+}
+
+fn limits() -> ScanLimits {
+    ScanLimits { matches: MAX_ENTRIES * 2 + MAX_FILES + 64 + MAX_LOOKUP_WORK, bytes: MAX_TOTAL_BYTES as usize }
+}
+
+#[test]
+fn a_helper_must_read_the_same_key_and_use_its_fallback() {
+    let finding = |config: &str| {
+        let tree = worktree();
+        put(tree.path(), CONFIG, config);
+        check(tree.path(), &[whole(README)]).is_some_and(|got| got.contains("ACME_STORE: documented"))
+    };
+    assert!(finding(CONFIG_SOURCE));
+    // A helper that reads another variable and returns a fixed value does not bind the key.
+    let other = CONFIG_SOURCE.replace(
+        "std::env::var(key).unwrap_or_else(|_| default.to_string())",
+        "let _ = std::env::var(\"ENABLE_LOGS\"); \"memory\".to_string()",
+    );
+    assert!(!finding(&other));
+    // A helper that ignores its fallback does not bind it either.
+    let ignored = CONFIG_SOURCE.replace(
+        "std::env::var(key).unwrap_or_else(|_| default.to_string())",
+        "std::env::var(key).unwrap_or_else(|_| String::new())",
+    );
+    assert!(!finding(&ignored));
+}
+
+#[test]
+fn a_name_inside_a_raw_string_is_not_a_live_read() {
+    let idle = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&idle, None), limits());
+    let live = format!("{HELPERS}\nfn f() {{ number(\"ACME_X_SECS\", 30); }}\n");
+    let raw = format!("{HELPERS}\nfn f() {{ let s = r#\"number(\"ACME_X_SECS\", 30)\"#; }}\n");
+    assert!(lookup(&[(CONFIG.to_owned(), live)], "ACME_X_SECS", &budget).is_some());
+    assert!(lookup(&[(CONFIG.to_owned(), raw.clone())], "ACME_X_SECS", &budget).is_none());
+    assert!(in_raw_string(&raw, raw.find("ACME_X_SECS").unwrap()));
+}
+
+#[test]
+fn fences_close_only_on_a_matching_marker_and_hide_their_headings() {
+    let table = "| Var | Default | Purpose |\n|---|---|---|\n| `ACME_STORE` | `postgres` | x |\n";
+    let finds = |doc: &str| {
+        let tree = worktree();
+        put(tree.path(), DOC, doc);
+        check(tree.path(), &[whole(doc)]).is_some_and(|got| got.contains("ACME_STORE: documented"))
+    };
+    assert!(finds(&format!("# Server\n\n## Configuration\n\n{table}")));
+    // A shorter inner fence does not close a four-backtick example.
+    assert!(!finds(&format!("# Server\n\n## Configuration\n\n````md\n```\n{table}````\n")));
+    // A heading inside an earlier fence does not hide the released-version heading above it.
+    assert!(!finds(&format!("# Server\n\n## 1.2.0\n\n```\n## Notes\n```\n\n{table}")));
+}
+
+#[test]
+fn a_negated_or_unbound_qualifier_refuses_the_row() {
+    let finds = |readme: &str, config: &str| {
+        let tree = worktree();
+        put(tree.path(), DOC, readme);
+        put(tree.path(), CONFIG, config);
+        check(tree.path(), &[whole(readme)]).is_some_and(|got| got.contains("ACME_STORE: documented"))
+    };
+    assert!(finds(README, CONFIG_SOURCE));
+    let negated = README.replace(
+        "The contract is stable; unset-but-required vars fail closed at startup:",
+        "The policy is unstable and does not fail closed:",
+    );
+    assert!(!finds(&negated, CONFIG_SOURCE));
+    // A requirement stated only in an example string, not a guarded error, is not established.
+    let example = CONFIG_SOURCE.replace(
+        "return Err(\"ACME_STORE=postgres requires ACME_DATABASE_URL\".into());",
+        "let _example = \"ACME_STORE=postgres requires ACME_DATABASE_URL\";",
+    );
+    assert!(!finds(README, &example));
+}
+
+#[test]
+fn a_listing_that_changes_after_the_scan_is_not_the_evidence() {
+    let tree = worktree();
+    let stop = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&stop, None), limits());
+    let mut files = Evidence::open(
+        tree.path(),
+        budget.token(),
+        ReadLimits { files: MAX_FILES, file_bytes: MAX_FILE_BYTES, total_bytes: MAX_TOTAL_BYTES },
+    )
+    .unwrap();
+    let (found, listing) = sources(&mut files, &budget, "server").unwrap();
+    assert!(found.iter().any(|(path, _)| path == CONFIG));
+    assert!(unchanged(files.root(), &listing, &budget));
+    put(tree.path(), "server/src/app/src/second.rs", "fn env_or(key: &str, default: &str) {}\n");
+    assert!(!unchanged(files.root(), &listing, &budget));
+}
+
+#[test]
+fn source_rescans_are_charged_and_stop_with_the_budget() {
+    let sources = vec![(CONFIG.to_owned(), format!("{HELPERS}\nfn f() {{ number(\"ACME_X_SECS\", 30); }}\n"))];
+    let stop = AtomicBool::new(false);
+    let starved = ScanBudget::new(StopToken::new(&stop, None), ScanLimits { matches: 1, bytes: 1 });
+    assert!(lookup(&sources, "ACME_X_SECS", &starved).is_none());
+    let stopped = AtomicBool::new(true);
+    let cancelled = ScanBudget::new(StopToken::new(&stopped, None), limits());
+    assert!(lookup(&sources, "ACME_X_SECS", &cancelled).is_none());
 }

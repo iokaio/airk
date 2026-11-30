@@ -21,14 +21,16 @@
 //! Output holds paths, lines, short names and values, never source or prose excerpts or a commit.
 //! A path, name or value that looks like a credential drops the claim.
 
-use super::budget::{Resolution, ScanBudget, ScanLimits, StopToken};
+use super::budget::{Resolution, ScanBudget, ScanLimits};
+#[cfg(test)]
+use super::budget::StopToken;
 use super::evidence::{Evidence, ReadLimits};
 use super::render::{CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::session::TaskKind;
 use airk_core::agent_assist::{hook::Observation, secret_marker, settings::AssistSettings};
 use airk_core::identity::framed_digest;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
@@ -42,6 +44,8 @@ const MAX_FILES: usize = 400;
 const MAX_ENTRIES: usize = 4_000;
 const MAX_DEPTH: usize = 8;
 const MAX_MISMATCHES: usize = 6;
+/// Charges for rescanning loaded sources during lookups: one per file plus one per 4 KiB.
+const MAX_LOOKUP_WORK: usize = 400_000;
 const SKIPPED_DIRECTORIES: [&str; 8] = [
     "target",
     "node_modules",
@@ -113,39 +117,68 @@ fn env_name(name: &str) -> bool {
         && !SECRET_SEGMENTS.iter().any(|segment| name.contains(segment))
 }
 
-/// Non-test Rust sources below `base`, with test items blanked so line numbers hold. Names are
-/// listed from the folder under the entry budget and every file is read through `files`; a source
-/// file that qualifies but cannot be read leaves the whole set unresolved.
-fn sources(files: &mut Evidence<'_>, budget: &ScanBudget<'_>, base: &str) -> Option<Vec<(String, String)>> {
-    let start = if base.is_empty() {
-        files.root().to_path_buf()
-    } else {
-        if !safe_path(base) {
+/// Each listed directory's entries: name and whether it is a directory.
+type Listing = BTreeMap<String, Vec<(String, bool)>>;
+
+/// One directory's entries under the worktree. An unreadable entry, a link, an entry that is
+/// neither a file nor a directory, or a directory that does not resolve to its own place under the
+/// root refuses the listing (A20).
+fn list(root: &Path, relative: &str, budget: &ScanBudget<'_>) -> Option<Vec<(String, bool)>> {
+    let directory = relative
+        .split('/')
+        .filter(|part| !part.is_empty())
+        .fold(root.to_path_buf(), |path, part| path.join(part));
+    let meta = std::fs::symlink_metadata(&directory).ok()?;
+    if !meta.is_dir() || meta.file_type().is_symlink() {
+        return None;
+    }
+    if std::fs::canonicalize(&directory).ok()? != directory {
+        return None;
+    }
+    let mut out = Vec::new();
+    for entry in budget.iter(std::fs::read_dir(&directory).ok()?) {
+        let entry = entry.ok()?.ok()?;
+        let kind = entry.file_type().ok()?;
+        let name = entry.file_name().into_string().ok()?;
+        if kind.is_symlink() {
+            return None;
+        } else if kind.is_dir() {
+            out.push((name, true));
+        } else if kind.is_file() {
+            out.push((name, false));
+        } else {
             return None;
         }
-        files.root().join(base)
-    };
+    }
+    out.sort();
+    Some(out)
+}
+
+/// Non-test Rust sources below `base`, with test items blanked so line numbers hold, and the
+/// listing they came from. Names are listed from the folder under the entry budget and every file
+/// is read through `files`; a source file that qualifies but cannot be read, or a listing that
+/// cannot be completed, leaves the whole set unresolved.
+fn sources(
+    files: &mut Evidence<'_>,
+    budget: &ScanBudget<'_>,
+    base: &str,
+) -> Option<(Vec<(String, String)>, Listing)> {
+    if !base.is_empty() && !safe_path(base) {
+        return None;
+    }
+    let root = files.root().to_path_buf();
     let mut found = Vec::new();
-    let mut pending = vec![(start, base.to_owned(), 0usize)];
-    while let Some((directory, relative, depth)) = pending.pop() {
-        let names = std::fs::read_dir(&directory).ok()?.filter_map(Result::ok);
-        let mut listing = Vec::new();
-        for entry in budget.iter(names) {
-            listing.push(entry.ok()?);
-        }
-        listing.sort_by_key(|entry| entry.file_name());
-        for entry in listing {
-            let (Ok(kind), Some(name)) = (entry.file_type(), entry.file_name().to_str().map(str::to_owned))
-            else {
-                continue;
-            };
+    let mut listing = Listing::new();
+    let mut pending = vec![(base.to_owned(), 0usize)];
+    while let Some((relative, depth)) = pending.pop() {
+        let entries = list(&root, &relative, budget)?;
+        for (name, is_dir) in &entries {
             let child = if relative.is_empty() { name.clone() } else { format!("{relative}/{name}") };
-            if kind.is_dir() {
+            if *is_dir {
                 if depth < MAX_DEPTH && !name.starts_with('.') && !SKIPPED_DIRECTORIES.contains(&name.as_str()) {
-                    pending.push((entry.path(), child, depth + 1));
+                    pending.push((child, depth + 1));
                 }
-            } else if kind.is_file()
-                && name.ends_with(".rs")
+            } else if name.ends_with(".rs")
                 && name != "tests.rs"
                 && !name.ends_with("_tests.rs")
                 && !name.ends_with("_test.rs")
@@ -155,9 +188,45 @@ fn sources(files: &mut Evidence<'_>, budget: &ScanBudget<'_>, base: &str) -> Opt
                 found.push((child, blank_tests(&mask_comments(&text))));
             }
         }
+        listing.insert(relative, entries);
     }
     found.sort();
-    Some(found)
+    Some((found, listing))
+}
+
+/// Whether every listed directory still lists the same entries.
+fn unchanged(root: &Path, listing: &Listing, budget: &ScanBudget<'_>) -> bool {
+    listing
+        .iter()
+        .all(|(relative, entries)| list(root, relative, budget).as_ref() == Some(entries))
+}
+
+/// Whether byte `at` lies inside a raw string literal (`r"..."`, `r#"..."#`, `br"..."`).
+fn in_raw_string(text: &str, at: usize) -> bool {
+    let b = text.as_bytes();
+    let mut i = 0;
+    while i < b.len() && i < at {
+        let starts = b[i] == b'r'
+            && (i == 0 || !(b[i - 1].is_ascii_alphanumeric() || b[i - 1] == b'_') || b[i - 1] == b'b' && (i < 2 || !b[i - 2].is_ascii_alphanumeric()));
+        if starts {
+            let hashes = b[i + 1..].iter().take_while(|c| **c == b'#').count();
+            if b.get(i + 1 + hashes) == Some(&b'"') {
+                let open = i + 2 + hashes;
+                let close: Vec<u8> = std::iter::once(b'"').chain(std::iter::repeat_n(b'#', hashes)).collect();
+                let end = b[open..]
+                    .windows(close.len())
+                    .position(|w| w == close.as_slice())
+                    .map_or(b.len(), |p| open + p + close.len());
+                if at >= open && at < end {
+                    return true;
+                }
+                i = end;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Block comments and trailing or full-line `//` comments replaced by spaces, so offsets and
@@ -330,12 +399,15 @@ fn evaluate(expr: &str, file: &str) -> Option<(u64, bool)> {
         .map(|value| (value, false))
 }
 
-/// Whether `callee` is a function defined once in non-test code whose body reads the process
-/// environment.
-fn reads_environment(sources: &[(String, String)], callee: &str) -> bool {
+/// Whether `callee` is defined once in non-test code as `fn callee(key, fallback, ..)` whose body
+/// reads the process environment only for its first parameter and uses its second as a value,
+/// with no raw string literal. Scanning charges the budget and checks cancellation per file.
+fn reads_environment(sources: &[(String, String)], callee: &str, budget: &ScanBudget<'_>) -> Option<bool> {
     let definition = format!("fn {callee}");
     let mut defined: Vec<&str> = Vec::new();
-    for (_, text) in sources {
+    for entry in budget.iter(sources) {
+        let (_, text) = entry.ok()?;
+        budget.charge_matches(text.len() / 4096).ok()?;
         for (at, _) in text.match_indices(&definition) {
             let after = text[at + definition.len()..].chars().next();
             let before = text[..at].chars().next_back();
@@ -345,10 +417,33 @@ fn reads_environment(sources: &[(String, String)], callee: &str) -> bool {
         }
     }
     let [body] = defined.as_slice() else {
-        return false;
+        return Some(false);
+    };
+    let Some(params) = body.find('(') else {
+        return Some(false);
+    };
+    let mut names = Vec::new();
+    let mut rest = &body[params + 1..];
+    loop {
+        let item = argument(rest);
+        let name = item.split(':').next().unwrap_or("").trim();
+        let name = name.strip_prefix("mut ").unwrap_or(name).trim();
+        if !name.is_empty() {
+            names.push(name);
+        }
+        let Some(next) = rest[item.len()..].trim_start().strip_prefix(',') else {
+            break;
+        };
+        rest = next;
+        if names.len() > 4 {
+            break;
+        }
+    }
+    let (Some(key), Some(fallback)) = (names.first().copied(), names.get(1).copied()) else {
+        return Some(false);
     };
     let Some(open) = body.find('{') else {
-        return false;
+        return Some(false);
     };
     let mut depth = 0i64;
     let mut end = body.len();
@@ -365,23 +460,54 @@ fn reads_environment(sources: &[(String, String)], callee: &str) -> bool {
             _ => {}
         }
     }
-    body[open..end].contains("env::var(") || body[open..end].contains("env::var_os(")
+    let inner = &body[open..end];
+    if (0..inner.len()).any(|at| in_raw_string(inner, at)) {
+        return Some(false);
+    }
+    let word = |text: &str, name: &str| {
+        text.match_indices(name).any(|(at, _)| {
+            let before = text[..at].chars().next_back();
+            let after = text[at + name.len()..].chars().next();
+            before.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+                && after.is_none_or(|c| !(c.is_alphanumeric() || c == '_'))
+        })
+    };
+    let mut reads = 0;
+    for (at, _) in inner.match_indices("env::var") {
+        let tail = &inner[at + "env::var".len()..];
+        let Some(args) = tail.strip_prefix('(').or_else(|| tail.strip_prefix("_os(")) else {
+            continue;
+        };
+        let read = argument(args).trim_start_matches('&');
+        if read != key {
+            return Some(false);
+        }
+        reads += 1;
+    }
+    Some(reads > 0 && word(inner, fallback))
 }
 
 /// The one exact quoted occurrence of `name` outside test code and comments, read as an
 /// environment default through a verified shape, and its default.
-fn lookup(sources: &[(String, String)], name: &str, token: StopToken<'_>) -> Option<Site> {
+fn lookup(sources: &[(String, String)], name: &str, budget: &ScanBudget<'_>) -> Option<Site> {
     let quoted = format!("\"{name}\"");
-    let mut hits = sources.iter().flat_map(|(path, text)| {
-        text.match_indices(&quoted)
-            .filter(|(at, _)| {
-                let start = text[..*at].rfind('\n').map_or(0, |n| n + 1);
-                !text[start..*at].trim_start().starts_with("//")
-            })
-            .map(move |(at, _)| (path, text, at))
-    });
-    let (path, text, at) = hits.next()?;
-    if hits.next().is_some() || token.checkpoint().is_err() {
+    let mut hits = Vec::new();
+    for entry in budget.iter(sources) {
+        let (path, text) = entry.ok()?;
+        budget.charge_matches(text.len() / 4096).ok()?;
+        for (at, _) in text.match_indices(&quoted) {
+            let start = text[..at].rfind('\n').map_or(0, |n| n + 1);
+            if !text[start..at].trim_start().starts_with("//") {
+                hits.push((path, text, at));
+            }
+            if hits.len() > 1 {
+                return None;
+            }
+        }
+    }
+    let [(path, text, at)] = <[_; 1]>::try_from(hits).ok()?;
+    // A name inside a raw string literal is not a live read.
+    if in_raw_string(text, at) {
         return None;
     }
     let before = text[..at].trim_end();
@@ -404,7 +530,7 @@ fn lookup(sources: &[(String, String)], name: &str, token: StopToken<'_>) -> Opt
         frozen: None,
     };
     if let Some(after) = rest.strip_prefix(',') {
-        if direct || function == "var" || !reads_environment(sources, function) {
+        if direct || function == "var" || !reads_environment(sources, function, budget)? {
             return None;
         }
         let arg = argument(after);
@@ -436,6 +562,9 @@ fn lookup(sources: &[(String, String)], name: &str, token: StopToken<'_>) -> Opt
             let mut parts: Vec<&str> = constant.split("::").collect();
             let (const_name, owner) = (parts.pop()?, parts.pop()?);
             let header = format!("impl {owner} {{");
+            budget
+                .charge_matches(sources.iter().map(|(_, t)| 1 + t.len() / 4096).sum())
+                .ok()?;
             let mut owners = sources.iter().flat_map(|(p, t)| {
                 t.match_indices(&header).map(move |(at, _)| (p, t, at))
             });
@@ -601,14 +730,18 @@ fn has_version(text: &str) -> bool {
 }
 
 /// A claim under a released version's heading, or scoped by a word such as "since", is historical.
-fn release_scoped(lines: &[&str], index: usize) -> bool {
+/// Headings inside fences or comments do not count.
+fn release_scoped(lines: &[&str], hidden: &[bool], index: usize) -> bool {
     let own = format!(" {} ", lines[index].to_ascii_lowercase());
     if SCOPING_WORDS.iter().any(|word| own.contains(word)) {
         return true;
     }
     // Every ancestor heading counts, not only the nearest one.
     let mut level = usize::MAX;
-    for line in lines[..index].iter().rev() {
+    for (at, line) in lines[..index].iter().enumerate().rev() {
+        if hidden[at] {
+            continue;
+        }
         let depth = line.bytes().take_while(|b| *b == b'#').count();
         if depth == 0 || !line.as_bytes().get(depth).is_some_and(u8::is_ascii_whitespace) || depth >= level {
             continue;
@@ -621,19 +754,45 @@ fn release_scoped(lines: &[&str], index: usize) -> bool {
     false
 }
 
-/// Lines inside fenced code blocks or HTML comments never state a current claim.
+/// A fence marker: its character and length, at least three.
+fn fence_of(trimmed: &str) -> Option<(u8, usize)> {
+    let c = *trimmed.as_bytes().first()?;
+    if c != b'`' && c != b'~' {
+        return None;
+    }
+    let n = trimmed.bytes().take_while(|b| *b == c).count();
+    (n >= 3).then_some((c, n))
+}
+
+/// Lines inside fenced code blocks or HTML comments never state a current claim. A fence closes
+/// only on the same character, at least as long, with nothing after it.
 fn hidden_lines(lines: &[&str]) -> Vec<bool> {
     let mut hidden = Vec::with_capacity(lines.len());
-    let (mut fence, mut comment) = (false, false);
+    let (mut fence, mut comment): (Option<(u8, usize)>, bool) = (None, false);
     for line in lines {
         let trimmed = line.trim_start();
-        if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
-            fence = !fence;
-            hidden.push(true);
-            continue;
+        match fence {
+            None => {
+                if !comment && let Some(open) = fence_of(trimmed) {
+                    fence = Some(open);
+                    hidden.push(true);
+                    continue;
+                }
+            }
+            Some((c, n)) => {
+                if let Some((close, length)) = fence_of(trimmed)
+                    && close == c
+                    && length >= n
+                    && trimmed[length..].trim().is_empty()
+                {
+                    fence = None;
+                }
+                hidden.push(true);
+                continue;
+            }
         }
         let was = comment;
-        if !fence {
+        {
             if trimmed.contains("<!--") && !trimmed.contains("-->") {
                 comment = true;
             }
@@ -641,7 +800,7 @@ fn hidden_lines(lines: &[&str]) -> Vec<bool> {
                 comment = false;
             }
         }
-        hidden.push(fence || was || comment || trimmed.starts_with("<!--"));
+        hidden.push(was || comment || trimmed.starts_with("<!--"));
     }
     hidden
 }
@@ -655,7 +814,7 @@ fn recognize(doc: &str, seen: &BTreeSet<u32>) -> Vec<Claim> {
         if claims.len() >= 24 {
             break;
         }
-        if !seen.contains(&number) || hidden[index] || release_scoped(&lines, index) {
+        if !seen.contains(&number) || hidden[index] || release_scoped(&lines, &hidden, index) {
             continue;
         }
         let lower = line.to_ascii_lowercase();
@@ -731,8 +890,13 @@ struct Mismatch {
 }
 
 /// The mismatching names of one row; empty when every default is correct or unverifiable.
-fn check_row(row: &Row, sources: &[(String, String)], token: StopToken<'_>) -> Vec<Mismatch> {
-    let named = |name: &str| sources.iter().any(|(_, t)| t.contains(&format!("\"{name}\"")));
+fn check_row(row: &Row, sources: &[(String, String)], budget: &ScanBudget<'_>) -> Vec<Mismatch> {
+    let named = |name: &str| {
+        budget
+            .charge_matches(sources.iter().map(|(_, t)| 1 + t.len() / 4096).sum())
+            .is_ok()
+            && sources.iter().any(|(_, t)| t.contains(&format!("\"{name}\"")))
+    };
     let names: Vec<String> = if row.names.len() == 1 {
         row.names.clone()
     } else {
@@ -749,10 +913,10 @@ fn check_row(row: &Row, sources: &[(String, String)], token: StopToken<'_>) -> V
     };
     let mut found = Vec::new();
     for (name, claimed) in names.iter().zip(&row.claimed) {
-        if token.checkpoint().is_err() {
+        if budget.token().checkpoint().is_err() {
             return Vec::new();
         }
-        let Some(site) = lookup(sources, name, token) else {
+        let Some(site) = lookup(sources, name, budget) else {
             continue;
         };
         if same_default(claimed, &site.actual) == Some(false)
@@ -792,12 +956,14 @@ impl Qualifiers {
     }
 }
 
+/// The scope a correction must keep, or `None` when a nearby qualifier's polarity or binding cannot
+/// be established and the row is refused (A20).
 fn row_qualifiers(
     row: &Row,
     lines: &[&str],
     found: &[Mismatch],
     sources: &[(String, String)],
-) -> Vec<Keep> {
+) -> Option<Vec<Keep>> {
     let mut kept = Qualifiers(Vec::new());
     if !row.allowed.is_empty() {
         kept.add(Keep::Allowed(row.allowed.clone()));
@@ -846,7 +1012,17 @@ fn row_qualifiers(
         let l = l.to_ascii_lowercase();
         l.contains("fail closed") || l.contains("fails closed")
     }) {
-        let stable = text.to_ascii_lowercase().contains("stable");
+        let lower = format!(" {} ", text.to_ascii_lowercase());
+        // A negated or unstable statement reverses the qualifier: refuse rather than keep it.
+        if [" not ", "n't ", " never ", " no longer ", "unstable", " no "]
+            .iter()
+            .any(|word| lower.contains(word))
+        {
+            return None;
+        }
+        let stable = lower
+            .split(|c: char| !c.is_ascii_alphanumeric())
+            .any(|word| word == "stable");
         kept.add(Keep::FailClosed { stable, line: *at as u32 + 1 });
     }
     for item in found {
@@ -860,6 +1036,15 @@ fn row_qualifiers(
         for (offset, line) in source_lines.iter().enumerate().skip(from.saturating_sub(1)).take(16) {
             let Some(at) = line.find(&marker) else { continue };
             let Some(req) = line[at..].find(" requires ") else { continue };
+            // Only an error returned under a guard states a requirement; a message elsewhere
+            // (an example or an unused diagnostic) refuses the row.
+            let returned = ["return Err(", "bail!(", "Err(", "anyhow!("]
+                .iter()
+                .any(|form| line[..at].contains(form));
+            let guarded = offset > 0 && source_lines[offset - 1].trim_start().starts_with("if ");
+            if !(returned && guarded) {
+                return None;
+            }
             let value: String = line[at + marker.len()..at + req]
                 .chars()
                 .take_while(|c| c.is_ascii_alphanumeric() || "_.-".contains(*c))
@@ -891,7 +1076,7 @@ fn row_qualifiers(
             kept.add(Keep::Frozen { path: path.clone(), line });
         }
     }
-    kept.0
+    Some(kept.0)
 }
 
 fn numbers(version: &str) -> Option<[u64; 3]> {
@@ -1011,7 +1196,7 @@ fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBu
     }
     let doc_dir = doc_path.rsplit_once('/').map_or("", |(d, _)| d).to_owned();
     let lines: Vec<&str> = doc.lines().collect();
-    let mut found_sources: Option<Vec<(String, String)>> = None;
+    let mut found_sources: Option<(Vec<(String, String)>, Listing)> = None;
     for claim in &claims {
         token.checkpoint().ok()?;
         if count >= MAX_MISMATCHES {
@@ -1023,13 +1208,15 @@ fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBu
                     let base = source_base(&mut files, &doc_dir)?;
                     found_sources = Some(sources(&mut files, budget, &base)?);
                 }
-                let found_sources = found_sources.as_ref()?;
-                let found = check_row(row, found_sources, token);
+                let found_sources = &found_sources.as_ref()?.0;
+                let found = check_row(row, found_sources, budget);
                 token.checkpoint().ok()?;
                 if found.is_empty() {
                     continue;
                 }
-                let kept = row_qualifiers(row, &lines, &found, found_sources);
+                let Some(kept) = row_qualifiers(row, &lines, &found, found_sources) else {
+                    continue;
+                };
                 let mut findings = Vec::new();
                 for item in found.into_iter().take(MAX_MISMATCHES - count) {
                     findings.push(Finding {
@@ -1117,6 +1304,12 @@ fn prepare(root: &Path, shown: &Shown, returned: &[Observation], budget: &ScanBu
         written += 1;
     }
     if written == 0 {
+        return None;
+    }
+    // A directory that gained, lost or replaced an entry since it was listed is not the evidence.
+    if let Some((_, listing)) = &found_sources
+        && !unchanged(files.root(), listing, budget)
+    {
         return None;
     }
     text.finish(files.verify_cited(root)?)
@@ -1272,7 +1465,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let Ok(Some(prepared)) = job
         .blocking(
-            ScanLimits { matches: MAX_ENTRIES + MAX_FILES + 64, bytes: MAX_TOTAL_BYTES as usize },
+            ScanLimits { matches: MAX_ENTRIES * 2 + MAX_FILES + 64 + MAX_LOOKUP_WORK, bytes: MAX_TOTAL_BYTES as usize },
             move |budget| prepare(&root_path, &shown, &returned, budget),
         )
         .await
