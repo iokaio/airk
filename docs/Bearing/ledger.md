@@ -671,7 +671,7 @@ The coordinator checked the exception lines. Report: `artifacts/bearing/returns/
 - **Comparable pair:** NpConn on .NET 8, 328 us at 6.0.1 against 451 us at 7.0.0. Same suite, machine and day, so it is a real setup regression.
 - **Other repositories:** munarium and askthefiles have no committed paired results.
 
-The coordinator checked `performance.md:37` (NpConn row) and `:129` (15.86 us). Report: `artifacts/bearing/returns/N25-fixture-claude-1.report.md` (`720841EF…`). Grok seals the key; the Claude seats cannot.
+The coordinator checked `performance.md:37` (NpConn row) and `:129` (15.86 us). Report: `artifacts/bearing/returns/N25-fixture-claude-1.report.md` (`45DE8739…`). Grok seals the key; the Claude seats cannot.
 
 **Returns verified:**
 
