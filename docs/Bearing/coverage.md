@@ -117,7 +117,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | ID | Public fixture (author) | Sealed held-out key (author) | Repository | Status |
 | --- | --- | --- | --- | --- |
 | C2 | `C2-public-v1` (Copilot) | `C2-controls-v1` (Copilot) | munarium | Integrated `996aa255` (default off); complete with exceptions |
-| C3 | `C3-public-v1` (Copilot) | `C3-controls-v1` (Copilot) | askthefiles | Resolver integrated, not yet wired |
+| C3 | `C3-public-v1` (Copilot) | `C3-controls-v1` (Copilot) | askthefiles | Wired `30efa549`, switch off by default; installed and real-launch evidence open |
 | C4 | `C4-fixture-copilot-1` (Copilot) | Not started (Grok) | munarium | Key pending |
 | C5 | `C5-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | ServiceWire | Ready for implementation |
 | C6 | `C6-fixture-claude-1` (Claude worker) | Not started (Grok) | munarium | Key pending |

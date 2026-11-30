@@ -1119,3 +1119,20 @@ Report: `artifacts/bearing/returns/C4-fixture-copilot-1.report.md` (`2A610AFC…
 Report: `artifacts/bearing/returns/N1-fixture-claude-1.report.md` (`3BAC936F…`).
 
 **ServiceWire defect to report to the user:** `Timeout.Infinite` (-1) now times out immediately instead of waiting. Not fixed here; ServiceWire is outside Bearing's edit scope.
+
+**C3 wiring integrated (`30efa549`).** Codex2's change.
+
+- **Hook path:** the C3 resolver is wired after C2 on completed reads.
+- **New intent:** a closed `change_configuration` intent (`prompt.rs`).
+- **Switch:** `hooks.facts.configurationOverrides`, default false. Digests are pinned by hand: default `c261bcd38887257f`, C3 on `ea5e45a9fdedac11`, C2 on `6f7414b8f4498b9b`.
+- **Contract:** decision A17.
+- **Replay:** four public askthefiles replay cases (open).
+- **Shared admission helper:** `admit_after_read` is extracted from C2's admission code and kept identical to it. The coordinator reviewed it line by line, and C2 passes `still_relevant = true`.
+- **Coordinator checks on the merged tree:**
+  - Clippy for core and service: 84 s.
+  - Nextest `agent_assist` and `agent_hooks`: 107/107, 112 s.
+  - Native `local-inference` run: 4/4, 145 s, including C2's adapter end-to-end test and the replay suite.
+  - Help: 21/21.
+  - Log: `artifacts/bearing/returns/c3-native-e2e.log`.
+  - The files are byte-identical to Codex2's tree. Codex2 also reported 118 selected tests passing in `target-codex2`.
+- **Open:** installed-client proof and real-launch witnesses. `boundary_check.py` and `check-repo.ps1` fail in existing, unrelated paths.
