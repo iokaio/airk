@@ -1820,7 +1820,9 @@ policy evidence declines delivery. A retirement for a different format does
 not change the selected format’s policy. A policy search that the index
 reports as truncated, or that matches more Markdown files than the six
 inspected, declines delivery, because an unseen file could hold a conflicting
-statement. A truncated or capped fixture search may still cite the decode
+statement. A partly visible policy statement also declines delivery because
+the omitted structure could affect that conclusion.
+A truncated or capped fixture search may still cite the decode
 fixtures it found, but it cannot claim that no inspected fixture decodes the
 old form. A Markdown fence closes only on a line of the same character, at
 least as long as the opener, with nothing after it.

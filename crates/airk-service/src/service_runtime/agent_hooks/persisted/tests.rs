@@ -207,6 +207,39 @@ fn retired_default_serializer_without_a_decoder_arm_is_silent() {
 }
 
 #[test]
+fn a_partial_policy_statement_cannot_waive_retired_format_requirements() {
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let clock = AtomicBool::new(false);
+    let time = budget(&clock);
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
+    for counterevidence in [
+        "Format \x60v1\x60 is compatible with older peers.",
+        "Format v1 is compa<!-- remark -->tible with older peers.",
+    ] {
+        let policy = store(
+            root,
+            POLICY,
+            &format!("# Compatibility\n\nFormat v1 is retired.\n{counterevidence}\n"),
+        );
+        assert!(finish(root, &candidate, &[], &[policy], wording(false), &time).is_none());
+    }
+}
+
+#[test]
+fn search_reply_rejects_excessive_wrapper_depth() {
+    let body = serde_json::json!({"collection": "c", "generation": 1, "hits": [], "truncated": false});
+    let wrapped = |depth| (0..depth).fold(body.clone(), |nested, _| serde_json::json!({"data": nested}));
+    let reply = |depth| ControlResponse::ToolResult {
+        result: serde_json::json!({"structuredContent": wrapped(depth)}),
+    };
+    assert_eq!(search_reply(reply(3)).unwrap().collection, "c");
+    assert!(search_reply(reply(4)).is_none());
+}
+
+#[test]
 fn explicitly_retired_format_waives_the_requirement() {
     let tree = tempfile::tempdir().unwrap();
     let root = tree.path();

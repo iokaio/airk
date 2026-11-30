@@ -338,13 +338,14 @@ struct IndexedFile {
 }
 
 fn search_reply(response: ControlResponse) -> Option<SearchResponse> {
-    fn parse(value: Value) -> Option<SearchResponse> {
+    fn parse(value: &Value, remaining: usize) -> Option<SearchResponse> {
         if value.get("hits").is_some() && value.get("collection").is_some() {
-            serde_json::from_value(value).ok()
+            serde_json::from_value(value.clone()).ok()
         } else {
+            let remaining = remaining.checked_sub(1)?;
             for key in ["data", "result", "response"] {
                 if let Some(nested) = value.get(key)
-                    && let Some(reply) = parse(nested.clone())
+                    && let Some(reply) = parse(nested, remaining)
                 {
                     return Some(reply);
                 }
@@ -352,6 +353,7 @@ fn search_reply(response: ControlResponse) -> Option<SearchResponse> {
             None
         }
     }
+    const MAX_WRAPPERS: usize = 3;
     let ControlResponse::ToolResult { result } = response else {
         return None;
     };
@@ -359,12 +361,12 @@ fn search_reply(response: ControlResponse) -> Option<SearchResponse> {
         return None;
     }
     if let Some(value) = result.get("structuredContent")
-        && let Some(reply) = parse(value.clone())
+        && let Some(reply) = parse(value, MAX_WRAPPERS)
     {
         return Some(reply);
     }
     let text = result.pointer("/content/0/text")?.as_str()?;
-    parse(serde_json::from_str(text).ok()?)
+    parse(&serde_json::from_str(text).ok()?, MAX_WRAPPERS)
 }
 
 /// The allowed files of one search reply, and whether they are all of them: false when
@@ -551,11 +553,11 @@ fn policy(text: &str, format: &str, budget: &ScanBudget<'_>) -> Option<Policy> {
     .ok()?;
     for item in budget.iter(spans) {
         let span = item.ok()?;
-        // Require full physical coverage using positions only. Match policy cues
-        // exclusively against text emitted by the live-span reader.
+        // A partial live statement could carry counterevidence on either side of
+        // an inline operand or an inert gap. The policy is indeterminate.
         let position = (span.text.as_ptr().addr(), span.text.len());
         if layout.get(span.line.checked_sub(1)?) != Some(&position) {
-            continue;
+            return None;
         }
         let line = span.text.trim().to_ascii_lowercase();
         let level = line.bytes().take_while(|&b| b == b'#').count();
