@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 140 keys in 19 groups as of A26 and A28. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 141 keys in 19 groups as of A31. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1223,3 +1223,41 @@ under the session lock.
 
 Recorded exception: list-numbered decisions without an ADR or Decision label,
 and superseded text that exists only in Git history, are out of scope.
+
+## Decision A31: what a prose rewrite must not lose (Bearing N17)
+
+`hooks.facts.proseInvariants` is a repository and profile scoped switch, off by
+default, in the A14 digest. Added after A28's switch, it changes the default
+digest from `3e44c24e2aed1b48` to `8f627dd92e01b589` (re-pinned when later
+sibling switches merge). The closed A14 prompt intent `edit_prose` is an
+explicit positive opening request to shorten, tighten, simplify, reword,
+rephrase or rewrite named text, naming a Markdown file or a prose noun; negated,
+quoted or ambiguous prompts set no intent. An older service rejects the value
+and fails open. The event and reply fields and the persisted session format are
+unchanged. The request is a transient, root-bound session slot that closes at
+the first edit.
+
+After the intent and a completed read of a Markdown file whose returned,
+hash-verified line range is the span (at most 400 lines; a read without a range
+is not a span), the hook scans only that span outside code fences for four
+mechanical item kinds: exception clauses (a closed list of cue phrases such as
+`except`, `unless`, `does not apply`, `other than`, `provided that`, `regardless
+of` and `only after`); placeholders (`{{name}}`, `${name}`, `<NAME>`, a
+lowercase `<name>` inside code, `[TODO]`, `TBD` and similar); capitalized
+`MUST`, `MUST NOT`, `SHALL`, `SHOULD` and `MAY`; and defined terms, which are
+backticked names with a definition site of A27's reader (or a table row that
+lists the name as a value) in the file read or in at most 4 Markdown files
+returned by the index's own text search (at most 4 searches, 256 KiB per file,
+never a repository scan).
+
+Delivery is mechanical: each item's kind and `path:line`, the term, token or
+closed cue itself, a term's definition `path:line`, at most 12 items with the
+overflow counted, and the closing line "Keep these when rewriting the span." It
+never quotes clause text and carries no secret-looking token. A span without any
+item (a stylistic edit), an unverified or stale range, or an unreadable or
+over-bound file or a failed search delivers nothing. It uses the turn ticket
+taken at admission, rechecked before delivery, a worktree-qualified fact ID and
+atomic admission under the session lock.
+
+Recorded exception: exceptions phrased outside the closed cue list are not
+found, and a definition that exists only in Git history is out of scope.

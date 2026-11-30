@@ -289,6 +289,12 @@ pub(super) fn statuses(text: &str) -> (Markers, Vec<(u32, u32)>) {
     (found.markers, found.open)
 }
 
+/// The definition-site lines of a lowercase `term` in a document, outside code fences. Sibling
+/// fact readers (decision A31) reuse this reader instead of keeping their own.
+pub(super) fn sites(text: &str, term: &str) -> Vec<u32> {
+    scan(text, term).sites
+}
+
 struct Row {
     path: String,
     line: u32,

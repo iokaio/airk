@@ -153,12 +153,12 @@ fn links(line: &str, dir: &str) -> Vec<String> {
     found
 }
 
-fn fence(line: &str) -> bool {
+pub(super) fn fence(line: &str) -> bool {
     let line = line.trim();
     line.starts_with("```") || line.starts_with("~~~")
 }
 
-fn secret(text: &str) -> bool {
+pub(super) fn secret(text: &str) -> bool {
     let lower = text.to_ascii_lowercase();
     SECRET_MARKERS.iter().any(|marker| lower.contains(marker))
 }
@@ -635,7 +635,7 @@ fn resolve(request: &Request<'_>, cancel: &AtomicBool) -> Option<Resolved> {
 }
 
 /// Markdown files returned for one search, at most `MAX_CANDIDATES`.
-fn indexed_markdown(reply: &Value) -> Vec<String> {
+pub(super) fn indexed_markdown(reply: &Value) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for path in reply
         .get("results")
@@ -675,7 +675,7 @@ fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]
 }
 
 /// One bounded index search. `None` means the window closed or the read failed.
-async fn find(
+pub(super) async fn find(
     cx: &Context<'_>,
     index: &str,
     query: &str,

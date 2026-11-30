@@ -17,6 +17,7 @@ mod claims;
 mod definitions;
 mod proposals;
 mod contention;
+mod prose;
 mod generated;
 mod receipts;
 mod revision_history;
@@ -500,6 +501,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_contention_scope(&key, root, clues);
                 }
+                if current_prompt && s.fact_prose_invariants
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_prose_check(&key, root, clues);
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -916,6 +922,17 @@ async fn after_tool(
             // N6 (decision A28) claims the shared window only for an explicit proposal review.
             if tool == ToolKind::Read && s.fact_proposal_decisions && !read_inside.is_empty()
                 && let Some(outcome) = proposals::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N17 (decision A31) claims the shared window only for an explicit prose-edit request.
+            if tool == ToolKind::Read && s.fact_prose_invariants && !read_inside.is_empty()
+                && let Some(outcome) = prose::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

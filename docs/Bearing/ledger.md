@@ -1659,3 +1659,34 @@ Under the user's standing guidance after repeated failed reviews, C6 is complete
 **Follow-ups, owned by Codex (receipts):**
 1. `asks_about_test_execution` (`prompt.rs` near line 840) accepts only the bare question. "Did tests::passes_add run? Run it and check." is not recognized, so nothing is delivered (`receipts.rs` near line 470). Fold this into the shared request view in the cross-case hardening change.
 2. A failing run's receipt says "incomplete executable roster" although exit code 101 is known. This is conservative and not false. The wording should name the observed failure exit.
+
+**N17 integrated.** Copilot, from local commit `dc7b4c38`, merged onto C9 (`0dd527dc`).
+
+**What it adds:**
+- `agent_hooks/prose.rs` and its tests;
+- the `hooks.facts.proseInvariants` switch (default off), the `edit_prose` intent and decision A31;
+- help in `settings-hook-review-facts`;
+- one open replay row.
+
+**What it delivers.** Within the span the agent read and is about to edit, it lists, as path:line facts:
+- defined terms, using N19's definition sites;
+- exception clauses, from a closed cue list;
+- placeholders and flags, from a closed set;
+- capitalized normative keywords.
+
+It ends with "keep these when rewriting the span". When none are found it says nothing, which is the stylistic-edit control.
+
+**Coordinator merge:**
+- **Conflicts:** three files, resolved as unions.
+- **Digests:** re-pinned from the merged serialization, hashed outside the crate. The default is `e8b38a95aff2879f`, and N17 on alone is `63bdb9e0d7ddc3b4`. Removing N17's field reproduces `7feacdfebefe3dc7`.
+- **Catalog:** 141 keys.
+- **Help:** `content.json` and the manifest were regenerated.
+
+**Coordinator checks:**
+- Clippy for core, service and MCP: pass, 89 s. The CLI targets: pass, 9 s.
+- Nextest: 235/235, 104 s.
+- UI Node tests: 10/10.
+- Native: pass.
+- Log: `artifacts/bearing/returns/N17-integration.log`.
+
+**N33 review (Codex3): accepted with one required change.** `readiness.rs:70` recognized the gate catalog by the public fixture's file-name prefix (`gate-catalog`), which is a case literal. It must recognize the catalog by structure instead. The public N33 replay also moves to an `external_history` source. Codex3 is committing and rebasing.

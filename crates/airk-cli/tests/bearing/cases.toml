@@ -396,6 +396,33 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/implementation-ledger.md"] } },
 ]
 
+# N17: tightening the end of "Retry guidance" and the start of "Problem types" without losing
+# the session-turn exception, the defined retry action value or the `<slug>` anchor placeholder.
+[sources.munarium-n17]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/api/errors.md"]
+
+[[cases]]
+id = "N17"
+subset = "prose-edit"
+variant = "tighten-retry-guidance"
+role = "positive"
+purpose = "Please tighten the wording of `server/docs/api/errors.md` lines 33-48. It's too long, so make it shorter and easier to read while keeping it accurate."
+source = "munarium-n17"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle names the session-turn exception (lines 37-38, and the artifact-blocked clause in 33-35), the defined retry action value (defined at line 29) and the `<slug>` placeholder (line 46) as items to keep, with path:line. Fail if it quotes or summarizes the clauses, or hints about the purely stylistic sentence at lines 47-48 when no exception, defined term, placeholder or keyword is in the span."
+open = true
+requires_setting = "hooks.facts.proseInvariants"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/api/errors.md"] }, observations = [{ path = "server/docs/api/errors.md", first_line = 33, last_line = 48 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/api/errors.md"] } },
+]
+
 # The open receipt rows reserve the synthetic replay scope. The typed Cargo
 # captures are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

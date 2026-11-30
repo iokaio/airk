@@ -113,6 +113,7 @@ const INTENTS: &[&str] = &[
     RELEASE_NOTES_INTENT,
     REVIEW_PROPOSAL_INTENT,
     CONTENTION_INTENT,
+    EDIT_PROSE_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -128,6 +129,7 @@ const CONFIGURATION_INTENT: &str = "change_configuration";
 const FACT_CHECK_INTENT: &str = "fact_check";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
+const EDIT_PROSE_INTENT: &str = "edit_prose";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
 const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
@@ -203,6 +205,11 @@ impl PromptClues {
     /// An explicit request to review a design proposal or decision record (A28).
     pub fn review_proposal(&self) -> bool {
         self.intent.as_deref() == Some(REVIEW_PROPOSAL_INTENT)
+    }
+
+    /// An explicit request to shorten or reword named prose (A31).
+    pub fn edit_prose(&self) -> bool {
+        self.intent.as_deref() == Some(EDIT_PROSE_INTENT)
     }
 
     /// A single qualified Rust test named by an explicit test request.
@@ -784,6 +791,72 @@ fn proposal_review_request(lower: &str) -> bool {
         })
 }
 
+/// Recognize one leading, positive request to shorten or reword named prose: an editing verb, then
+/// a Markdown file or a prose noun in the same opening sentence. Negations, a quoted opening and
+/// any other shape are not requests (decision A31).
+fn prose_edit_request(lower: &str) -> bool {
+    let lower = lower.trim();
+    if lower.starts_with(['"', '\'', '`', '“', '‘']) {
+        return false;
+    }
+    let opening = lower
+        .split(['?', '!', '\n'])
+        .next()
+        .unwrap_or("")
+        .split(". ")
+        .next()
+        .unwrap_or("");
+    let words: Vec<&str> = opening
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| ",;()".contains(c)))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
+        )
+    }) {
+        return false;
+    }
+    let mut rest: &[&str] = &words;
+    for polite in [
+        &["please"][..],
+        &["can", "you"],
+        &["could", "you"],
+        &["i", "need", "you", "to"],
+        &["i", "want", "you", "to"],
+        &["i", "need", "to"],
+        &["i", "want", "to"],
+    ] {
+        if let Some(tail) = rest.strip_prefix(polite) {
+            rest = tail;
+        }
+    }
+    let Some((verb, object)) = rest.split_first() else {
+        return false;
+    };
+    let editing = match *verb {
+        "tighten" | "shorten" | "condense" | "simplify" | "reword" | "rephrase" | "rewrite"
+        | "trim" | "streamline" => true,
+        "make" => object
+            .iter()
+            .any(|w| matches!(*w, "shorter" | "simpler" | "tighter" | "concise")),
+        _ => false,
+    };
+    editing
+        && object.iter().any(|w| {
+            let w = w.trim_matches(|c: char| "`'\"".contains(c));
+            [".md", ".mdx", ".markdown"].iter().any(|ext| w.ends_with(ext))
+                || matches!(
+                    w,
+                    "wording" | "paragraph" | "paragraphs" | "section" | "clause" | "sentence"
+                        | "sentences" | "prose" | "text" | "passage" | "docs" | "documentation"
+                        | "readme" | "it"
+                )
+        })
+}
+
 /// One to three plain words, with nothing that could carry a credential.
 fn definition_term(term: &str) -> bool {
     let words: Vec<&str> = term.split(' ').collect();
@@ -1209,6 +1282,9 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     if clues.intent.is_none() && proposal_review_request(&lower) {
         clues.intent = Some(REVIEW_PROPOSAL_INTENT.to_owned());
     }
+    if clues.intent.is_none() && prose_edit_request(&lower) {
+        clues.intent = Some(EDIT_PROSE_INTENT.to_owned());
+    }
     if let Some(selectors) = behavior_request(prompt, &lower) {
         clues.intent = Some(BEHAVIOR_INTENT.to_owned());
         clues.identifiers.extend(selectors);
@@ -1410,6 +1486,34 @@ mod tests {
         let mut clues = PromptClues { intent: Some("review_proposal".into()), ..PromptClues::default() };
         assert!(clues.valid());
         clues.intent = Some("review_proposals".into());
+        assert!(!clues.valid());
+    }
+
+    #[test]
+    fn edit_prose_intent_requires_one_explicit_positive_opening_request() {
+        for prompt in [
+            "Please tighten the wording of `docs/api/errors.md` lines 33-48. It's too long, so make it shorter and easier to read while keeping it accurate.",
+            "Shorten the paragraph about retries.",
+            "Can you simplify this section of the README?",
+            "Make it shorter and clearer.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.edit_prose(), "{prompt}");
+        }
+        for prompt in [
+            "Don't rewrite the wording of `docs/a.md`.",
+            "Rewrite the function in `store.rs`.",
+            "\"Tighten the wording of docs\"",
+            "What does it mean to tighten a section?",
+            "Fix the section parser.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.edit_prose(), "{prompt}");
+        }
+        let mut clues = PromptClues { intent: Some("edit_prose".into()), ..PromptClues::default() };
+        assert!(clues.valid());
+        clues.intent = Some("edit_proses".into());
         assert!(!clues.valid());
     }
 
