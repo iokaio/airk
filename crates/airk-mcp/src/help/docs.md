@@ -724,14 +724,13 @@ Each of these switches defaults off and enters the settings digest.
 
 ## settings-hook-release-facts
 title: Which release and history hook facts can I turn on?
-words: release facts, history facts, change handoff, release notes, changelog, release readiness, rollback, reverted change, hooks.facts, benchmark comparison, measure denominators
+words: release facts, history facts, change handoff, release notes, changelog, release readiness, rollback, hooks.facts, benchmark comparison, measure denominators
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.changeHandoff. On a verified read for an explicit change handoff with named base and head, the supported history slice gives the committed range, compares named receipt sources, and cites the unfinished step. Dirty and untracked edits are outside the range. Incomplete history leaves ordinary hook handling available.
 - hooks.facts.releaseNotes. An explicit request naming a release tag and a verified release document with a matching heading can yield the tagged range, verified commit IDs, later HEAD commits and document consistency. Use artifact and feature evidence to decide what shipped.
 - hooks.facts.releaseReadiness. After an explicit candidate request and a verified gate, checklist or migration read, report the component's committed range, receipt coverage, migration ordinals lacking paired rollback filenames and a sole owner citation.
 - hooks.facts.releaseParameters. For a tutorial naming a tag, a verified guide command and matching script read give literal parameters at the tag and changes at HEAD.
-- hooks.facts.revertedChange. After an explicit restore request naming a commit and a verified source read, show a proved revert, the remaining source hunk and visible prerequisites.
 - hooks.facts.upgradePath. After an explicit request naming two releases and a verified upgrade-document read, cite the peeled tag path, added migrations and observed recovery cues. Each cited file must agree with the destination tag.
 - hooks.facts.measureDenominators. After an explicit question comparing two benchmark values of a named row, reading the Markdown table gives each cell, the difference and which conditions are stated and equal. Unstated cache state never matches, and no cause is given.
 
@@ -748,12 +747,13 @@ Each of these switches defaults off and enters the settings digest.
 
 ## settings-hook-change-review-facts
 title: Which change review hook facts can I turn on?
-words: change review, caller regressions, review change, audit requirement, requirement obligations, expectation sources, update expectation, hooks.facts
+words: change review, caller regressions, review change, audit requirement, requirement obligations, expectation sources, update expectation, hooks.facts, reverted change
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.callerRegressions. After a base/head review request, cite a changed conditional or constant and unchanged direct callers. Behavior is unobserved.
 - hooks.facts.requirementObligations. After an explicit audit request, reading a Markdown policy or inventory lists up to eight MUST or SHALL obligations with ID and path:line, each exception labeled expired, in force until a date, or no expiry stated, and each evidence path present or missing. An expired exception or missing evidence cannot close an obligation. No prose is quoted.
 - hooks.facts.expectationSources. After an explicit request to update a failing expectation, reading a Rust or C# test span with an assertion lists, with path:line, the function under test, independent Markdown, JSON or YAML sources holding the expected values, and same-source items. Generated or test files do not count. With none, it says so.
+- hooks.facts.revertedChange. After an explicit restore request naming a commit and a verified source read, show a proved revert, the remaining source hunk and visible prerequisites.
 
 ## settings-hook-evidence-facts
 title: Which evidence and measurement hook facts can I turn on?

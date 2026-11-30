@@ -13,6 +13,7 @@ use crate::service_runtime::agent_hooks::{
     render::{
         CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
     },
+    text::{OperandKind, TextFormat, structural_spans},
 };
 use airk_core::{
     agent_assist::{
@@ -36,6 +37,7 @@ const MAX_REASON_LINES: usize = 6;
 const MAX_PREREQUISITES: usize = 4;
 const MAX_FILE_BYTES: usize = 64 * 1024;
 const MAX_HUNK_LINES: usize = 32;
+const MAX_COMMIT_LINES: usize = 8192;
 const SCAN_LIMITS: ScanLimits = ScanLimits {
     matches: 64 * 1024,
     bytes: 2 * 1024 * 1024,
@@ -154,12 +156,12 @@ fn observed_lines(
     let first = u64::from(item.first_line?);
     let last = u64::from(item.last_line?);
     let mut hashes = item.line_sha256.iter();
-    for line in scan.iter(
-        live.split('\n')
-            .skip(first as usize - 1)
-            .take((last - first + 1) as usize),
-    ) {
-        if line_sha256(line.ok()?) != *hashes.next()? {
+    for item in scan.iter(live.split('\n').enumerate().take(last as usize)) {
+        let (offset, line) = item.ok()?;
+        if offset + 1 < first as usize {
+            continue;
+        }
+        if line_sha256(line) != *hashes.next()? {
             return None;
         }
     }
@@ -180,9 +182,23 @@ enum Branch {
 }
 
 fn exact_pointer(message: &str, named: &str, scan: &ScanBudget<'_>) -> Option<bool> {
+    scan.charge_matches(1).ok()?;
+    let Some((_, body)) = message.split_once('\n') else {
+        return Some(false);
+    };
+    let spans = structural_spans(body.as_bytes(), TextFormat::Markdown, scan).ok()?;
     let mut pointer = None;
-    for item in scan.iter(message.lines().skip(1)) {
-        let line = item.ok()?;
+    for item in scan.iter(spans.live) {
+        let line = item.ok()?.text;
+        let offset = line.as_ptr() as usize - body.as_ptr() as usize;
+        if (offset != 0 && body.as_bytes()[offset - 1] != b'\n')
+            || body
+                .as_bytes()
+                .get(offset + line.len())
+                .is_some_and(|&byte| !matches!(byte, b'\r' | b'\n'))
+        {
+            continue;
+        }
         let Some(hash) = line.strip_prefix("This reverts commit ") else {
             continue;
         };
@@ -242,6 +258,7 @@ fn present_at(lines: &[&str], wanted: &[&str], scan: &ScanBudget<'_>) -> Option<
     let mut position = None;
     for slice in scan.iter(lines.windows(wanted.len()).enumerate()) {
         let (at, slice) = slice.ok()?;
+        scan.charge_matches(wanted.len()).ok()?;
         if slice == wanted && position.replace(at).is_some() {
             return None;
         }
@@ -250,9 +267,14 @@ fn present_at(lines: &[&str], wanted: &[&str], scan: &ScanBudget<'_>) -> Option<
 }
 
 fn checked_lines<'a>(text: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<&'a str>> {
-    scan.iter(text.split_inclusive('\n'))
-        .collect::<Result<Vec<_>, _>>()
-        .ok()
+    let mut lines = Vec::new();
+    for line in scan.iter(text.split_inclusive('\n')) {
+        if lines.len() == MAX_COMMIT_LINES {
+            return None;
+        }
+        lines.push(line.ok()?);
+    }
+    Some(lines)
 }
 
 fn retained_hunk(
@@ -306,47 +328,74 @@ fn retained_hunk(
 }
 
 fn reason_tokens<'a>(message: &'a str, scan: &ScanBudget<'_>) -> Option<BTreeSet<&'a str>> {
+    let (_, body) = message.split_once('\n')?;
+    let spans = structural_spans(body.as_bytes(), TextFormat::Markdown, scan).ok()?;
     let mut tokens = BTreeSet::new();
-    for item in scan.iter(
-        message
-            .lines()
-            .skip(1)
-            .filter(|line| !line.trim().is_empty())
-            .take(MAX_REASON_LINES),
-    ) {
-        let line = item.ok()?;
-        if line.chars().count() > 160 || secret_marker(line) {
+    for operand in scan.iter(spans.operands) {
+        let operand = operand.ok()?;
+        let token = operand.text;
+        if operand.kind != OperandKind::InlineCode
+            || operand.line > MAX_REASON_LINES + 1
+            || token.len() > 160
+            || token.contains('\n')
+            || secret_marker(token)
+        {
             continue;
         }
-        let mut chunks = line.split('\x60');
-        chunks.next();
-        while let (Some(token), Some(_)) = (chunks.next(), chunks.next()) {
-            if !token
-                .split("::")
-                .all(|part| render_token(TokenKind::Value, part).is_some())
-            {
-                continue;
+        let mut valid = true;
+        for part in scan.iter(token.split("::")) {
+            if render_token(TokenKind::Value, part.ok()?).is_none() {
+                valid = false;
+                break;
             }
-            let guarded = if valid_history_path(token) {
-                render_token(TokenKind::Path, token)
-            } else {
-                render_token(TokenKind::Identifier, token)
-            };
-            if guarded.is_some() && tokens.insert(token) && tokens.len() > MAX_PREREQUISITES {
+        }
+        let kind = if valid_history_path(token) {
+            TokenKind::Path
+        } else {
+            TokenKind::Identifier
+        };
+        if valid && render_token(kind, token).is_some() && !tokens.contains(token) {
+            if tokens.len() == MAX_PREREQUISITES {
                 return None;
             }
+            tokens.insert(token);
         }
     }
     Some(tokens)
 }
 
-fn mentions(source: &str, token: &str) -> bool {
+fn mentions(source: &str, token: &str, scan: &ScanBudget<'_>) -> Option<bool> {
     let bytes = source.as_bytes();
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
-    source.match_indices(token).any(|(at, name)| {
-        (at == 0 || !word(bytes[at - 1]))
-            && bytes.get(at + name.len()).is_none_or(|&byte| !word(byte))
-    })
+    for item in scan.iter(source.match_indices(token)) {
+        let (at, name) = item.ok()?;
+        let end = at.checked_add(name.len())?;
+        if (at == 0 || !word(bytes[at - 1])) && bytes.get(end).is_none_or(|&byte| !word(byte)) {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
+fn identifier_present(
+    source: &str,
+    path: &str,
+    token: &str,
+    scan: &ScanBudget<'_>,
+) -> Option<bool> {
+    let format = match path.rsplit_once('.')?.1 {
+        "rs" => TextFormat::Rust,
+        "cs" => TextFormat::CSharp,
+        "java" | "c" | "cc" | "cpp" | "h" | "hpp" => TextFormat::CFamily,
+        _ => return Some(false),
+    };
+    let spans = structural_spans(source.as_bytes(), format, scan).ok()?;
+    for span in scan.iter(spans.live) {
+        if mentions(span.ok()?.text, token, scan)? {
+            return Some(true);
+        }
+    }
+    Some(false)
 }
 
 fn commit(text: &mut FactText, store: &Store<'_>, id: Id) -> Option<()> {
@@ -384,19 +433,19 @@ fn prerequisites(
     text: &mut FactText,
     evidence: &mut Evidence<'_>,
     store: &mut Store<'_>,
-    source: (Id, &str),
+    source: (Id, &str, &str),
     message: &str,
     scan: &ScanBudget<'_>,
     style: CitationStyle,
 ) -> Option<()> {
-    let (head, live) = source;
+    let (head, path, live) = source;
     for token in scan.iter(reason_tokens(message, scan)?) {
         let token = token.ok()?;
         if valid_history_path(token) {
             match store.observed_blob(head, token).ok()? {
                 Some(committed) => {
                     let file = evidence.load(token).ok()??;
-                    scan.charge_bytes(file.len().saturating_add(committed.len()))
+                    scan.charge_bytes(file.len().checked_add(committed.len())?)
                         .ok()?;
                     if normalized(&committed).as_deref() != Some(&file.replace("\r\n", "\n")) {
                         return None;
@@ -408,10 +457,7 @@ fn prerequisites(
                 None => text.literal("\nA named prerequisite path is absent at HEAD.")?,
             }
         } else {
-            let mut present = false;
-            for line in scan.iter(live.lines()) {
-                present |= mentions(line.ok()?, token);
-            }
+            let present = identifier_present(live, path, token, scan)?;
             text.literal("\nPrerequisite identifier ")?;
             text.push(&render_token(TokenKind::Identifier, token)?)?;
             text.literal(if present {
@@ -499,7 +545,7 @@ fn prepare(
                 &mut text,
                 &mut evidence,
                 &mut store,
-                (head.commit, &live),
+                (head.commit, &item.path, &live),
                 &reversal.message,
                 scan,
                 style,

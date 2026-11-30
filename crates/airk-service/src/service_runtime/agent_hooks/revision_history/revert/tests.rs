@@ -78,6 +78,38 @@ fn collect(repo: &Repo, original: &str, witness: Observation) -> Option<Verified
 }
 
 #[test]
+fn observed_prefix_lines_count_toward_the_scan_limit() {
+    let live = format!("{}{OLD_LINE}", "\n".repeat(8));
+    let witness = mark(FILE, 9, OLD_LINE);
+    let stop = AtomicBool::new(false);
+    let scan = ScanBudget::new(
+        StopToken::new(&stop, None),
+        ScanLimits {
+            matches: 8,
+            bytes: 4096,
+        },
+    );
+    assert!(observed_lines(&live, &witness, &scan).is_none());
+}
+
+#[test]
+fn fenced_or_commented_examples_are_not_revert_pointers() {
+    let stop = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&stop, None), SCAN_LIMITS);
+    let marker = format!("This reverts commit {OPAQUE}.");
+    assert_eq!(
+        exact_pointer(&format!("Subject\n\n{marker}\n"), OPAQUE, &scan),
+        Some(true)
+    );
+    for example in [
+        format!("Subject\n\n```text\n{marker}\n```\n"),
+        format!("Subject\n\n<!--\n{marker}\n-->\n"),
+    ] {
+        assert_eq!(exact_pointer(&example, OPAQUE, &scan), Some(false));
+    }
+}
+
+#[test]
 fn links_the_revert_checks_current_prerequisites_and_preserves_later_changes() {
     let repo = Repo::new();
     let (_, original) = parent_and_original(&repo);
@@ -257,4 +289,19 @@ fn only_a_positive_named_commit_request_installs_the_current_task() {
         PromptFinish::Ordinary
     );
     assert!(request_for(true, &sessions, &actor, root, &ticket).is_none());
+}
+
+#[test]
+fn a_comment_or_string_does_not_prove_a_live_prerequisite() {
+    let stop = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&stop, None), SCAN_LIMITS);
+    let source = "fn run() { let _ = \"TOKEN_GUARD\"; /* TOKEN_GUARD */ }";
+    assert_eq!(
+        identifier_present(source, FILE, "TOKEN_GUARD", &scan),
+        Some(false)
+    );
+    assert_eq!(
+        identifier_present("fn TOKEN_GUARD() {}", FILE, "TOKEN_GUARD", &scan),
+        Some(true)
+    );
 }
