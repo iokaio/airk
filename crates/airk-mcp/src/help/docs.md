@@ -778,6 +778,13 @@ words: testing facts, test matrix, QA matrix, combinations, hooks.facts
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.testMatrix. After a request to design a QA or test matrix, reading a Markdown table with at least two named dimensions (platform, OS, version, mode, database and similar) lists each combination a row states, with the Rust tests whose names contain both values by path:line, or says no inspected test is named for it. Incomplete searches, ignored or cfg-gated tests and prose without a table give nothing. It never names an oracle.
 
+## settings-hook-research-facts
+title: Which research hook facts can I turn on?
+words: research facts, research synthesis, experiment evidence, research sources, hooks.facts.researchSources
+
+Each of these switches defaults off and enters the settings digest.
+- hooks.facts.researchSources. After a research-synthesis request, two to six Markdown or text sources read in that turn are grouped by an identical DOI, arXiv ID, run ID or linked result file; each group counts once, with differing dates and populations near each citation.
+
 ## settings-hook-acceptance-facts
 title: Which acceptance review hook fact can I turn on?
 words: acceptance criteria, review against requirement, review change, acceptance review, requirement references, hooks.facts.acceptanceCriteria

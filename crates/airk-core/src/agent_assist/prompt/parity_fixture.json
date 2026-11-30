@@ -2240,6 +2240,24 @@
         {}
       ],
       "allowed_intent": "build_timeline"
+    },
+    {
+      "id": "prompt-tests/N35-positive-01",
+      "prompt": "Please weigh the evidence from the two studies.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "synthesize_research"
+    },
+    {
+      "id": "prompt-tests/N35-positive-02",
+      "prompt": "ServiceWire's release notes say version 7.0.0 is much faster than 6.0.1 on TCP. How strong is the evidence for that? Check the repository, and tell me what it actually supports and what it leaves open.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "synthesize_research"
     }
   ]
 }

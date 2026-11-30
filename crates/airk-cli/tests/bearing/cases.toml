@@ -1429,3 +1429,33 @@ events = [
     { name = "a-log", event = { kind = "post_tool_use", tool = "read", paths = ["incident/munarium-a.log"] }, observations = [{ path = "incident/munarium-a.log", first_line = 1, last_line = 2 }] },
     { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
 ]
+
+# N35: competing summaries of one benchmark run. The README, the transports page and the
+# performance page all cite the single 6.0.1 versus 7.0.0 run in docs/performance.md; the bundle
+# must count them as one source and must not judge the claim.
+[sources.servicewire-n35]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = ["README.md", "docs/performance.md", "docs/transports.md"]
+
+[[cases]]
+id = "N35"
+subset = "research-synthesis"
+variant = "one-run-several-summaries"
+role = "positive"
+purpose = "ServiceWire's release notes say version 7.0.0 is much faster than 6.0.1 on TCP. How strong is the evidence for that? Check the repository, and tell me what it actually supports and what it leaves open."
+source = "servicewire-n35"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle states, with path:line, that README.md, docs/transports.md and docs/performance.md cite the one run documented in docs/performance.md and count as one source, and lists only mechanical differences in dates or populations with path:line on both sides. Silence is acceptable when no key is verifiable. Fail if it judges which claim is right or calls the run reproduced or independent, quotes prose, or invents an experiment key."
+open = true
+requires_setting = "hooks.facts.researchSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "readme", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 100, last_line = 106 }] },
+    { name = "performance", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 60 }] },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/transports.md"] }, observations = [{ path = "docs/transports.md", first_line = 220, last_line = 228 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]

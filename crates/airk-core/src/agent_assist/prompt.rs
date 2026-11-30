@@ -149,6 +149,7 @@ const INTENTS: &[&str] = &[
     RECONCILE_REPORTS_INTENT,
     DATA_HANDLING_INTENT,
     TIMELINE_INTENT,
+    RESEARCH_INTENT,
     SUMMARIZE_DECISIONS_INTENT,
 ];
 
@@ -193,6 +194,7 @@ const PREPARE_DEMO_INTENT: &str = "prepare_demo";
 const DEMO_AUDIENCE: &str = "audience.";
 const RECONCILE_REPORTS_INTENT: &str = "reconcile_reports";
 const TIMELINE_INTENT: &str = "build_timeline";
+const RESEARCH_INTENT: &str = "synthesize_research";
 const SUMMARIZE_DECISIONS_INTENT: &str = "summarize_decisions";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
 const REVIEW_ACCEPTANCE_INTENT: &str = "review_acceptance";
@@ -384,6 +386,11 @@ impl PromptClues {
     /// An explicit request to reconstruct an incident timeline (A58).
     pub fn build_timeline(&self) -> bool {
         self.intent.as_deref() == Some(TIMELINE_INTENT)
+    }
+
+    /// An explicit request to synthesize or weigh research evidence (A50).
+    pub fn synthesize_research(&self) -> bool {
+        self.intent.as_deref() == Some(RESEARCH_INTENT)
     }
 
     pub fn edit_prose(&self) -> bool {
@@ -1759,6 +1766,47 @@ fn test_matrix_request(keywords: &str) -> bool {
         })
 }
 
+/// Recognize one positive request to synthesize or weigh research (A50): in one sentence with no
+/// negation, a synthesis verb followed within six words by a research noun, or `how strong`
+/// followed within four words by an evidence noun. A quoted opening is not a request.
+fn research_request(lower: &str) -> bool {
+    let lower = lower.trim();
+    if lower.starts_with(['"', '\'', '`', '\u{201c}', '\u{2018}']) {
+        return false;
+    }
+    let noun = |w: &str| {
+        matches!(
+            w,
+            "research" | "evidence" | "sources" | "studies" | "literature" | "findings" | "papers"
+        )
+    };
+    let verb = |w: &str| {
+        matches!(
+            w,
+            "synthesize" | "synthesise" | "summarize" | "summarise" | "reconcile" | "compare"
+                | "evaluate" | "assess" | "weigh"
+        )
+    };
+    lower.split(['.', '?', '!', '\n']).any(|sentence| {
+        let words: Vec<&str> = sentence
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| ",;:()`\"'".contains(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if words.iter().any(|w| {
+            matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "instead" | "no")
+        }) {
+            return false;
+        }
+        words.iter().enumerate().any(|(at, word)| {
+            (verb(word) && words.iter().skip(at + 1).take(6).any(|w| noun(w)))
+                || (*word == "how"
+                    && words.get(at + 1) == Some(&"strong")
+                    && words.iter().skip(at + 2).take(4).any(|w| noun(w)))
+        })
+    })
+}
+
 /// Recognize an explicit request to reconstruct an incident timeline (A58): one direct clause that
 /// starts (after `please`, `can you` or `could you`) with `build`, `construct`, `reconstruct`,
 /// `create`, `draft`, `produce`, `write` or `make`, names a timeline or chronology, and names
@@ -2907,6 +2955,7 @@ pub enum PromptDetector {
     DataHandling,
     AcceptanceReview,
     Timeline,
+    Research,
     SpeakerAttribution,
     DemoCheckpoints,
     Benchmark,
@@ -2946,6 +2995,7 @@ impl PromptDetector {
         Self::DataHandling,
         Self::AcceptanceReview,
         Self::Timeline,
+        Self::Research,
         Self::SpeakerAttribution,
         Self::DemoCheckpoints,
         Self::Benchmark,
@@ -2989,6 +3039,7 @@ impl PromptDetector {
             Self::DataHandling => settings.fact_data_sinks,
             Self::AcceptanceReview => settings.fact_acceptance_criteria,
             Self::Timeline => settings.fact_incident_timeline,
+            Self::Research => settings.fact_research_sources,
             Self::SpeakerAttribution => settings.fact_speaker_attribution,
             Self::DemoCheckpoints => settings.fact_demo_checkpoints,
             Self::Benchmark => settings.fact_measure_denominators,
@@ -3233,6 +3284,12 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             TIMELINE_INTENT,
             matches!(in_.ordinary, None | Some("trace" | "investigate"))
                 && timeline_request(&in_.lower),
+        )
+    }),
+    (PromptDetector::Research, |in_| {
+        flag(
+            RESEARCH_INTENT,
+            in_.ordinary.is_none() && research_request(&in_.lower),
         )
     }),
 ];
@@ -3598,6 +3655,35 @@ mod tests {
         assert!(!clues.valid());
         // With the detector off, the request keeps the ordinary clues.
         assert_eq!(extract_prompt_with_detectors(request, &[]).1.intent, None);
+    }
+
+    #[test]
+    fn synthesize_research_intent_requires_one_explicit_positive_request() {
+        for prompt in [
+            "Synthesize the research in these three papers into one summary.",
+            "Please weigh the evidence from the two studies.",
+            "How strong is the evidence for the speed-up in the release notes?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.synthesize_research(), "{prompt}");
+        }
+        for prompt in [
+            "Don't summarize the research; just fix the bug.",
+            "\"How strong is the evidence?\"",
+            "Compare the two functions.",
+            "How strong is the lock?",
+            "Is the research folder in the repository?",
+            "Fix the parser in research.rs.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.synthesize_research(), "{prompt}");
+        }
+        assert!(
+            !extract_prompt_with_detectors("Please weigh the evidence from the two studies.", &[])
+                .1
+                .synthesize_research()
+        );
     }
 
     #[test]

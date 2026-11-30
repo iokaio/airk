@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 184);
+    assert_eq!(fixture.prompts.len(), 186);
     let ids = fixture
         .prompts
         .iter()
@@ -95,6 +95,7 @@ fn intent(detector: PromptDetector) -> &'static str {
         PromptDetector::ReportReconciliation => "reconcile_reports",
         PromptDetector::DataHandling => "review_data_handling",
         PromptDetector::Timeline => "build_timeline",
+        PromptDetector::Research => "synthesize_research",
         PromptDetector::SupportAnswer => "draft_support_answer",
         PromptDetector::SpeakerAttribution => "summarize_decisions",
         PromptDetector::MeasureCaption => "check_measure_caption",
@@ -136,6 +137,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
         PromptDetector::ReportReconciliation => settings.fact_report_reconciliation = true,
         PromptDetector::DataHandling => settings.fact_data_sinks = true,
         PromptDetector::Timeline => settings.fact_incident_timeline = true,
+        PromptDetector::Research => settings.fact_research_sources = true,
         PromptDetector::SupportAnswer => settings.fact_support_sources = true,
         PromptDetector::SpeakerAttribution => settings.fact_speaker_attribution = true,
         PromptDetector::MeasureCaption => settings.fact_caption_measures = true,

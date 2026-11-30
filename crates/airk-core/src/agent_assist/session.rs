@@ -110,6 +110,8 @@ pub struct Working {
     observation_lines: usize,
     /// Last turn in which the observation cap prevented recording a path or line.
     observation_limit_turn: Option<u64>,
+    /// The latest turn in which a returned line's digest replaced a different one (A50).
+    observation_changes: BTreeMap<(String, String), u64>,
     /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
     pub names: BTreeSet<String>,
     /// Bounded clues from the current prompt, kept in working memory only.
@@ -222,6 +224,8 @@ pub enum TaskKind {
     Accessibility,
     /// N24 (A58): an explicit timeline request.
     Timeline,
+    /// N35 (A50): an explicit research-synthesis request.
+    Research,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -275,6 +279,7 @@ pub enum TaskPayload {
     MeasureCaption,
     Accessibility,
     Timeline,
+    Research,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -338,6 +343,7 @@ impl TaskPayload {
             Self::UnitFix(_) => TaskKind::UnitFix,
             Self::RequirementAudit => TaskKind::RequirementAudit,
             Self::Timeline => TaskKind::Timeline,
+            Self::Research => TaskKind::Research,
             Self::Contention => TaskKind::Contention,
             Self::MeasureComparison(_) => TaskKind::MeasureComparison,
             Self::DocLinkRepair => TaskKind::DocLinkRepair,
@@ -731,12 +737,15 @@ impl Sessions {
             working.observation_limit_turn = Some(turn);
             return;
         }
-        let lines = working.observations.entry(id).or_default();
+        let lines = working.observations.entry(id.clone()).or_default();
         if let Some(first) = new.first_line {
             for (offset, digest) in new.line_sha256.into_iter().enumerate() {
                 let line = first + offset as u32;
                 let observed = ObservedLine { digest, turn };
                 if let Some(old) = lines.get_mut(&line) {
+                    if old.digest != observed.digest {
+                        working.observation_changes.insert(id.clone(), turn);
+                    }
                     *old = observed;
                 } else if working.observation_lines < policy.max_paths {
                     lines.insert(line, observed);
@@ -857,11 +866,31 @@ impl Sessions {
         )
     }
 
+    /// Whether a matching file returned different content for a line in turn `since` or later (A50).
+    pub fn observation_changed_since(
+        &self,
+        key: &SessionKey,
+        root: &str,
+        since: u64,
+        matches: impl Fn(&str) -> bool,
+    ) -> bool {
+        self.records
+            .get(key)
+            .and_then(|record| record.working.as_ref())
+            .is_some_and(|working| {
+                working
+                    .observation_changes
+                    .iter()
+                    .any(|((folder, path), turn)| folder == root && *turn >= since && matches(path))
+            })
+    }
+
     pub fn forget_observations(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.observations.clear();
             working.observation_lines = 0;
             working.observation_limit_turn = None;
+            working.observation_changes.clear();
         }
     }
 

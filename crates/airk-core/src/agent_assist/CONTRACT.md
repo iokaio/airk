@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 166 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 167 keys in 19 groups as of A65. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2336,6 +2336,53 @@ needs the audience in the drafting sentence. The case future is boxed.
 Known exceptions: value witnesses still match by number, unit and sign
 rather than by metric name inside the bound scope, and the slug rule follows
 the common Markdown form, so a renderer with another anchor scheme refuses.
+
+## Decision A50: count summaries of one experiment once (Bearing N35)
+
+`hooks.facts.researchSources` defaults off and enters the settings digest.
+An explicit request to synthesize or weigh research adds the closed
+`synthesize_research` intent: in one sentence with no negation, a synthesis
+verb followed within six words by a research noun, or `how strong` followed
+within four words by an evidence noun. A quoted opening is not a request. The
+intent installs an A64 typed task slot stamped with the current session turn.
+Older receivers reject the intent and follow ordinary hook handling. The
+verbatim public N35 prompt fires the intent.
+
+After a completed read, the resolver considers only Markdown or text files
+returned in the request's turn, two to six of them. If any such file returned
+different content for a line within that turn, the readings disagree and
+nothing is delivered. Every returned line is verified against the live file.
+
+Experiment keys are narrow. A DOI is lowercased, an arXiv ID drops its
+version, a run ID needs a named field (`run_id`, `benchmark_id`,
+`experiment_id`, `trial_id`) and keeps the field and its case, and a result
+artifact is a Markdown link or code-span path to a data file or to a report
+whose name says perf, bench, result, report, eval, experiment or measure. A
+link keeps its section, so two runs in one report stay apart. Each artifact is
+read through the rooted evidence reader and rechecked before delivery; a
+missing file is no key. A source that is itself such a report holds its own
+path. Plain URLs and unscoped run numbers are not keys, because a shared
+methods page or a reused number does not identify one experiment.
+
+Sources holding an identical key are listed with their citing lines, and the
+fact says that they count as one. Keys cited by one source are listed.
+Dates, sample sizes, counted populations, `on <platform>` and
+`with <name> <version>` tokens are compared only within two lines of each
+citation, and only where both sides state a token with the same label. The
+fact never judges a claim, quotes prose, or calls a run independent or
+reproduced. A partial key (a cut DOI, an unusable run value or section), an
+over-long line, more than six sources, a key or mark bound, a guard failure
+or a stale, cancelled or over-budget read delivers nothing. A64 provides one
+resolution with work charges, guarded rendering, live-file verification and
+verified admission; admission also rechecks the task slot.
+
+Recorded exceptions: restatements that share no key, paraphrased or converted
+figures, and claims outside the returned lines are not detected; the fact
+binds a claim to a path:line and nearby tokens, not to a verified passage,
+population or unit. The public ServiceWire row groups the README, the
+transports guide and the performance page by their link to the performance
+page. Its separately measured figures and counterevidence are outside this
+fact.
 
 ## Decision A51 (Bearing N16). Cite contributor setup evidence
 

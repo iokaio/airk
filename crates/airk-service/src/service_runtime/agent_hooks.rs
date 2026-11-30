@@ -48,6 +48,7 @@ mod revision_history;
 mod support;
 mod test_matrix;
 mod timeline;
+mod research;
 mod accessibility;
 mod measure_caption;
 mod units;
@@ -687,6 +688,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                         install.push(TaskInstall {
                             root,
                             payload: TaskPayload::Timeline,
+                        });
+                    }
+                    if s.fact_research_sources && clues.synthesize_research() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::Research,
                         });
                     }
                     if s.fact_contention_siblings && clues.fixes_contended_write() {
@@ -1589,6 +1596,18 @@ async fn after_tool(
                 && !read_inside.is_empty()
                 && let Some(outcome) =
                     Box::pin(timeline::after_read(cx, &folder.root, &read_inside, deadline)).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N35 (decision A50) claims the shared window only for an explicit research synthesis.
+            if tool == ToolKind::Read
+                && s.fact_research_sources
+                && !read_inside.is_empty()
+                && let Some(outcome) =
+                    Box::pin(research::after_read(cx, &folder.root, &read_inside, deadline)).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
