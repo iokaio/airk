@@ -40,19 +40,22 @@ pub(super) fn modern(value: &str) -> Result<bool> {
     Ok(version(value)? >= version(BASELINE)?)
 }
 
+/// A flag that ends a registry busy wait when the request that started it is gone.
+pub(crate) type Cancel = Option<std::sync::Arc<std::sync::atomic::AtomicBool>>;
+
 fn read(root: &Path, control: &Path) -> Result<Option<Marker>> {
-    read_before(root, control, None)
+    read_before(root, control, None, None)
 }
 
-/// The initialized marker of `control`, verified against the saved registry's namespace. The
-/// registry open waits for a writer until `deadline` (two seconds without one).
-fn read_before(root: &Path, control: &Path, deadline: Option<std::time::Instant>) -> Result<Option<Marker>> {
+/// The marker's bytes and parsed form, with its contract and identity fields checked.
+fn marker_file(root: &Path, control: &Path) -> Result<Option<(Vec<u8>, Marker)>> {
     let path = control.join(MARKER);
     if !exists(&path)? {
         return Ok(None);
     }
     safe_file(&path)?;
-    let marker: Marker = serde_json::from_slice(&read_bounded(&path, 8192)?)?;
+    let bytes = read_bounded(&path, 8192)?;
+    let marker: Marker = serde_json::from_slice(&bytes)?;
     ensure!(
         marker.schema == 1
             && marker.state_contract == CONTRACT
@@ -60,11 +63,43 @@ fn read_before(root: &Path, control: &Path, deadline: Option<std::time::Instant>
         "unsupported_state_contract: use a runtime supporting the saved state contract"
     );
     ensure!(
-        marker.install == root.canonicalize()?
-            && marker.control == control.canonicalize()?
-            && airk_store::service::registry::ServiceRegistry::open_saved_before(control, deadline)?
-                .incarnation()?
-                == marker.namespace,
+        marker.install == root.canonicalize()? && marker.control == control.canonicalize()?,
+        "state_contract_identity_changed: installation, control or namespace differs from the initialized state"
+    );
+    Ok(Some((bytes, marker)))
+}
+
+/// The initialized marker of `control`, verified against the saved registry's namespace. The one
+/// registry open waits for a writer until `deadline` (two seconds without one) or `cancel`.
+fn read_before(
+    root: &Path,
+    control: &Path,
+    deadline: Option<std::time::Instant>,
+    cancel: Cancel,
+) -> Result<Option<Marker>> {
+    read_with_namespace(root, control, || {
+        airk_store::service::registry::ServiceRegistry::saved_namespace_before(control, deadline, cancel)
+    })
+}
+
+/// [`read_before`] with the registry open supplied. The open may wait for a writer, so the marker
+/// is read again afterwards and must be byte-identical: a marker removed or replaced during the
+/// wait is never reported as the initialized state.
+fn read_with_namespace(
+    root: &Path,
+    control: &Path,
+    namespace: impl FnOnce() -> Result<Incarnation>,
+) -> Result<Option<Marker>> {
+    let Some((bytes, marker)) = marker_file(root, control)? else {
+        return Ok(None);
+    };
+    let namespace = namespace()?;
+    ensure!(
+        marker_file(root, control)?.is_some_and(|(again, _)| again == bytes),
+        "state_contract_identity_changed: the initialized marker changed while the registry was read"
+    );
+    ensure!(
+        namespace == marker.namespace,
         "state_contract_identity_changed: installation, control or namespace differs from the initialized state"
     );
     Ok(Some(marker))
@@ -72,7 +107,7 @@ fn read_before(root: &Path, control: &Path, deadline: Option<std::time::Instant>
 
 /// This observation does not initialize or repair a missing marker.
 pub fn required(root: &Path) -> Result<bool> {
-    required_with(root, None, None)
+    required_with(root, None, None, None)
 }
 
 /// [`required`], reusing the marker already read for `known` (a control and whether it was
@@ -82,6 +117,7 @@ fn required_with(
     root: &Path,
     known: Option<(&Path, bool)>,
     deadline: Option<std::time::Instant>,
+    cancel: Cancel,
 ) -> Result<bool> {
     // A public selection identifies the approved runtime; it does not change a
     // managed provider into an owned payload copied beneath this installation.
@@ -99,7 +135,7 @@ fn required_with(
     let control = airk_host::install_layout::saved_control(root)?;
     let initialized = match known {
         Some((path, initialized)) if path.canonicalize()? == control.canonicalize()? => initialized,
-        _ => read_before(root, &control, deadline)?.is_some(),
+        _ => read_before(root, &control, deadline, cancel)?.is_some(),
     };
     Ok(
         requires_reset_for_version(&approval.version, initialized)?
@@ -186,15 +222,16 @@ pub(super) fn require_initialized(root: &Path, control: &Path) -> Result<()> {
 }
 
 /// The baseline check before an ordinary control request. It opens the saved registry once,
-/// waiting for a writer until `deadline`, the request's own deadline.
-pub(super) fn require_control(control: &Path, deadline: Option<std::time::Instant>) -> Result<()> {
+/// waiting for a writer until `deadline`, the request's own deadline, or until `cancel`. The
+/// marker it reports was rechecked after that wait.
+pub(super) fn require_control(control: &Path, deadline: Option<std::time::Instant>, cancel: Cancel) -> Result<()> {
     if let Some(root) = airk_host::install_layout::installation_for_control(control)? {
         ensure!(
-            read_before(&root, control, deadline)?.is_some(),
+            read_before(&root, control, deadline, cancel.clone())?.is_some(),
             "clean_break_required: settled state has no initialized baseline contract"
         );
         ensure!(
-            !required_with(&root, Some((control, true)), deadline)?,
+            !required_with(&root, Some((control, true)), deadline, cancel)?,
             "clean_break_required: installed source reads and enrollment require the initialized 1.8.16 baseline"
         );
     }

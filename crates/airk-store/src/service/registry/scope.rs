@@ -33,7 +33,9 @@ impl ServiceRegistry {
         collection: Option<&str>,
         deadline: Option<std::time::Instant>,
     ) -> Result<SavedScopeObservation> {
-        self.connection.busy_timeout(scope_remaining(deadline)?)?;
+        scope_remaining(deadline)?;
+        let _busy = busy_scope(deadline, None);
+        self.connection.busy_handler(Some(busy))?;
         #[cfg(test)]
         record_work(|work| work.observations += 1);
         let registration_state = self.registration_state;
@@ -449,32 +451,103 @@ mod tests {
         Ok(())
     }
 
-    /// A saved read-only open waits for a writer until its caller's deadline, not for a fixed
-    /// two seconds. The writer holds its rollback-journal lock for longer than two seconds; the
-    /// hold is the measured quantity here, not a synchronization delay.
-    #[test]
-    fn a_saved_open_waits_for_a_writer_until_its_deadline() -> Result<()> {
+    /// Hold an exclusive rollback-journal lock on a fresh registry until `release` fires or
+    /// `hold` passes. The hold is the measured quantity of these tests, not a synchronization
+    /// delay.
+    fn locked_registry(
+        namespace: Incarnation,
+        hold: Duration,
+    ) -> Result<(tempfile::TempDir, std::sync::mpsc::Sender<()>, std::thread::JoinHandle<Result<()>>)> {
         let directory = tempfile::tempdir()?;
-        drop(ServiceRegistry::open(directory.path(), Incarnation::from_bytes([32; 16]))?);
+        drop(ServiceRegistry::open(directory.path(), namespace)?);
         let writer = Connection::open(directory.path().join("service-1.4.sqlite3"))?;
         writer.execute_batch("BEGIN EXCLUSIVE;")?;
-        let (started, holding) = std::sync::mpsc::channel::<()>();
+        let (release, released) = std::sync::mpsc::channel::<()>();
         let holder = std::thread::spawn(move || -> Result<()> {
-            // Released 2.5 s after the reader starts, whether or not a message ever arrives.
-            let _ = holding.recv();
-            let _ = std::sync::mpsc::channel::<()>().1.recv_timeout(Duration::from_millis(4_500));
+            let _ = released.recv_timeout(hold);
             writer.execute_batch("COMMIT;")?;
             Ok(())
         });
-        started.send(())?;
-        let opened = ServiceRegistry::open_saved_before(
+        Ok((directory, release, holder))
+    }
+
+    /// A saved open waits for a writer past two seconds while its caller's deadline allows, and
+    /// returns the namespace it authenticated without another query.
+    #[test]
+    fn a_saved_open_waits_for_a_writer_until_its_deadline() -> Result<()> {
+        let namespace = Incarnation::from_bytes([32; 16]);
+        let (directory, _release, holder) = locked_registry(namespace, Duration::from_millis(4_500))?;
+        let opened = ServiceRegistry::saved_namespace_before(
             directory.path(),
             Some(std::time::Instant::now() + Duration::from_secs(20)),
+            None,
         );
         holder.join().expect("lock holder panicked")?;
-        let opened = opened?;
-        assert_eq!(opened.incarnation()?, Incarnation::from_bytes([32; 16]));
+        assert_eq!(opened?, namespace);
         Ok(())
+    }
+
+    /// A wait ends at the absolute deadline although the writer keeps the lock.
+    #[test]
+    fn a_saved_open_stops_waiting_at_its_deadline() -> Result<()> {
+        let (directory, release, holder) =
+            locked_registry(Incarnation::from_bytes([33; 16]), Duration::from_secs(30))?;
+        let started = std::time::Instant::now();
+        let opened = ServiceRegistry::saved_namespace_before(
+            directory.path(),
+            Some(started + Duration::from_millis(1_000)),
+            None,
+        );
+        let waited = started.elapsed();
+        release.send(())?;
+        holder.join().expect("lock holder panicked")?;
+        assert!(opened.is_err(), "the open outlived a held lock");
+        assert!(waited < Duration::from_secs(10), "the wait ignored its deadline: {waited:?}");
+        Ok(())
+    }
+
+    /// A set cancellation flag ends the wait at the next busy callback, long before the deadline.
+    #[test]
+    fn a_cancelled_saved_open_stops_waiting() -> Result<()> {
+        let (directory, release, holder) =
+            locked_registry(Incarnation::from_bytes([34; 16]), Duration::from_secs(30))?;
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
+        let started = std::time::Instant::now();
+        let opened = ServiceRegistry::saved_namespace_before(
+            directory.path(),
+            Some(started + Duration::from_secs(60)),
+            Some(cancel),
+        );
+        let waited = started.elapsed();
+        release.send(())?;
+        holder.join().expect("lock holder panicked")?;
+        assert!(opened.is_err(), "a cancelled open waited for the writer");
+        assert!(waited < Duration::from_secs(10), "cancellation was not observed: {waited:?}");
+        Ok(())
+    }
+
+    /// Each busy callback decides from the absolute deadline, so a later statement never inherits
+    /// an earlier statement's remaining time, and a nested scope keeps the earlier deadline.
+    #[test]
+    fn busy_decisions_follow_the_absolute_deadline() {
+        let past = std::time::Instant::now();
+        let future = past + Duration::from_secs(60);
+        {
+            let _outer = busy_scope(Some(future), None);
+            assert!(busy(0), "a wait before the deadline continues");
+            let _inner = busy_scope(Some(past), None);
+            assert!(!busy(0), "a nested scope kept the later deadline");
+        }
+        {
+            let _expired = busy_scope(Some(past), None);
+            assert!(!busy(0), "a first callback after the deadline continued");
+            assert!(!busy(5), "a later callback after the deadline continued");
+        }
+        let cancel = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let _scope = busy_scope(Some(future), Some(cancel.clone()));
+        assert!(busy(0));
+        cancel.store(true, std::sync::atomic::Ordering::Release);
+        assert!(!busy(1), "a set cancellation flag did not end the wait");
     }
 }
 
@@ -502,9 +575,8 @@ pub fn source_scope_retryable(error: &anyhow::Error) -> bool {
                 rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
             })
 }
-/// The busy wait for the next registry statement. A caller with a deadline waits for a writer
-/// until that deadline; without one, two seconds. The registry uses a rollback journal, so a
-/// writer's commit blocks readers, and on a loaded machine a commit can outlast two seconds.
+/// The time left before `deadline` (two seconds without one); an expired deadline refuses.
+/// It checks expiry between statements. Busy waits are decided by [`busy`], not by this value.
 pub(super) fn scope_remaining(deadline: Option<std::time::Instant>) -> Result<Duration> {
     let remaining = deadline.map_or(Duration::from_secs(2), |until| {
         until.saturating_duration_since(std::time::Instant::now())
@@ -514,13 +586,86 @@ pub(super) fn scope_remaining(deadline: Option<std::time::Instant>) -> Result<Du
     }
     Ok(remaining)
 }
+
+/// The limits of this thread's current saved-registry read.
+#[derive(Clone, Default)]
+struct BusyLimit {
+    deadline: Option<std::time::Instant>,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    /// When the current wait began, for the two-second wait without a deadline.
+    since: Option<std::time::Instant>,
+}
+
+thread_local! {
+    static BUSY: std::cell::RefCell<BusyLimit> = std::cell::RefCell::new(BusyLimit::default());
+}
+
+/// While alive, this thread's registry busy waits end at `deadline` or as soon as `cancel` is
+/// set. A nested scope keeps the earlier deadline and the outer cancellation flag.
+pub(super) struct BusyScope(BusyLimit);
+
+pub(super) fn busy_scope(
+    deadline: Option<std::time::Instant>,
+    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+) -> BusyScope {
+    BUSY.with(|cell| {
+        let mut current = cell.borrow_mut();
+        let previous = current.clone();
+        let deadline = match (deadline, previous.deadline) {
+            (Some(own), Some(outer)) => Some(own.min(outer)),
+            (own, outer) => own.or(outer),
+        };
+        *current = BusyLimit { deadline, cancel: cancel.or_else(|| previous.cancel.clone()), since: None };
+        BusyScope(previous)
+    })
+}
+
+impl Drop for BusyScope {
+    fn drop(&mut self) {
+        let previous = std::mem::take(&mut self.0);
+        BUSY.with(|cell| *cell.borrow_mut() = previous);
+    }
+}
+
+/// SQLite's busy callback for saved registry reads. The registry uses a rollback journal, so a
+/// writer's commit blocks readers. Each callback decides from the absolute deadline and the
+/// cancellation flag, so a wait never outlives its caller and a later statement never inherits
+/// an earlier statement's duration. Without a deadline a wait lasts at most two seconds.
+pub(super) fn busy(count: i32) -> bool {
+    BUSY.with(|cell| {
+        let mut limit = cell.borrow_mut();
+        let now = std::time::Instant::now();
+        if count == 0 || limit.since.is_none() {
+            limit.since = Some(now);
+        }
+        if limit
+            .cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire))
+        {
+            return false;
+        }
+        let end = limit
+            .deadline
+            .unwrap_or_else(|| limit.since.unwrap_or(now) + Duration::from_secs(2));
+        match end.checked_duration_since(now).filter(|left| !left.is_zero()) {
+            Some(left) => {
+                std::thread::sleep(left.min(Duration::from_millis(10)));
+                true
+            }
+            None => false,
+        }
+    })
+}
 impl ServiceRegistry {
     /// One authenticated scalar row, zero project payload decodes. Not a deep audit.
     pub fn source_scope_stamp(
         &self,
         deadline: Option<std::time::Instant>,
     ) -> Result<SavedScopeStamp> {
-        self.connection.busy_timeout(scope_remaining(deadline)?)?;
+        scope_remaining(deadline)?;
+        let _busy = busy_scope(deadline, None);
+        self.connection.busy_handler(Some(busy))?;
         #[cfg(test)]
         record_work(|work| work.stamps += 1);
         let (namespace, revision): (String, i64) = self.connection.query_row(

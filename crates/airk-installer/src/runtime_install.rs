@@ -566,9 +566,14 @@ pub enum RuntimeCommand {
     },
 }
 
-/// `deadline` bounds the saved-registry read; pass the request's own deadline.
-pub(crate) fn require_baseline_control(control: &Path, deadline: Option<std::time::Instant>) -> Result<()> {
-    state_contract::require_control(control, deadline)
+/// `deadline` bounds the saved-registry read; pass the request's own deadline. `cancel` ends a
+/// busy wait as soon as it is set. This blocks: run it off the async workers.
+pub(crate) fn require_baseline_control(
+    control: &Path,
+    deadline: Option<std::time::Instant>,
+    cancel: state_contract::Cancel,
+) -> Result<()> {
+    state_contract::require_control(control, deadline, cancel)
 }
 pub fn require_baseline_service(control: &Path) -> Result<()> {
     state_contract::require_service(control)

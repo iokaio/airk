@@ -71,15 +71,9 @@ pub fn response_budget(method: &ControlMethod) -> Duration {
     }
 }
 
-async fn request_once_inner(
-    root: &Path,
-    method: ControlMethod,
-    version: &str,
-    expected_instance: Option<airk_core::identity::Incarnation>,
-    caller_deadline: Option<tokio::time::Instant>,
-) -> Result<ControlResponse> {
-    let response_deadline = response_budget(&method);
-    let original_deadline = match &method {
+/// The absolute deadline a request carries from its original read attempt, if any.
+fn native_deadline(method: &ControlMethod) -> Result<Option<tokio::time::Instant>> {
+    Ok(match method {
         ControlMethod::ArbiterFocusRank { request }
         | ControlMethod::ArbiterResidentFocusRank { request } => {
             let sampled_at = tokio::time::Instant::now();
@@ -173,7 +167,26 @@ async fn request_once_inner(
             )
         }
         _ => None,
-    };
+    })
+}
+
+/// One absolute deadline for a whole control request: its response budget, shortened by any
+/// deadline the request carries from its original read. A caller passes the same instant to
+/// every stage of the request, including checks it makes before sending.
+pub fn request_deadline(method: &ControlMethod) -> Result<tokio::time::Instant> {
+    let budget = tokio::time::Instant::now() + response_budget(method);
+    Ok(native_deadline(method)?.map_or(budget, |native| native.min(budget)))
+}
+
+async fn request_once_inner(
+    root: &Path,
+    method: ControlMethod,
+    version: &str,
+    expected_instance: Option<airk_core::identity::Incarnation>,
+    caller_deadline: Option<tokio::time::Instant>,
+) -> Result<ControlResponse> {
+    let response_deadline = response_budget(&method);
+    let original_deadline = native_deadline(&method)?;
     let original_deadline = original_deadline.into_iter().chain(caller_deadline).min();
     ensure!(
         original_deadline.is_none_or(|deadline| tokio::time::Instant::now() < deadline),

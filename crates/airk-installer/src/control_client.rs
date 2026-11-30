@@ -1,10 +1,50 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Client side of the native service control transport: versioned and
 //! instance-checked control requests and the installer's initialized probe.
-use crate::ipc::control::{registry_busy_retry, request_once, response_budget};
+use crate::ipc::control::{registry_busy_retry, request_deadline, request_once, request_once_before};
 use airk_core::service::{ControlMethod, ControlResponse};
-use anyhow::{Result, ensure};
+use anyhow::{Context, Result, ensure};
 use std::path::Path;
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+/// Sets its flag when dropped, so a request that is dropped or times out ends the blocking work
+/// it started.
+struct CancelOnDrop(Arc<AtomicBool>);
+
+impl Drop for CancelOnDrop {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+/// Run a blocking check on the blocking pool, never on an async worker, under `deadline`. The
+/// check receives a flag that is set when this future is dropped or the deadline passes; a
+/// registry busy wait observes it at its next callback.
+async fn off_worker<F>(deadline: tokio::time::Instant, check: F) -> Result<()>
+where
+    F: FnOnce(Arc<AtomicBool>) -> Result<()> + Send + 'static,
+{
+    let cancel = Arc::new(AtomicBool::new(false));
+    let _cancel_on_drop = CancelOnDrop(cancel.clone());
+    let task = tokio::task::spawn_blocking(move || check(cancel));
+    tokio::time::timeout_at(deadline, task)
+        .await
+        .context("baseline check deadline exceeded")?
+        .context("baseline check task failed")?
+}
+
+/// The installed-state baseline check for `root`, sharing the request's absolute deadline.
+async fn baseline(root: &Path, deadline: tokio::time::Instant) -> Result<()> {
+    let root = root.to_path_buf();
+    let until = deadline.into_std();
+    off_worker(deadline, move |cancel| {
+        crate::runtime_install::require_baseline_control(&root, Some(until), Some(cancel))
+    })
+    .await
+}
 
 pub async fn request(root: &Path, method: ControlMethod) -> Result<ControlResponse> {
     request_for_version(root, method, env!("CARGO_PKG_VERSION")).await
@@ -39,9 +79,9 @@ pub async fn request_for_version_and_instance_once(
     version: &str,
     expected: airk_core::identity::Incarnation,
 ) -> Result<ControlResponse> {
-    let deadline = std::time::Instant::now() + response_budget(&method);
-    crate::runtime_install::require_baseline_control(root, Some(deadline))?;
-    request_once(root, method, version, Some(expected)).await
+    let deadline = request_deadline(&method)?;
+    baseline(root, deadline).await?;
+    request_once_before(root, method, version, Some(expected), deadline).await
 }
 pub fn prebaseline_metadata_method(method: &ControlMethod) -> Result<bool> {
     let encoded = serde_json::to_value(method)?;
@@ -65,15 +105,16 @@ async fn request_scoped(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse> {
-    if !prebaseline_metadata_method(&method)? {
-        // The baseline read shares the request's own response budget.
-        let deadline = std::time::Instant::now() + response_budget(&method);
-        crate::runtime_install::require_baseline_control(root, Some(deadline))?;
-    }
     // registry_busy means either an unaccepted metadata queue entry or a
     // classified read-only contention failure. Retain every request identity;
     // uncertain outcomes and other refusals never enter this retry contract.
-    registry_busy_retry(|| request_once(root, method.clone(), version, expected_instance)).await
+    if prebaseline_metadata_method(&method)? {
+        return registry_busy_retry(|| request_once(root, method.clone(), version, expected_instance)).await;
+    }
+    // One absolute deadline covers the baseline check and the request itself.
+    let deadline = request_deadline(&method)?;
+    baseline(root, deadline).await?;
+    registry_busy_retry(|| request_once_before(root, method.clone(), version, expected_instance, deadline)).await
 }
 
 /// This transport accepts only the opaque installer proof and a fixed read.
@@ -96,4 +137,31 @@ pub(crate) async fn request_initialized_probe(
         "clean-break bootstrap registry differs from initialized namespace"
     );
     Ok(response)
+}
+
+#[cfg(test)]
+mod off_worker_tests {
+    use super::*;
+
+    /// A blocking check that only ends when cancelled does not hold the single async worker: the
+    /// deadline still fires, and the check observes the cancellation.
+    #[test]
+    fn an_expired_baseline_check_is_cancelled_without_blocking_the_worker() -> Result<()> {
+        let (observed, cancelled) = std::sync::mpsc::channel();
+        let runtime = tokio::runtime::Builder::new_current_thread().enable_all().build()?;
+        let result = runtime.block_on(async {
+            let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(100);
+            off_worker(deadline, move |cancel| {
+                while !cancel.load(Ordering::Acquire) {
+                    std::thread::yield_now();
+                }
+                let _ = observed.send(());
+                Ok(())
+            })
+            .await
+        });
+        assert!(result.is_err(), "an expired check reported success");
+        cancelled.recv_timeout(std::time::Duration::from_secs(10))?;
+        Ok(())
+    }
 }

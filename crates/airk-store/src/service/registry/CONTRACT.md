@@ -19,17 +19,30 @@ it never initializes, migrates, prunes receipts, mutates lifecycle state, or
 opens source/index content. An absent journal validates through `open_saved`
 without changing database bytes. Missing/foreign inputs refuse.
 
-Busy waits (recorded 30 November 2026, user-approved fix). The registry keeps
-its rollback journal (`journal_mode=DELETE`, `synchronous=FULL`), so a writer's
-commit blocks `open_saved` readers. A saved read with a caller deadline now
-waits for the writer until that deadline. Before, it gave up after a fixed two
-seconds even with time left, and a loaded machine could fail a client request
-with SQLite code 5 before it was sent. A read without a deadline still waits two
-seconds. The installer's baseline check before an ordinary control request opens
-the registry once per request (before, twice), bounded by that request's own
-response budget (`airk_ipc::control::response_budget`). No wire shape, digest
-input, persisted format or journal mode changes. Regression:
-`scope::tests::a_saved_open_waits_for_a_writer_until_its_deadline`.
+Busy waits (recorded 30 November 2026, user-approved fix; revised after
+review). The registry keeps its rollback journal (`journal_mode=DELETE`,
+`synchronous=FULL`), so a writer's commit blocks `open_saved` readers. Saved
+reads install one busy handler (`scope::busy`) that decides at every busy
+callback from the read's absolute deadline and an optional cancellation flag,
+held per thread by `scope::busy_scope`; a nested scope keeps the earlier
+deadline and the outer flag. A read with a deadline therefore waits for a
+writer until that deadline and no later statement inherits an earlier
+statement's remaining time; a read without one waits two seconds per wait.
+Before, every statement got a fixed two-second wait even with time left, and a
+loaded machine could fail a client request with SQLite code 5 before it was
+sent. `ServiceRegistry::saved_namespace_before` returns the namespace the open
+authenticated, without another query. The installer's baseline check before an
+ordinary control request opens the registry once, rereads the small state
+marker after that wait and requires identical bytes, and runs on the blocking
+pool under the request's single absolute deadline
+(`airk_ipc::control::request_deadline`), which the request itself also uses; a
+dropped or expired request sets the flag. No wire shape, digest input,
+persisted format or journal mode changes. Regressions:
+`scope::tests::{a_saved_open_waits_for_a_writer_until_its_deadline,
+a_saved_open_stops_waiting_at_its_deadline, a_cancelled_saved_open_stops_waiting,
+busy_decisions_follow_the_absolute_deadline}`,
+`state_contract::managed_tests::a_marker_changed_during_the_registry_wait_is_not_reported`
+and `control_client::off_worker_tests`.
 
 The caller must recapture and compare its complete read-only ownership/source
 roster after recovery before removal. Recovery is not authorization to remove

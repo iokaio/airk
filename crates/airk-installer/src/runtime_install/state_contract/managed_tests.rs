@@ -126,7 +126,7 @@ fn clean_break_managed_published_selection_uses_external_provider_baseline() -> 
             !required(&fixture.root)?,
             "published managed selection must keep external provider provenance"
         );
-        require_control(&fixture.control, None)?;
+        require_control(&fixture.control, None, None)?;
         let observed = report(&fixture.root)?;
         assert_eq!(observed["required"], false);
         assert_eq!(observed["installed_contract"], CONTRACT);
@@ -202,7 +202,7 @@ fn clean_break_managed_baseline_refuses_crossed_or_previous_public_selection() -
     ] {
         publish_selection(&fixture, active, previous)?;
         assert!(required(&fixture.root).is_err());
-        assert!(require_control(&fixture.control, None).is_err());
+        assert!(require_control(&fixture.control, None, None).is_err());
         let refused = require_service(&fixture.control)
             .err()
             .context("crossed managed selection was admitted for service startup")?;
@@ -225,13 +225,13 @@ fn clean_break_managed_old_versions_and_missing_or_future_contract_stay_fenced()
     let old = fixture(managed::ManagedLifecycle::UserOnDemand, true)?;
     publish_selection(&old, old.approval.manifest_sha256.clone(), None)?;
     assert!(required(&old.root)?);
-    assert!(require_control(&old.control, None).is_err());
+    assert!(require_control(&old.control, None, None).is_err());
     let current = fixture(managed::ManagedLifecycle::UserOnDemand, false)?;
     publish_selection(&current, current.approval.manifest_sha256.clone(), None)?;
     fs::remove_file(current.control.join(MARKER))?;
     assert!(required(&current.root)?);
     assert!(!current.control.join(MARKER).exists());
-    assert!(require_control(&current.control, None).is_err());
+    assert!(require_control(&current.control, None, None).is_err());
     let marker = Marker {
         schema: 1,
         state_contract: "airk-state/2".into(),
@@ -287,5 +287,28 @@ fn clean_break_malformed_managed_policy_cannot_fall_back_to_valid_owned_payload(
         required(&fixture.root).is_err(),
         "invalid managed policy must not be ignored because an owned inventory exists"
     );
+    Ok(())
+}
+
+/// The registry open may wait for a writer. A marker replaced or removed during that wait is
+/// never reported as the initialized state, although the registry namespace still matches.
+#[test]
+fn a_marker_changed_during_the_registry_wait_is_not_reported() -> Result<()> {
+    let fixture = fixture(managed::ManagedLifecycle::UserOnDemand, false)?;
+    let path = fixture.control.join(MARKER);
+    let original = fs::read(&path)?;
+    assert!(read_with_namespace(&fixture.root, &fixture.control, || Ok(fixture.namespace))?.is_some());
+    let replaced = read_with_namespace(&fixture.root, &fixture.control, || {
+        // Still a valid marker with the same fields, but not the one read before the wait.
+        fs::write(&path, [original.as_slice(), b" "].concat())?;
+        Ok(fixture.namespace)
+    });
+    assert!(replaced.is_err(), "a rewritten marker was reported");
+    fs::write(&path, &original)?;
+    let removed = read_with_namespace(&fixture.root, &fixture.control, || {
+        fs::remove_file(&path)?;
+        Ok(fixture.namespace)
+    });
+    assert!(removed.is_err(), "a removed marker was reported");
     Ok(())
 }

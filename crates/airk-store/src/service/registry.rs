@@ -454,6 +454,19 @@ impl ServiceRegistry {
         Self::open_existing(root, deadline, None)
     }
 
+    /// The namespace of a saved registry, authenticated by one read-only open that waits for a
+    /// writer until `deadline` and stops waiting as soon as `cancel` is set. The connection is
+    /// closed; the namespace is not queried again.
+    pub fn saved_namespace_before(
+        root: &Path,
+        deadline: Option<std::time::Instant>,
+        cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    ) -> Result<Incarnation> {
+        let _busy = scope::busy_scope(deadline, cancel);
+        let (_, namespace) = Self::open_existing_with_namespace(root, deadline, None)?;
+        Ok(namespace)
+    }
+
     /// Mutate only an existing activated registry while the actual native owner
     /// exclusion remains borrowed. Never create, migrate, or rewrite its owner.
     pub fn with_existing_maintenance<T>(
@@ -474,6 +487,15 @@ impl ServiceRegistry {
         deadline: Option<std::time::Instant>,
         writable: Option<ExistingWrite>,
     ) -> Result<Self> {
+        Ok(Self::open_existing_with_namespace(root, deadline, writable)?.0)
+    }
+
+    /// [`Self::open_existing`] and the namespace that open authenticated against the database.
+    fn open_existing_with_namespace(
+        root: &Path,
+        deadline: Option<std::time::Instant>,
+        writable: Option<ExistingWrite>,
+    ) -> Result<(Self, Incarnation)> {
         scope::scope_remaining(deadline)?;
         let root = root.canonicalize()?;
         let namespace = retained_namespace(&root)?;
@@ -500,7 +522,7 @@ impl ServiceRegistry {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
         };
         let connection = Connection::open_with_flags(&path, flags)?;
-        Self::validate_existing_connection(root, connection, namespace, writable, deadline)
+        Ok((Self::validate_existing_connection(root, connection, namespace, writable, deadline)?, namespace))
     }
 
     fn validate_existing_connection(
@@ -510,15 +532,18 @@ impl ServiceRegistry {
         writable: Option<ExistingWrite>,
         deadline: Option<std::time::Instant>,
     ) -> Result<Self> {
-        connection.busy_timeout(scope::scope_remaining(deadline)?)?;
+        // One busy decision for every statement of the open, from the absolute deadline.
+        let _busy = scope::busy_scope(deadline, None);
+        scope::scope_remaining(deadline)?;
+        connection.busy_handler(Some(scope::busy))?;
         if writable.is_none() {
             connection.execute_batch("PRAGMA query_only=ON;")?;
         }
         connection.execute_batch("PRAGMA cache_size=-8192;")?;
-        connection.busy_timeout(scope::scope_remaining(deadline)?)?;
+        scope::scope_remaining(deadline)?;
         let application: i64 =
             connection.pragma_query_value(None, "application_id", |row| row.get(0))?;
-        connection.busy_timeout(scope::scope_remaining(deadline)?)?;
+        scope::scope_remaining(deadline)?;
         let version: i64 = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         ensure!(
             application == APPLICATION && (2..=13).contains(&version),
@@ -544,7 +569,7 @@ impl ServiceRegistry {
             );
             connection.execute_batch("PRAGMA foreign_keys=ON;")?;
         }
-        connection.busy_timeout(scope::scope_remaining(deadline)?)?;
+        scope::scope_remaining(deadline)?;
         background::audit::validate_existing(&connection, version >= 11)?;
         let registry = Self {
             root,
@@ -552,9 +577,7 @@ impl ServiceRegistry {
             registration_state: version >= 5,
             watch_traversal_state: version >= 7,
         };
-        registry
-            .connection
-            .busy_timeout(scope::scope_remaining(deadline)?)?;
+        scope::scope_remaining(deadline)?;
         ensure!(
             registry.incarnation()? == namespace,
             "service registry ownership mismatch"
