@@ -1063,4 +1063,4 @@ Report: `artifacts/bearing/returns/N39-fixture-claude-1.report.md` (`5B5D4B82…
 - **Double-conversion control:** `mebibytes` already returns bytes, so adding `* MIB` at the call site would multiply twice.
 - **Side finding:** `server/README.md:200` still has the old 10/30 CPU and timeout defaults. This is the same stale row as in N8.
 
-The coordinator checked the argv handoff. Report: `artifacts/bearing/returns/C6-fixture-claude-1.report.md` (`E3B0C442…`).
+The coordinator checked the argv handoff. Report: `artifacts/bearing/returns/C6-fixture-claude-1.report.md` (`AB568050…`).
