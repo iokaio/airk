@@ -810,3 +810,31 @@ The coordinator checked `rust-toolchain.toml`. Report: `artifacts/bearing/return
 The coordinator checked the any-order text. Report: `artifacts/bearing/returns/N4-fixture-copilot-1.report.md` (`0F96B646…`).
 
 **Dispatch — N11-fixture-copilot-1.** Copilot, dispatch `ctx_0f9921d45dfd`. Field-documentation fixture: omitted, null and default behavior, a change between versions, and a documented claim to check.
+
+**C2 integrated (`996aa255`).** C2-impl-claude-4 was merged onto `feat/bearing` with a three-way apply. `CONTRACT.md` keeps both A16 and the A4 receipt amendment, `agent_hooks.rs` keeps C3's test module, and every file is owned by TYAI\tdotn.
+
+- **Coordinator review of attempt 4.** It covered:
+  - `MAX_NESTING` = 64, enforced at strings, depth and brackets;
+  - `read_bounded` (`take(limit+1)`, capacity derived from the limit);
+  - the turn advance on every `UserPromptSubmit` before the folder lookup;
+  - fail-open fall-through;
+  - `hooks.facts.generatedOwner` defaulting to `false`, with no digest stripping;
+  - digests pinned and computed by hand: `7f226c0918d33d2a` (default), `b3107c71816c8472` (on).
+- **Coordinator fix.** The end-to-end test's expected literal had stray indentation from a wrapped raw string. It now uses explicit `\n` and `\` continuations; the asserted wording is unchanged.
+- **Checks, all with `CARGO_TARGET_DIR=D:\code\Github\airk\target` (incremental Windows default):**
+  - `cargo clippy --locked --all-targets --timings -p airk-core -p airk-service -- -D warnings`: pass, 83 s.
+  - `cargo clippy --locked --timings -p airk-cli --test agent_hooks --test bearing_replay -- -D warnings`: pass, 7 s.
+  - Nextest `agent_assist` and `agent_hooks` selection: 99/99, 114 s.
+  - Nextest `airk-mcp` help: 21/21.
+  - Native `--features local-inference` with the verified model and ORT: 4/4 in 44 s. Selected: `bearing_replay` (N2 pass, C2 open), the C2 adapter end-to-end test `a_generated_file_read_names_its_maintained_owner_once_and_a_handwritten_neighbor_gets_nothing`, and two covering-test end-to-end tests.
+  - Feature Clippy `-D warnings`: pass, 86 s.
+  - Logs: `artifacts/bearing/returns/c2-native-e2e*.log`. The first native attempt failed at link time because `ort.env` is a JSON receipt, and the coordinator had parsed it as `KEY=value` lines.
+- **Recorded exceptions:**
+  - a parent or link swapped mid-read (TOCTOU);
+  - uninterruptible disk calls;
+  - synchronous persistence under the lock;
+  - prompt-ordering covered only by a session-level test;
+  - the munarium replay cases still open;
+  - stale settings text in README, Marketplace and release notes, to reconcile before any PR.
+
+The native target is back with the coordinator.
