@@ -1482,6 +1482,10 @@ rejects the intent and the adapter fails open without retry. The hook stores
 a transient, root-bound slot independently of prompt ranking and clears it
 on the first edit, new prompt or compaction.
 
+The strict trigger does not fire on the verified N11 public prompt, which
+begins with "Write the API reference entry". The public replay remains open
+with its original request.
+
 A completed, fingerprinted read of a supported declaration triggers the fact.
 The A22 reader verifies live text against HEAD or the explicitly named tag.
 The first slice reads one Rust path within 192 KiB and probes the same path
