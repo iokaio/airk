@@ -132,7 +132,7 @@ The comparison found Munarium using classic branch protection and VCP using a ru
 - Resolve review conversations; stale reviews are dismissed after new pushes. The minimum approval count remains **zero**, matching both repositories.
 - The branch must be current and pass GitHub Actions **Required checks** and **signed-off**. AIRK's stable required gate verifies the exact jobs selected by the complete-diff classifier; these names deliberately replace the other repositories' product-specific check names.
 
-The [DCO workflow](../.github/workflows/dco.yml) checks all PR commit authors/co-authors for matching final `Signed-off-by` trailers. The real contributor supplies those trailers. CI does not create signatures, mutate identity or waive them. Large PRs beyond GitHub's complete commit response are rejected for manual restructuring.
+The [DCO workflow](../.github/workflows/dco.yml) checks every PR commit author for a matching final `Signed-off-by` trailer and rejects any `Co-authored-by` trailer, including agent attributions. The real contributor supplies the sign-off. CI does not create signatures, mutate identity or waive them. Large PRs beyond GitHub's complete commit response are rejected for manual restructuring.
 
 The new required check names become available when a PR runs these workflow changes. Until then, a PR without them will remain blocked rather than weakening protection. Changing/removing a gate requires updating both the workflow and live rule through an authorized repository-settings change.
 

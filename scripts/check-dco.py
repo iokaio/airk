@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: Apache-2.0
-"""Validate the human author/co-author DCO trailers of every commit in a PR."""
+"""Validate the human author's DCO sign-off of every commit in a PR and reject co-author trailers."""
 import argparse
 import json
 import re
@@ -20,16 +20,17 @@ def validate(commit):
     author = details["author"]
     expected = {identity(f'{author["name"]} <{author["email"]}>')}
     message = details["message"].replace("\r\n", "\n").rstrip()
+    # The project accepts no co-author trailers, including agent attributions, anywhere in the message.
+    if any(line.strip().casefold().startswith("co-authored-by:") for line in message.splitlines()):
+        raise ValueError("Co-authored-by trailers are not accepted; commit with the author's own sign-off only")
     # Trailers must occupy the final paragraph, not quoted text in the body.
     trailers = message.rsplit("\n\n", 1)[-1].splitlines()
     signed = set()
     for line in trailers:
         if line.casefold().startswith("signed-off-by:"):
             signed.add(identity(line.split(":", 1)[1]))
-        elif line.casefold().startswith("co-authored-by:"):
-            expected.add(identity(line.split(":", 1)[1]))
     if not expected.issubset(signed):
-        raise ValueError("Missing matching author/co-author Signed-off-by trailer; the contributor must supply their own sign-off")
+        raise ValueError("Missing matching author Signed-off-by trailer; the contributor must supply their own sign-off")
 
 
 def main():
