@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 141 keys in 19 groups as of A31. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 142 keys in 19 groups as of A25 and A31. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1109,6 +1109,93 @@ completion-worktree witness and N28 candidate claims remain pending.
   tag are outside the release. The agent still needs artifact availability
   and feature state evidence before claiming shipment. The disabled-feature
   control remains agent-owned in this slice.
+
+## Decision A25: the units of a field across a boundary (Bearing C6)
+
+Recorded 30 November 2026 for the Bearing C6 packet and narrowed after the
+independent reviews `C6-review-codex-1` and `-2`: anything outside these rules
+is silence, never an inferred answer. Owners are `prompt.rs`, `session.rs`,
+`settings.rs` and `airk-service/src/service_runtime/agent_hooks/units.rs`.
+
+- **When.** The prompt holds one explicit positive request to fix a wrong
+  size, timeout or limit (the closed A14 intent `fix_unit_mismatch`): a
+  sentence with a fix verb (fix, correct, repair) and a magnitude noun (size,
+  timeout, limit, deadline, budget, interval, duration, cap, quota), where the
+  noun follows the verb or the sentence calls it wrong, incorrect, mismatched
+  or broken. A sentence that starts with a quote, a negated sentence or a
+  how-to sentence is not a request. The intent replaces only an absent, `fix`
+  or `investigate` intent. An older service rejects the value and falls
+  through to the ordinary path; there is no retry path. The request stays open
+  for the prompt's working root until the first edit. A completed read of a
+  `.rs` file returns matching line fingerprints.
+- **Code only.** Matching runs on the shared bounded Rust token pass of A18.
+  Comments, string bodies and raw strings are never code. The interior of every
+  macro invocation and every `macro_rules!` definition is opaque, so no writer
+  is read inside `format!` or any other macro; only `assert_eq!` arguments are
+  read, and only for known values.
+- **Units.** A closed identifier suffix (`_bytes`, `_kib`, `_mib`, `_gib`,
+  `_ms`, `_millis`, `_secs`, `_seconds`, `_us`, `_ns`), also on environment
+  names and command-line flags, or exactly one unit word in the field's doc
+  comment; a suffix and a doc unit that disagree deliver nothing. A `Duration`
+  constructor or accessor counts only when it resolves syntactically to
+  `std::time::Duration`: the full path, a `use std::time::Duration` in the
+  file, or a field declared with that exact type on the resolved receiver.
+- **Endpoints.** Delivery needs exactly one connected pair: one sender
+  `.arg("--flag").arg(<receiver>.field[.to_string()])` and one receiver
+  `"--flag" => local = ...` whose local initializes one field of one struct,
+  joined by the same literal flag, with no other writer or parser of that flag
+  and the opened read touching one of the two structs. Receivers resolve only
+  through `self` in an `impl`, exactly one typed parameter, or exactly one
+  top-level `let` before the use (from `T::...`, `match T::...`, `T { ... }`
+  or a same-file function returning `T`), and declared field types. A
+  shadowed, nested, closure or `for` binding is unresolved; an unresolved
+  writer refuses the hint and an unresolved consumer is not listed.
+- **Producer.** Exactly one non-constant, non-test initializer of the sending
+  field, reading exactly one environment-style literal with a unit suffix; two
+  or more producers are silence. At most one constant default is cited. The
+  conversion line and the warning "already converted at path:line; a second
+  conversion would apply it twice" appear only when the uniquely resolved
+  helper's whole return expression is `parameter * CONSTANT` (or the reverse)
+  with exactly the factor between the two units; any post-processing omits
+  them.
+- **Facts.** `path:line` facts only: the producer and its unit, the proven
+  conversion, the boundary, up to two consumers (receiving side first), the
+  constant default and up to two test assertions cited only as the values
+  they pin. Test inputs are never paired and never yield an inconsistency. A
+  writer whose own arithmetic leaves the flag's unit, a standard `Duration`
+  constructor or accessor whose propagated unit differs, and a conversion
+  after a proven helper are mismatches; units propagate only through `*` or
+  `/` by a unit factor. Every rendered identifier, conversion factors included,
+  passes the credential-segment guard, or the hint is withheld.
+- **Reads, bounds and admission.** The follow-up files are the first six Rust
+  paths among the index's lexical hits for the field name. Files are opened
+  through C3's rooted reader (`configuration::Files`) with one aggregate
+  allowance, and any refused, changed or over-budget read fails the whole
+  resolution; identities and freshness are rechecked before admission. The
+  whole resolution, selection, lexical search and analysis, holds one
+  background-gate admission. Every loop checks cancellation and the absolute
+  deadline, and every result list is bounded. C6 follows C2, C3, N8 and N20 in
+  the shared after-tool window with the same turn ticket and atomic session
+  admission; the fact ID is a digest of the index, worktree and text.
+- **Settings.** `hooks.facts.unitBoundaries` defaults off and is repository and
+  profile scoped. It is a normal A14 digest input; adding it after C9's switch
+  changed the default digest from `7feacdfebefe3dc7` to `06ff1788d8ecd8f7`
+  (re-pinned when sibling switches merge). The event and reply fields and the
+  persisted session format are unchanged.
+- **Public fixture.** The public munarium path writes its flag through
+  `format!`, which these rules do not read, so its replay row is expected to
+  stay silent. The cross-case prompt fence, quoted requests inside a sentence
+  and wiki delimiters are tracked once for every case module.
+
+- **Recorded exceptions (closed complete with exceptions, 29 Nov 2026).** From the
+  third independent review (`c6-review-attempt3`):
+  1. A matching flag spelling can still be reported as a connected pair: the positive fixture's two-element argv is not what its `=`-splitting parser accepts, parser locals are matched to initializers by spelling across the function, and destructuring `let` shadows are missed.
+  2. Constructor recognition relies on a file-wide `use std::time::Duration`, so an inner `use` of a custom `Duration` can still be classified as standard; the same bit drives unqualified field-type classification.
+  3. The helper check proves `parameter * CONSTANT` on its first parameter but not that the setting reaches that parameter, and the helper is resolved by name across the file rather than in the call's scope.
+  4. The `assert_eq!` exception exposes macro interiors to production scans, so a local `macro_rules! assert_eq` that discards its tokens can hide a writer that C6 still reports.
+  5. Producer discovery misses member assignments that later override the cited initializer, and accepts an environment-looking literal passed to a function that ignores it.
+  6. The gate admission can end before a native lexical search settles, freeing the slot while the detached exchange still runs; the environment-literal scan and the macro-masking inner loop do not check the clock.
+  7. An assertion operand's nested struct literal can be cited as a pinned value that the equality never checks.
 
 ## Decision A26: cite a same-key contended writer (Bearing C9)
 

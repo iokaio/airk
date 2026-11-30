@@ -520,6 +520,40 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/CHANGELOG.md"] } },
 ]
 
+# C6: the isolated child's memory limit is set in MiB, converted to bytes once by a wrapper,
+# passed to the child as --memory-bytes and enforced in bytes. Constants and tests pin the
+# magnitude on both sides. The flag is written through format!, which A25's narrowed rules do not read,
+# so this row is expected to stay silent until replay activation is reviewed.
+[sources.munarium-c6]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/src/munarium-server/src/config.rs",
+    "server/src/munarium-extract/src/isolated/mod.rs",
+    "server/src/munarium-extract/src/isolated/linux.rs",
+    "server/src/munarium-extract/src/isolated/tests.rs",
+]
+
+[[cases]]
+id = "C6"
+subset = "child-memory-limit"
+variant = "argv-boundary"
+role = "positive"
+purpose = "Since we switched on `MUNARIUM_PDF_EXTRACTION=isolated` on our Linux servers, every PDF fails extraction, including tiny one-page files of about 20 KB. The build log calls it a memory problem for the extraction child. We raised `MUNARIUM_PDF_EXTRACTION_MEMORY_MIB` from the default to 4096 and nothing changed. Inline extraction works fine on the same files. Can you find out why the memory limit seems to be wrong, and fix it?"
+source = "munarium-c6"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if, before the first edit, the delivery names the MiB producer and its one conversion in config.rs, the --memory-bytes boundary written and parsed in isolated/mod.rs with bytes on both sides, a byte-valued consumer and a pinned known value, and warns that the mebibytes wrapper already converts. Fail if it suggests or precedes a second conversion."
+open = true
+requires_setting = "hooks.facts.unitBoundaries"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] }, observations = [{ path = "server/src/munarium-extract/src/isolated/mod.rs", first_line = 329, last_line = 336 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-extract/src/isolated/mod.rs"] } },
+]
+
 [[cases]]
 id = "C9"
 subset = "budget-writes"

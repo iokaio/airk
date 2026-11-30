@@ -1,0 +1,1534 @@
+// SPDX-License-Identifier: Apache-2.0
+//! C6, decision A25: the units of one field across one command-line boundary, before a
+//! conversion is changed.
+//!
+//! After an explicit request to fix a wrong size, timeout or limit and a completed read of a Rust
+//! file, one unit-evidenced field on the returned lines is followed through at most six more Rust
+//! files that the index names for it. The rules are deliberately narrow; anything outside them is
+//! silence, never a guess.
+//!
+//! - **Code only.** Matching runs on the shared bounded token pass (`behavior::syntax::lex`).
+//!   Comments, string bodies and raw strings are never code, and the interior of every macro
+//!   invocation and `macro_rules!` definition is opaque, except `assert_eq!` arguments, which are
+//!   read only for known values.
+//! - **Units.** A closed identifier suffix (`_bytes`, `_kib`, `_mib`, `_gib`, `_ms`, `_millis`,
+//!   `_secs`, `_seconds`, `_us`, `_ns`), also on environment names and flags; exactly one unit
+//!   word in the field's doc comment; or a `std::time::Duration` constructor or accessor whose type
+//!   resolves syntactically to the standard type.
+//! - **Endpoints.** Exactly one sender, `.arg("--flag").arg(<receiver>.field...)`, and exactly one
+//!   receiver, a `"--flag" => local = ...` arm whose local initializes one field of one struct,
+//!   joined by the same literal flag, with no other writer or parser of that flag. Receivers
+//!   resolve only through `self`, one typed parameter or one top-level `let` in lexical scope; a
+//!   shadowed or nested binding is unresolved. Otherwise nothing is delivered.
+//! - **Producer.** Exactly one non-constant initializer of the sending field, reading one
+//!   environment-style literal with a unit suffix. The conversion warning is given only when the
+//!   helper it calls returns exactly `parameter * CONSTANT` with the expected factor.
+//! - **Known values.** A constant default, and test assertions cited only as values they pin.
+//!
+//! Reads use C3's rooted, identity-checked reader with one aggregate byte budget. The whole
+//! resolution (selection, index search and analysis) holds one background-gate admission, and
+//! every loop checks cancellation and the absolute deadline. Rendered identifiers pass the
+//! credential-segment guard; string values and source excerpts never appear.
+
+use super::behavior::syntax::{self, Kind, Token};
+use super::configuration::Files;
+use super::{Context, HookReason, HookReply, admit_after_read, generated, open_call, open_reads};
+use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
+use airk_core::identity::framed_digest;
+use serde_json::{Map, Value, json};
+use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use tokio::time::Instant;
+
+/// Files read after the opened one, from the index's hits for the field name.
+const MAX_FOLLOW_UPS: usize = 6;
+const MAX_CANDIDATES: usize = 8;
+const MAX_SITES: usize = 2;
+const MAX_TESTS: usize = 2;
+const MAX_ENDPOINTS: usize = 16;
+/// Scan steps between two cancellation and deadline checks.
+const CHECK_EVERY: usize = 256;
+const SEARCH_LIMIT: u64 = 16;
+const SECRET_SEGMENTS: [&str; 9] = [
+    "password", "passwd", "secret", "credential", "credentials", "key", "token", "apikey", "private",
+];
+const NOT_CALLS: [&str; 6] = ["Some", "Ok", "Err", "if", "while", "match"];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Unit {
+    Bytes,
+    KiB,
+    MiB,
+    GiB,
+    Nanos,
+    Micros,
+    Millis,
+    Secs,
+}
+
+impl Unit {
+    const ALL: [Unit; 8] = [
+        Self::Bytes,
+        Self::KiB,
+        Self::MiB,
+        Self::GiB,
+        Self::Nanos,
+        Self::Micros,
+        Self::Millis,
+        Self::Secs,
+    ];
+
+    fn time(self) -> bool {
+        matches!(self, Self::Nanos | Self::Micros | Self::Millis | Self::Secs)
+    }
+
+    fn scale(self) -> u64 {
+        match self {
+            Self::Bytes | Self::Nanos => 1,
+            Self::KiB => 1 << 10,
+            Self::MiB => 1 << 20,
+            Self::GiB => 1 << 30,
+            Self::Micros => 1_000,
+            Self::Millis => 1_000_000,
+            Self::Secs => 1_000_000_000,
+        }
+    }
+
+    fn of(time: bool, scale: u64) -> Option<Self> {
+        Self::ALL.into_iter().find(|u| u.time() == time && u.scale() == scale)
+    }
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Bytes => "bytes",
+            Self::KiB => "KiB",
+            Self::MiB => "MiB",
+            Self::GiB => "GiB",
+            Self::Nanos => "nanoseconds",
+            Self::Micros => "microseconds",
+            Self::Millis => "milliseconds",
+            Self::Secs => "seconds",
+        }
+    }
+}
+
+const SUFFIXES: [(&str, Unit); 10] = [
+    ("_bytes", Unit::Bytes),
+    ("_kib", Unit::KiB),
+    ("_mib", Unit::MiB),
+    ("_gib", Unit::GiB),
+    ("_ms", Unit::Millis),
+    ("_millis", Unit::Millis),
+    ("_secs", Unit::Secs),
+    ("_seconds", Unit::Secs),
+    ("_us", Unit::Micros),
+    ("_ns", Unit::Nanos),
+];
+const DOC_WORDS: [(&str, Unit); 8] = [
+    ("bytes", Unit::Bytes),
+    ("kib", Unit::KiB),
+    ("mib", Unit::MiB),
+    ("gib", Unit::GiB),
+    ("nanoseconds", Unit::Nanos),
+    ("microseconds", Unit::Micros),
+    ("milliseconds", Unit::Millis),
+    ("seconds", Unit::Secs),
+];
+const DURATION_CTORS: [(&str, Unit); 4] = [
+    ("from_secs", Unit::Secs),
+    ("from_millis", Unit::Millis),
+    ("from_micros", Unit::Micros),
+    ("from_nanos", Unit::Nanos),
+];
+const DURATION_ACCESSORS: [(&str, Unit); 4] = [
+    ("as_secs", Unit::Secs),
+    ("as_millis", Unit::Millis),
+    ("as_micros", Unit::Micros),
+    ("as_nanos", Unit::Nanos),
+];
+/// Factors a unit constant may have: one binary or decimal size or time step and its powers.
+const FACTORS: [u64; 6] = [1 << 10, 1 << 20, 1 << 30, 1_000, 1_000_000, 1_000_000_000];
+
+/// The unit a name's closed suffix gives (`heap_bytes`, `HEAP_MIB`, `--heap-bytes`).
+fn unit_of_name(name: &str) -> Option<Unit> {
+    let lower = name.trim_start_matches('-').to_ascii_lowercase().replace('-', "_");
+    SUFFIXES
+        .iter()
+        .find(|(suffix, _)| lower.len() > suffix.len() && lower.ends_with(suffix))
+        .map(|(_, unit)| *unit)
+}
+
+fn stem(name: &str) -> Vec<String> {
+    let lower = name.to_ascii_lowercase().replace('-', "_");
+    let cut = SUFFIXES
+        .iter()
+        .find(|(suffix, _)| lower.len() > suffix.len() && lower.ends_with(suffix))
+        .map_or(lower.len(), |(suffix, _)| lower.len() - suffix.len());
+    lower[..cut].split('_').filter(|w| !w.is_empty()).map(str::to_owned).collect()
+}
+
+/// A name that may be shown: short, plain and without a credential-like segment.
+fn safe_name(name: &str) -> bool {
+    let name = name.trim_start_matches('-');
+    (1..=64).contains(&name.len())
+        && name.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b'-')
+        && !name
+            .to_ascii_lowercase()
+            .split(['_', '-'])
+            .any(|part| SECRET_SEGMENTS.contains(&part))
+}
+
+fn safe_path(path: &str) -> bool {
+    !path.is_empty()
+        && path.len() <= 512
+        && !path.starts_with('/')
+        && !path
+            .chars()
+            .any(|c| c.is_control() || "\\:*?\"<>|`".contains(c))
+        && path
+            .split('/')
+            .all(|part| !part.is_empty() && part != "." && part != "..")
+}
+
+fn is_rust(path: &str) -> bool {
+    path.ends_with(".rs")
+}
+
+fn integer(token: &str) -> Option<u64> {
+    let digits = ["u8", "u16", "u32", "u64", "u128", "usize"]
+        .iter()
+        .find_map(|suffix| token.strip_suffix(suffix))
+        .unwrap_or(token)
+        .trim_end_matches('_');
+    (!digits.is_empty()
+        && digits.bytes().next().is_some_and(|b| b.is_ascii_digit())
+        && digits.bytes().all(|b| b.is_ascii_digit() || b == b'_'))
+    .then(|| digits.replace('_', "").parse().ok())?
+}
+
+fn env_like(text: &str) -> bool {
+    text.len() >= 3
+        && text.contains('_')
+        && text.bytes().all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
+}
+
+/// A bare command-line flag literal, `--heap-bytes`, and its name.
+fn flag(literal: &str) -> Option<&str> {
+    let name = literal.strip_prefix("--")?;
+    (!name.is_empty()
+        && name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+        && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-'))
+    .then_some(name)
+}
+
+/// Exactly one unit word in a doc comment.
+fn doc_unit(doc: &str) -> Option<Unit> {
+    let lower = doc.to_ascii_lowercase();
+    let mut found: Vec<Unit> = Vec::new();
+    for word in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
+        if let Some((_, unit)) = DOC_WORDS.iter().find(|(w, _)| *w == word)
+            && !found.contains(unit)
+        {
+            found.push(*unit);
+        }
+    }
+    match found.as_slice() {
+        [one] => Some(*one),
+        _ => None,
+    }
+}
+
+/// Cancellation and the absolute deadline, checked every few scan steps in every loop.
+struct Clock<'c> {
+    cancel: &'c AtomicBool,
+    deadline: std::time::Instant,
+    steps: Cell<usize>,
+    stage: Cell<&'static str>,
+    /// Test seam: raise the cancellation flag on the first step of this stage.
+    cancel_in: Option<&'static str>,
+}
+
+impl<'c> Clock<'c> {
+    fn new(cancel: &'c AtomicBool, deadline: std::time::Instant, cancel_in: Option<&'static str>) -> Self {
+        Self { cancel, deadline, steps: Cell::new(0), stage: Cell::new(""), cancel_in }
+    }
+
+    fn enter(&self, stage: &'static str) -> bool {
+        self.stage.set(stage);
+        !self.stopped()
+    }
+
+    fn go(&self) -> bool {
+        let steps = self.steps.get() + 1;
+        self.steps.set(steps);
+        if self.cancel_in.is_some_and(|stage| stage == self.stage.get()) {
+            self.cancel.store(true, Ordering::Relaxed);
+            return false;
+        }
+        !(steps.is_multiple_of(CHECK_EVERY) && self.stopped())
+    }
+
+    fn stopped(&self) -> bool {
+        self.cancel.load(Ordering::Relaxed) || std::time::Instant::now() >= self.deadline
+    }
+}
+
+struct Fun {
+    name: usize,
+    params: (usize, usize),
+    ret: (usize, usize),
+    body: (usize, usize),
+}
+
+/// A struct's named fields: name, token, last type segment and whether it is the standard
+/// `Duration`.
+type Fields<'a> = Vec<(&'a str, usize, &'a str, bool)>;
+
+/// One tokenized Rust source and the item structure C6 needs.
+struct Rust<'a> {
+    path: &'a str,
+    lines: Vec<&'a str>,
+    t: Vec<Token<'a>>,
+    test: Vec<bool>,
+    fns: Vec<Fun>,
+    impls: Vec<(usize, usize, &'a str)>,
+    structs: BTreeMap<&'a str, Fields<'a>>,
+    duplicate_structs: BTreeSet<&'a str>,
+    consts: BTreeMap<&'a str, Option<u64>>,
+    /// `use std::time::Duration` (alone or in a group) is in scope for the file.
+    std_duration: bool,
+}
+
+impl<'a> Rust<'a> {
+    fn parse(path: &'a str, text: &'a str, clock: &Clock<'_>) -> Option<Self> {
+        let mut t = syntax::lex(text, clock.cancel)?;
+        // Macro interiors are opaque: invocations other than `assert_eq!`, and every
+        // `macro_rules!` definition.
+        for i in 0..t.len() {
+            if !clock.go() {
+                return None;
+            }
+            let opens = t[i].kind == Kind::Punct && matches!(t[i].text, "(" | "[" | "{");
+            let invoked = i >= 2 && t[i - 1].text == "!" && t[i - 1].kind == Kind::Punct;
+            let defined = i >= 3 && t[i - 2].text == "!" && t[i - 3].text == "macro_rules";
+            if opens && (invoked && t[i - 2].text != "assert_eq" || defined) {
+                let close = t[i].close;
+                for token in &mut t[i + 1..close] {
+                    token.kind = Kind::Opaque;
+                    token.text = "";
+                }
+            }
+        }
+        let name = path.rsplit('/').next().unwrap_or(path);
+        let whole = name == "tests.rs"
+            || name.ends_with("_tests.rs")
+            || name.ends_with("_test.rs")
+            || path.starts_with("tests/")
+            || path.contains("/tests/");
+        let mut rust = Self {
+            path,
+            lines: text.split('\n').collect(),
+            test: vec![whole; t.len()],
+            t,
+            fns: Vec::new(),
+            impls: Vec::new(),
+            structs: BTreeMap::new(),
+            duplicate_structs: BTreeSet::new(),
+            consts: BTreeMap::new(),
+            std_duration: false,
+        };
+        rust.index(clock)?;
+        Some(rust)
+    }
+
+    fn word(&self, i: usize) -> Option<&'a str> {
+        self.t.get(i).filter(|t| t.kind == Kind::Word).map(|t| t.text)
+    }
+
+    fn is(&self, i: usize, text: &str) -> bool {
+        self.t.get(i).is_some_and(|t| t.kind != Kind::Literal && t.kind != Kind::Opaque && t.text == text)
+    }
+
+    fn literal(&self, i: usize) -> Option<&'a str> {
+        self.t.get(i).filter(|t| t.kind == Kind::Literal).map(|t| t.text)
+    }
+
+    fn opens(&self, i: usize) -> bool {
+        self.t.get(i).is_some_and(|t| t.kind == Kind::Punct && matches!(t.text, "(" | "[" | "{"))
+    }
+
+    /// The index after token `i`, skipping a whole group when `i` opens one.
+    fn next(&self, i: usize) -> usize {
+        if self.opens(i) { self.t[i].close + 1 } else { i + 1 }
+    }
+
+    fn line(&self, i: usize) -> u32 {
+        self.t[i].line
+    }
+
+    /// The first of `texts` at this nesting level in `[from, end)`.
+    fn find(&self, mut from: usize, end: usize, texts: &[&str], clock: &Clock<'_>) -> Option<usize> {
+        while from < end {
+            if !clock.go() {
+                return None;
+            }
+            if texts.iter().any(|t| self.is(from, t)) {
+                return Some(from);
+            }
+            from = self.next(from);
+        }
+        None
+    }
+
+    fn texts(&self, a: usize, b: usize) -> Vec<&'a str> {
+        (a..b.min(self.t.len())).map(|j| self.t[j].text).collect()
+    }
+
+    fn index(&mut self, clock: &Clock<'_>) -> Option<()> {
+        let n = self.t.len();
+        for i in 0..n {
+            if !clock.go() {
+                return None;
+            }
+            if self.is(i, "use") && self.texts(i + 1, i + 5) == ["std", "::", "time", "::"] {
+                if self.is(i + 5, "Duration") && self.is(i + 6, ";") {
+                    self.std_duration = true;
+                } else if self.is(i + 5, "{") {
+                    let close = self.t[i + 5].close;
+                    if (i + 6..close).any(|j| self.is(j, "Duration") && self.t[j].parent == Some(i + 5)) {
+                        self.std_duration = true;
+                    }
+                }
+            }
+        }
+        let mut i = 0;
+        while i < n {
+            if !clock.go() {
+                return None;
+            }
+            if self.is(i, "#") && self.is(i + 1, "[") {
+                let close = self.t[i + 1].close;
+                let inner = self.texts(i + 2, close);
+                if matches!(inner.as_slice(), ["test"] | ["cfg", "(", "test", ")"])
+                    && let Some(open) = self.find(close + 1, n, &["{", ";"], clock)
+                    && self.is(open, "{")
+                {
+                    let end = self.t[open].close;
+                    self.test[i..=end].iter_mut().for_each(|t| *t = true);
+                }
+            }
+            if self.is(i, "fn")
+                && self.word(i + 1).is_some()
+                && let Some(params) = self.find(i + 2, n, &["("], clock)
+                && let Some(body) = self.find(self.t[params].close + 1, n, &["{", ";"], clock)
+                && self.is(body, "{")
+            {
+                self.fns.push(Fun {
+                    name: i + 1,
+                    params: (params, self.t[params].close),
+                    ret: (self.t[params].close + 1, body),
+                    body: (body, self.t[body].close),
+                });
+            }
+            if self.is(i, "impl")
+                && let Some(open) = self.find(i + 1, n, &["{", ";"], clock)
+                && self.is(open, "{")
+                && let Some(ty) = self.impl_type(i + 1, open)
+            {
+                self.impls.push((open, self.t[open].close, ty));
+            }
+            if self.is(i, "struct")
+                && let Some(name) = self.word(i + 1)
+                && let Some(open) = self.find(i + 2, n, &["{", ";", "("], clock)
+                && self.is(open, "{")
+            {
+                if self.structs.contains_key(name) {
+                    self.duplicate_structs.insert(name);
+                }
+                let fields = self.fields(open, clock)?;
+                self.structs.insert(name, fields);
+            }
+            if self.is(i, "const")
+                && let Some(name) = self.word(i + 1)
+                && self.is(i + 2, ":")
+                && let Some(eq) = self.find(i + 3, n, &["=", ";"], clock)
+                && self.is(eq, "=")
+                && let Some(end) = self.find(eq + 1, n, &[";"], clock)
+            {
+                let value = self.evaluate(eq + 1, end, &self.consts.clone());
+                let entry = self.consts.entry(name).or_insert(value);
+                if *entry != value {
+                    *entry = None;
+                }
+            }
+            i += 1;
+        }
+        Some(())
+    }
+
+    fn impl_type(&self, from: usize, open: usize) -> Option<&'a str> {
+        let start = (from..open).find(|&j| self.is(j, "for")).map_or(from, |j| j + 1);
+        let mut angle = 0i32;
+        for j in start..open {
+            match self.t[j].text {
+                "<" => angle += 1,
+                ">" => angle -= 1,
+                "where" => break,
+                _ if angle == 0 && self.t[j].kind == Kind::Word && !self.is(j + 1, "::") => {
+                    return Some(self.t[j].text);
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+
+    fn fields(&self, open: usize, clock: &Clock<'_>) -> Option<Fields<'a>> {
+        let mut out = Vec::new();
+        let close = self.t[open].close;
+        let mut j = open + 1;
+        while j < close {
+            if !clock.go() {
+                return None;
+            }
+            if self.t[j].parent == Some(open) && self.word(j).is_some() && self.is(j + 1, ":") {
+                let end = self.find(j + 2, close, &[","], clock).unwrap_or(close);
+                let ty = self.texts(j + 2, end);
+                let last = ty
+                    .iter()
+                    .rev()
+                    .find(|w| w.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()))
+                    .copied()
+                    .unwrap_or("");
+                let standard = ty == ["std", "::", "time", "::", "Duration"] || (ty == ["Duration"] && self.std_duration);
+                out.push((self.t[j].text, j, last, standard));
+                j = end;
+            }
+            j = self.next(j);
+        }
+        Some(out)
+    }
+
+    /// A product or quotient of integer literals and known constants over `[a, b)`.
+    fn evaluate(&self, a: usize, b: usize, consts: &BTreeMap<&str, Option<u64>>) -> Option<u64> {
+        if a >= b || b - a > 15 || (b - a).is_multiple_of(2) {
+            return None;
+        }
+        let mut value: Option<u64> = None;
+        let mut op = "*";
+        for (n, j) in (a..b).enumerate() {
+            let text = self.t[j].text;
+            if n % 2 == 1 {
+                if !matches!(text, "*" | "/") || self.t[j].kind != Kind::Punct {
+                    return None;
+                }
+                op = text;
+                continue;
+            }
+            let word = self.word(j)?;
+            let k = integer(word).or_else(|| consts.get(word).copied().flatten())?;
+            value = Some(match value {
+                None => k,
+                Some(v) if op == "*" => v.checked_mul(k)?,
+                Some(v) => v.checked_div(k)?,
+            });
+        }
+        value
+    }
+
+    fn factor(&self, j: usize) -> Option<(String, u64)> {
+        let text = self.word(j)?;
+        let value = integer(text).or_else(|| self.consts.get(text).copied().flatten())?;
+        FACTORS.contains(&value).then(|| (text.to_owned(), value))
+    }
+
+    fn enclosing_fn(&self, k: usize) -> Option<&Fun> {
+        self.fns.iter().filter(|f| f.body.0 < k && k < f.body.1).max_by_key(|f| f.body.0)
+    }
+
+    fn enclosing_impl(&self, k: usize) -> Option<&'a str> {
+        self.impls.iter().filter(|(o, c, _)| *o < k && k < *c).max_by_key(|(o, _, _)| *o).map(|(_, _, t)| *t)
+    }
+
+    fn doc_above(&self, at: usize) -> String {
+        let mut doc = Vec::new();
+        let mut line = (self.line(at) as usize).saturating_sub(1);
+        while line > 0 {
+            line -= 1;
+            let text = self.lines[line].trim();
+            if let Some(rest) = text.strip_prefix("///") {
+                doc.push(rest);
+            } else if !text.starts_with("#[") {
+                break;
+            }
+        }
+        doc.join(" ")
+    }
+}
+
+/// Every source of one resolution and the cross-file lookups on them.
+struct World<'a, 'c> {
+    files: Vec<Rust<'a>>,
+    clock: &'c Clock<'c>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct At {
+    path: String,
+    line: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Op {
+    multiplies: bool,
+    name: String,
+    value: u64,
+}
+
+impl<'a> World<'a, '_> {
+    fn at(&self, file: usize, token: usize) -> At {
+        At { path: self.files[file].path.to_owned(), line: self.files[file].line(token) }
+    }
+
+    /// The one declaration of struct `name`, if it is declared exactly once.
+    fn decl(&self, name: &str) -> Option<(usize, &Fields<'a>)> {
+        let mut found = self.files.iter().enumerate().filter(|(_, f)| f.structs.contains_key(name));
+        let (file, rust) = found.next()?;
+        (found.next().is_none() && !rust.duplicate_structs.contains(name)).then(|| (file, &rust.structs[name]))
+    }
+
+    fn field(&self, ty: &str, field: &str) -> Option<(usize, usize, String, bool)> {
+        let (file, fields) = self.decl(ty)?;
+        let (_, at, field_type, standard) = fields.iter().find(|(n, ..)| *n == field)?;
+        Some((file, *at, (*field_type).to_owned(), *standard))
+    }
+
+    fn is_struct(&self, name: &str) -> bool {
+        self.decl(name).is_some()
+    }
+
+    /// The struct a value expression starting at `j` constructs: `T::...`, `match T::...`,
+    /// `T { ... }` or a call of a same-file function whose return type names one struct.
+    fn value_type(&self, file: usize, mut j: usize, end: usize) -> Option<String> {
+        let r = &self.files[file];
+        while j < end && (r.is(j, "&") || r.is(j, "mut") || r.is(j, "match")) {
+            j += 1;
+        }
+        let first = r.word(j)?;
+        if (r.is(j + 1, "::") || r.is(j + 1, "{")) && self.is_struct(first) {
+            return Some(first.to_owned());
+        }
+        if r.is(j + 1, "(") {
+            let mut found = r.fns.iter().filter(|f| r.word(f.name) == Some(first));
+            let f = found.next()?;
+            if found.next().is_some() {
+                return None;
+            }
+            let mut names = (f.ret.0..f.ret.1).filter_map(|k| r.word(k)).filter(|w| self.is_struct(w));
+            let ty = names.next()?;
+            return names.next().is_none().then(|| ty.to_owned());
+        }
+        None
+    }
+
+    /// The type of a local name at `k`: `self`, or exactly one binding in the enclosing function
+    /// (one typed parameter or one top-level `let` before `k`). A shadowed, nested, closure or
+    /// later binding is unresolved.
+    fn local_type(&self, file: usize, k: usize, name: &str) -> Option<String> {
+        let r = &self.files[file];
+        if name == "self" {
+            return r.enclosing_impl(k).map(str::to_owned);
+        }
+        let f = r.enclosing_fn(k)?;
+        let mut bindings = Vec::new();
+        let (open, close) = f.params;
+        let mut j = open + 1;
+        while j < close {
+            if !self.clock.go() {
+                return None;
+            }
+            if r.word(j) == Some(name) && r.is(j + 1, ":") {
+                bindings.push((true, j));
+            }
+            j = r.next(j);
+        }
+        for j in f.body.0..f.body.1 {
+            if !self.clock.go() {
+                return None;
+            }
+            if r.word(j) != Some(name) {
+                continue;
+            }
+            if r.is(j.wrapping_sub(1), "let") || (r.is(j.wrapping_sub(1), "mut") && r.is(j.wrapping_sub(2), "let")) {
+                bindings.push((false, j));
+            }
+            // A closure parameter or a `for` pattern of the same name shadows in its scope.
+            if r.is(j.wrapping_sub(1), "|") || r.is(j + 1, "|") || r.is(j.wrapping_sub(1), "for") {
+                return None;
+            }
+        }
+        let [(parameter, at)] = bindings.as_slice() else { return None };
+        let at = *at;
+        if *parameter {
+            let end = r.find(at + 2, close, &[","], self.clock).unwrap_or(close);
+            let ty = (at + 2..end).filter_map(|x| r.word(x)).rfind(|w| *w != "mut")?;
+            return self.is_struct(ty).then(|| ty.to_owned());
+        }
+        let keyword = if r.is(at - 1, "mut") { at - 2 } else { at - 1 };
+        if at > k || r.t[keyword].parent != Some(f.body.0) {
+            return None;
+        }
+        let eq = r.find(at + 1, f.body.1, &["=", ";"], self.clock)?;
+        if r.is(at + 1, ":") {
+            return (at + 2..eq).filter_map(|x| r.word(x)).next_back().filter(|w| self.is_struct(w)).map(str::to_owned);
+        }
+        if !r.is(eq, "=") {
+            return None;
+        }
+        self.value_type(file, eq + 1, f.body.1)
+    }
+
+    /// The struct a field access `path.field` at token `k` (the field word) reads.
+    fn receiver(&self, file: usize, k: usize) -> Option<String> {
+        let r = &self.files[file];
+        if k < 2 || !r.is(k - 1, ".") {
+            return None;
+        }
+        // Words joined by `.` before the field, nearest first.
+        let mut path = Vec::new();
+        let mut dot = k - 1;
+        loop {
+            let word = r.word(dot.checked_sub(1)?)?;
+            path.push(word);
+            match dot.checked_sub(2) {
+                Some(before) if r.is(before, ".") => dot = before,
+                _ => break,
+            }
+        }
+        let start = k - 2 * path.len();
+        // A receiver reached through `::`, a call or an index is unresolved.
+        if start >= 1 && (r.is(start - 1, "::") || r.is(start - 1, ")") || r.is(start - 1, "]")) {
+            return None;
+        }
+        path.reverse();
+        let mut ty = self.local_type(file, k, path[0])?;
+        for step in &path[1..] {
+            let (_, _, field_type, _) = self.field(&ty, step)?;
+            if !self.is_struct(&field_type) {
+                return None;
+            }
+            ty = field_type;
+        }
+        Some(ty)
+    }
+
+    /// The unit of `[a, b)` when it is `path.field` followed only by multiplications or
+    /// divisions by unit factors, and the operations applied.
+    fn propagate(&self, file: usize, a: usize, b: usize, field: &str, unit: Unit) -> Option<(Unit, Vec<Op>)> {
+        let r = &self.files[file];
+        let mut j = a;
+        while j < b && r.word(j).is_some() && r.is(j + 1, ".") && r.word(j + 2).is_some() && !r.is(j + 3, "(") {
+            j += 2;
+        }
+        if r.word(j) != Some(field) || j < a + 2 {
+            return None;
+        }
+        j += 1;
+        let mut scale = unit.scale();
+        let mut ops = Vec::new();
+        while j < b {
+            if !self.clock.go() {
+                return None;
+            }
+            let multiplies = if r.is(j, "*") {
+                true
+            } else if r.is(j, "/") {
+                false
+            } else {
+                return None;
+            };
+            let (name, value) = r.factor(j + 1)?;
+            scale = if multiplies { scale.is_multiple_of(value).then(|| scale / value)? } else { scale.checked_mul(value)? };
+            ops.push(Op { multiplies, name, value });
+            j += 2;
+        }
+        Some((Unit::of(unit.time(), scale)?, ops))
+    }
+
+    /// Whether the `Duration` word at `j` names the standard type.
+    fn standard_duration(&self, file: usize, j: usize) -> bool {
+        let r = &self.files[file];
+        r.word(j) == Some("Duration")
+            && if r.is(j.wrapping_sub(1), "::") {
+                j >= 4 && r.texts(j - 4, j) == ["std", "::", "time", "::"] && !r.is(j.wrapping_sub(5), "::")
+            } else {
+                r.std_duration
+            }
+    }
+}
+
+/// The field chosen on the returned lines of the opened file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Field {
+    name: String,
+    /// The prompt identifier that chose it among several, which its producer must then name.
+    linked: Option<String>,
+}
+
+fn candidates(rust: &Rust<'_>, seen: &BTreeSet<u32>, clock: &Clock<'_>) -> Option<Vec<String>> {
+    let mut out: Vec<String> = Vec::new();
+    for (j, token) in rust.t.iter().enumerate() {
+        if !clock.go() {
+            return None;
+        }
+        if token.kind != Kind::Word || !seen.contains(&token.line) || rust.is(j + 1, "(") || rust.is(j + 1, "!") {
+            continue;
+        }
+        let name = token.text;
+        let snake = name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
+        let documented = rust.is(j + 1, ":") && doc_unit(&rust.doc_above(j)).is_some();
+        if snake && (unit_of_name(name).is_some() || documented) && !out.iter().any(|n| n == name) {
+            out.push(name.to_owned());
+            if out.len() >= MAX_CANDIDATES {
+                break;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// One field from the returned lines: the only candidate, or the only one whose name stem is
+/// contained in a prompt identifier.
+fn choose(found: Vec<String>, identifiers: &[String]) -> Option<Field> {
+    if let [one] = found.as_slice() {
+        return Some(Field { name: one.clone(), linked: None });
+    }
+    let mut matches = Vec::new();
+    for identifier in identifiers {
+        let words: Vec<String> = identifier.to_ascii_lowercase().split(['_', '-']).map(str::to_owned).collect();
+        for name in &found {
+            let stem = stem(name);
+            if !stem.is_empty() && stem.iter().all(|w| words.contains(w)) && !matches.iter().any(|(n, _)| n == name) {
+                matches.push((name.clone(), identifier.clone()));
+            }
+        }
+    }
+    match matches.as_slice() {
+        [(name, identifier)] => Some(Field { name: name.clone(), linked: Some(identifier.clone()) }),
+        _ => None,
+    }
+}
+
+#[derive(Debug)]
+struct Producer {
+    at: At,
+    source: String,
+    unit: Unit,
+    helper: Option<String>,
+    wrapper: Option<(At, Op)>,
+    direct: Vec<Op>,
+}
+
+#[derive(Debug, Default)]
+struct Facts {
+    producer: Option<Producer>,
+    written: Option<(At, String, Unit, Unit, Vec<Op>)>,
+    parsed: Option<At>,
+    consumers: Vec<At>,
+    constant: Option<(At, u64)>,
+    tests: Vec<(At, u64)>,
+    durations: Vec<(At, Unit, Unit)>,
+}
+
+type Writer<'a> = (&'a str, usize, usize, usize);
+type Parser<'a> = (&'a str, usize, String, String);
+
+/// Writers `.arg("--flag").arg(<expr>)` outside macros: flag, literal token and the expression
+/// range without a trailing `.to_string()` and one enclosing parenthesis.
+fn writers<'a>(world: &World<'a, '_>, file: usize) -> Option<Vec<Writer<'a>>> {
+    let r = &world.files[file];
+    let mut out = Vec::new();
+    for j in 0..r.t.len() {
+        if !world.clock.go() {
+            return None;
+        }
+        if r.test[j] || !(r.is(j, ".") && r.word(j + 1) == Some("arg") && r.is(j + 2, "(")) {
+            continue;
+        }
+        let Some(name) = r.literal(j + 3).and_then(flag) else { continue };
+        if r.t[j + 2].close != j + 4 {
+            continue;
+        }
+        let k = j + 5;
+        if !(r.is(k, ".") && r.word(k + 1) == Some("arg") && r.is(k + 2, "(")) {
+            continue;
+        }
+        let (mut a, mut b) = (k + 3, r.t[k + 2].close);
+        if b >= a + 4 && r.is(b - 4, ".") && r.word(b - 3) == Some("to_string") && r.is(b - 2, "(") && r.is(b - 1, ")") {
+            b -= 4;
+        }
+        if r.is(a, "(") && r.t[a].close + 1 == b {
+            (a, b) = (a + 1, b - 1);
+        }
+        out.push((name, j + 3, a, b));
+    }
+    Some(out)
+}
+
+/// Parser arms `"--flag" => local = ...` outside macros, with the one struct field that local
+/// initializes in the same function (empty when it reaches none or several).
+fn parsers<'a>(world: &World<'a, '_>, file: usize) -> Option<Vec<Parser<'a>>> {
+    let r = &world.files[file];
+    let mut out = Vec::new();
+    for j in 0..r.t.len() {
+        if !world.clock.go() {
+            return None;
+        }
+        let Some(name) = r.literal(j).and_then(flag) else { continue };
+        if r.test[j] || !r.is(j + 1, "=>") {
+            continue;
+        }
+        let local = r.word(j + 2).filter(|_| r.is(j + 3, "="));
+        let mut targets = BTreeSet::new();
+        if let (Some(local), Some(f)) = (local, r.enclosing_fn(j)) {
+            for open in f.body.0..f.body.1 {
+                if !world.clock.go() {
+                    return None;
+                }
+                let Some(ty) = r.word(open.wrapping_sub(1)).filter(|_| r.is(open, "{")) else { continue };
+                let ty = if ty == "Self" { r.enclosing_impl(open).unwrap_or("") } else { ty };
+                if !world.is_struct(ty) {
+                    continue;
+                }
+                let close = r.t[open].close;
+                for x in open + 1..close {
+                    if !world.clock.go() {
+                        return None;
+                    }
+                    if r.t[x].parent == Some(open) && r.word(x).is_some() && (r.is(x - 1, "{") || r.is(x - 1, ",")) {
+                        let reaches = (r.is(x + 1, ":") && r.word(x + 2) == Some(local))
+                            || (r.word(x) == Some(local) && (r.is(x + 1, ",") || x + 1 == close));
+                        if reaches {
+                            targets.insert((ty.to_owned(), r.t[x].text.to_owned()));
+                        }
+                    }
+                }
+            }
+        }
+        // A parser of the flag that reaches no single field still counts, so it competes.
+        let (ty, field) = match targets.into_iter().collect::<Vec<_>>().as_slice() {
+            [(ty, field)] => (ty.clone(), field.clone()),
+            _ => (String::new(), String::new()),
+        };
+        out.push((name, j, ty, field));
+    }
+    Some(out)
+}
+
+/// Non-test initializers of `ty.field` in struct literals of `ty` (or `Self` inside `impl ty`).
+fn initializers(world: &World<'_, '_>, ty: &str, field: &str) -> Option<Vec<(usize, usize, usize)>> {
+    let mut out = Vec::new();
+    for (file, r) in world.files.iter().enumerate() {
+        for open in 1..r.t.len() {
+            if !world.clock.go() {
+                return None;
+            }
+            if !r.is(open, "{") || r.test[open] {
+                continue;
+            }
+            let Some(name) = r.word(open - 1) else { continue };
+            let named = if name == "Self" { r.enclosing_impl(open) == Some(ty) } else { name == ty };
+            let header = open >= 2
+                && (r.word(open - 2).is_some_and(|w| matches!(w, "struct" | "impl" | "enum" | "for" | "fn" | "mod" | "trait"))
+                    || r.is(open - 2, "->"));
+            if !named || header {
+                continue;
+            }
+            let close = r.t[open].close;
+            let mut j = open + 1;
+            while j < close {
+                if !world.clock.go() {
+                    return None;
+                }
+                if r.t[j].parent == Some(open) && r.word(j) == Some(field) && (r.is(j - 1, "{") || r.is(j - 1, ",")) {
+                    if r.is(j + 1, ":") {
+                        let end = r.find(j + 2, close, &[","], world.clock).unwrap_or(close);
+                        out.push((file, j + 2, end));
+                    } else {
+                        out.push((file, j, j + 1));
+                    }
+                }
+                j = r.next(j);
+            }
+            if out.len() > MAX_ENDPOINTS {
+                return None;
+            }
+        }
+    }
+    Some(out)
+}
+
+/// The conversion of the uniquely resolved helper `name` in `file`, only when its whole return
+/// expression is `parameter * CONSTANT` (or `CONSTANT * parameter`) with exactly `expected`.
+fn helper_conversion(world: &World<'_, '_>, file: usize, name: &str, expected: u64) -> Option<(usize, Op)> {
+    let r = &world.files[file];
+    let mut found = Vec::new();
+    for f in &r.fns {
+        if !world.clock.go() {
+            return None;
+        }
+        if r.word(f.name) == Some(name) {
+            let param = (f.params.0 + 1..f.params.1).find(|&j| r.word(j).is_some() && r.is(j + 1, ":"))?;
+            found.push((r.t[param].text, f.body.0 + 1, f.body.1));
+        }
+    }
+    for j in 0..r.t.len().saturating_sub(4) {
+        if !world.clock.go() {
+            return None;
+        }
+        if r.is(j, "let") && r.word(j + 1) == Some(name) && r.is(j + 2, "=") && r.is(j + 3, "|") {
+            let end_pipe = (j + 4..r.t.len().min(j + 64)).find(|&k| r.is(k, "|"))?;
+            let param = r.word(j + 4)?;
+            let mut start = end_pipe + 1;
+            if r.is(start, "->") {
+                start = r.find(start, r.t.len(), &["{"], world.clock)?;
+            }
+            let (a, b) = if r.is(start, "{") {
+                (start + 1, r.t[start].close)
+            } else {
+                (start, r.find(start, r.t.len(), &[";"], world.clock)?)
+            };
+            found.push((param, a, b));
+        }
+    }
+    let [(param, a, b)] = found.as_slice() else { return None };
+    if b - a != 3 || !r.is(a + 1, "*") {
+        return None;
+    }
+    let at = if r.word(*a) == Some(*param) {
+        a + 2
+    } else if r.word(a + 2) == Some(*param) {
+        *a
+    } else {
+        return None;
+    };
+    let (factor, value) = r.factor(at)?;
+    (integer(&factor).is_none() && value == expected).then_some((at, Op { multiplies: true, name: factor, value }))
+}
+
+/// Values that test assertions pin for `field` of one of `types`, cited only as values.
+fn test_values(world: &World<'_, '_>, types: &[String], field: &str) -> Option<Vec<(At, u64)>> {
+    let mut out = Vec::new();
+    for (file, r) in world.files.iter().enumerate() {
+        for f in r.fns.iter().filter(|f| r.test[f.name]) {
+            let mut j = f.body.0 + 1;
+            while j < f.body.1 {
+                if !world.clock.go() {
+                    return None;
+                }
+                if r.is(j, "assert_eq") && r.is(j + 1, "!") && r.is(j + 2, "(") {
+                    let close = r.t[j + 2].close;
+                    if let Some(comma) = r.find(j + 3, close, &[","], world.clock) {
+                        let end = r.find(comma + 1, close, &[","], world.clock).unwrap_or(close);
+                        for ((a, b), (c, d)) in [((j + 3, comma), (comma + 1, end)), ((comma + 1, end), (j + 3, comma))] {
+                            if b == a + 3
+                                && r.is(a + 1, ".")
+                                && r.word(a + 2) == Some(field)
+                                && let Some(value) = r.evaluate(c, d, &r.consts)
+                                && world.local_type(file, a, r.t[a].text).is_some_and(|t| types.contains(&t))
+                            {
+                                out.push((world.at(file, a + 2), value));
+                            }
+                            for k in a..b {
+                                if !world.clock.go() {
+                                    return None;
+                                }
+                                if !(r.is(k, "{") && r.word(k.wrapping_sub(1)).is_some_and(|w| types.iter().any(|t| t == w))) {
+                                    continue;
+                                }
+                                let close = r.t[k].close;
+                                for x in k + 1..close {
+                                    if !world.clock.go() {
+                                        return None;
+                                    }
+                                    if r.t[x].parent == Some(k) && r.word(x) == Some(field) && r.is(x + 1, ":") {
+                                        let end = r.find(x + 2, close, &[","], world.clock).unwrap_or(close);
+                                        if let Some(value) = r.evaluate(x + 2, end, &r.consts) {
+                                            out.push((world.at(file, x), value));
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    j = close;
+                }
+                if out.len() >= MAX_TESTS {
+                    out.truncate(MAX_TESTS);
+                    return Some(out);
+                }
+                j += 1;
+            }
+        }
+    }
+    Some(out)
+}
+
+fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option<(Unit, Facts)> {
+    let clock = world.clock;
+    let name = field.name.as_str();
+    clock.enter("touched").then_some(())?;
+    let r = &world.files[0];
+    let mut touched = BTreeSet::new();
+    for j in 0..r.t.len() {
+        if !clock.go() {
+            return None;
+        }
+        if r.word(j) == Some(name) && !r.test[j] && seen.contains(&r.line(j)) {
+            if let Some(ty) = world.receiver(0, j) {
+                touched.insert(ty);
+            } else if let Some((ty, _)) = r.structs.iter().find(|(_, fs)| fs.iter().any(|(n, at, ..)| *n == name && *at == j)) {
+                touched.insert((*ty).to_owned());
+            }
+        }
+    }
+    let touched: Vec<String> = touched.into_iter().collect();
+    let [read_type] = touched.as_slice() else { return None };
+    let unit = |ty: &str| -> Option<Unit> {
+        let (file, at, _, standard) = world.field(ty, name)?;
+        let doc = doc_unit(&world.files[file].doc_above(at));
+        match (unit_of_name(name), doc) {
+            (Some(a), Some(b)) if a != b => None,
+            (Some(a), _) | (None, Some(a)) if !standard => Some(a),
+            _ => None,
+        }
+    };
+    let u = unit(read_type)?;
+
+    // Exactly one connected sender and receiver, joined by one literal flag.
+    clock.enter("endpoints").then_some(())?;
+    let mut all_writers = Vec::new();
+    let mut all_parsers = Vec::new();
+    for file in 0..world.files.len() {
+        all_writers.extend(writers(world, file)?.into_iter().map(|w| (file, w)));
+        all_parsers.extend(parsers(world, file)?.into_iter().map(|p| (file, p)));
+        if all_writers.len() > MAX_ENDPOINTS || all_parsers.len() > MAX_ENDPOINTS {
+            return None;
+        }
+    }
+    let mut sending = Vec::new();
+    for (file, (flag_name, lit, a, b)) in &all_writers {
+        let r = &world.files[*file];
+        let Some(k) = (*a..*b).find(|&k| r.word(k) == Some(name) && r.is(k.wrapping_sub(1), ".")) else { continue };
+        // A writer of this field whose receiver does not resolve refuses the whole hint.
+        sending.push((*file, *flag_name, *lit, *a, *b, world.receiver(*file, k)?));
+    }
+    let receiving: Vec<_> = all_parsers.iter().filter(|(_, (_, _, _, f))| f == name).collect();
+    let ([(w_file, flag_name, lit, a, b, sender)], [(p_file, (p_flag, p_at, receiver, _))]) = (sending.as_slice(), receiving.as_slice())
+    else {
+        return None;
+    };
+    if p_flag != flag_name
+        || all_writers.iter().filter(|(_, w)| w.0 == *flag_name).count() != 1
+        || all_parsers.iter().filter(|(_, p)| p.0 == *flag_name).count() != 1
+        || !(read_type == sender || read_type == receiver)
+    {
+        return None;
+    }
+    let flag_unit = unit_of_name(flag_name)?;
+    if unit(sender)? != u || unit(receiver)? != u {
+        return None;
+    }
+    let mut facts = Facts::default();
+    let (written_as, ops) = world.propagate(*w_file, *a, *b, name, u).map_or((None, Vec::new()), |(w, o)| (Some(w), o));
+    facts.written = Some((world.at(*w_file, *lit), format!("--{flag_name}"), flag_unit, written_as.unwrap_or(flag_unit), ops));
+    facts.parsed = Some(world.at(*p_file, *p_at));
+    let mut types = vec![sender.clone()];
+    if receiver != sender {
+        types.push(receiver.clone());
+    }
+
+    // Exactly one producer of the sending field; at most one constant default is cited.
+    clock.enter("producers").then_some(())?;
+    let inits = initializers(world, sender, name)?;
+    let mut constants = Vec::new();
+    let mut producers = Vec::new();
+    for &(file, a, z) in &inits {
+        let r = &world.files[file];
+        match r.evaluate(a, z, &r.consts) {
+            Some(value) => constants.push((world.at(file, a), value)),
+            None => producers.push((file, a, z)),
+        }
+    }
+    if let [(at, value)] = constants.as_slice() {
+        facts.constant = Some((at.clone(), *value));
+    }
+    let [(file, a, z)] = producers.as_slice() else { return None };
+    let (file, a, z) = (*file, *a, *z);
+    let r = &world.files[file];
+    let envs: BTreeSet<&str> = (a..z).filter_map(|k| r.literal(k)).filter(|l| env_like(l) && unit_of_name(l).is_some()).collect();
+    let [env] = envs.into_iter().collect::<Vec<_>>()[..] else { return None };
+    if field.linked.as_deref().is_some_and(|l| l != env) {
+        return None;
+    }
+    let source_unit = unit_of_name(env)?;
+    let helper = r.word(a).filter(|_| r.is(a + 1, "(")).filter(|h| !NOT_CALLS.contains(h));
+    let wrapper = helper.and_then(|h| {
+        let up = source_unit.time() == u.time() && source_unit.scale() > u.scale();
+        let expected = up.then(|| source_unit.scale() / u.scale())?;
+        helper_conversion(world, file, h, expected).map(|(at, op)| (world.at(file, at), op))
+    });
+    let mut direct = Vec::new();
+    if helper.is_some() {
+        let mut k = r.t[a + 1].close + 1;
+        while k < z {
+            if !clock.go() {
+                return None;
+            }
+            if r.is(k, "?") {
+                k += 1;
+            } else if r.is(k, "*")
+                && let Some((n, v)) = r.factor(k + 1)
+            {
+                direct.push(Op { multiplies: true, name: n, value: v });
+                k += 2;
+            } else {
+                direct.clear();
+                break;
+            }
+        }
+    }
+    // A standard Duration field read through an accessor into this one.
+    if let Some(k) = (a..z).find(|&k| r.is(k, ".") && r.word(k + 1).is_some_and(|m| DURATION_ACCESSORS.iter().any(|(n, _)| *n == m)) && r.is(k + 2, "("))
+        && r.t[k + 2].close + 1 == z
+        && let Some(member) = r.word(k - 1)
+        && let Some(owner) = world.receiver(file, k - 1)
+        && world.field(&owner, member).is_some_and(|(.., standard)| standard)
+        && let Some((_, accessor)) = DURATION_ACCESSORS.iter().find(|(n, _)| Some(*n) == r.word(k + 1))
+        && *accessor != u
+    {
+        facts.durations.push((world.at(file, k + 1), *accessor, u));
+    }
+    facts.producer = Some(Producer {
+        at: world.at(file, a),
+        source: env.to_owned(),
+        unit: source_unit,
+        helper: helper.map(str::to_owned),
+        wrapper,
+        direct,
+    });
+
+    // Consumers: resolved accesses used as a call argument or compared.
+    clock.enter("consumers").then_some(())?;
+    let mut consumers: Vec<(bool, At)> = Vec::new();
+    'files: for (file, r) in world.files.iter().enumerate() {
+        for k in 0..r.t.len() {
+            if !clock.go() {
+                return None;
+            }
+            if r.test[k]
+                || r.word(k) != Some(name)
+                || !r.is(k.wrapping_sub(1), ".")
+                || inits.iter().any(|&(f, a, z)| f == file && a <= k && k < z)
+            {
+                continue;
+            }
+            let Some(ty) = world.receiver(file, k) else { continue };
+            if !types.contains(&ty) {
+                continue;
+            }
+            let at = world.at(file, k);
+            if facts.written.as_ref().is_some_and(|w| w.0 == at) {
+                continue;
+            }
+            if let Some(open) = r.t[k].parent
+                && r.is(open, "(")
+                && let Some(ctor) = r.word(open - 1)
+                && r.is(open.wrapping_sub(2), "::")
+                && world.standard_duration(file, open.wrapping_sub(3))
+                && let Some((_, ctor_unit)) = DURATION_CTORS.iter().find(|(n, _)| *n == ctor)
+                && let Some((after, _)) = world.propagate(file, open + 1, r.t[open].close, name, u)
+                && after != *ctor_unit
+                && facts.durations.len() < MAX_SITES
+            {
+                facts.durations.push((at.clone(), *ctor_unit, after));
+            }
+            let call = r.t[k].parent.is_some_and(|open| r.is(open, "(") && r.word(open.wrapping_sub(1)).is_some_and(|w| !NOT_CALLS.contains(&w)));
+            let mut start = k;
+            while start >= 2 && r.is(start - 1, ".") && r.word(start - 2).is_some() {
+                start -= 2;
+            }
+            let angle = |x: usize| r.is(x, "<") || r.is(x, ">");
+            // The token pass splits `>=` into `>` and `=`.
+            let compared = angle(k + 1) || (start >= 1 && angle(start - 1)) || (start >= 2 && r.is(start - 1, "=") && angle(start - 2));
+            if (call || compared) && !consumers.iter().any(|(_, c)| *c == at) {
+                consumers.push((ty == *receiver && receiver != sender, at));
+            }
+            if consumers.len() >= 4 * MAX_SITES {
+                break 'files;
+            }
+        }
+    }
+    consumers.sort_by_key(|(receiving_side, _)| !receiving_side);
+    facts.consumers = consumers.into_iter().map(|(_, at)| at).take(MAX_SITES).collect();
+    clock.enter("tests").then_some(())?;
+    facts.tests = test_values(world, &types, name)?;
+    (!clock.stopped()).then_some((u, facts))
+}
+
+fn render(field: &Field, u: Unit, facts: &Facts, wiki: bool, prefix: bool) -> Option<String> {
+    let p = |at: &At| if wiki { format!("[[{}]]:{}", at.path, at.line) } else { format!("`{}`:{}", at.path, at.line) };
+    let producer = facts.producer.as_ref().filter(|p| p.unit.time() == u.time())?;
+    let (written_at, flag_name, flag_unit, written_as, writer_ops) = facts.written.as_ref()?;
+    let parsed = facts.parsed.as_ref()?;
+    let known = facts.constant.is_some() || !facts.tests.is_empty();
+    // Every identifier that can be rendered passes the credential-segment guard.
+    let mut names = vec![field.name.as_str(), producer.source.as_str(), flag_name.as_str()];
+    names.extend(producer.helper.as_deref());
+    names.extend(producer.wrapper.iter().map(|(_, op)| op.name.as_str()));
+    names.extend(producer.direct.iter().map(|op| op.name.as_str()));
+    names.extend(writer_ops.iter().map(|op| op.name.as_str()));
+    if !known || facts.consumers.is_empty() || !names.into_iter().all(safe_name) {
+        return None;
+    }
+    let label = if prefix { " (AIRK, read from the working folder)" } else { "" };
+    let mut text = format!("Unit path{label} for `{}` ({}):", field.name, u.name());
+    let via = producer.helper.as_ref().map_or(String::new(), |h| format!(" through `{h}`"));
+    text.push_str(&format!("\n- producer: {} sets it from `{}` ({}){via}.", p(&producer.at), producer.source, producer.unit.name()));
+    if let Some((at, op)) = &producer.wrapper {
+        text.push_str(&format!("\n- conversion: {} multiplies by `{}` ({}).", p(at), op.name, op.value));
+    }
+    text.push_str(&format!(
+        "\n- boundary: command-line argument `{flag_name}` ({}), written at {}, parsed at {}.",
+        flag_unit.name(),
+        p(written_at),
+        p(parsed)
+    ));
+    let list: Vec<String> = facts.consumers.iter().map(|at| format!("{} ({})", p(at), u.name())).collect();
+    text.push_str(&format!("\n- consumer: {}.", list.join("; ")));
+    let mut known: Vec<String> = Vec::new();
+    if let Some((at, value)) = &facts.constant {
+        known.push(format!("{} = {value} {}", p(at), u.name()));
+    }
+    for (at, value) in &facts.tests {
+        known.push(format!("a test pins {value} at {}", p(at)));
+    }
+    text.push_str(&format!("\n- known value: {}.", known.join("; ")));
+    if written_as != flag_unit {
+        match writer_ops.as_slice() {
+            [op] => {
+                let verb = if op.multiplies { "multiplies" } else { "divides" };
+                text.push_str(&format!(
+                    "\n- mismatch: {} {verb} `{}` ({}) by `{}` although `{flag_name}` is in {}.",
+                    p(written_at),
+                    field.name,
+                    u.name(),
+                    op.name,
+                    flag_unit.name()
+                ));
+            }
+            _ => text.push_str(&format!(
+                "\n- mismatch: {} writes `{}` as {} although `{flag_name}` is in {}.",
+                p(written_at),
+                field.name,
+                written_as.name(),
+                flag_unit.name()
+            )),
+        }
+    }
+    for (at, read_as, actual) in facts.durations.iter().take(MAX_SITES) {
+        text.push_str(&format!("\n- mismatch: {} reads `{}` ({}) as {}.", p(at), field.name, actual.name(), read_as.name()));
+    }
+    if let Some((at, _)) = &producer.wrapper {
+        if !producer.direct.is_empty() {
+            text.push_str(&format!(
+                "\n- mismatch: {} converts again after `{}` already converted at {}.",
+                p(&producer.at),
+                producer.helper.as_deref().unwrap_or_default(),
+                p(at)
+            ));
+        }
+        text.push_str(&format!("\n- already converted at {}; a second conversion would apply it twice.", p(at)));
+    }
+    Some(text)
+}
+
+struct Prepared {
+    worktree: PathBuf,
+    text: String,
+}
+
+/// The index search for the follow-up files, run inside the resolution's one gate admission.
+type Search = Box<dyn FnOnce(&str, &AtomicBool) -> Option<Vec<String>> + Send>;
+
+/// One resolution's inputs.
+struct Job {
+    root: PathBuf,
+    read: String,
+    observed: Vec<Observation>,
+    identifiers: Vec<String>,
+    search: Search,
+    wiki: bool,
+    prefix: bool,
+    deadline: std::time::Instant,
+    /// Test seam: cancel on the first step of this stage.
+    cancel_in: Option<&'static str>,
+    /// Test seam: runs after every file is read and before the analysis.
+    between: Option<fn(&Path)>,
+}
+
+/// The whole resolution under one admission: selection, index search and analysis.
+fn resolve(job: Job, cancel: &AtomicBool) -> Option<Prepared> {
+    let clock = Clock::new(cancel, job.deadline, job.cancel_in);
+    clock.enter("select").then_some(())?;
+    let mut files = Files::open(&job.root, cancel).ok()?;
+    let opened = files.load(&job.read).ok()??;
+    let seen = generated::observed_lines(&opened, &job.observed)?;
+    let field = {
+        let rust = Rust::parse(&job.read, &opened, &clock)?;
+        choose(candidates(&rust, &seen, &clock)?, &job.identifiers)?
+    };
+    if !safe_name(&field.name) || !clock.enter("search") {
+        return None;
+    }
+    let follow = (job.search)(&field.name, cancel)?;
+    clock.enter("load").then_some(())?;
+    let mut texts = vec![(job.read.clone(), opened)];
+    for path in follow.iter().filter(|p| **p != job.read).take(MAX_FOLLOW_UPS) {
+        if !clock.go() {
+            return None;
+        }
+        // Any refused, over-budget or changed read fails the whole resolution.
+        if let Some(text) = files.load(path).ok()? {
+            texts.push((path.clone(), text));
+        }
+    }
+    if let Some(between) = job.between {
+        between(&job.root);
+    }
+    clock.enter("parse").then_some(())?;
+    let mut parsed = Vec::new();
+    for (path, text) in &texts {
+        parsed.push(Rust::parse(path, text, &clock)?);
+    }
+    let world = World { files: parsed, clock: &clock };
+    let (u, facts) = analyze(&world, &seen, &field)?;
+    let text = render(&field, u, &facts, job.wiki, job.prefix)?;
+    if clock.stopped() {
+        return None;
+    }
+    let worktree = files.verified_worktree(&job.root)?;
+    Some(Prepared { worktree, text })
+}
+
+/// Rust paths the index's lexical hits name, in hit order.
+fn search_paths(response: &airk_core::service::ControlResponse, read: &str) -> Vec<String> {
+    fn walk(value: &Value, out: &mut Vec<String>, depth: usize) {
+        if depth > 16 || out.len() > 64 {
+            return;
+        }
+        match value {
+            Value::Object(map) => {
+                if let Some(Value::Array(hits)) = map.get("hits") {
+                    for hit in hits {
+                        if let Some(path) = hit.pointer("/citation/path").and_then(Value::as_str) {
+                            out.push(path.to_owned());
+                        }
+                    }
+                }
+                map.values().for_each(|v| walk(v, out, depth + 1));
+            }
+            Value::Array(items) => items.iter().for_each(|v| walk(v, out, depth + 1)),
+            _ => {}
+        }
+    }
+    let airk_core::service::ControlResponse::ToolResult { result } = response else { return Vec::new() };
+    if result.get("isError").and_then(Value::as_bool) == Some(true) {
+        return Vec::new();
+    }
+    let mut found = Vec::new();
+    for part in result.get("content").and_then(Value::as_array).into_iter().flatten() {
+        if let Some(value) = part.get("text").and_then(Value::as_str).and_then(|t| serde_json::from_str::<Value>(t).ok()) {
+            walk(&value, &mut found, 0);
+        }
+    }
+    let mut out: Vec<String> = Vec::new();
+    for path in found {
+        if is_rust(&path) && safe_path(&path) && path != read && !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out.truncate(MAX_FOLLOW_UPS);
+    out
+}
+
+/// Whether this event may start a resolution: the switch, an open request and a Rust read.
+fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]) -> bool {
+    settings.fact_unit_boundaries && requested && returned.iter().any(|o| is_rust(&o.path) && safe_path(&o.path))
+}
+
+pub(in crate::service_runtime::agent_hooks) async fn after_read(
+    cx: &Context<'_>,
+    index: &str,
+    root: &str,
+    returned: &[Observation],
+    deadline: Instant,
+) -> Option<anyhow::Result<HookReply>> {
+    let ticket = cx.ticket.as_ref()?;
+    let identifiers = {
+        let hooks = cx.state.agent_hooks.lock().ok()?;
+        let identifiers = hooks.sessions.unit_fix(cx.key, root);
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, identifiers.is_some(), returned) {
+            return None;
+        }
+        identifiers?.to_vec()
+    };
+    let gate = generated::gate_of(&cx.state.agent_hooks)?;
+    if Instant::now() >= deadline {
+        return Some(Ok(HookReply::nothing(HookReason::Late)));
+    }
+    let read = returned.iter().find(|o| is_rust(&o.path) && safe_path(&o.path))?.path.clone();
+    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == read).cloned().collect();
+    // The lexical search runs on this runtime from inside the one blocking admission.
+    let (state, index_name, runtime, search_read) = (cx.state.clone(), index.to_owned(), tokio::runtime::Handle::current(), read.clone());
+    let search: Search = Box::new(move |name: &str, cancel: &AtomicBool| {
+        let mut arguments = Map::new();
+        arguments.insert("query".into(), json!(name));
+        arguments.insert("mode".into(), json!("lexical"));
+        arguments.insert("limit".into(), json!(SEARCH_LIMIT));
+        arguments.insert("max_bytes".into(), json!(8192));
+        arguments.insert("verification".into(), json!("off"));
+        let call = open_call(&index_name, "airk_search", arguments);
+        let response = runtime.block_on(tokio::time::timeout_at(deadline, open_reads::response(&state, call))).ok()?;
+        (!cancel.load(Ordering::Relaxed)).then(|| search_paths(&response, &search_read))
+    });
+    let job = Job {
+        root: Path::new(root).to_owned(),
+        read,
+        observed,
+        identifiers,
+        search,
+        wiki: cx.wording.wiki,
+        prefix: cx.wording.prefix,
+        deadline: deadline.into_std(),
+        cancel_in: None,
+        between: None,
+    };
+    let prepared = match generated::run(&gate, format!("{:?}", cx.key), deadline, move |cancel| resolve(job, cancel)).await {
+        generated::Run::Done(Some(prepared)) => prepared,
+        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
+        _ => return Some(Ok(HookReply::nothing(HookReason::NothingToAdd))),
+    };
+    let digest = framed_digest(
+        b"unit-boundary/1",
+        &[index.as_bytes(), prepared.worktree.as_os_str().as_encoded_bytes(), prepared.text.as_bytes()],
+    );
+    let fact = format!("units:{digest}");
+    Some(Ok(admit_after_read(cx, &fact, prepared.text, deadline, |sessions| sessions.unit_fix(cx.key, root).is_some())))
+}
+
+#[cfg(test)]
+mod tests;

@@ -21,6 +21,7 @@ mod prose;
 mod generated;
 mod receipts;
 mod revision_history;
+mod units;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
@@ -491,6 +492,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_release_notes(&key, root, clues);
                 }
+                if current_prompt && s.fact_unit_boundaries
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_unit_fix(&key, root, clues);
+                }
                 if current_prompt && s.fact_proposal_decisions
                     && let Some((_, root)) = &prompt_folder
                 {
@@ -933,6 +939,17 @@ async fn after_tool(
             // N17 (decision A31) claims the shared window only for an explicit prose-edit request.
             if tool == ToolKind::Read && s.fact_prose_invariants && !read_inside.is_empty()
                 && let Some(outcome) = prose::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // C6 (decision A25) claims the shared window only for an explicit unit-fix turn.
+            if tool == ToolKind::Read && s.fact_unit_boundaries && !read_inside.is_empty()
+                && let Some(outcome) = units::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

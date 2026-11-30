@@ -114,6 +114,7 @@ const INTENTS: &[&str] = &[
     REVIEW_PROPOSAL_INTENT,
     CONTENTION_INTENT,
     EDIT_PROSE_INTENT,
+    UNIT_FIX_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -127,6 +128,7 @@ const BEHAVIOR_REVISION: &str = "mode_revision.";
 
 const CONFIGURATION_INTENT: &str = "change_configuration";
 const FACT_CHECK_INTENT: &str = "fact_check";
+const UNIT_FIX_INTENT: &str = "fix_unit_mismatch";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
@@ -287,6 +289,11 @@ impl PromptClues {
                 Some((release, Some(previous))),
             _ => None,
         }
+    }
+
+    /// Whether the prompt explicitly asked to fix a wrong size, timeout or limit (A25).
+    pub fn unit_fix(&self) -> bool {
+        self.intent.as_deref() == Some(UNIT_FIX_INTENT)
     }
 
     pub fn valid(&self) -> bool {
@@ -1002,6 +1009,40 @@ fn asks_about_test_execution(prompt: &str) -> bool {
     }
 }
 
+/// Recognize one sentence that positively asks to fix a wrong size, timeout or limit (A25). A
+/// quoted sentence, a negation, a question about how to do it, or a sentence without both a fix
+/// verb and a magnitude noun is not a request.
+fn unit_fix_request(lower: &str) -> bool {
+    lower.split(['.', '?', '!', '\n']).any(|sentence| {
+        let sentence = sentence.trim();
+        if sentence.starts_with(['"', '\'', '`', '“', '‘']) {
+            return false;
+        }
+        let words: Vec<&str> = sentence
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| ",;:()[]\"'`".contains(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        let has = |set: &[&str]| words.iter().position(|w| set.contains(w));
+        if has(&["not", "don't", "dont", "never", "without", "no", "avoid", "skip", "instead", "explain"]).is_some()
+            || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1], "to" | "do" | "would" | "should"))
+        {
+            return false;
+        }
+        let Some(verb) = has(&["fix", "correct", "repair"]) else {
+            return false;
+        };
+        let nouns = [
+            "size", "sizes", "timeout", "timeouts", "limit", "limits", "deadline", "deadlines",
+            "budget", "interval", "duration", "cap", "quota",
+        ];
+        let Some(noun) = has(&nouns) else {
+            return false;
+        };
+        noun > verb || has(&["wrong", "incorrect", "mismatch", "mismatched", "broken"]).is_some()
+    })
+}
+
 fn code_literal(token: &str) -> &str {
     token
         .strip_prefix('`')
@@ -1279,6 +1320,9 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
         clues.intent = Some(DEFINE_TERM_INTENT.to_owned());
         add(&mut clues.identifiers, &term, MAX_CLUES);
     }
+    if matches!(clues.intent.as_deref(), None | Some("fix" | "investigate")) && unit_fix_request(&lower) {
+        clues.intent = Some(UNIT_FIX_INTENT.to_owned());
+    }
     if clues.intent.is_none() && proposal_review_request(&lower) {
         clues.intent = Some(REVIEW_PROPOSAL_INTENT.to_owned());
     }
@@ -1515,6 +1559,31 @@ mod tests {
         assert!(clues.valid());
         clues.intent = Some("edit_proses".into());
         assert!(!clues.valid());
+    }
+
+    #[test]
+    fn unit_fix_intent_requires_an_explicit_positive_request() {
+        for prompt in [
+            "Fix the wrong memory limit for the extraction child.",
+            "Please fix the request timeout.",
+            "Inline extraction works. Can you find out why the memory limit seems to be wrong, and fix it?",
+            "Correct the buffer size, it is off by a factor of 1024.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.unit_fix(), "{prompt}");
+        }
+        for prompt in [
+            "Do not fix the timeout.",
+            "Explain how to fix a wrong timeout.",
+            "\"Fix the memory limit.\"",
+            "Fix the typo in the README.",
+            "The memory limit seems wrong.",
+            "Fact-check the timeout table before publishing corrections.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.unit_fix(), "{prompt}");
+        }
     }
 
     #[test]

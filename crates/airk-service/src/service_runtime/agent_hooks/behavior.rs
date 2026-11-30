@@ -3,7 +3,7 @@
 //! fingerprinted read. Definitions and observed Compose inputs can add evidence.
 //! The hook does not claim an effective runtime value from a source default.
 
-mod syntax;
+pub(super) mod syntax;
 #[cfg(test)]
 mod tests;
 

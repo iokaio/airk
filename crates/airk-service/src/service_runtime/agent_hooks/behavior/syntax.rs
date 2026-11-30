@@ -10,7 +10,7 @@ const MAX_BRANCHES: usize = 8;
 const MAX_SELECTORS: usize = 16;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Kind {
+pub(in crate::service_runtime::agent_hooks) enum Kind {
     Word,
     Literal,
     Punct,
@@ -18,12 +18,12 @@ enum Kind {
 }
 
 #[derive(Clone, Copy)]
-struct Token<'a> {
-    text: &'a str,
-    kind: Kind,
-    line: u32,
-    parent: Option<usize>,
-    close: usize,
+pub(in crate::service_runtime::agent_hooks) struct Token<'a> {
+    pub(in crate::service_runtime::agent_hooks) text: &'a str,
+    pub(in crate::service_runtime::agent_hooks) kind: Kind,
+    pub(in crate::service_runtime::agent_hooks) line: u32,
+    pub(in crate::service_runtime::agent_hooks) parent: Option<usize>,
+    pub(in crate::service_runtime::agent_hooks) close: usize,
     opaque: bool,
 }
 
@@ -36,7 +36,8 @@ fn raw_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
     (rest.get(hashes) == Some(&b'"')).then_some((bytes.len() - rest.len() + hashes + 1, hashes))
 }
 
-fn lex<'a>(source: &'a str, cancel: &AtomicBool) -> Option<Vec<Token<'a>>> {
+/// Shared with C6 (decision A25), which reads Rust through the same bounded token pass.
+pub(in crate::service_runtime::agent_hooks) fn lex<'a>(source: &'a str, cancel: &AtomicBool) -> Option<Vec<Token<'a>>> {
     let bytes = source.as_bytes();
     let mut tokens: Vec<Token<'_>> = Vec::new();
     let mut nesting: Vec<usize> = Vec::new();

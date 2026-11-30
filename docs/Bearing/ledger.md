@@ -1705,3 +1705,32 @@ All four are now ready for implementation.
 **Process note:** the identity guard script is absent at `origin/main`, where the Orca worktree starts, so Grok2 ran it only after `git reset --keep`. The first dispatch packet for a new seat now verifies identity with a read-only `whoami /user` and token-owner check **before** the reset. The scripted guard then runs after it.
 
 **Second Claude worker opened** (user authorization, 29 Nov 2026). It is `bearing-claude2`, with target `target-claude2` (150 GB reserved) and first assignment N5, decision A37, `hooks.facts.dataSinks`. Codex reviews it. The first Claude worker takes N40 after C6 lands.
+
+**C6 integrated, complete with exceptions.** Claude worker, from rebased local commit `9e09eef9` (attempt 3, narrowed), merged onto N17 (`3ed99cd5`).
+
+**What it adds:**
+- `agent_hooks/units.rs` and its tests;
+- the `hooks.facts.unitBoundaries` switch (default off), the `fix_unit_mismatch` intent;
+- decision A25, which carries the seven recorded exceptions from Codex4's third review;
+- one open replay row, which is silent.
+
+**Coordinator merge:**
+- **Conflicts:** three files, resolved as unions.
+- **Digests:** re-pinned; the default is `58e266d3e74f3f1e`, and removing C6's field reproduces `e8b38a95aff2879f`.
+- **Catalog:** 142 keys in 19 groups.
+- **Help:** regenerated.
+
+**Defect caught by the native run:** a git auto-merge put C6's source block inside N12's `events` list in `cases.toml`, so TOML parsing failed and 4 `bearing_replay` tests failed. The coordinator added the missing `]`. Native then passed 31/31.
+
+**Lesson:** auto-merged TOML needs the native replay run before commit. The integration train always runs it.
+
+**Coordinator checks:**
+- Clippy: pass, 94 s and 10 s.
+- Nextest: 259/259, 99 s.
+- UI Node tests: 10/10.
+- Native: 31/31, after the fix.
+- Log: `artifacts/bearing/returns/C6-integration.log`.
+
+**Seats opened** (user authorization, 29 Nov 2026):
+- **`bearing-claude3`:** N40, `N40-impl-claude3-1`, `ctx_6136114b8f1f`, decision A38.
+- **`bearing-codex5`:** the **integration train**, `train-codex5-1`, `ctx_08ef4035cba2`, target `target-codex5`. It takes reviewed producer commits in order, merges them onto `feat/bearing` with unions, digest re-pins and help regeneration, and runs the full check set including native. The coordinator reviews its commits and commits them. Its first inputs are N1 (`90b43665`) and N33 (`1b29aacc`, accepted after Codex3's structural gate-catalog fix and its move to the `external_history` replay).

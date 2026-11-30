@@ -107,6 +107,9 @@ pub struct Working {
     release_notes: Option<(String, PromptClues)>,
     /// C9's explicit repair request, scoped to its working root before the first edit.
     contention_root: Option<String>,
+    /// C6's explicit unit-fix request: the working root and the prompt's identifiers, open until
+    /// the first edit.
+    unit_fix: Option<(String, Vec<String>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -409,6 +412,7 @@ impl Sessions {
             working.configuration_launch = None;
             working.claim_check = None;
             working.definition_check = None;
+            working.unit_fix = None;
             working.proposal_check = None;
             working.prose_check = None;
         }
@@ -462,6 +466,22 @@ impl Sessions {
             .definition_check
             .as_ref()?;
         (worktree == root).then_some(term.as_str())
+    }
+
+    /// Retain an explicit unit-fix request and the prompt's identifiers for the current worktree
+    /// (decision A25).
+    pub fn set_unit_fix(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.unit_fix = clues
+                .unit_fix()
+                .then(|| (root.to_owned(), clues.identifiers.clone()));
+        }
+    }
+
+    /// The prompt's identifiers when an explicit unit-fix request is open for `root`.
+    pub fn unit_fix(&self, key: &SessionKey, root: &str) -> Option<&[String]> {
+        let (worktree, identifiers) = self.records.get(key)?.working.as_ref()?.unit_fix.as_ref()?;
+        (worktree == root).then_some(identifiers.as_slice())
     }
 
     /// Retain an explicit fact-check request for the current worktree (decision A20).
