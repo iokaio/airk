@@ -1426,10 +1426,13 @@ rechecks the turn ticket and slot with a worktree-qualified fact ID.
 6C migration. The search reply is decoded and judged complete by the shared
 `search.rs` (`decode_reply`, `classify`); only the query, kind and
 outcome-consistency checks remain local. Sites, markers, headings and quote
-state are matched only on each line's visible text from the shared Markdown
-reader (A68): its live spans plus exact inline code. Fences, indented code,
-quotations and HTML comments are decided there, so a comment sharing a live
-line supplies no site or marker. The physical line is consulted only to
+state are matched only on each line as one whole statement from the shared
+Markdown reader (A68): its live spans with every inline code operand kept in
+place, including a leading or trailing one, so a qualified `Status:` line stays
+an invalid marker. Fences, indented code, quotations and whole-line HTML
+comments are decided there. Any other inert gap sharing a line with live text,
+such as a comment, refuses the comparison rather than read a fragment as the
+whole line. The physical line is consulted only to
 abstain on front matter and recognized hidden markup. The shared scan used by
 the acceptance, obligation, proposal and prose hooks is unchanged until their
 own migrations. The `define_term` prompt cue is unchanged.

@@ -358,30 +358,34 @@ fn hidden_markdown_is_not_read() {
 }
 
 #[test]
-fn a_comment_sharing_a_live_line_supplies_no_marker_or_site() {
-    let text = "# T
-
-<!-- Status: Accepted --> Notes follow.
-
-**widget**: a unit.
-
-See below. <!-- **widget**: hidden. -->
-
-## Two
-
-Status: Draft
-
-**widget**: two.
-";
+fn a_comment_sharing_a_live_line_refuses_the_document() {
+    let text = "# T\n\n<!-- Status: Accepted --> Notes follow.\n\n**widget**: a unit.\n\nSee below. <!-- **widget**: hidden. -->\n\n## Two\n\nStatus: Draft\n\n**widget**: two.\n";
     let tree = worktree(text);
-    let got = check(tree.path(), text, &[]).unwrap();
-    let (first, hidden) = (line(text, "a unit"), line(text, "hidden"));
+    assert!(check(tree.path(), text, &[]).is_none());
+    let plain = "# T\n\nNotes follow.\n\n**widget**: a unit.\n\nSee below.\n\n## Two\n\nStatus: Draft\n\n**widget**: two.\n";
+    put(tree.path(), DOC, plain);
+    let got = check(tree.path(), plain, &[]).unwrap();
+    let first = line(plain, "a unit");
     assert!(
         got.contains(&format!("`{DOC}:{first}` no status marker")),
         "{got}"
     );
-    assert!(!got.contains(&format!("`{DOC}:{hidden}`")), "{got}");
-    assert!(!got.contains("Accepted: "), "{got}");
+}
+
+#[test]
+fn a_trailing_inline_operand_keeps_a_status_line_whole() {
+    let qualified = "# T\n\n## One\n\nStatus: Accepted `pending review`\n\n**widget**: one.\n\n## Two\n\nStatus: Draft\n\n**widget**: two.\n";
+    let tree = worktree(qualified);
+    let got = check(tree.path(), qualified, &[]);
+    assert!(
+        got.as_deref().is_none_or(|got| !got.contains("Accepted: ")),
+        "{got:?}"
+    );
+    let bare = qualified.replace(" `pending review`", "");
+    put(tree.path(), DOC, &bare);
+    let got = check(tree.path(), &bare, &[]).unwrap();
+    let one = line(&bare, "one.");
+    assert!(got.contains(&format!("Accepted: `{DOC}:{one}`")), "{got}");
 }
 
 #[test]

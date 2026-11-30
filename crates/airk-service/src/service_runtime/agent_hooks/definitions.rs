@@ -418,14 +418,16 @@ fn scan(text: &str, term: &str) -> Scan {
         .unwrap_or_default()
 }
 
-/// Each physical line's visible text, from the shared Markdown reader (A68): its live spans in
-/// order, plus any gap between them that is exactly one inline code span (a backtick run, text
-/// without that run, the same run). Inline code is visible prose here; every other inert gap, such
-/// as an HTML comment sharing the line, is dropped. A line with no live span is empty. Every claim,
-/// header and selector check reads this text, never the raw line. A document the reader cannot
-/// scan completely yields nothing.
-fn visible_lines(doc: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
-    let raw: Vec<&str> = doc.lines().collect();
+/// Each physical line as one whole statement for a whole-line parser (A68). Every inline code
+/// span stays in place, including a leading or trailing operand, so a parser never sees a
+/// fragment as the complete line. Any other inert gap that shares a line with live text, such
+/// as an HTML comment or tag, makes the document unreadable here: nothing is returned. A line
+/// with no live span is empty.
+fn statement_lines(doc: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
+    let mut raw = Vec::new();
+    for line in budget.iter(doc.lines()) {
+        raw.push(line.ok()?);
+    }
     if raw.is_empty() {
         return Some(Vec::new());
     }
@@ -441,19 +443,33 @@ fn visible_lines(doc: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
     let mut out = Vec::with_capacity(raw.len());
     for entry in budget.iter(by_line.into_iter().enumerate()) {
         let (index, mut parts) = entry.ok()?;
-        let line = raw[index];
+        if parts.is_empty() {
+            out.push(String::new());
+            continue;
+        }
+        let line = raw[index].trim_end_matches('\r');
         parts.sort_by_key(|(offset, _)| *offset);
-        let mut text = String::new();
-        let mut at = None;
-        for (offset, part) in parts {
-            if let Some(end) = at
-                && offset > end
-                && let Some(code) = inline_code(&line[end..offset])
-            {
+        let mut text = String::with_capacity(line.len());
+        let mut at = 0;
+        for part in budget.iter(parts.into_iter().map(Some).chain([None])) {
+            let (offset, part) = match part.ok()? {
+                Some((offset, part)) => (offset, Some(part)),
+                None => (line.len(), None),
+            };
+            let gap = line.get(at..offset)?;
+            if !gap.trim().is_empty() {
+                let trimmed = gap.trim();
+                let code = inline_code(trimmed)?;
+                text.push_str(&gap[..gap.len() - gap.trim_start().len()]);
                 text.push_str(code);
+                text.push_str(&gap[gap.trim_end().len()..]);
+            } else {
+                text.push_str(gap);
             }
-            text.push_str(part);
-            at = Some(offset + part.len());
+            if let Some(part) = part {
+                text.push_str(part);
+                at = offset + part.len();
+            }
         }
         out.push(text);
     }
@@ -475,9 +491,9 @@ fn inline_code(gap: &str) -> Option<&str> {
     .then_some(gap)
 }
 
-/// Scan a document's visible text (A68): the shared Markdown reader's live spans plus exact
-/// inline code, per physical line. A document the reader cannot scan completely, or whose line
-/// split disagrees with the bounded lines, yields nothing.
+/// Scan a document's statements (A68): each physical line's live spans with its inline code
+/// kept in place. A document the reader cannot scan completely, one with another inert gap on a
+/// live line, or one whose line split disagrees with the bounded lines yields nothing.
 fn scan_visible(
     text: &str,
     lines: &[&str],
@@ -485,7 +501,7 @@ fn scan_visible(
     budget: &ScanBudget<'_>,
     max_sites: usize,
 ) -> Option<Scan> {
-    let visible = visible_lines(text, budget)?;
+    let visible = statement_lines(text, budget)?;
     let visible: Vec<&str> = visible.iter().map(String::as_str).collect();
     (visible.len() == lines.len()).then_some(())?;
     scan_until(&visible, term, budget, max_sites, Some(lines))
