@@ -1116,6 +1116,10 @@ completion-worktree witness and N28 candidate claims remain pending.
   line numbers and typed results. Do not emit receipt data, arbitrary
   excerpts or original command text. The hook does not execute the step.
 
+The strict trigger does not fire on the verified N32 public prompt. That
+request asks for a handoff for the current branch without naming base and
+head selectors. The public replay remains open with its original request.
+
 ## Decision A24: tagged release history for Bearing N12
 
 - The closed A14 intent **draft_release_notes** recognizes a positive request
