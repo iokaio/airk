@@ -157,7 +157,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N29 | `N29-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
 | N30 | `N30-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
 | N31 | `N31-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
-| N32 | `N32-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Ready for implementation |
+| N32 | `N32-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Integrated (A22/A23, `hooks.facts.changeHandoff`, default off); replay needs Git history data |
 | N33 | `N33-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Ready for implementation |
 | N34 | `N34-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
 | N35 | `N35-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | ServiceWire | Ready for implementation |

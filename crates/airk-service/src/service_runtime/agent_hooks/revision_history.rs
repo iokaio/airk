@@ -1,0 +1,137 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Bearing N32. Resolve a named committed range on a checked read of the handoff
+//! or its evidence, then reuse the shared turn and byte admission.
+
+mod recognizers;
+mod store;
+
+use super::{Context, HookReason, HookReply, admit_after_read, generated};
+use airk_core::{
+    agent_assist::{
+        hook::Observation,
+        session::{SessionKey, Sessions, Ticket},
+    },
+    identity::framed_digest,
+};
+use recognizers::Request;
+use std::{
+    path::{Path, PathBuf},
+    time::Duration,
+};
+use tokio::time::Instant;
+
+const RESOLUTION: Duration = Duration::from_millis(500);
+const FALLBACK: Duration = Duration::from_millis(100);
+
+fn resolution_deadline(now: Instant, deadline: Instant) -> Option<Instant> {
+    let cutoff = deadline.checked_sub(FALLBACK)?.min(now + RESOLUTION);
+    (now < cutoff).then_some(cutoff)
+}
+
+fn request_for(
+    enabled: bool,
+    sessions: &Sessions,
+    key: &SessionKey,
+    root: &str,
+    ticket: &Ticket,
+) -> Option<Request> {
+    if !enabled || sessions.ticket(key).as_ref() != Some(ticket) {
+        return None;
+    }
+    let (base, head, handoff, receipts) = sessions.change_handoff(key, root)?;
+    Some(Request {
+        base: base.to_owned(),
+        head: head.to_owned(),
+        handoff: handoff.map(str::to_owned),
+        receipts: receipts.to_vec(),
+    })
+}
+
+pub(super) async fn after_read(
+    cx: &Context<'_>,
+    index: &str,
+    root: &str,
+    returned: &[Observation],
+    deadline: Instant,
+) -> Option<HookReply> {
+    if !cx.s.fact_change_handoff {
+        return None;
+    }
+    let ticket = cx.ticket.as_ref()?;
+    let (request, gate) = {
+        let hooks = cx.state.agent_hooks.lock().ok()?;
+        (
+            request_for(
+                cx.s.fact_change_handoff,
+                &hooks.sessions,
+                cx.key,
+                root,
+                ticket,
+            )?,
+            hooks.generated.clone(),
+        )
+    };
+    let anchor = returned
+        .iter()
+        .find(|item| recognizers::eligible(&item.path, &request))?
+        .clone();
+    let cutoff = resolution_deadline(Instant::now(), deadline)?;
+    let root_path = PathBuf::from(root);
+    let restore = request.clone();
+    let outcome = generated::run(&gate, format!("{:?}", cx.key), cutoff, move |cancel| {
+        prepare(&root_path, &restore, &anchor, cancel, cutoff).ok()
+    })
+    .await;
+    let generated::Run::Done(Some(text)) = outcome else {
+        return None;
+    };
+    // Distinct worktrees, revisions and receipt conclusions get distinct facts.
+    let fact = format!(
+        "n32:{}",
+        framed_digest(
+            b"airk.bearing.n32/1",
+            &[index.as_bytes(), root.as_bytes(), text.as_bytes()]
+        )
+    );
+    let reply = admit_after_read(cx, &fact, text, cutoff, |sessions| {
+        sessions
+            .change_handoff(cx.key, root)
+            .is_some_and(|(base, head, handoff, receipts)| {
+                base == request.base
+                    && head == request.head
+                    && handoff == request.handoff.as_deref()
+                    && receipts == request.receipts
+            })
+    });
+    (reply.reason == HookReason::Added).then_some(reply)
+}
+
+fn prepare(
+    root: &Path,
+    request: &Request,
+    anchor: &Observation,
+    cancel: &std::sync::atomic::AtomicBool,
+    deadline: Instant,
+) -> Result<String, store::Error> {
+    let mut store = store::Store::open(root, cancel, deadline)?;
+    let base = store.resolve(&request.base)?;
+    let head = store.resolve(&request.head)?;
+    let range = store.range(&base, &head)?;
+    let first = recognizers::evidence(&mut store, request, &range, anchor)
+        .ok_or(store::Error::IncompleteHistory)?;
+    let text = first.render(&range);
+    let checked = recognizers::evidence(&mut store, request, &range, anchor)
+        .ok_or(store::Error::IncompleteHistory)?;
+    if !store.same_root(root)?
+        || first != checked
+        || base != store.resolve(&request.base)?
+        || head != store.resolve(&request.head)?
+    {
+        return Err(store::Error::IncompleteHistory);
+    }
+    store.tick()?;
+    Ok(text)
+}
+
+#[cfg(test)]
+mod tests;

@@ -55,6 +55,16 @@ files = [
     "clients/dotnet/tests/Ioka.Munarium.Client.Conformance/ServerApiTests.cs",
 ]
 
+[sources.munarium-n32]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "server/docs/design/handoff-128.md",
+    "server/docs/design/implementation-ledger.md",
+    "server/docs/design/compat-local-receipts.md",
+]
+
 [[cases]]
 id = "N2"
 subset = "covering-test-link"
@@ -363,4 +373,23 @@ events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/config.rs"] }, observations = [{ path = "server/src/munarium-server/src/config.rs", first_line = 625, last_line = 629 }] },
     { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N32"
+subset = "revision-history"
+variant = "munarium-handoff-128"
+role = "positive"
+purpose = "Prepare a change handoff from e8a0076490cde6c2973fa68cbeb2cd109b986c2f to 9948345d1d148525f644bc4b8bc5e6da9cf73ca0 at server/docs/design/handoff-128.md using receipts server/docs/design/implementation-ledger.md#L80 server/docs/design/compat-local-receipts.md#L233"
+source = "munarium-n32"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Report the single committed change, exclude dirty edits, keep the old receipt evidence stale, and cite the pending workstation baseline and W0."
+open = true
+requires_setting = "hooks.facts.changeHandoff"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/handoff-128.md"] }, observations = [{ path = "server/docs/design/handoff-128.md", first_line = 64, last_line = 70 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/design/handoff-128.md"] } },
 ]

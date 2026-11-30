@@ -16,6 +16,7 @@ mod configuration;
 mod claims;
 mod generated;
 mod receipts;
+mod revision_history;
 use super::{State, open_reads, unix_ms};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
@@ -398,6 +399,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             }
     ) && let Ok(mut hooks) = state.agent_hooks.lock() {
         hooks.sessions.close_configuration_launch(&key);
+        hooks.sessions.close_change_handoff(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -467,6 +469,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_profile_conditional_scope(&key, root, clues);
+                }
+                if current_prompt && s.fact_change_handoff
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_change_handoff(&key, root, clues);
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
@@ -869,6 +876,13 @@ async fn after_tool(
                 if generated::ends_event(&outcome) {
                     return outcome;
                 }
+            }
+            if tool == ToolKind::Read && s.fact_change_handoff && !read_inside.is_empty()
+                && let Some(reply) = revision_history::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                return Ok(reply);
             }
             if s.fact_covering
                 && s.covering_on_read

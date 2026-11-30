@@ -952,7 +952,7 @@ are `prompt.rs`, `settings.rs`, and
 
 `hooks.facts.commandReceipts` is a global switch, off by default, in the
 A14 digest. Added after A20's switch, it changes the default digest from
-`350c370b0bf5b951` to `13d38d99165e3636`; N20's A18 field, merged after it, makes the default `e128137b61c7fe4f`. I1 can advertise
+`350c370b0bf5b951` to `13d38d99165e3636`; N20's A18 field, merged after it, made the default `e128137b61c7fe4f`, and N32's A22 field makes it `61b55576c66b9c8d`. I1 can advertise
 `command_result/1` only while the switch is on. The service ignores
 unfenced extensions. An old adapter supplies its ordinary event and an
 old service can handle the ordinary fallback. The live Bash capture is
@@ -985,3 +985,60 @@ or service restart. There is no parent or sibling inheritance. A later
 edit marks the summary historical and suppresses its pass wording.
 Delivery always identifies the candidate revision as unverified. The
 completion-worktree witness and N28 candidate claims remain pending.
+
+
+## Decision A22: bounded Git evidence for Bearing N32
+
+- Resolve explicitly named SHA-1 commits, HEAD, local branches and tags in
+  the located worktree. Accept ordinary loose and packed refs and peel
+  annotated tags. Refuse a short selector shared by a branch and tag.
+- Read the repository through rooted directory handles and read-only
+  opens. Decode loose objects and ordinary pack/index v2 pairs with
+  bounded zlib and OFS/REF deltas. The service does not launch Git.
+  Commit parents determine ancestry and the exact reachable difference
+  of an ancestor-to-head range.
+- For the one named handoff path, follow its entries from the head
+  commit's root tree and read the leaf blob. Open at most eight path
+  components and inspect at most 256 entries per tree. A matching
+  live document and committed blob verify the cited step at the head.
+  A missing, different, unsupported or over-bound blob leaves the step
+  unverified at head, with its typed reason. Other trees are not read.
+- Recheck the root, evidence and named refs before admission. Use up
+  to 500 ms from the remaining after-tool window and reserve 100 ms
+  for ordinary handling. Visit up to 1,024 commits and admit up to 256
+  range entries. Limits are 1 MiB per metadata file, 32 packs, 4 MiB per
+  index, 512 MiB per pack, 512 KiB compressed and 256 KiB decoded per
+  object, 24 delta levels, 16 MiB input and 8 MiB decoded per lookup.
+  Incomplete, ambiguous, corrupt, unsupported, late or oversized range
+  evidence leaves the ordinary hook path available.
+- This slice checks zlib integrity, type, size and index/pack consistency.
+  It does not recompute object SHA-1 identities. Linked worktrees,
+  alternates, grafts, replace refs, shallow histories, commit graphs,
+  multi-pack indexes and SHA-256 repositories are outside its support.
+  General tree traversal and revert verification are deferred. Git data
+  is read on demand. Persist only an opaque A5 deduplication key.
+
+## Decision A23: explicit change-handoff prompts and A14
+
+- Add the closed A14 intent **prepare_change_handoff**. A positive request
+  of the form “Prepare a change handoff from BASE to HEAD” can add
+  “at PATH” and “using receipts NAME …”. The existing identifiers vector
+  carries the ordered base, head, optional handoff path, and up to four
+  receipt selectors. Selectors are independent of ranking and bound to
+  the current working root and turn. An older strict service rejects the
+  intent and fails open. No new event or reply field is introduced.
+- **hooks.facts.changeHandoff** defaults off and enters the A14 digest.
+  A completed handoff read can supply its own path when its Markdown
+  filename names a handoff. When the prompt names the handoff path, a
+  named receipt or a diff with matching base/head headers can also
+  trigger lookup. Returned line fingerprints must match the live
+  anchored file. A new prompt, edit, compaction or session closure
+  closes the handoff. Apply shared deadline, ticket and atomic admission.
+- A named JSON receipt supplies a source_commit and clean flag. A named
+  Markdown citation can declare an exact commit at the selected line.
+  Compare the declared source as same, different or unknown. A dirty
+  or absent clean witness cannot establish a matching tested head.
+  Report the committed range when it fits, cite recognized pending-step
+  lines, and state the scope of dirty and untracked edits. Render paths,
+  line numbers and typed results. Do not emit receipt data, arbitrary
+  excerpts or original command text. The hook does not execute the step.

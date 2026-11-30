@@ -108,8 +108,12 @@ const INTENTS: &[&str] = &[
     CONFIGURATION_INTENT,
     FACT_CHECK_INTENT,
     BEHAVIOR_INTENT,
+    CHANGE_HANDOFF_INTENT,
 ];
 
+pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
+
+const CHANGE_HANDOFF_INTENT: &str = "prepare_change_handoff";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -142,6 +146,7 @@ impl PromptClues {
     pub fn terms(&self) -> impl Iterator<Item = &str> {
         self.identifiers
             .iter()
+            .filter(|_| self.intent.as_deref() != Some(CHANGE_HANDOFF_INTENT))
             .chain(&self.errors)
             .chain(&self.symptoms)
             .chain(&self.constraints)
@@ -207,6 +212,31 @@ impl PromptClues {
         Some(scope)
     }
 
+    /// Ordered base, head and receipt selectors for an explicit N32 request.
+    pub fn change_handoff(&self) -> Option<ChangeHandoff<'_>> {
+        if self.intent.as_deref() != Some(CHANGE_HANDOFF_INTENT) {
+            return None;
+        }
+        let [base, head, receipts @ ..] = self.identifiers.as_slice() else {
+            return None;
+        };
+        let (handoff, receipts) = match receipts.split_first() {
+            Some((first, rest)) if first.starts_with("handoff=") => {
+                let path = first.strip_prefix("handoff=")?;
+                if !valid_history_path(path) || !path.ends_with(".md") {
+                    return None;
+                }
+                (Some(path), rest)
+            }
+            _ => (None, receipts),
+        };
+        (valid_history_ref(base) && valid_history_ref(head) && receipts.len() <= 4
+            && receipts.iter().enumerate().all(|(i, name)| {
+                history_receipt_selector(name).is_some() && !receipts[..i].contains(name)
+            }))
+            .then_some((base.as_str(), head.as_str(), handoff, receipts))
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -216,12 +246,17 @@ impl PromptClues {
         ]
         .into_iter()
         .all(|group| group.len() <= MAX_CLUES)
-            && self.identifiers.iter().all(|s| {
-                code_name(s)
-                    || (self.intent.as_deref() == Some(BEHAVIOR_INTENT)
-                        && (s.strip_prefix(BEHAVIOR_VALUE).is_some_and(mode_value)
-                            || s.strip_prefix(BEHAVIOR_REVISION).is_some_and(mode_revision)))
-            })
+            && if self.intent.as_deref() == Some(CHANGE_HANDOFF_INTENT) {
+                self.change_handoff().is_some()
+                    && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
+            } else {
+                self.identifiers.iter().all(|s| {
+                    code_name(s)
+                        || (self.intent.as_deref() == Some(BEHAVIOR_INTENT)
+                            && (s.strip_prefix(BEHAVIOR_VALUE).is_some_and(mode_value)
+                                || s.strip_prefix(BEHAVIOR_REVISION).is_some_and(mode_revision)))
+                })
+            }
             && self
                 .errors
                 .iter()
@@ -325,6 +360,112 @@ pub(super) fn code_name(word: &str) -> bool {
             || word.contains("::")
             || bytes.iter().skip(1).any(u8::is_ascii_uppercase)
                 && bytes.iter().any(u8::is_ascii_lowercase))
+}
+
+/// Git selectors for the bounded history hook. No revision expressions or paths
+/// outside the branch and tag namespaces are accepted.
+pub fn valid_history_ref(value: &str) -> bool {
+    if value.len() == 40 && value.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return true;
+    }
+    let short = value.strip_prefix("refs/heads/")
+        .or_else(|| value.strip_prefix("refs/tags/"))
+        .unwrap_or(value);
+    !short.is_empty()
+        && value.len() <= 96
+        && !short.starts_with(['-', '/'])
+        && !short.starts_with("refs/")
+        && !short.ends_with('.')
+        && !short.contains("..")
+        && !secret_marker(value)
+        && short.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-/".contains(&b))
+        && short.split('/').all(|part| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock"))
+        && !(short.len() >= 7 && short.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+/// A plain, relative file selector for history evidence.
+pub fn valid_history_path(value: &str) -> bool {
+    !value.starts_with("refs/") && valid_history_ref(value)
+        && value.rsplit('/').next().is_some_and(|name| name.contains('.'))
+}
+
+/// Decode a receipt selector to its path and optional explicit evidence line.
+pub fn history_receipt_selector(value: &str) -> Option<(&str, Option<u32>)> {
+    let (path, line) = if let Some((path, line)) = value.rsplit_once("#L") {
+        let line = line.parse::<u32>().ok().filter(|line| (1..=100_000).contains(line))?;
+        (path, Some(line))
+    } else {
+        (value, None)
+    };
+    (valid_history_path(path)
+        && ((path.ends_with(".json") && line.is_none()) || path.ends_with(".md")))
+        .then_some((path, line))
+}
+
+fn change_handoff_request(prompt: &str) -> Option<Vec<String>> {
+    let mut words = prompt.split_whitespace().peekable();
+    if words.peek().is_some_and(|word| word.eq_ignore_ascii_case("please")) {
+        words.next();
+    }
+    let verb = words.next()?.to_ascii_lowercase();
+    if !matches!(verb.as_str(), "prepare" | "write" | "draft")
+        || !words.next()?.eq_ignore_ascii_case("a")
+    {
+        return None;
+    }
+    if words.peek().is_some_and(|word| word.eq_ignore_ascii_case("change")) {
+        words.next();
+    }
+    if !words.next()?.eq_ignore_ascii_case("handoff")
+        || !words.next()?.eq_ignore_ascii_case("from")
+    {
+        return None;
+    }
+    fn token(word: &str) -> &str {
+        let word = word.trim_end_matches([',', '.']);
+        if let Some(content) = word.strip_prefix('\x60').and_then(|s| s.strip_suffix('\x60')) {
+            content
+        } else {
+            word
+        }
+    }
+    let base = token(words.next()?);
+    if !words.next()?.eq_ignore_ascii_case("to") {
+        return None;
+    }
+    let head = token(words.next()?);
+    if !valid_history_ref(base) || !valid_history_ref(head) {
+        return None;
+    }
+    let mut selectors = vec![base.to_owned(), head.to_owned()];
+    if words.peek().is_some_and(|word| word.eq_ignore_ascii_case("at")) {
+        words.next();
+        let path = token(words.next()?);
+        if !valid_history_path(path) || !path.ends_with(".md") {
+            return None;
+        }
+        selectors.push(format!("handoff={path}"));
+    }
+    let first_receipt = selectors.len();
+    if let Some(next) = words.next() {
+        if !next.eq_ignore_ascii_case("using") || !words.next()?.eq_ignore_ascii_case("receipts") {
+            return None;
+        }
+        let mut count = 0;
+        for receipt in words.map(token) {
+            if count >= 4 || history_receipt_selector(receipt).is_none()
+                || selectors[first_receipt..].iter().any(|seen| seen == receipt)
+            {
+                return None;
+            }
+            selectors.push(receipt.to_owned());
+            count += 1;
+        }
+        if count == 0 {
+            return None;
+        }
+    }
+    Some(selectors)
 }
 
 fn error_code(word: &str) -> bool {
@@ -623,6 +764,13 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     {
         return (names, clues);
     }
+    if let Some(identifiers) = change_handoff_request(prompt) {
+        return (names, PromptClues {
+            identifiers,
+            intent: Some(CHANGE_HANDOFF_INTENT.to_owned()),
+            ..PromptClues::default()
+        });
+    }
     let lower = prompt.to_ascii_lowercase();
     let normalized = lower
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
@@ -743,6 +891,29 @@ mod tests {
     }
 
     use super::*;
+
+    #[test]
+    fn explicit_change_handoff_retains_only_ordered_selectors() {
+        let a = "aa00000000000000000000000000000000000001";
+        let b = "bb00000000000000000000000000000000000002";
+        let (names, clues) = extract_prompt(&format!(
+            "Please prepare a change handoff from {a} to {b} at docs/handoff.md using receipts docs/run.json docs/report.md#L7"
+        ));
+        assert!(names.is_empty());
+        assert!(clues.valid());
+        assert_eq!(clues.change_handoff(), Some((a,b, Some("docs/handoff.md"), &["docs/run.json".to_owned(), "docs/report.md#L7".to_owned()][..])));
+        assert_eq!(clues.terms().collect::<Vec<_>>(), ["prepare_change_handoff"]);
+        for prompt in [
+            format!("Do not prepare a change handoff from {a} to {b}"),
+            format!("Prepare a change handoff from {a}"),
+            format!("Prepare a change handoff from {a} to {b} using receipts ../unsafe.json"),
+            format!("Prepare a change handoff from {a} to {b} using receipts token=/private.json"),
+            format!("Prepare a change handoff from {a} to {b} using receipts docs/a.json docs/b.json docs/c.json docs/d.json docs/e.json"),
+        ] {
+            assert!(extract_prompt(&prompt).1.change_handoff().is_none(), "{prompt}");
+        }
+    }
+
     use crate::agent_assist::{
         hook::HookClient,
         session::{Policy, SessionKey, Sessions},

@@ -239,6 +239,8 @@ settings! {
 
     fact_profile_conditionals: bool = false, "hooks.facts.profileConditionals", "Hook facts", Limit::Flag, false, "Explain a verified profile-dependent behavior after an eligible completed read, retaining conditions for unobserved launches.";
 
+    fact_change_handoff: bool = false, "hooks.facts.changeHandoff", "Hook facts", Limit::Flag, false, "After a verified read for an explicit change handoff, cite the committed range and classify named receipts.";
+
     budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
     budget_per_session: u64 = 60, "hooks.budget.perSession", "Hook budgets", Limit::Int(0, 1_000), false, "Additions over one session.";
     addition_max_bytes: u64 = 1_600, "hooks.addition.maxBytes", "Hook budgets", Limit::Int(256, 16_384), false, "Bytes in one after-tool addition.";
@@ -1336,10 +1338,21 @@ mod tests {
         let bearing = store.resolve(Some("bearing"), None).settings;
         assert!(bearing.fact_generated_owner);
         assert!(store.document("").problems.is_empty());
-        // C3, N8, the 1A receipt switch and N20 append serialized fields after the C2 switch. The
-        // independently calculated digest with only C2 enabled is 4b2c20d98b10767e.
-        assert_eq!(bearing.digest(), "4b2c20d98b10767e");
+        // C3, N8, the 1A receipts, N20 and N32 append serialized fields after the C2 switch. The
+        // independently calculated digest with only C2 enabled is f590d046cc899876.
+        assert_eq!(bearing.digest(), "f590d046cc899876");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn change_handoff_defaults_off_and_enters_the_digest() {
+        let mut settings = AssistSettings::default();
+        assert!(!settings.fact_change_handoff);
+        // Independently encoded the ordered default settings as compact JSON
+        // and hashed them with Python hashlib.sha256.
+        assert_eq!(settings.digest(), "61b55576c66b9c8d");
+        settings.fact_change_handoff = true;
+        assert_eq!(settings.digest(), "d7c117d0563d7502");
     }
 
     #[test]
@@ -1362,9 +1375,9 @@ mod tests {
         // `\"fact_command_receipts\":false,` and `\"fact_profile_conditionals\":false,` after
         // `\"fact_generated_owner\":false,`, hashed with
         // SHA-256 outside the crate and cut to 16 hex digits. Using true in the C3 field gives
-        // 8ae637af135d27ae.
-        assert_eq!(AssistSettings::default().digest(), "e128137b61c7fe4f");
-        assert_eq!(enabled.digest(), "8ae637af135d27ae");
+        // b7ca34ef644fb9ab.
+        assert_eq!(AssistSettings::default().digest(), "61b55576c66b9c8d");
+        assert_eq!(enabled.digest(), "b7ca34ef644fb9ab");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1382,8 +1395,8 @@ mod tests {
         // `"fact_claim_sources":false,` immediately after
         // `"fact_configuration_overrides":false,`, hashed with Python hashlib.sha256 and cut
         // to 16 hex digits (without the new field it reproduces c261bcd38887257f).
-        assert_eq!(AssistSettings::default().digest(), "e128137b61c7fe4f");
-        assert_eq!(enabled.digest(), "3f4ed625ebe2e054");
+        assert_eq!(AssistSettings::default().digest(), "61b55576c66b9c8d");
+        assert_eq!(enabled.digest(), "55d777f41acb8f3d");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1400,8 +1413,8 @@ mod tests {
         assert!(spec_of("hooks.facts.commandReceipts").unwrap().global_only);
         // In declaration order, the boolean follows fact_claim_sources.
         // Independently hashed as compact JSON using SHA-256, first 16 hex digits.
-        assert_eq!(baseline.digest(), "e128137b61c7fe4f");
-        assert_eq!(enabled.digest(), "b66c6c3265df449f");
+        assert_eq!(baseline.digest(), "61b55576c66b9c8d");
+        assert_eq!(enabled.digest(), "6253798911bd89c2");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1424,8 +1437,8 @@ mod tests {
         // inserted `"fact_profile_conditionals":false,` after
         // `"fact_configuration_overrides":false,` and hashed the compact JSON
         // with Python hashlib.sha256, taking its first 16 hex digits.
-        assert_eq!(AssistSettings::default().digest(), "e128137b61c7fe4f");
-        assert_eq!(enabled.digest(), "9e5b858465ec0d36");
+        assert_eq!(AssistSettings::default().digest(), "61b55576c66b9c8d");
+        assert_eq!(enabled.digest(), "91eeabaa03365112");
         let _ = std::fs::remove_dir_all(dir);
     }
 

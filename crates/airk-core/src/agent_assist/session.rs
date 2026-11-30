@@ -95,6 +95,8 @@ pub struct Working {
     receipt_test: Option<String>,
     /// N20's bounded scope for this turn's working root, separate from ranking.
     profile_conditional_scope: Option<(String, BehaviorScope)>,
+    /// N32's ordered selectors and authorized working root for the current prompt.
+    change_handoff: Option<(String, PromptClues)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -211,6 +213,7 @@ impl Sessions {
             if let Some(working) = record.working.as_mut() {
                 working.clues = PromptClues::default();
                 working.receipt_test = None;
+                working.change_handoff = None;
             }
         }
     }
@@ -462,6 +465,26 @@ impl Sessions {
         (worktree == root).then_some(scope)
     }
 
+    /// Retain only a validated handoff request and bind it to the actual worktree.
+    pub fn set_change_handoff(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if clues.change_handoff().is_some()
+            && let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
+        {
+            working.change_handoff = Some((root.to_owned(), clues.clone()));
+        }
+    }
+
+    pub fn change_handoff(&self, key: &SessionKey, root: &str) -> Option<super::prompt::ChangeHandoff<'_>> {
+        let (bound, clues) = self.records.get(key)?.working.as_ref()?.change_handoff.as_ref()?;
+        (bound == root).then(|| clues.change_handoff()).flatten()
+    }
+
+    pub fn close_change_handoff(&mut self, key: &SessionKey) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.change_handoff = None;
+        }
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
@@ -472,6 +495,7 @@ impl Sessions {
             }
         }
         self.close_configuration_launch(key);
+        self.close_change_handoff(key);
     }
 
     /// The turn and working folder a delivery is about to be worked out against.
@@ -1139,5 +1163,26 @@ mod admission_tests {
             ),
             Admission::Stale
         );
+    }
+
+    #[test]
+    fn handoff_only_applies_to_the_admitted_turn_and_worktree() {
+        let mut sessions = Sessions::default();
+        let key = key("handoff");
+        let policy = Policy::default();
+        sessions.observe(&policy, &key, "/repo", 1);
+        let (_, clues) = crate::agent_assist::hook::extract_prompt(
+            "Prepare a change handoff from refs/heads/base to refs/heads/main"
+        );
+        sessions.set_change_handoff(&key, "/repo", &clues);
+        assert!(sessions.change_handoff(&key, "/repo").is_some());
+        assert!(sessions.change_handoff(&key, "/other").is_none());
+        let ticket = sessions.ticket(&key).unwrap();
+        assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:fact", 120, 200, 1, true), Admission::Admitted);
+        assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:fact", 120, 200, 1, true), Admission::AlreadySupplied);
+        sessions.new_turn(&key);
+        assert!(sessions.change_handoff(&key, "/repo").is_none());
+        assert_eq!(sessions.admit(&policy, &key, &ticket, "n32:old-turn", 20, 200, 2, true), Admission::Stale);
+        assert!(!sessions.was_supplied(&key, "n32:old-turn"));
     }
 }

@@ -1344,3 +1344,48 @@ With the switch off, no addition was made. The private service `631574f4` was st
 **Fixture returned: `C10-N7-fixture-copilot-1`** (Copilot). C10 is munarium `1f0f0fa`, then the revert `2f643c1`, the removal of the Windows Job Object. It is still blocked at head, and the opposite-state control is seeded as text. N7 is the munarium `0afc8d4` MCP Origin finding, fixed at head, with a derived witness. The first final message arrived empty and was requested again. Report: `artifacts/bearing/returns/C10-N7-fixture-copilot-1.report.md` (`1B2CA6C9`). Grok will seal the keys.
 
 **Dispatched:** `N19-impl-copilot-1` (`ctx_45e51ab0db5d`): Copilot's claims group, decision A27, `hooks.facts.termDefinitions`.
+
+**N32 integrated.** Codex3, from local commit `476a751d` on `tylerje/bearing-codex3`.
+
+**What it adds:**
+- `agent_hooks/revision_history.rs`, with `store.rs`, `recognizers.rs` and their tests. This is an in-process, read-only Git reader: loose and packed refs, peeled tags, loose and packed commits with OFS/REF deltas through `flate2`, parent walks, and one single-path tree and blob read for the named handoff document.
+- The `hooks.facts.changeHandoff` switch (default off), the `prepare_change_handoff` intent, decisions A22 and A23, and one open replay row.
+
+**What it delivers:** the exact committed range, each named receipt classified as same, different or unknown against the head, and the unfinished step from the committed handoff document. Dirty and untracked edits are excluded.
+
+**A22 exceptions:**
+- objects are not hash-verified, because there is no SHA-1 crate;
+- general tree traversal, revert proofs, linked worktrees, alternates, grafts and replace refs, the commit graph, MIDX and SHA-256 repositories are deferred.
+
+Each deferred case returns `incomplete_history` or an unsupported result.
+
+**Coordinator review.** No fixture literals. Bounds as specified. It reuses `admit_after_read`.
+
+**Coordinator merge onto N20 (`23f0e911`):**
+- **Union merges:** in `agent_hooks.rs`, prompt intents, session slots, `cases.toml`, decisions (A22 and A23 after A21) and help, where the N32 line went to `settings-hook-task-facts`.
+- **One semantic choice:** N32's branch had also added `!secret_marker(s)` to identifier validation for **every** intent. The coordinator kept the existing validation for the other intents, so that C2, C3, N8 and N20 behavior does not change. Only the handoff branch has its own check.
+- **Dependency:** `flate2` moved to `[workspace.dependencies]` (`=1.1.10`, already in `Cargo.lock` as a transitive dependency), and `airk-service` uses `flate2.workspace = true`. This is a new **direct** dependency edge. No new code enters the build.
+- **Digests:** re-pinned from the merged serialization, hashed outside the crate.
+  - Default: `61b55576c66b9c8d`.
+  - With one switch on: C2 `f590d046cc899876`, C3 `b7ca34ef644fb9ab`, N8 `55d777f41acb8f3d`, receipts `6253798911bd89c2`, N20 `91eeabaa03365112`, N32 `d7c117d0563d7502`.
+  - Removing N32's field reproduces `e128137b61c7fe4f`.
+
+**Coordinator checks, target `target/`:**
+- Clippy `-D warnings` for `airk-core`, `airk-service` and `airk-mcp`: pass, 86 s. The CLI targets: pass, 8 s.
+- Nextest for `revision_history`, `behavior`, `configuration`, `claims`, `receipts`, `agent_assist`, `agent_hooks` and `help::`: 192/192, 98 s.
+- Native `local-inference` `agent_hooks` and `bearing_replay`: 26/26, 155 s.
+- Log: `artifacts/bearing/returns/N32-integration.log`.
+
+**Known limit:** the replay runner materializes only pinned file blobs, so the N32 and N12 public replays need Git history data before they can run.
+
+**Returned and awaiting coordinator integration:** C7 (Grok, accepted with exceptions), 1A part 2c (Codex), N12 (Codex3, stacked on N32) and C6 (Claude worker; Codex review `C6-review-codex-1`, `ctx_37e42b74054b`).
+
+**Queue rule applied:** completed handoffs awaiting review exceed two, so no new implementation was dispatched. Grok received the key batch `keys-grok-5` (N20, N27, C10 and N7) instead.
+
+**C7 review (Grok, `diagnostic.rs`): accepted with exceptions.**
+- **What it does:** a single method that throws the same exception and message from two or more branches gets each throw site as path:line, the distinguishing `.Debug(` line within 4 lines before the throw, the logger receiver and gate, the trigger condition line, and "the message alone cannot select a branch".
+- **Bounds:** 8 paths, 128 KiB per file and 512 KiB in total. Only files that the search or read named are read. Every throw must be inside the returned ranges, with matching line hashes.
+- **Exceptions:**
+  - it works within one method only;
+  - the observation must be a C#-style `.Debug(` call;
+  - it quotes the shared message and the debug literals (short, filtered for secrets).
