@@ -939,3 +939,5 @@ The coordinator checked the broken link and the `## Guides` heading. Report: `ar
 - **Trap:** `pdf-isolation-measurements.md:111` mentions about 5 ms of overhead, which is unrelated to the `POLL` constant.
 
 The coordinator found the constants in `isolated/mod.rs`. Report: `artifacts/bearing/returns/N27-fixture-copilot-1.report.md` (`B275FDD6…`).
+
+**Dispatch — N20-fixture-copilot-1.** Copilot, dispatch `ctx_f5d439a5f4e9`. Present-behavior fixture: the conditional that depends on the profile, the answer for each profile, the default, and any difference between revisions.
