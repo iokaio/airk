@@ -2097,3 +2097,4 @@ C2 and C3 are migrated.
 - **N5 final safety commit** (`c776f297`, Codex, native 31/31): M9c. Sinks are only raw or not established, with no protective claims. N5 closes complete with exceptions.
 - **N4 review: revise** (Codex2): negated or mis-scoped order statements, unverified tables, inert markup and uncharged inner work. Claude makes the narrow pass; N4 then closes complete with exceptions.
 - **C1 narrow pass** (`745db53a`, Claude2, native 31/31): M51b; C1 counts as reviewed once it lands. **C5 landed:** `2bb63846`, `3e90d289` and `92456a54` (train: 510/510 and 513/513, native 31/31, no stack events, C3 unchanged). The coordinator's check runs after F1.
+- **airkctl probe flake fixed** (`7195cb72`, Codex3): an injectable probe seam with no behaviour change. The production probe time is still taken at reply, the 50 ms cap is kept, and the A64-W fallback is confirmed as intended. Train input F2.
