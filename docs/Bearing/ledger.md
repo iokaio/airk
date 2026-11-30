@@ -2070,3 +2070,4 @@ C2 and C3 are migrated.
 - **N30 narrow pass** (`6e635fd6`, Claude3, native 31/31): M32b. All seven blockers are fixed; N30 closes complete with exceptions. Claude3 now reviews C7, N21, N14 and C5.
 - **N8 and N19 re-reviews: revise** (Codex2). Claude2, which rebased them, makes the narrow passes after N5's; both then close complete with exceptions. **N6 narrow pass** (`b55d5318`, Codex2, native 31/31): M10b; N6 closes complete with exceptions.
 - **N7 built new** (`58b9676e`, Codex3, native 31/31): M50. Its decision number clashes with N18's A65, so the train renumbers it. The N19 narrow pass moves to Codex3; Claude2 keeps N8's.
+- **C7 re-review: revise** (Claude3, six blockers, including evaluation literals hard-coded in `PHRASES` and an operand copied from a credential-flagged prompt). Grok makes the narrow pass after its N15 review.
