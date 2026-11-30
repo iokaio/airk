@@ -2091,3 +2091,4 @@ C2 and C3 are migrated.
 - **N28 review: accept with follow-ups** (Claude3); the shared-target binary-reuse hazard cannot turn into a commit pass. F3 (the second detector form is a fixed template of the public sentence) is noted as recall tailoring for the replay grading report. **C1 review: revise, narrow** (substring filter versus exact row name). Claude2 fixes it.
 - **N2 review: accept with follow-ups** (Claude3). Claude3 is idle.
 - **N2 review: accept with follow-ups** (Claude3). N2's status row is added to the coverage register (it was missing).
+- **N35 and N29 narrow passes** (Codex2, native 31/31): `676303ad` (M43b) and `649c2b6c` (M15b). Both close complete with exceptions. **N7 F1** `43ecbb89` is M50b. Codex2 now reviews N4.
