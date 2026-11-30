@@ -775,3 +775,12 @@ The coordinator found the `_sqlx_migrations` warning in the guide. Report: `arti
 - **Gap for the implementer:** the goldens check only the encoder's bytes, and no test decodes old DateTime text.
 
 The coordinator checked the decoder citation. Report: `artifacts/bearing/returns/C5-fixture-copilot-1.report.md` (`353A6CAE…`).
+
+**keys-grok-2 returned → sealed.** Three held-out controls for each of four cases:
+
+- **N25:** a .NET 4.8 versus .NET 8 runtime gap in TcpConn; a TcpSim pair from the same day; a per-call versus per-connection denominator mismatch.
+- **N30:** a Windows PDF-limit cell (uncovered); a redundant gRPC cluster row (already covered); a self-checking vector oracle (not independent).
+- **N31:** 8-bit Context Compact rejected for score drift; Compact CUDA VRAM unmeasured; Focus fine-tune promotion that ignores the counterevidence.
+- **N34:** the `instant` ignore still in force (tantivy 0.22.1 is locked); the lopdf advisory satisfied; the dev guide's deny inventory stale, with no check.
+
+The coordinator confirmed that `server/Cargo.lock` pins tantivy 0.22.1. The key is in the sealed Grok history (`artifacts/bearing/sealed/`). The register marks N25, N30, N31 and N34 ready.
