@@ -37,6 +37,7 @@ mod reconcile;
 mod regression;
 mod revision_history;
 mod support;
+mod accessibility;
 mod measure_caption;
 mod units;
 mod data_sinks;
@@ -748,6 +749,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::MeasureCaption,
                         });
                     }
+                    if s.fact_rendered_accessibility && clues.accessibility_check() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::Accessibility,
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1265,6 +1272,17 @@ async fn after_tool(
             // N38 (decision A48) claims the shared window only for an explicit audience brief.
             if tool == ToolKind::Read && s.fact_caption_measures && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(measure_caption::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N39 (decision A54) claims the shared window only for an explicit accessibility review.
+            if tool == ToolKind::Read && s.fact_rendered_accessibility && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(accessibility::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

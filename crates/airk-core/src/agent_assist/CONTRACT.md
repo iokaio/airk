@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 158 keys in 19 groups as of A53. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 159 keys in 19 groups as of A54. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2277,6 +2277,55 @@ redirected or over-bound file deliver nothing.
 Recorded exceptions: replies such as `yes` or `no` are statements, not approvals;
 corrections must cite a line number; owners named in the third person are not
 resolved; only the file just read is evidence.
+
+## Decision A54: an embedded image's accessible-name evidence (Bearing N39)
+
+Recorded 30 November 2026 for the Bearing N39 packet and built on the A64
+foundation. Owners are `prompt.rs`, `session.rs`, `settings.rs` and
+`airk-service/src/service_runtime/agent_hooks/accessibility.rs`, which reuses
+N38's link resolver.
+
+- **When.** The `Accessibility` detector in the A64 request registry sees one
+  direct sentence with a review verb (review, check, audit, verify, assess,
+  evaluate, test) in a request that names accessibility (accessibility,
+  accessible, screen reader, a11y, alt text, aria-label), with no ordinary
+  intent. Negated and how-to sentences are not requests; quoted and reported
+  words never reach the detector. The closed A14 intent is
+  `check_accessibility`, held as a typed `Accessibility` task slot for the
+  prompt's working root and cleared by the first edit, compaction or a newer
+  prompt.
+- **Markup.** HTML comments, and in Markdown fenced code and inline code
+  spans, are not markup. Tags are parsed with quoted attribute values and may
+  span lines; an unterminated tag refuses. On the returned lines of a page
+  read, the hook recognizes inline Markdown images with alt text and a source,
+  and HTML `<img>` tags. Every inline `<svg>` root counts. More than one inline
+  SVG or more than four images in all refuses the fact. An
+  SVG root's `role`, `aria-label` and `aria-labelledby` come from its own
+  tag, and its `<title>` and `<desc>` only from direct children before its
+  end tag; a root that cannot be parsed to its end refuses.
+- **Name source.** An `<img>` that also has `aria-label`,
+  `aria-labelledby`, `title` or `role`, and an inlined SVG with
+  `aria-labelledby`, refuse. Otherwise an embedded image's accessible name
+  comes from its alt, and an embedded SVG's own `aria-label` is reported as
+  not exposed; an inlined SVG's `aria-label` is its accessible name.
+- **SVG read.** The Markdown or HTML pages a text search of the index returns
+  for its file name, at most six (more refuse rather than truncate), that
+  embed exactly that file.
+- **Delivery.** Guarded `path:line` citations, attribute names, presence and
+  character counts, and a closing statement that a rendered check is needed.
+  An image file other than an SVG is not read and its path is not rendered.
+  Alt and label text, rendering results and Git metadata never appear. The
+  search and the scan run in one A64 resolution with a charged scan budget,
+  and every cited file is reverified before verified admission.
+- **Settings.** `hooks.facts.renderedAccessibility` defaults off, is
+  repository and profile scoped and enters the A14 digest; with it after
+  `fact_caption_measures` the default digest at `dd9c8d1e` changes from
+  `64d0a6c82168e8de` to `317108038187ea55`. Event, reply and persisted
+  formats are unchanged.
+
+Recorded exception: names supplied by CSS, `<label>` association or
+`role="presentation"` on an ancestor are not detected; the closing rendered
+check remains required.
 
 ## Decision A64: shared Bearing hook foundations
 

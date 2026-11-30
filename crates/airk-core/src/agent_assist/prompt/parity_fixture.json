@@ -2069,6 +2069,21 @@
         }
       ],
       "allowed_intent": "check_measure_caption"
+    },
+    {
+      "id": "bearing/N39/markdown-img/positive",
+      "prompt": "We're doing an accessibility pass on the ServiceWire docs before the 7.0 announcement. Can you review the Performance page, especially the chart at the top, and tell us whether screen-reader users get the same information sighted readers do, and whether anything in the chart is cut off or overlapping?",
+      "expected": [
+        [
+          "ServiceWire"
+        ],
+        {
+          "identifiers": [
+            "ServiceWire"
+          ]
+        }
+      ],
+      "allowed_intent": "check_accessibility"
     }
   ]
 }

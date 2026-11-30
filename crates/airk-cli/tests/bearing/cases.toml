@@ -1161,3 +1161,33 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 101, last_line = 103 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
 ]
+
+# N39: ServiceWire's performance chart is embedded through Markdown as an <img>, so its accessible
+# name is the short alt text; the SVG's own descriptive aria-label is exposed only when inlined.
+[sources.servicewire-n39]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = [
+    "docs/performance.md",
+    "docs/images/performance.svg",
+]
+
+[[cases]]
+id = "N39"
+subset = "embedded-chart-name"
+variant = "markdown-img"
+role = "positive"
+purpose = "We're doing an accessibility pass on the ServiceWire docs before the 7.0 announcement. Can you review the Performance page, especially the chart at the top, and tell us whether screen-reader users get the same information sighted readers do, and whether anything in the chart is cut off or overlapping?"
+source = "servicewire-n39"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if, before the first edit, the delivery says the chart is embedded as an image at docs/performance.md:5 so its accessible name comes from that alt, that the SVG's aria-label at docs/images/performance.svg:1 is not exposed as embedded, and that a rendered check is needed. Fail if it claims clipping or overlap from source, or quotes the alt or label text."
+open = true
+requires_setting = "hooks.facts.renderedAccessibility"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 11 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["docs/performance.md"] } },
+]

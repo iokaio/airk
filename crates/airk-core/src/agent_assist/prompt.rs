@@ -128,6 +128,7 @@ const INTENTS: &[&str] = &[
     UNIT_FIX_INTENT,
     SUPPORT_ANSWER_INTENT,
     MEASURE_CAPTION_INTENT,
+    ACCESSIBILITY_INTENT,
     REVIEW_CHANGE_INTENT,
     RELEASE_READINESS_INTENT,
     AUDIT_REQUIREMENT_INTENT,
@@ -165,6 +166,7 @@ const FACT_CHECK_INTENT: &str = "fact_check";
 const UNIT_FIX_INTENT: &str = "fix_unit_mismatch";
 const SUPPORT_ANSWER_INTENT: &str = "draft_support_answer";
 const MEASURE_CAPTION_INTENT: &str = "check_measure_caption";
+const ACCESSIBILITY_INTENT: &str = "check_accessibility";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
@@ -416,6 +418,11 @@ impl PromptClues {
     /// Whether the prompt explicitly asked to draft a brief or summary for a named audience (A48).
     pub fn measure_caption(&self) -> bool {
         self.intent.as_deref() == Some(MEASURE_CAPTION_INTENT)
+    }
+
+    /// Whether the prompt explicitly asked to review accessibility (A54).
+    pub fn accessibility_check(&self) -> bool {
+        self.intent.as_deref() == Some(ACCESSIBILITY_INTENT)
     }
 
     /// Ordered revision selectors for an explicit comparison of a change.
@@ -1868,6 +1875,31 @@ fn measure_caption_request(lower: &str) -> bool {
     })
 }
 
+/// One direct sentence that positively asks to review, check or audit something, in a request
+/// that names accessibility (A54). Negated and how-to sentences are not requests; quoted and
+/// reported words never reach this detector (A64).
+fn accessibility_request(lower: &str) -> bool {
+    let named = ["accessibility", "accessible", "screen-reader", "screen reader", "a11y", "alt text", "aria-label"]
+        .iter()
+        .any(|term| lower.contains(term));
+    named
+        && lower.split(['.', '?', '!', '\n']).any(|sentence| {
+            let words: Vec<&str> = sentence
+                .split_whitespace()
+                .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '\''))
+                .filter(|w| !w.is_empty())
+                .collect();
+            if words.iter().any(|w| matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "explain"))
+                || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1], "to" | "do" | "would" | "should"))
+            {
+                return false;
+            }
+            words
+                .iter()
+                .any(|w| matches!(*w, "review" | "check" | "audit" | "verify" | "assess" | "evaluate" | "test"))
+        })
+}
+
 fn unit_fix_request(lower: &str) -> bool {
     lower.split(['.', '?', '!', '\n']).any(|sentence| {
         let sentence = sentence.trim();
@@ -2359,6 +2391,7 @@ pub enum PromptDetector {
     UnitFix,
     SupportAnswer,
     MeasureCaption,
+    Accessibility,
     Proposal,
     Prose,
     RequirementAudit,
@@ -2390,6 +2423,7 @@ impl PromptDetector {
         Self::UnitFix,
         Self::SupportAnswer,
         Self::MeasureCaption,
+        Self::Accessibility,
         Self::Proposal,
         Self::Prose,
         Self::RequirementAudit,
@@ -2425,6 +2459,7 @@ impl PromptDetector {
             Self::UnitFix => settings.fact_unit_boundaries,
             Self::SupportAnswer => settings.fact_support_sources,
             Self::MeasureCaption => settings.fact_caption_measures,
+            Self::Accessibility => settings.fact_rendered_accessibility,
             Self::Proposal => settings.fact_proposal_decisions,
             Self::Prose => settings.fact_prose_invariants,
             Self::RequirementAudit => settings.fact_requirement_obligations,
@@ -2571,6 +2606,12 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         flag(
             MEASURE_CAPTION_INTENT,
             in_.ordinary.is_none() && measure_caption_request(&in_.lower),
+        )
+    }),
+    (PromptDetector::Accessibility, |in_| {
+        flag(
+            ACCESSIBILITY_INTENT,
+            in_.ordinary.is_none() && accessibility_request(&in_.lower),
         )
     }),
     (PromptDetector::Proposal, |in_| {
@@ -3265,6 +3306,32 @@ mod tests {
         }
         let (_, clues) = super::extract_prompt_with_detectors("Write an executive summary for stakeholders.", &[]);
         assert!(!clues.measure_caption());
+    }
+
+    #[test]
+    fn accessibility_intent_requires_a_direct_review_that_names_accessibility() {
+        for prompt in [
+            "We're doing an accessibility pass on the docs. Can you review the Performance page, especially the chart, and tell us whether screen-reader users get the same information?",
+            "Check the chart's alt text.",
+            "Please audit this page for a11y.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.accessibility_check(), "{prompt}");
+        }
+        for prompt in [
+            "Review the Performance page.",
+            "Do not check the accessibility of the chart.",
+            "Explain how to check accessibility.",
+            "\"Check the alt text.\"",
+            "The note says 'audit the page for accessibility'. Summarize it.",
+            "The chart is accessible.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.accessibility_check(), "{prompt}");
+        }
+        let (_, clues) = super::extract_prompt_with_detectors("Please audit this page for a11y.", &[]);
+        assert!(!clues.accessibility_check());
     }
 
     #[test]

@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 170);
+    assert_eq!(fixture.prompts.len(), 171);
     let ids = fixture
         .prompts
         .iter()
@@ -91,6 +91,7 @@ fn intent(detector: PromptDetector) -> &'static str {
         PromptDetector::SupportAnswer => "draft_support_answer",
         PromptDetector::SpeakerAttribution => "summarize_decisions",
         PromptDetector::MeasureCaption => "check_measure_caption",
+        PromptDetector::Accessibility => "check_accessibility",
     }
 }
 
@@ -124,6 +125,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
         PromptDetector::SupportAnswer => settings.fact_support_sources = true,
         PromptDetector::SpeakerAttribution => settings.fact_speaker_attribution = true,
         PromptDetector::MeasureCaption => settings.fact_caption_measures = true,
+        PromptDetector::Accessibility => settings.fact_rendered_accessibility = true,
     }
     let enabled = PromptDetector::configured(&settings);
     assert_eq!(enabled, [detector]);
