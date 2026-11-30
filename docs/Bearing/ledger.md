@@ -2194,3 +2194,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   - **Land:** N19 (adopt-ok; Claude2 restacks it without N8). N25 (partial: benchmark delimiters preserved, proof adoption open; accepted with that exception). N20 (partial: punctuation or whitespace can block a valid modifier, causing only refusal; accepted with that exception).
   - **One more round:** N18 (a closed fence can erase a nearby anchor) and N35 (the opening metadata check can veto an inert indented example), each now on its final round. N27 (skipped headings: false absence or admitted rejected rationale) gets its first follow-up.
   - Claude restacks N24 and N26 without N16.
+- **N26 6C landed** (Claude; Grok adopt-ok; train-validated alone on the C9 tree; literals 167 to 165).
