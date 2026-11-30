@@ -941,3 +941,11 @@ The coordinator checked the broken link and the `## Guides` heading. Report: `ar
 The coordinator found the constants in `isolated/mod.rs`. Report: `artifacts/bearing/returns/N27-fixture-copilot-1.report.md` (`B275FDD6…`).
 
 **Dispatch — N20-fixture-copilot-1.** Copilot, dispatch `ctx_f5d439a5f4e9`. Present-behavior fixture: the conditional that depends on the profile, the answer for each profile, the default, and any difference between revisions.
+
+**N20-fixture-copilot-1 returned → verified.** `MUNARIUM_PDF_EXTRACTION` selects inline (the default) or an isolated child process.
+
+- **Deciding code:** the match at `state.rs:333-342`.
+- **Default:** set at `config.rs:589` and `625-629`.
+- **At v1.4.0:** the setting does not exist (isolated extraction arrived in `1f0f0fa` on 2026-11-19), so the answer there is always in-process.
+
+The coordinator checked the match and confirmed the setting is absent at v1.4.0. Report: `artifacts/bearing/returns/N20-fixture-copilot-1.report.md` (`160916A6…`).
