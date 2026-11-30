@@ -149,16 +149,20 @@ fn add_source(
         if line.is_empty() {
             continue;
         }
-        if line.contains(['<', '>'])
-            || line.contains("{{")
-            || line.contains("{%")
-            || (opening && (matches!(line, "---" | "+++") || line.starts_with('{')))
-        {
+        if opening && (matches!(line, "---" | "+++") || line.starts_with('{')) {
             return None;
         }
         opening = false;
+        // The shared reader decides inertness: a fenced, indented, commented or quoted line has
+        // no live span and cannot veto. Markup or template syntax on a live line refuses.
+        let Some(spans) = live.get(&(index + 1)) else {
+            continue;
+        };
+        if line.contains(['<', '>']) || line.contains("{{") || line.contains("{%") {
+            return None;
+        }
         if observed
-            && let Some([span]) = live.get(&(index + 1)).map(Vec::as_slice)
+            && let [span] = spans.as_slice()
             && span.trim_start_matches('\u{feff}').trim() == line
             && let Some(target) = result_link(path, line)
         {
@@ -172,12 +176,15 @@ fn add_source(
     (verified == observed.len()).then_some(())
 }
 
-/// A finite decimal measurement: an optional sign, at most 20 integer digits and an optional
-/// fraction of at most 20 digits, read with the shared checked parsers.
+/// A finite decimal measurement: an optional sign, an integer part the shared checked parser
+/// accepts (at most 20 digits, no larger than u64::MAX) and an optional fraction of 1 to 20
+/// ASCII digits, which is never given an integer value.
 fn measurement(value: &str) -> bool {
     let unsigned = value.strip_prefix(['-', '+']).unwrap_or(value);
     let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
-    checked_u64(whole).is_some() && checked_u64(fraction).is_some()
+    checked_u64(whole).is_some()
+        && (1..=20).contains(&fraction.len())
+        && fraction.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 fn simple_field(value: &str) -> bool {

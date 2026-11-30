@@ -2511,11 +2511,14 @@ admission continue to follow A64. Long lines and excessive work refuse.
 spans (A68): the link must be the whole physical line as one live span.
 Fences, indented code, inline code, comments and quotations are decided by the
 reader, so a link there nominates nothing; the rest of the document can still
-cite. The physical line is used only to verify the observed fingerprints and
-to refuse hidden or uncertain markup (`<`, `>`), templates and front matter.
-Source lines follow the reader's 1 KiB line bound. Measurements are finite
-decimals (optional sign, at most 20 integer and 20 fractional digits) read by
-the shared checked parsers; exponents and named values do not count. The
+cite. The physical line is used only to verify the observed fingerprints, to
+refuse front matter and, on a line with live text, to refuse markup (`<`, `>`)
+or template syntax. Markup inside a fence or other inert block cannot veto a
+later citation. Source lines follow the reader's 1 KiB line bound.
+Measurements are finite decimals: an optional sign, an integer part read by the
+shared checked parser (at most 20 digits and no larger than `u64::MAX`) and an
+optional fraction of 1 to 20 ASCII digits that is never given an integer value;
+exponents and named values do not count. The
 synthesis prompt cue is unchanged.
 
 **Known exceptions.** A DOI or arXiv ID identifies a publication, and a bare

@@ -120,21 +120,39 @@ fn inert_or_uncertain_markup_does_not_nominate_a_result() {
 
 #[test]
 fn only_a_whole_line_live_span_cites_and_inert_code_is_skipped() {
-    let a = format!("{LINK}
-    {LINK}");
+    let a = format!("{LINK}\n    {LINK}");
     let got = synthesize(&a, LINK, Some(TABLE)).unwrap();
     assert!(got.contains("Citations: `notes/a.md:1`, `notes/b.md:1`."), "{got}");
-    let coded = "Results: [measurements](../runs/result.csv) `run-23`
-";
+    let coded = "Results: [measurements](../runs/result.csv) `run-23`\n";
     assert!(synthesize(coded, coded, Some(TABLE)).is_none());
 }
 
 #[test]
+fn markup_inside_a_closed_fence_does_not_veto_a_later_citation() {
+    let fenced = format!("~~~text\nvector<int> {{{{ x }}}}\n~~~\n{LINK}");
+    let got = synthesize(&fenced, LINK, Some(TABLE)).unwrap();
+    assert!(got.contains("Citations: `notes/a.md:4`, `notes/b.md:1`."), "{got}");
+    let live = format!("vector<int>\n\n{LINK}");
+    assert!(synthesize(&live, LINK, Some(TABLE)).is_none());
+}
+
+#[test]
 fn measurements_are_finite_decimals_read_by_the_checked_parsers() {
-    for value in ["40", "32.1", "-4", "+0.5"] {
+    for value in ["40", "32.1", "-4", "+0.5", "0.99999999999999999999", "18446744073709551615.5"] {
         assert!(measurement(value), "{value}");
     }
-    for value in ["1e5", "inf", "NaN", "1.", ".5", "1.2.3", "+-1", "123456789012345678901"] {
+    for value in [
+        "1e5",
+        "inf",
+        "NaN",
+        "1.",
+        ".5",
+        "1.2.3",
+        "+-1",
+        "123456789012345678901",
+        "18446744073709551616",
+        "0.999999999999999999999",
+    ] {
         assert!(!measurement(value), "{value}");
     }
 }
