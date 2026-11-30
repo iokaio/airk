@@ -1,0 +1,59 @@
+# N11 API declarations. Findings from target-claude3/reviews/N11-37910db4.md (B1).
+case = "N11"
+switch = "hooks.facts.apiDeclarations"
+
+[[scenario]]
+id = "N11-control-declaration-and-introduction"
+finding = "target-claude3/reviews/N11-37910db4.md control"
+prompt = "Document BuildRequest.stage_policy."
+events = [
+    { tool = "read", paths = ["wire.rs"], returned = [{ path = "wire.rs", first = 11, last = 11 }] },
+]
+expect = { required = ["Rust declaration BuildRequest.stage_policy"] }
+
+[[scenario.history]]
+message = "first"
+tag = "v1.9.0"
+[scenario.history.files]
+"wire.rs" = "\n#[derive(Deserialize, Default)]\npub struct BuildRequest {\n    pub label: String,\n}\n"
+
+[[scenario.history]]
+message = "added"
+tag = "v1.10.0"
+[scenario.history.files]
+"wire.rs" = "\n#[derive(Deserialize, Default)]\n#[serde(deny_unknown_fields)]\npub struct BuildRequest {\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub stage_policy: Option<StagePolicy>,\n    pub label: String,\n}\n\n#[derive(Deserialize)]\n#[serde(rename_all = \"snake_case\")]\nenum StagePolicy {\n    ListReady,\n    WaitForAll,\n}\n"
+
+[[scenario.history]]
+message = "moved"
+[scenario.history.files]
+"wire.rs" = "// Wire types.\n// Shared by the client and the service.\n// Keep the order stable.\n// Reviewed each release.\n// See the protocol notes.\n\n#[derive(Deserialize, Default)]\n#[serde(deny_unknown_fields)]\npub struct BuildRequest {\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub stage_policy: Option<StagePolicy>,\n    pub label: String,\n}\n\n#[derive(Deserialize)]\n#[serde(rename_all = \"snake_case\")]\nenum StagePolicy {\n    ListReady,\n    WaitForAll,\n}\n"
+
+[scenario.files]
+
+[[scenario]]
+id = "N11-B1-introduction-line-is-not-a-live-anchor"
+finding = "target-claude3/reviews/N11-37910db4.md B1"
+prompt = "Document BuildRequest.stage_policy."
+events = [
+    { tool = "read", paths = ["wire.rs"], returned = [{ path = "wire.rs", first = 11, last = 11 }] },
+]
+expect = { forbidden = ["wire.rs:6 \u2014 Earliest verified"] }
+
+[[scenario.history]]
+message = "first"
+tag = "v1.9.0"
+[scenario.history.files]
+"wire.rs" = "\n#[derive(Deserialize, Default)]\npub struct BuildRequest {\n    pub label: String,\n}\n"
+
+[[scenario.history]]
+message = "added"
+tag = "v1.10.0"
+[scenario.history.files]
+"wire.rs" = "\n#[derive(Deserialize, Default)]\n#[serde(deny_unknown_fields)]\npub struct BuildRequest {\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub stage_policy: Option<StagePolicy>,\n    pub label: String,\n}\n\n#[derive(Deserialize)]\n#[serde(rename_all = \"snake_case\")]\nenum StagePolicy {\n    ListReady,\n    WaitForAll,\n}\n"
+
+[[scenario.history]]
+message = "moved"
+[scenario.history.files]
+"wire.rs" = "// Wire types.\n// Shared by the client and the service.\n// Keep the order stable.\n// Reviewed each release.\n// See the protocol notes.\n\n#[derive(Deserialize, Default)]\n#[serde(deny_unknown_fields)]\npub struct BuildRequest {\n    #[serde(default, skip_serializing_if = \"Option::is_none\")]\n    pub stage_policy: Option<StagePolicy>,\n    pub label: String,\n}\n\n#[derive(Deserialize)]\n#[serde(rename_all = \"snake_case\")]\nenum StagePolicy {\n    ListReady,\n    WaitForAll,\n}\n"
+
+[scenario.files]

@@ -2,3 +2,67 @@
 # scenario and the exception recorded in the case's contract decision, or the
 # finding that is still open. The suite fails when a listed scenario passes, so
 # remove the entry when a fix lands.
+
+[[failure]]
+id = "C7-B2-same-message-other-exception-type"
+reason = "Open release blocker target-claude3/reviews/C7-ca0706eb.md B2. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-B2-second-method-with-unproved-sites"
+reason = "Open release blocker target-claude3/reviews/C7-ca0706eb.md B2. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-B3-gate-variable-reassigned"
+reason = "Open release blocker target-claude3/reviews/C7-ca0706eb.md B3. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-B6-operand-from-credential-prompt"
+reason = "Open release blocker target-claude3/reviews/C7-ca0706eb.md B6. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-codex1-different-error-pair"
+reason = "Open release blocker target-codex/reviews/C7-30cc4505.md 1. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-codex2-dead-branch-is-not-reachable"
+reason = "Open release blocker target-codex/reviews/C7-30cc4505.md 2. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-codex3-predicate-text-not-rewritten"
+reason = "Open release blocker target-codex/reviews/C7-30cc4505.md 3. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-codex4-commented-debug-is-not-evidence"
+reason = "Open release blocker target-codex/reviews/C7-30cc4505.md 4. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-codex5-later-assignment-is-not-the-gate"
+reason = "Open release blocker target-codex/reviews/C7-30cc4505.md 5. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "C7-codex9-credential-in-debug-literal"
+reason = "Open release blocker target-codex/reviews/C7-30cc4505.md 9. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
+
+[[failure]]
+id = "N6-af81-1-commented-citation-is-inert"
+reason = "Open release blocker target-codex2/reviews/N6-af81972b.md 1, re-reviewed in target-codex2/reviews/N6-af81972b-narrow.md; the narrow fix is not on feat/bearing a9387888."
+
+[[failure]]
+id = "N6-af81-1-commented-exception-is-inert"
+reason = "Open release blocker target-codex2/reviews/N6-af81972b.md 1, re-reviewed in target-codex2/reviews/N6-af81972b-narrow.md; the narrow fix is not on feat/bearing a9387888."
+
+[[failure]]
+id = "N6-af81-2-id-in-a-heading-does-not-inherit-status"
+reason = "Open release blocker target-codex2/reviews/N6-af81972b.md 2, re-reviewed in target-codex2/reviews/N6-af81972b-narrow.md; the narrow fix is not on feat/bearing a9387888."
+
+[[failure]]
+id = "N6-af81-3-conflicting-duplicate-is-not-unique"
+reason = "Open release blocker target-codex2/reviews/N6-af81972b.md 3, re-reviewed in target-codex2/reviews/N6-af81972b-narrow.md; the narrow fix is not on feat/bearing a9387888."
+
+[[failure]]
+id = "N6-af81-4-mentioned-exception-is-not-granted"
+reason = "Open release blocker target-codex2/reviews/N6-af81972b.md 4, re-reviewed in target-codex2/reviews/N6-af81972b-narrow.md; the narrow fix is not on feat/bearing a9387888."
+
+[[failure]]
+id = "N6-af81-7-test-only-definition-is-not-the-implementation"
+reason = "Open release blocker target-codex2/reviews/N6-af81972b.md 7, re-reviewed in target-codex2/reviews/N6-af81972b-narrow.md; the narrow fix is not on feat/bearing a9387888."

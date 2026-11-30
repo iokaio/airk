@@ -6,6 +6,8 @@
 //! must stay silent or keep forbidden text out of every addition. A scenario that
 //! still fails is listed with its recorded exception in `known_failures.toml`; a
 //! listed scenario that starts passing fails the suite until it is removed.
+//! Every case file needs a positive control (a `required` scenario), which the
+//! known-failure list can never excuse: it proves the case's switch applied.
 use crate::common;
 use airk_core::agent_assist::{
     hook::{
@@ -100,6 +102,26 @@ struct Step {
     /// `mutate` only: files removed after the index and before the next event.
     #[serde(default)]
     remove: Vec<String>,
+    /// `command` only: a completed Cargo test invocation, parsed into a typed receipt.
+    #[serde(default)]
+    argv: Vec<String>,
+    #[serde(default)]
+    stdout: String,
+    #[serde(default)]
+    stderr: String,
+    #[serde(default)]
+    exit: i32,
+    /// `command` only: the independently attributed executables, in run order.
+    #[serde(default)]
+    roster: Vec<Executable>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Executable {
+    package: String,
+    target: String,
+    executable: String,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize)]
@@ -112,6 +134,8 @@ enum Tool {
     /// No hook event: change the working tree between two events, so the index and
     /// the live files disagree.
     Mutate,
+    /// A completed Bash tool call carrying a pinned Cargo libtest receipt (A21).
+    Command,
 }
 
 #[derive(Debug, Deserialize)]
@@ -260,7 +284,9 @@ fn observation(root: &Path, range: &Range) -> Result<Observation> {
     })
 }
 
-/// Only the case's switch among the hook facts; ordinary facts are off.
+/// Only the case's switch among the hook facts; ordinary facts are off. The after-tool
+/// deadlines are raised to their limit, so a fresh service's first index lookups cannot
+/// turn a scenario's result into a timing outcome.
 fn isolate(service: &common::Service, switch: &str) -> Result<()> {
     let ControlResponse::AgentSettings { document } =
         service.request(ControlMethod::AgentSettings { section: String::new() })
@@ -274,6 +300,10 @@ fn isolate(service: &common::Service, switch: &str) -> Result<()> {
             key: spec.key.into(),
             value: Some((spec.key == switch).into()),
         })
+        .chain(["hooks.deadlineMs.afterTool", "hooks.deadlineMs.afterToolWithModel"].map(|key| SettingChange {
+            key: key.into(),
+            value: Some(60_000.into()),
+        }))
         .collect();
     let applied = service.request(ControlMethod::AgentSettingsApply {
         request: SettingsApply {
@@ -288,6 +318,41 @@ fn isolate(service: &common::Service, switch: &str) -> Result<()> {
     Ok(())
 }
 
+/// The typed A21 receipt of a `command` step, as the host capture would supply it.
+fn receipt(step: &Step, id: &str) -> Result<airk_core::agent_assist::receipt::CommandResultExtension> {
+    use airk_core::agent_assist::receipt::{
+        CaptureState, CommandResult, CommandResultInput, ExecutionDirectory, ResultFormat, Runner,
+        TargetIdentity, Termination, ToolVersions, parse_command_result,
+    };
+    let versions = ToolVersions { cargo: "1.98.0".into(), rust: "1.98.0".into(), harness: "1.98.0".into() };
+    let roster: Vec<TargetIdentity> = step
+        .roster
+        .iter()
+        .map(|row| TargetIdentity {
+            package: row.package.clone(),
+            target: row.target.clone(),
+            executable: row.executable.clone(),
+        })
+        .collect();
+    let argv: Vec<&str> = step.argv.iter().map(String::as_str).collect();
+    let parsed = parse_command_result(CommandResultInput {
+        runner: Runner::Cargo,
+        format: ResultFormat::CargoLibtestText,
+        versions: Some(&versions),
+        argv: &argv,
+        host_execution_id: Some(id),
+        execution_dir: Some(&ExecutionDirectory::HookCwd),
+        termination: Termination::Exit { code: step.exit },
+        capture: CaptureState::Complete,
+        stdout: &step.stdout,
+        stderr: &step.stderr,
+        expected_targets: Some(&roster),
+        execution_witness: None,
+    });
+    ensure!(matches!(parsed, CommandResult::Observed(_)), "the command step does not parse as a Cargo receipt: {parsed:?}");
+    Ok(parsed.into())
+}
+
 fn send(service: &common::Service, cwd: &str, session: &str, kind: HookEventKind, observations: Vec<Observation>) -> Result<HookReply> {
     let event = HookEvent {
         schema: HOOK_SCHEMA.into(),
@@ -300,9 +365,21 @@ fn send(service: &common::Service, cwd: &str, session: &str, kind: HookEventKind
         observations,
         command_result: None,
     };
+    send_event(service, event, None)
+}
+
+fn send_event(
+    service: &common::Service,
+    event: HookEvent,
+    instance: Option<airk_core::identity::Incarnation>,
+) -> Result<HookReply> {
     event.validate().context("invalid scenario event")?;
-    let response = service
-        .request_until(ControlMethod::AgentHook { event }, Instant::now() + Duration::from_secs(30))?;
+    let method = ControlMethod::AgentHook { event };
+    let response = match instance {
+        // A receipt is consumed only by the instance the host capture was fenced to.
+        Some(instance) => common::block_on(airk_cli::service_runtime::request_for_instance(&service.control, method, instance))?,
+        None => service.request_until(method, Instant::now() + Duration::from_secs(30))?,
+    };
     let ControlResponse::AgentHook { reply } = response else {
         bail!("unexpected control response");
     };
@@ -334,6 +411,26 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
     let session = scenario.id.as_str();
     let mut replies = vec![send(&service, &cwd, session, HookEventKind::UserPromptSubmit { names, clues }, Vec::new())?];
     for step in &scenario.events {
+        if matches!(step.tool, Tool::Command) {
+            let ControlResponse::AgentHookCapabilities { instance, .. } =
+                service.request(ControlMethod::AgentHookCapabilities {})
+            else {
+                bail!("missing hook capabilities");
+            };
+            let event = HookEvent {
+                schema: HOOK_SCHEMA.into(),
+                client: HookClient::ClaudeCode,
+                session: session.into(),
+                agent: None,
+                cwd: cwd.clone(),
+                event: HookEventKind::PostToolUse { tool: ToolKind::Other, paths: Vec::new() },
+                profile: None,
+                observations: Vec::new(),
+                command_result: Some(receipt(step, &format!("{session}-{}", replies.len()))?),
+            };
+            replies.push(send_event(&service, event, Some(instance))?);
+            continue;
+        }
         if matches!(step.tool, Tool::Mutate) {
             write(root.path(), &step.files)?;
             for path in &step.remove {
@@ -350,7 +447,7 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
             Tool::Read => ToolKind::Read,
             Tool::Search => ToolKind::Search,
             Tool::Edit => ToolKind::Edit,
-            Tool::Other | Tool::Mutate => ToolKind::Other,
+            Tool::Other | Tool::Mutate | Tool::Command => ToolKind::Other,
         };
         let kind = if matches!(step.tool, Tool::Edit) {
             HookEventKind::PreToolUse { tool, paths: step.paths.clone() }
@@ -404,6 +501,7 @@ pub(crate) fn case(case: &str) -> Result<()> {
     }
     let (mut passed, mut listed) = (0, 0);
     let controls = file.scenarios.iter().filter(|s| !s.expect.required.is_empty()).count();
+    ensure!(controls > 0, "{case} has no positive control (a scenario with `required`)");
     let mut problems = Vec::new();
     for scenario in &file.scenarios {
         ensure!(scenario.id.starts_with(&format!("{case}-")), "{} does not start with {case}-", scenario.id);
@@ -414,7 +512,18 @@ pub(crate) fn case(case: &str) -> Result<()> {
             "{} has no requirement",
             scenario.id
         );
-        let failure = run(&file.switch, scenario).with_context(|| format!("scenario {}", scenario.id))?;
+        let failure = match run(&file.switch, scenario) {
+            Ok(failure) => failure,
+            Err(error) => {
+                problems.push(format!("{} could not run: {error:#}", scenario.id));
+                continue;
+            }
+        };
+        let control = !scenario.expect.required.is_empty();
+        if control && let Some(why) = &failure {
+            problems.push(format!("positive control {} failed, so the case was not reached: {why}", scenario.id));
+            continue;
+        }
         match (failure, known.get(&scenario.id)) {
             (None, None) => passed += 1,
             (None, Some(_)) => problems.push(format!("{} now passes: remove it from known_failures.toml", scenario.id)),

@@ -43,7 +43,8 @@ fn files(table: &Table, context: &str) -> BTreeMap<String, String> {
         .collect()
 }
 
-fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) {
+/// Checks one scenario and returns whether it is a positive control.
+fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) -> bool {
     let id = string(scenario, "id", case);
     assert!(id.starts_with(&format!("{case}-")), "{id}: the ID must start with {case}-");
     assert!(ids.insert(id.to_owned()), "{id}: duplicate scenario ID");
@@ -71,7 +72,12 @@ fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) {
     for event in events {
         let event = event.as_table().unwrap_or_else(|| panic!("{id}: event"));
         let tool = string(event, "tool", id);
-        assert!(["read", "search", "edit", "other", "mutate"].contains(&tool), "{id}: tool {tool}");
+        assert!(["read", "search", "edit", "other", "mutate", "command"].contains(&tool), "{id}: tool {tool}");
+        if tool == "command" {
+            let argv = event.get("argv").and_then(Value::as_array).map_or(0, Vec::len);
+            assert!(argv >= 2, "{id}: a command step needs its argv");
+            continue;
+        }
         if tool == "mutate" {
             if event.contains_key("files") {
                 tree.extend(files(event, id));
@@ -90,6 +96,7 @@ fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) {
             let last = range.get("last").and_then(Value::as_integer).unwrap_or(0);
             let lines = i64::try_from(text.lines().count()).unwrap();
             assert!(1 <= first && first <= last && last <= lines, "{id}: range {first}-{last} outside {path} ({lines} lines)");
+            assert!(last - first < 256, "{id}: a returned range holds at most 256 lines (the hook observation limit)");
         }
     }
     let expect = scenario.get("expect").and_then(Value::as_table).unwrap_or_else(|| panic!("{id}: missing expect"));
@@ -101,6 +108,7 @@ fn check_scenario(case: &str, scenario: &Table, ids: &mut BTreeSet<String>) {
     });
     let listed = |key: &str| expect.get(key).and_then(Value::as_array).is_some_and(|list| !list.is_empty());
     assert!(silent.is_some() || listed("forbidden") || listed("required"), "{id}: expect needs silent, forbidden or required");
+    listed("required")
 }
 
 #[test]
@@ -108,6 +116,7 @@ fn adversarial_scenarios_are_well_formed_synthetic_and_reconciled() {
     let known_ids = case_ids();
     let mut ids = BTreeSet::new();
     let mut files_seen = 0;
+    let mut controls = BTreeSet::new();
     for entry in fs::read_dir(directory().join("scenarios")).unwrap() {
         let path = entry.unwrap().path();
         if path.extension().is_none_or(|extension| extension != "toml") {
@@ -124,9 +133,14 @@ fn adversarial_scenarios_are_well_formed_synthetic_and_reconciled() {
         assert!(known_ids.contains(case), "{case} is not a Bearing case");
         assert_eq!(path.file_stem().and_then(|stem| stem.to_str()), Some(case), "{} names case {case}", path.display());
         assert!(string(&table, "switch", case).starts_with("hooks.facts."), "{case}: switch must be a hooks.facts key");
+        let mut has_control = false;
         for scenario in table.get("scenario").and_then(Value::as_array).into_iter().flatten() {
-            check_scenario(case, scenario.as_table().unwrap(), &mut ids);
+            if check_scenario(case, scenario.as_table().unwrap(), &mut ids) {
+                has_control = true;
+                controls.insert(string(scenario.as_table().unwrap(), "id", case).to_owned());
+            }
         }
+        assert!(has_control, "{case}: every case file needs a positive control (a scenario with required)");
     }
     assert!(files_seen > 0, "no scenario files");
     let known: Table = fs::read_to_string(directory().join("known_failures.toml")).unwrap().parse().unwrap();
@@ -136,6 +150,7 @@ fn adversarial_scenarios_are_well_formed_synthetic_and_reconciled() {
         let id = string(entry, "id", "known_failures.toml");
         string(entry, "reason", id);
         assert!(ids.contains(id), "known failure {id} names no scenario");
+        assert!(!controls.contains(id), "{id} is a positive control and cannot be a known failure");
         assert!(listed.insert(id.to_owned()), "known failure {id} listed twice");
     }
 }

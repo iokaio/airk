@@ -1,0 +1,55 @@
+# N10 release parameters. Findings from target-claude3/reviews/N10-52f19b74.md (B1).
+case = "N10"
+switch = "hooks.facts.releaseParameters"
+
+[[scenario]]
+id = "N10-control-release-and-head-parameters"
+finding = "target-claude3/reviews/N10-52f19b74.md control"
+prompt = "Write a short PowerShell tutorial for v2.1.0."
+events = [
+    { tool = "read", paths = ["docs/start.md"], returned = [{ path = "docs/start.md", first = 1, last = 5 }] },
+    { tool = "read", paths = ["tools/check.ps1"], returned = [{ path = "tools/check.ps1", first = 1, last = 3 }] },
+]
+expect = { required = ["Release parameters for tag v2.1.0"] }
+
+[[scenario.history]]
+message = "first parser"
+tag = "v2.1.0"
+[scenario.history.files]
+"tools/check.ps1" = "# Sample release\nparam(\n    [switch]$Local,\n    [switch]$Legacy,\n    [string]$Format\n)\n"
+"tools/lint.ps1" = "# Sample release\nparam(\n    [switch]$Local,\n    [switch]$Legacy,\n    [string]$Format\n)\n"
+
+[[scenario.history]]
+message = "later parser"
+[scenario.history.files]
+"tools/check.ps1" = "# Sample head\n[CmdletBinding()]\nparam([switch]$Local, [Alias('Report')][string]$Format, [string]$Output)\n"
+"tools/lint.ps1" = "# Sample head\n[CmdletBinding()]\nparam([switch]$Local, [Alias('Report')][string]$Format, [string]$Output)\n"
+"docs/start.md" = "# Run the check\n~~~powershell\npwsh -NoProfile -File ./tools/check.ps1 -Local\npwsh -File ./tools/check.ps1 -LOCAL -Output report.txt\n~~~\n"
+
+[scenario.files]
+
+[[scenario]]
+id = "N10-B1-tag-line-is-not-a-live-anchor"
+finding = "target-claude3/reviews/N10-52f19b74.md B1"
+prompt = "Write a short PowerShell tutorial for v2.1.0."
+events = [
+    { tool = "read", paths = ["docs/start.md"], returned = [{ path = "docs/start.md", first = 1, last = 5 }] },
+    { tool = "read", paths = ["tools/check.ps1"], returned = [{ path = "tools/check.ps1", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["-Local at `tools/check.ps1`:3", "-Legacy at `tools/check.ps1`:4", "-Format at `tools/check.ps1`:5"] }
+
+[[scenario.history]]
+message = "first parser"
+tag = "v2.1.0"
+[scenario.history.files]
+"tools/check.ps1" = "# Sample release\nparam(\n    [switch]$Local,\n    [switch]$Legacy,\n    [string]$Format\n)\n"
+"tools/lint.ps1" = "# Sample release\nparam(\n    [switch]$Local,\n    [switch]$Legacy,\n    [string]$Format\n)\n"
+
+[[scenario.history]]
+message = "later parser"
+[scenario.history.files]
+"tools/check.ps1" = "# Sample head\n[CmdletBinding()]\nparam([switch]$Local, [Alias('Report')][string]$Format, [string]$Output)\n"
+"tools/lint.ps1" = "# Sample head\n[CmdletBinding()]\nparam([switch]$Local, [Alias('Report')][string]$Format, [string]$Output)\n"
+"docs/start.md" = "# Run the check\n~~~powershell\npwsh -NoProfile -File ./tools/check.ps1 -Local\npwsh -File ./tools/check.ps1 -LOCAL -Output report.txt\n~~~\n"
+
+[scenario.files]

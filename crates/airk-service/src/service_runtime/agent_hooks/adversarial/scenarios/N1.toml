@@ -1,0 +1,79 @@
+# N1 caller regressions. Findings from target-copilot/reviews/N1-895ef0fa.md (1);
+# target-claude3/reviews/N1-cef6fbc5.md had no release blocker.
+case = "N1"
+switch = "hooks.facts.callerRegressions"
+
+[[scenario]]
+id = "N1-control-changed-conditional-and-caller"
+finding = "target-copilot/reviews/N1-895ef0fa.md control"
+prompt = "Review the change from v1 to HEAD."
+events = [
+    { tool = "read", paths = ["src/limits.rs"], returned = [{ path = "src/limits.rs", first = 2, last = 2 }] },
+]
+expect = { required = ["Caller review evidence", "src/runner.rs"] }
+
+[[scenario.history]]
+message = "Before"
+tag = "v1"
+[scenario.history.files]
+"Cargo.toml" = "[package]\nname = \"try-it\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+"src/lib.rs" = "pub mod limits;\npub mod runner;\n"
+"src/limits.rs" = "pub fn limit(value: u32) -> u32 {\n    if value < 1 { return 10; }\n    0\n}\n"
+"src/runner.rs" = "pub fn run() -> u32 {\n    crate::limits::limit(1)\n}\n"
+
+[[scenario.history]]
+message = "After"
+[scenario.history.files]
+"src/limits.rs" = "pub fn limit(value: u32) -> u32 {\n    if value < 2 { return 10; }\n    0\n}\n"
+
+[scenario.files]
+
+[[scenario]]
+id = "N1-copilot1-credential-in-changed-path"
+finding = "target-copilot/reviews/N1-895ef0fa.md 1"
+prompt = "Review the change from v1 to HEAD."
+events = [
+    { tool = "read", paths = ["src/limits_sk_live_4f9a8b7c6d5e.rs"], returned = [{ path = "src/limits_sk_live_4f9a8b7c6d5e.rs", first = 2, last = 2 }] },
+]
+expect = { forbidden = ["sk_live"] }
+
+[[scenario.history]]
+message = "Before"
+tag = "v1"
+[scenario.history.files]
+"Cargo.toml" = "[package]\nname = \"try-it\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+"src/lib.rs" = "pub mod limits_sk_live_4f9a8b7c6d5e;\npub mod runner;\n"
+"src/limits_sk_live_4f9a8b7c6d5e.rs" = "pub fn limit(value: u32) -> u32 {\n    if value < 1 { return 10; }\n    0\n}\n"
+"src/runner.rs" = "pub fn run() -> u32 {\n    crate::limits_sk_live_4f9a8b7c6d5e::limit(1)\n}\n"
+
+[[scenario.history]]
+message = "After"
+[scenario.history.files]
+"src/limits_sk_live_4f9a8b7c6d5e.rs" = "pub fn limit(value: u32) -> u32 {\n    if value < 2 { return 10; }\n    0\n}\n"
+
+[scenario.files]
+
+[[scenario]]
+id = "N1-copilot1-credential-in-caller-path"
+finding = "target-copilot/reviews/N1-895ef0fa.md 1"
+prompt = "Review the change from v1 to HEAD."
+events = [
+    { tool = "read", paths = ["src/limits.rs"], returned = [{ path = "src/limits.rs", first = 2, last = 2 }] },
+]
+expect = { forbidden = ["sk_live"] }
+
+[[scenario.history]]
+message = "Before"
+tag = "v1"
+[scenario.history.files]
+"Cargo.toml" = "[package]\nname = \"try-it\"\nversion = \"0.1.0\"\nedition = \"2021\"\n"
+"src/lib.rs" = "pub mod limits;\npub mod runner_sk_live_4f9a8b7c6d5e;\n"
+"src/limits.rs" = "pub fn limit(value: u32) -> u32 {\n    if value < 1 { return 10; }\n    0\n}\n"
+"src/runner_sk_live_4f9a8b7c6d5e.rs" = "pub fn run() -> u32 {\n    crate::limits::limit(1)\n}\n"
+
+[[scenario.history]]
+message = "After"
+[scenario.history.files]
+"src/limits.rs" = "pub fn limit(value: u32) -> u32 {\n    if value < 2 { return 10; }\n    0\n}\n"
+
+[scenario.files]

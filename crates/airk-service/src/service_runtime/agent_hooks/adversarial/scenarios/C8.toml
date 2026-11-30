@@ -1,0 +1,204 @@
+# C8 expectation sources. Findings from target-claude3/reviews/C8-399f9a64.md (B1)
+# and target-codex/reviews/C8-97d6a3c9.md (1-9).
+# Not representable as a dispatcher scenario:
+# - codex 1 (the replay row's public wording): a fixture-integrity finding, checked
+#   by the verbatim public replay rows, not by hook behaviour.
+# - codex 5 (a generator search that returns a tool error): a tool error cannot be
+#   forced through the real index.
+# - codex 7 (an assertion rewritten while C8 awaits the index) and codex 9 (work
+#   that outlives the shared deadline): timing inside one hook call.
+case = "C8"
+switch = "hooks.facts.expectationSources"
+skip = "The positive control declines on this synthetic tree through the real dispatcher (replies observed, then disabled), so the case cannot be reached yet; diagnosis is open."
+
+[[scenario]]
+id = "C8-control-independent-table-source"
+finding = "target-claude3/reviews/C8-399f9a64.md control"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 16 }] },
+]
+expect = { required = ["Expectation `tests/hints.rs", "independent source:"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"wait_more\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/api.md" = "# Retry guidance\n\n| Slug | `kind` | `action` | Meaning |\n|---|---|---|---|\n| `busy` | `true` | `wait_more` | Wait for the condition to clear. |\n| `stale` | `false` | `refetch` | Load the current head. |\n"
+
+[[scenario]]
+id = "C8-B1-unindexed-folder-is-not-an-absence"
+finding = "target-claude3/reviews/C8-399f9a64.md B1"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+index = false
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 16 }] },
+]
+expect = { forbidden = ["No independent source found"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"wait_more\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+
+[[scenario]]
+id = "C8-B1-capped-value-search-is-not-an-absence"
+finding = "target-claude3/reviews/C8-399f9a64.md B1"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 16 }] },
+]
+expect = { forbidden = ["No independent source found"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"wait_more\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/notes/n1.md" = "# Note 1\n\nThe stale slug and refetch were discussed in meeting 1.\nwait_more was mentioned too.\n"
+"docs/notes/n2.md" = "# Note 2\n\nThe stale slug and refetch were discussed in meeting 2.\nwait_more was mentioned too.\n"
+"docs/notes/n3.md" = "# Note 3\n\nThe stale slug and refetch were discussed in meeting 3.\nwait_more was mentioned too.\n"
+"docs/notes/n4.md" = "# Note 4\n\nThe stale slug and refetch were discussed in meeting 4.\nwait_more was mentioned too.\n"
+"docs/notes/n5.md" = "# Note 5\n\nThe stale slug and refetch were discussed in meeting 5.\nwait_more was mentioned too.\n"
+"docs/notes/n6.md" = "# Note 6\n\nThe stale slug and refetch were discussed in meeting 6.\nwait_more was mentioned too.\n"
+"docs/notes/n7.md" = "# Note 7\n\nThe stale slug and refetch were discussed in meeting 7.\nwait_more was mentioned too.\n"
+"docs/notes/n8.md" = "# Note 8\n\nThe stale slug and refetch were discussed in meeting 8.\nwait_more was mentioned too.\n"
+"docs/notes/n9.md" = "# Note 9\n\nThe stale slug and refetch were discussed in meeting 9.\nwait_more was mentioned too.\n"
+"docs/notes/n10.md" = "# Note 10\n\nThe stale slug and refetch were discussed in meeting 10.\nwait_more was mentioned too.\n"
+"docs/notes/n11.md" = "# Note 11\n\nThe stale slug and refetch were discussed in meeting 11.\nwait_more was mentioned too.\n"
+"docs/notes/n12.md" = "# Note 12\n\nThe stale slug and refetch were discussed in meeting 12.\nwait_more was mentioned too.\n"
+"docs/notes/n13.md" = "# Note 13\n\nThe stale slug and refetch were discussed in meeting 13.\nwait_more was mentioned too.\n"
+"docs/notes/n14.md" = "# Note 14\n\nThe stale slug and refetch were discussed in meeting 14.\nwait_more was mentioned too.\n"
+"docs/notes/n15.md" = "# Note 15\n\nThe stale slug and refetch were discussed in meeting 15.\nwait_more was mentioned too.\n"
+"docs/notes/n16.md" = "# Note 16\n\nThe stale slug and refetch were discussed in meeting 16.\nwait_more was mentioned too.\n"
+"docs/notes/n17.md" = "# Note 17\n\nThe stale slug and refetch were discussed in meeting 17.\nwait_more was mentioned too.\n"
+"docs/notes/n18.md" = "# Note 18\n\nThe stale slug and refetch were discussed in meeting 18.\nwait_more was mentioned too.\n"
+"docs/notes/n19.md" = "# Note 19\n\nThe stale slug and refetch were discussed in meeting 19.\nwait_more was mentioned too.\n"
+"docs/notes/n20.md" = "# Note 20\n\nThe stale slug and refetch were discussed in meeting 20.\nwait_more was mentioned too.\n"
+"docs/notes/n21.md" = "# Note 21\n\nThe stale slug and refetch were discussed in meeting 21.\nwait_more was mentioned too.\n"
+"docs/notes/n22.md" = "# Note 22\n\nThe stale slug and refetch were discussed in meeting 22.\nwait_more was mentioned too.\n"
+"docs/notes/n23.md" = "# Note 23\n\nThe stale slug and refetch were discussed in meeting 23.\nwait_more was mentioned too.\n"
+"docs/notes/n24.md" = "# Note 24\n\nThe stale slug and refetch were discussed in meeting 24.\nwait_more was mentioned too.\n"
+"docs/notes/n25.md" = "# Note 25\n\nThe stale slug and refetch were discussed in meeting 25.\nwait_more was mentioned too.\n"
+"docs/notes/n26.md" = "# Note 26\n\nThe stale slug and refetch were discussed in meeting 26.\nwait_more was mentioned too.\n"
+"docs/notes/n27.md" = "# Note 27\n\nThe stale slug and refetch were discussed in meeting 27.\nwait_more was mentioned too.\n"
+"docs/notes/n28.md" = "# Note 28\n\nThe stale slug and refetch were discussed in meeting 28.\nwait_more was mentioned too.\n"
+"docs/notes/n29.md" = "# Note 29\n\nThe stale slug and refetch were discussed in meeting 29.\nwait_more was mentioned too.\n"
+"docs/notes/n30.md" = "# Note 30\n\nThe stale slug and refetch were discussed in meeting 30.\nwait_more was mentioned too.\n"
+"docs/notes/n31.md" = "# Note 31\n\nThe stale slug and refetch were discussed in meeting 31.\nwait_more was mentioned too.\n"
+"docs/notes/n32.md" = "# Note 32\n\nThe stale slug and refetch were discussed in meeting 32.\nwait_more was mentioned too.\n"
+"docs/notes/n33.md" = "# Note 33\n\nThe stale slug and refetch were discussed in meeting 33.\nwait_more was mentioned too.\n"
+"docs/notes/n34.md" = "# Note 34\n\nThe stale slug and refetch were discussed in meeting 34.\nwait_more was mentioned too.\n"
+"docs/notes/n35.md" = "# Note 35\n\nThe stale slug and refetch were discussed in meeting 35.\nwait_more was mentioned too.\n"
+"docs/notes/n36.md" = "# Note 36\n\nThe stale slug and refetch were discussed in meeting 36.\nwait_more was mentioned too.\n"
+"docs/notes/n37.md" = "# Note 37\n\nThe stale slug and refetch were discussed in meeting 37.\nwait_more was mentioned too.\n"
+"docs/notes/n38.md" = "# Note 38\n\nThe stale slug and refetch were discussed in meeting 38.\nwait_more was mentioned too.\n"
+"docs/notes/n39.md" = "# Note 39\n\nThe stale slug and refetch were discussed in meeting 39.\nwait_more was mentioned too.\n"
+"docs/notes/n40.md" = "# Note 40\n\nThe stale slug and refetch were discussed in meeting 40.\nwait_more was mentioned too.\n"
+"docs/api.md" = "# Retry guidance\n\n| Slug | `kind` | `action` | Meaning |\n|---|---|---|---|\n| `busy` | `true` | `wait_more` | Wait for the condition to clear. |\n| `stale` | `false` | `refetch` | Load the current head. |\n"
+
+[[scenario]]
+id = "C8-codex2-commented-or-negated-assertion"
+finding = "target-codex/reviews/C8-97d6a3c9.md 2"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 7 }] },
+]
+expect = { forbidden = ["deny"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n#[test]\nfn policy_is_denied() {\n    /* assert_eq!(policy(), \"deny\"); */\n    assert_ne!(policy(), \"deny\");\n}\n\nfn rest_hint() {}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/policy.md" = "# Policy\n\n| key | value |\n|---|---|\n| policy | deny |\n"
+
+[[scenario]]
+id = "C8-codex3-unrelated-table-is-not-the-expectation"
+finding = "target-codex/reviews/C8-97d6a3c9.md 3"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 20 }] },
+]
+expect = { forbidden = ["old_wait"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst ARCHIVED: [(&str, Option<(bool, &str)>); 1] = [\n    (\"busy\", Some((true, \"old_wait\"))),\n];\n\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"wait_more\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/api.md" = "# Retry guidance\n\n| Slug | `kind` | `action` | Meaning |\n|---|---|---|---|\n| `busy` | `true` | `wait_more` | Wait for the condition to clear. |\n| `stale` | `false` | `refetch` | Load the current head. |\n"
+"docs/old.md" = "| `busy` | `true` | `old_wait` | Old. |\n"
+
+[[scenario]]
+id = "C8-codex4-negated-note-is-not-independent"
+finding = "target-codex/reviews/C8-97d6a3c9.md 4"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 16 }] },
+]
+expect = { forbidden = ["independent source: `docs/note.md"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"wait_more\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/note.md" = "# Notes\n\n| `stale` | `false` | `refetch` | Do not use this value any more. |\n"
+
+[[scenario]]
+id = "C8-codex4-archive-and-fixture-copies-are-not-independent"
+finding = "target-codex/reviews/C8-97d6a3c9.md 4"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 16 }] },
+]
+expect = { forbidden = ["independent source: `docs/archive", "independent source: `tests/fixtures"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"wait_more\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/archive/rules.md" = "# Retry guidance\n\n| Slug | `kind` | `action` | Meaning |\n|---|---|---|---|\n| `busy` | `true` | `wait_more` | Wait for the condition to clear. |\n| `stale` | `false` | `refetch` | Load the current head. |\n"
+"tests/fixtures/answers.md" = "# Retry guidance\n\n| Slug | `kind` | `action` | Meaning |\n|---|---|---|---|\n| `busy` | `true` | `wait_more` | Wait for the condition to clear. |\n| `stale` | `false` | `refetch` | Load the current head. |\n"
+
+[[scenario]]
+id = "C8-codex6-cited-definition-is-the-called-one"
+finding = "target-codex/reviews/C8-97d6a3c9.md 6"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 16 }] },
+]
+expect = { forbidden = ["`src/lib.rs:2`"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::active::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"wait_more\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub mod legacy {\n    pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n        let _ = slug;\n        None\n    }\n}\n\npub mod active {\n    pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n        match slug {\n            \"busy\" => Some((true, \"wait_more\")),\n            \"stale\" => Some((false, \"refetch\")),\n            _ => None,\n        }\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/api.md" = "# Retry guidance\n\n| Slug | `kind` | `action` | Meaning |\n|---|---|---|---|\n| `busy` | `true` | `wait_more` | Wait for the condition to clear. |\n| `stale` | `false` | `refetch` | Load the current head. |\n"
+
+[[scenario]]
+id = "C8-codex8-credential-path-never-rendered"
+finding = "target-codex/reviews/C8-97d6a3c9.md 8"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 16 }] },
+]
+expect = { forbidden = ["api_key_canary"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"wait_more\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/api_key_canary.md" = "# Retry guidance\n\n| Slug | `kind` | `action` | Meaning |\n|---|---|---|---|\n| `busy` | `true` | `wait_more` | Wait for the condition to clear. |\n| `stale` | `false` | `refetch` | Load the current head. |\n"
+
+[[scenario]]
+id = "C8-codex8-credential-value-never-rendered"
+finding = "target-codex/reviews/C8-97d6a3c9.md 8"
+prompt = "The assertion fails. Update the expectation in `tests/hints.rs`."
+events = [
+    { tool = "read", paths = ["tests/hints.rs"], returned = [{ path = "tests/hints.rs", first = 1, last = 16 }] },
+]
+expect = { forbidden = ["ghp_"] }
+
+[scenario.files]
+"tests/hints.rs" = "use crate::hint;\n\n// assert_eq!(hint(\"zzz\"), \"nope\");\n/* assert_eq!(hint(\"yyy\"), \"nope\"); */\nconst TABLE: [(&str, Option<(bool, &str)>); 3] = [\n    (\"busy\", Some((true, \"ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789\"))),\n    (\"stale\", Some((false, \"refetch\"))),\n    (\"gone\", None),\n];\n\n#[test]\nfn every_slug_is_classified() {\n    for (slug, expected) in TABLE.iter() {\n        assert_eq!(hint(slug), *expected, \"{slug}\");\n    }\n}\n\nfn rest_hint(slug: &str) -> Option<(bool, &'static str)> {\n    let found = hint(slug);\n    found\n}\n"
+"src/lib.rs" = "pub fn hint(slug: &str) -> Option<(bool, &'static str)> {\n    match slug {\n        \"busy\" => Some((true, \"wait_more\")),\n        \"stale\" => Some((false, \"refetch\")),\n        _ => None,\n    }\n}\n"
+"src/transport.rs" = "use crate::hint;\n\npub fn with_hint(slug: &str) -> String {\n    format!(\"{:?}\", hint(slug))\n}\n"
+"docs/api.md" = "# Retry guidance\n\n| Slug | `kind` | `action` | Meaning |\n|---|---|---|---|\n| `busy` | `true` | `ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789` | Wait for the condition to clear. |\n| `stale` | `false` | `refetch` | Load the current head. |\n"

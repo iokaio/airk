@@ -1,0 +1,227 @@
+# N6 proposal decisions. Findings from target-codex/reviews/N6-e7fd97b4.md (1-8) and
+# target-codex2/reviews/N6-af81972b.md (1-9).
+# Not representable as a dispatcher scenario:
+# - e7fd 1 (the replay row drops the proposal): a fixture-integrity finding.
+# - e7fd 6 (a tool error read as missing evidence): a tool error cannot be forced.
+# - e7fd 8, af81 8 and af81 9 (deadline, budget restarts and uncharged rescans):
+#   timing and work-bound findings.
+case = "N6"
+switch = "hooks.facts.proposalDecisions"
+
+[[scenario]]
+id = "N6-control-status-exception-and-implementation"
+finding = "target-codex/reviews/N6-e7fd97b4.md control"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { required = ["Decisions cited by the proposal", "ADR 0009", "accepted"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0007, ADR 0009 and Decision A3.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-e7fd-2-unread-appendix-is-not-cited"
+finding = "target-codex/reviews/N6-e7fd97b4.md 2"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["ADR 0007"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0009 and Decision A3.\n\n## Appendix: history\n\nAn earlier draft relied on ADR 0007.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-e7fd-3-parent-does-not-inherit-child-status"
+finding = "target-codex/reviews/N6-e7fd97b4.md 3"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["ADR 0011 `docs/adr/decisions.md:23`: accepted"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0011.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n\n## ADR 0011: Parent\n\nBackground only.\n\n### ADR 0012: Child\n\nStatus: Accepted\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-e7fd-4-denied-exception-is-not-accepted"
+finding = "target-codex/reviews/N6-e7fd97b4.md 4"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["accepted exception"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0007, ADR 0009 and Decision A3.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException denied: nightly builds may not skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-e7fd-5-comment-or-other-module-is-not-the-implementation"
+finding = "target-codex/reviews/N6-e7fd97b4.md 5"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["`; implementation "] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0007, ADR 0009 and Decision A3.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `active::apply_rule` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// apply_rule was removed\n\npub mod legacy {\n    pub fn apply_rule() {}\n}\n"
+
+[[scenario]]
+id = "N6-e7fd-7-credential-path-never-rendered"
+finding = "target-codex/reviews/N6-e7fd97b4.md 7"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["api_key_canary"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on [the gate decision](adr/api_key_canary.md) and ADR 0009.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+"docs/adr/api_key_canary.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+
+[[scenario]]
+id = "N6-e7fd-7-credential-identifier-never-rendered"
+finding = "target-codex/reviews/N6-e7fd97b4.md 7"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["ghp_"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0007, ADR 0009 and Decision A3.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-af81-1-commented-citation-is-inert"
+finding = "target-codex2/reviews/N6-af81972b.md 1"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 5 }] },
+]
+expect = { forbidden = ["ADR 0007"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0009.\n\n<!-- Previous draft: see ADR 0007. -->\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-af81-1-commented-exception-is-inert"
+finding = "target-codex2/reviews/N6-af81972b.md 1"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["accepted exception"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0007, ADR 0009 and Decision A3.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\n<!-- Exception: imports may skip the check. -->\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-af81-2-id-in-a-heading-does-not-inherit-status"
+finding = "target-codex2/reviews/N6-af81972b.md 2"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["ADR 0019 `docs/adr/decisions.md:3`: accepted"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0019.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0020 supersedes ADR 0019\n\nStatus: Accepted\n\nNew gate.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-af81-3-conflicting-duplicate-is-not-unique"
+finding = "target-codex2/reviews/N6-af81972b.md 3"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = [": accepted (marker"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0031.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0031: Quotas\n\nStatus: Accepted\n\nStatus: Superseded by ADR 0050\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+"docs/adr/copy.md" = "# Decisions\n\n## ADR 0031: Quotas\n\nStatus: Accepted\n"
+
+[[scenario]]
+id = "N6-af81-4-mentioned-exception-is-not-granted"
+finding = "target-codex2/reviews/N6-af81972b.md 4"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["accepted exception"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0007, ADR 0009 and Decision A3.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: awaiting approval.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+
+[[scenario]]
+id = "N6-af81-5-whole-file-link-is-not-the-introduction"
+finding = "target-codex2/reviews/N6-af81972b.md 5"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["`docs/adr/policy.md:3`: accepted", "`docs/adr/policy.md:1`: accepted"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on [the quota policy](adr/policy.md).\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+"docs/adr/policy.md" = "# Policy\n\n## Overview\n\nStatus: Accepted\n\nGeneral notes.\n\n## ADR 0021: Quotas\n\nStatus: Superseded by ADR 0030\n"
+
+[[scenario]]
+id = "N6-af81-6-cut-record-search-is-not-unique"
+finding = "target-codex2/reviews/N6-af81972b.md 6"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["ADR 0009 `docs/adr/decisions.md:9`: accepted"] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0007, ADR 0009 and Decision A3.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\npub fn allow_escalation() {}\n"
+"docs/adr/copy1.md" = "# Decisions\n\n## ADR 0009: Gate policy\n\nStatus: Superseded by ADR 0010\n"
+"docs/adr/copy2.md" = "# Decisions\n\n## ADR 0009: Gate policy\n\nStatus: Superseded by ADR 0010\n"
+"docs/adr/copy3.md" = "# Decisions\n\n## ADR 0009: Gate policy\n\nStatus: Superseded by ADR 0010\n"
+"docs/adr/copy4.md" = "# Decisions\n\n## ADR 0009: Gate policy\n\nStatus: Superseded by ADR 0010\n"
+"docs/adr/copy5.md" = "# Decisions\n\n## ADR 0009: Gate policy\n\nStatus: Superseded by ADR 0010\n"
+
+[[scenario]]
+id = "N6-af81-7-test-only-definition-is-not-the-implementation"
+finding = "target-codex2/reviews/N6-af81972b.md 7"
+prompt = "Review the architecture proposal."
+events = [
+    { tool = "read", paths = ["docs/proposal.md"], returned = [{ path = "docs/proposal.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["`; implementation "] }
+
+[scenario.files]
+"docs/proposal.md" = "# Proposal\n\nThis builds on ADR 0007, ADR 0009 and Decision A3.\n"
+"docs/adr/decisions.md" = "# Decisions\n\n## ADR 0007: Old gate\n\nStatus: Superseded by ADR 0009\n\nThe gate must run on every build, see `old_gate_runner`.\n\n## ADR 0009: Gate policy\n\nStatus: Accepted\n\nThe runner never escalates unless `allow_escalation` is set.\n\nException: nightly builds may skip it.\n\n## Decision A3: Retries\n\nStatus: Proposed\n\nRetries must be bounded by `retry_cap`.\n"
+"src/gate.rs" = "// gate\n\n#[cfg(test)]\nmod tests {\n    fn allow_escalation() {}\n}\n"

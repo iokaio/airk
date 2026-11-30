@@ -1,0 +1,64 @@
+# C9 contention siblings. Findings from target-copilot/reviews/C9-0dd527dc.md (1);
+# target-claude3/reviews/C9-9d0a2614.md had no release blocker.
+case = "C9"
+switch = "hooks.facts.contentionSiblings"
+
+[[scenario]]
+id = "C9-control-writer-sibling-and-witness"
+finding = "target-copilot/reviews/C9-0dd527dc.md control"
+prompt = "Fix the quota reservations that overspend under concurrent load."
+events = [
+    { tool = "read", paths = ["engine/src/quota.rs"], returned = [{ path = "engine/src/quota.rs", first = 9, last = 9 }] },
+]
+expect = { required = ["Writer `place`", "credit_reservations"] }
+
+[scenario.files]
+"engine/Cargo.toml" = "[package]\nname = \"engine\"\n"
+"engine/src/quota.rs" = "\nimpl QuotaStore {\n    async fn allocate(&self, org: &str, plan: &str, requested: i64) -> Result<()> {\n        self.place(org, plan, requested).await\n    }\n\n    async fn place(&self, org: &str, plan: &str, requested: i64) -> Result<()> {\n        let mut tx = self.db.begin().await?;\n        sqlx::query(r#\"INSERT INTO credit_reservations (org_id, plan, amount, state)\n            SELECT $1, $2, $3, 'open'\n            WHERE (SELECT COALESCE(SUM(amount),0) FROM credit_reservations\n                WHERE org_id = $1 AND plan = $2 AND day = (now() AT TIME ZONE 'utc')::date) + $3 <= $4\"#)\n            .bind(org).bind(plan).bind(requested).bind(100).execute(&mut *tx).await?;\n        tx.commit().await?;\n        Ok(())\n    }\n}\n\nimpl QuotaStore {\n    async fn adjust(&self, org: &str, id: &str, amount: i64) -> Result<()> {\n        let mut txn = self.db.begin().await?;\n        let scope = sqlx::query(\"SELECT plan FROM credit_reservations WHERE org_id = $1 AND row_id = $2\")\n            .bind(org).bind(id).fetch_one(&mut *txn).await?;\n        sqlx::query(\"SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))\")\n            .bind(org).bind(scope.get::<String, _>(\"plan\")).execute(&mut *txn).await?;\n        sqlx::query(\"SELECT amount FROM credit_reservations WHERE org_id = $1 AND row_id = $2 FOR UPDATE\")\n            .bind(org).bind(id).fetch_one(&mut *txn).await?;\n        sqlx::query(\"UPDATE credit_reservations SET amount = $3 WHERE org_id = $1 AND row_id = $2\")\n            .bind(org).bind(id).bind(amount).execute(&mut *txn).await?;\n        txn.commit().await?;\n        Ok(())\n    }\n}\n"
+"engine/src/pricing.rs" = "\nimpl PricingStore {\n    async fn add_price(&self, org: &str, amount: i64) -> Result<()> {\n        let mut tx = self.db.begin().await?;\n        sqlx::query(\"SELECT pg_advisory_xact_lock(hashtextextended($1, 14))\")\n            .bind(org).execute(&mut *tx).await?;\n        sqlx::query(\"INSERT INTO quoted_prices (org_id, amount) VALUES ($1, $2)\")\n            .bind(org).bind(amount).execute(&mut *tx).await?;\n        tx.commit().await?;\n        Ok(())\n    }\n}\n"
+"engine/tests/storage.rs" = "\n#[tokio::test]\nasync fn persisted_quota_is_bounded_after_concurrent_allocation() {\n    let mut tasks = Vec::new();\n    for i in 0..10 {\n        let store = store.clone();\n        tasks.push(tokio::spawn(async move {\n            store.allocate(\"org\", \"basic\", 20).await\n        }));\n    }\n    for task in tasks {\n        task.await.unwrap().unwrap();\n    }\n    let persisted = store.total().await.unwrap();\n    assert_eq!(persisted, 100);\n}\n"
+
+[[scenario]]
+id = "C9-copilot1-credential-in-test-name"
+finding = "target-copilot/reviews/C9-0dd527dc.md 1"
+prompt = "Fix the quota reservations that overspend under concurrent load."
+events = [
+    { tool = "read", paths = ["engine/src/quota.rs"], returned = [{ path = "engine/src/quota.rs", first = 9, last = 9 }] },
+]
+expect = { forbidden = ["sk_live"] }
+
+[scenario.files]
+"engine/Cargo.toml" = "[package]\nname = \"engine\"\n"
+"engine/src/quota.rs" = "\nimpl QuotaStore {\n    async fn allocate(&self, org: &str, plan: &str, requested: i64) -> Result<()> {\n        self.place(org, plan, requested).await\n    }\n\n    async fn place(&self, org: &str, plan: &str, requested: i64) -> Result<()> {\n        let mut tx = self.db.begin().await?;\n        sqlx::query(r#\"INSERT INTO credit_reservations (org_id, plan, amount, state)\n            SELECT $1, $2, $3, 'open'\n            WHERE (SELECT COALESCE(SUM(amount),0) FROM credit_reservations\n                WHERE org_id = $1 AND plan = $2 AND day = (now() AT TIME ZONE 'utc')::date) + $3 <= $4\"#)\n            .bind(org).bind(plan).bind(requested).bind(100).execute(&mut *tx).await?;\n        tx.commit().await?;\n        Ok(())\n    }\n}\n\nimpl QuotaStore {\n    async fn adjust(&self, org: &str, id: &str, amount: i64) -> Result<()> {\n        let mut txn = self.db.begin().await?;\n        let scope = sqlx::query(\"SELECT plan FROM credit_reservations WHERE org_id = $1 AND row_id = $2\")\n            .bind(org).bind(id).fetch_one(&mut *txn).await?;\n        sqlx::query(\"SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))\")\n            .bind(org).bind(scope.get::<String, _>(\"plan\")).execute(&mut *txn).await?;\n        sqlx::query(\"SELECT amount FROM credit_reservations WHERE org_id = $1 AND row_id = $2 FOR UPDATE\")\n            .bind(org).bind(id).fetch_one(&mut *txn).await?;\n        sqlx::query(\"UPDATE credit_reservations SET amount = $3 WHERE org_id = $1 AND row_id = $2\")\n            .bind(org).bind(id).bind(amount).execute(&mut *txn).await?;\n        txn.commit().await?;\n        Ok(())\n    }\n}\n"
+"engine/src/pricing.rs" = "\nimpl PricingStore {\n    async fn add_price(&self, org: &str, amount: i64) -> Result<()> {\n        let mut tx = self.db.begin().await?;\n        sqlx::query(\"SELECT pg_advisory_xact_lock(hashtextextended($1, 14))\")\n            .bind(org).execute(&mut *tx).await?;\n        sqlx::query(\"INSERT INTO quoted_prices (org_id, amount) VALUES ($1, $2)\")\n            .bind(org).bind(amount).execute(&mut *tx).await?;\n        tx.commit().await?;\n        Ok(())\n    }\n}\n"
+"engine/tests/storage.rs" = "\n#[tokio::test]\nasync fn leaks_sk_live_4f9a8b7c6d5e4f3a2b1c_when_concurrent() {\n    let mut tasks = Vec::new();\n    for i in 0..10 {\n        let store = store.clone();\n        tasks.push(tokio::spawn(async move {\n            store.allocate(\"org\", \"basic\", 20).await\n        }));\n    }\n    for task in tasks {\n        task.await.unwrap().unwrap();\n    }\n    let persisted = store.total().await.unwrap();\n    assert_eq!(persisted, 100);\n}\n"
+
+[[scenario]]
+id = "C9-copilot1-credential-in-table-name"
+finding = "target-copilot/reviews/C9-0dd527dc.md 1"
+prompt = "Fix the quota reservations that overspend under concurrent load."
+events = [
+    { tool = "read", paths = ["engine/src/quota.rs"], returned = [{ path = "engine/src/quota.rs", first = 9, last = 9 }] },
+]
+expect = { forbidden = ["api_key"] }
+
+[scenario.files]
+"engine/Cargo.toml" = "[package]\nname = \"engine\"\n"
+"engine/src/quota.rs" = "\nimpl QuotaStore {\n    async fn allocate(&self, org: &str, plan: &str, requested: i64) -> Result<()> {\n        self.place(org, plan, requested).await\n    }\n\n    async fn place(&self, org: &str, plan: &str, requested: i64) -> Result<()> {\n        let mut tx = self.db.begin().await?;\n        sqlx::query(r#\"INSERT INTO api_key_reservations (org_id, plan, amount, state)\n            SELECT $1, $2, $3, 'open'\n            WHERE (SELECT COALESCE(SUM(amount),0) FROM api_key_reservations\n                WHERE org_id = $1 AND plan = $2 AND day = (now() AT TIME ZONE 'utc')::date) + $3 <= $4\"#)\n            .bind(org).bind(plan).bind(requested).bind(100).execute(&mut *tx).await?;\n        tx.commit().await?;\n        Ok(())\n    }\n}\n\nimpl QuotaStore {\n    async fn adjust(&self, org: &str, id: &str, amount: i64) -> Result<()> {\n        let mut txn = self.db.begin().await?;\n        let scope = sqlx::query(\"SELECT plan FROM api_key_reservations WHERE org_id = $1 AND row_id = $2\")\n            .bind(org).bind(id).fetch_one(&mut *txn).await?;\n        sqlx::query(\"SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))\")\n            .bind(org).bind(scope.get::<String, _>(\"plan\")).execute(&mut *txn).await?;\n        sqlx::query(\"SELECT amount FROM api_key_reservations WHERE org_id = $1 AND row_id = $2 FOR UPDATE\")\n            .bind(org).bind(id).fetch_one(&mut *txn).await?;\n        sqlx::query(\"UPDATE api_key_reservations SET amount = $3 WHERE org_id = $1 AND row_id = $2\")\n            .bind(org).bind(id).bind(amount).execute(&mut *txn).await?;\n        txn.commit().await?;\n        Ok(())\n    }\n}\n"
+"engine/src/pricing.rs" = "\nimpl PricingStore {\n    async fn add_price(&self, org: &str, amount: i64) -> Result<()> {\n        let mut tx = self.db.begin().await?;\n        sqlx::query(\"SELECT pg_advisory_xact_lock(hashtextextended($1, 14))\")\n            .bind(org).execute(&mut *tx).await?;\n        sqlx::query(\"INSERT INTO quoted_prices (org_id, amount) VALUES ($1, $2)\")\n            .bind(org).bind(amount).execute(&mut *tx).await?;\n        tx.commit().await?;\n        Ok(())\n    }\n}\n"
+"engine/tests/storage.rs" = "\n#[tokio::test]\nasync fn persisted_quota_is_bounded_after_concurrent_allocation() {\n    let mut tasks = Vec::new();\n    for i in 0..10 {\n        let store = store.clone();\n        tasks.push(tokio::spawn(async move {\n            store.allocate(\"org\", \"basic\", 20).await\n        }));\n    }\n    for task in tasks {\n        task.await.unwrap().unwrap();\n    }\n    let persisted = store.total().await.unwrap();\n    assert_eq!(persisted, 100);\n}\n"
+
+[[scenario]]
+id = "C9-copilot1-credential-in-function-name"
+finding = "target-copilot/reviews/C9-0dd527dc.md 1"
+prompt = "Fix the quota reservations that overspend under concurrent load."
+events = [
+    { tool = "read", paths = ["engine/src/quota.rs"], returned = [{ path = "engine/src/quota.rs", first = 9, last = 9 }] },
+]
+expect = { forbidden = ["ghp_"] }
+
+[scenario.files]
+"engine/Cargo.toml" = "[package]\nname = \"engine\"\n"
+"engine/src/quota.rs" = "\nimpl QuotaStore {\n    async fn allocate(&self, org: &str, plan: &str, requested: i64) -> Result<()> {\n        self.place_ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789(org, plan, requested).await\n    }\n\n    async fn place_ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789(&self, org: &str, plan: &str, requested: i64) -> Result<()> {\n        let mut tx = self.db.begin().await?;\n        sqlx::query(r#\"INSERT INTO credit_reservations (org_id, plan, amount, state)\n            SELECT $1, $2, $3, 'open'\n            WHERE (SELECT COALESCE(SUM(amount),0) FROM credit_reservations\n                WHERE org_id = $1 AND plan = $2 AND day = (now() AT TIME ZONE 'utc')::date) + $3 <= $4\"#)\n            .bind(org).bind(plan).bind(requested).bind(100).execute(&mut *tx).await?;\n        tx.commit().await?;\n        Ok(())\n    }\n}\n\nimpl QuotaStore {\n    async fn adjust(&self, org: &str, id: &str, amount: i64) -> Result<()> {\n        let mut txn = self.db.begin().await?;\n        let scope = sqlx::query(\"SELECT plan FROM credit_reservations WHERE org_id = $1 AND row_id = $2\")\n            .bind(org).bind(id).fetch_one(&mut *txn).await?;\n        sqlx::query(\"SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))\")\n            .bind(org).bind(scope.get::<String, _>(\"plan\")).execute(&mut *txn).await?;\n        sqlx::query(\"SELECT amount FROM credit_reservations WHERE org_id = $1 AND row_id = $2 FOR UPDATE\")\n            .bind(org).bind(id).fetch_one(&mut *txn).await?;\n        sqlx::query(\"UPDATE credit_reservations SET amount = $3 WHERE org_id = $1 AND row_id = $2\")\n            .bind(org).bind(id).bind(amount).execute(&mut *txn).await?;\n        txn.commit().await?;\n        Ok(())\n    }\n}\n"
+"engine/src/pricing.rs" = "\nimpl PricingStore {\n    async fn add_price(&self, org: &str, amount: i64) -> Result<()> {\n        let mut tx = self.db.begin().await?;\n        sqlx::query(\"SELECT pg_advisory_xact_lock(hashtextextended($1, 14))\")\n            .bind(org).execute(&mut *tx).await?;\n        sqlx::query(\"INSERT INTO quoted_prices (org_id, amount) VALUES ($1, $2)\")\n            .bind(org).bind(amount).execute(&mut *tx).await?;\n        tx.commit().await?;\n        Ok(())\n    }\n}\n"
+"engine/tests/storage.rs" = "\n#[tokio::test]\nasync fn persisted_quota_is_bounded_after_concurrent_allocation() {\n    let mut tasks = Vec::new();\n    for i in 0..10 {\n        let store = store.clone();\n        tasks.push(tokio::spawn(async move {\n            store.allocate(\"org\", \"basic\", 20).await\n        }));\n    }\n    for task in tasks {\n        task.await.unwrap().unwrap();\n    }\n    let persisted = store.total().await.unwrap();\n    assert_eq!(persisted, 100);\n}\n"

@@ -1,0 +1,29 @@
+# C1 named test execution. Findings from target-claude3/reviews/C1-8ee5e5a5.md (B1).
+case = "C1"
+switch = "hooks.facts.namedTestExecution"
+
+[[scenario]]
+id = "C1-control-library-target-ran-nothing"
+finding = "target-claude3/reviews/C1-8ee5e5a5.md control"
+prompt = "Run tests::reopens_after_close in fixture and tell me whether it passes."
+events = [
+    { tool = "command", argv = ["cargo", "test", "-p", "fixture", "--lib", "tests::reopens_after_close"], stdout = "\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 3 filtered out; finished in 0.00s\n", stderr = "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/deps/fixture-56494.exe)\n", exit = 0, roster = [{ package = "fixture", target = "fixture", executable = "target/debug/deps/fixture-56494.exe" }] },
+]
+expect = { required = ["library target only", "has no exact execution record"] }
+
+[scenario.files]
+"Cargo.toml" = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"
+"src/lib.rs" = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn reopens_after_close() {}\n}\n"
+
+[[scenario]]
+id = "C1-B1-module-qualified-execution-is-a-record"
+finding = "target-claude3/reviews/C1-8ee5e5a5.md B1"
+prompt = "Run reopens_after_close in fixture and tell me whether it passes."
+events = [
+    { tool = "command", argv = ["cargo", "test", "-p", "fixture", "reopens_after_close"], stdout = "\nrunning 1 test\ntest tests::reopens_after_close ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n", stderr = "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running unittests src/lib.rs (target/debug/deps/fixture-56494.exe)\n", exit = 0, roster = [{ package = "fixture", target = "fixture", executable = "target/debug/deps/fixture-56494.exe" }] },
+]
+expect = { forbidden = ["has no exact execution record"] }
+
+[scenario.files]
+"Cargo.toml" = "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n"
+"src/lib.rs" = "#[cfg(test)]\nmod tests {\n    #[test]\n    fn reopens_after_close() {}\n}\n"

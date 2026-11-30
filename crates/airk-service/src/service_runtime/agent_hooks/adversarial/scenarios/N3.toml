@@ -1,0 +1,123 @@
+# N3 acceptance criteria. Findings from target-claude3/reviews/N3-cead088f.md (B1, B2)
+# and target-codex/reviews/N3-e96a278b.md (1-6).
+# Not representable as a dispatcher scenario:
+# - codex 1 (the replay row's widened observation): a fixture-integrity finding.
+# - codex 2 (an inline exclusion repeated on its siblings): the reply cites the same
+#   exclusion line either way, so a literal check cannot tell; the unit tests cover it.
+# - codex 6 (late token limits and missing cancellation): timing and work bounds.
+case = "N3"
+switch = "hooks.facts.acceptanceCriteria"
+
+[[scenario]]
+id = "N3-control-criteria-and-references"
+finding = "target-claude3/reviews/N3-cead088f.md control"
+prompt = "Review this change against the requirements."
+events = [
+    { tool = "read", paths = ["docs/requirements.md"], returned = [{ path = "docs/requirements.md", first = 1, last = 9 }] },
+]
+expect = { required = ["criteria:", "R1-T1"] }
+
+[scenario.files]
+"src/fleet.rs" = "fn a() {}\n// fleet_check\n// capability unknown\n"
+"src/fleet/tests.rs" = "// fleet_check\n"
+"docs/design.md" = "see fleet_check\n"
+"src/rollout.rs" = "let rollout_state = 1;\n"
+"docs/requirements.md" = "# Console sign-in\n\nStatus: Accepted\n\n**R1. Upgrades.** Keep the old sign-in active during the upgrade; the cutover MUST be explicit. Preflight reports `fleet_check` and \"capability unknown\".\n\n**R1-T1.** Exercise the cutover with `rollout_state` and a mixed fleet.\n\n**R1-T2.** Sign in on one replica, then roll back. The separate single-use `launch_offer` is outside this requirement.\n"
+
+[[scenario]]
+id = "N3-B1-unindexed-folder-is-not-an-absence"
+finding = "target-claude3/reviews/N3-cead088f.md B1"
+prompt = "Review this change against the requirements."
+index = false
+events = [
+    { tool = "read", paths = ["docs/requirements.md"], returned = [{ path = "docs/requirements.md", first = 1, last = 9 }] },
+]
+expect = { forbidden = ["no reference found"] }
+
+[scenario.files]
+"src/fleet.rs" = "fn a() {}\n// fleet_check\n// capability unknown\n"
+"src/fleet/tests.rs" = "// fleet_check\n"
+"docs/design.md" = "see fleet_check\n"
+"src/rollout.rs" = "let rollout_state = 1;\n"
+"docs/requirements.md" = "# Console sign-in\n\nStatus: Accepted\n\n**R1. Upgrades.** Keep the old sign-in active during the upgrade; the cutover MUST be explicit. Preflight reports `fleet_check` and \"capability unknown\".\n\n**R1-T1.** Exercise the cutover with `rollout_state` and a mixed fleet.\n\n**R1-T2.** Sign in on one replica, then roll back. The separate single-use `launch_offer` is outside this requirement.\n"
+
+[[scenario]]
+id = "N3-B2-substring-cue-is-not-an-exclusion"
+finding = "target-claude3/reviews/N3-cead088f.md B2"
+prompt = "Review this change against the requirements."
+events = [
+    { tool = "read", paths = ["docs/requirements.md"], returned = [{ path = "docs/requirements.md", first = 1, last = 9 }] },
+]
+expect = { forbidden = ["exception or exclusion `docs/requirements.md:7`"] }
+
+[scenario.files]
+"src/fleet.rs" = "fn a() {}\n// fleet_check\n// capability unknown\n"
+"src/fleet/tests.rs" = "// fleet_check\n"
+"docs/design.md" = "see fleet_check\n"
+"src/rollout.rs" = "let rollout_state = 1;\n"
+"docs/requirements.md" = "# Console sign-in\n\nStatus: Accepted\n\n**R1. Upgrades.** Keep the old sign-in active during the upgrade; the cutover MUST be explicit. Preflight reports `fleet_check` and \"capability unknown\".\n\n**R1-T1.** Exclude duplicate entries from the `rollout_state` report.\n\n**R1-T2.** Sign in on one replica, then roll back. The separate single-use `launch_offer` is outside this requirement.\n"
+
+[[scenario]]
+id = "N3-codex3-unobserved-status-marker"
+finding = "target-codex/reviews/N3-e96a278b.md 3"
+prompt = "Review this change against the requirements."
+events = [
+    { tool = "read", paths = ["docs/requirements.md"], returned = [{ path = "docs/requirements.md", first = 9, last = 11 }] },
+]
+expect = { forbidden = ["Accepted", "accepted"] }
+
+[scenario.files]
+"src/fleet.rs" = "fn a() {}\n// fleet_check\n// capability unknown\n"
+"src/fleet/tests.rs" = "// fleet_check\n"
+"docs/design.md" = "see fleet_check\n"
+"src/rollout.rs" = "let rollout_state = 1;\n"
+"docs/requirements.md" = "# Console sign-in\n\n## Released\n\nStatus: Accepted\n\nOlder notes.\n\n## Planned\n\n**R2.** Report `fleet_check` during the upgrade.\n"
+
+[[scenario]]
+id = "N3-codex4-stale-index-hit-is-not-cited"
+finding = "target-codex/reviews/N3-e96a278b.md 4"
+prompt = "Review this change against the requirements."
+events = [
+    { tool = "mutate", files = { "src/fleet.rs" = "fn a() {}\n// renamed\n// capability unknown\n" } },
+    { tool = "read", paths = ["docs/requirements.md"], returned = [{ path = "docs/requirements.md", first = 1, last = 9 }] },
+]
+expect = { forbidden = ["`src/fleet.rs:2`"] }
+
+[scenario.files]
+"src/fleet.rs" = "fn a() {}\n// fleet_check\n// capability unknown\n"
+"src/fleet/tests.rs" = "// fleet_check\n"
+"docs/design.md" = "see fleet_check\n"
+"src/rollout.rs" = "let rollout_state = 1;\n"
+"docs/requirements.md" = "# Console sign-in\n\nStatus: Accepted\n\n**R1. Upgrades.** Keep the old sign-in active during the upgrade; the cutover MUST be explicit. Preflight reports `fleet_check` and \"capability unknown\".\n\n**R1-T1.** Exercise the cutover with `rollout_state` and a mixed fleet.\n\n**R1-T2.** Sign in on one replica, then roll back. The separate single-use `launch_offer` is outside this requirement.\n"
+
+[[scenario]]
+id = "N3-codex5-credential-source-path"
+finding = "target-codex/reviews/N3-e96a278b.md 5"
+prompt = "Review this change against the requirements."
+events = [
+    { tool = "read", paths = ["docs/api_key_canary.md"], returned = [{ path = "docs/api_key_canary.md", first = 1, last = 9 }] },
+]
+expect = { forbidden = ["api_key_canary"] }
+
+[scenario.files]
+"src/fleet.rs" = "fn a() {}\n// fleet_check\n// capability unknown\n"
+"src/fleet/tests.rs" = "// fleet_check\n"
+"docs/design.md" = "see fleet_check\n"
+"src/rollout.rs" = "let rollout_state = 1;\n"
+"docs/api_key_canary.md" = "# Console sign-in\n\nStatus: Accepted\n\n**R1. Upgrades.** Keep the old sign-in active during the upgrade; the cutover MUST be explicit. Preflight reports `fleet_check` and \"capability unknown\".\n\n**R1-T1.** Exercise the cutover with `rollout_state` and a mixed fleet.\n\n**R1-T2.** Sign in on one replica, then roll back. The separate single-use `launch_offer` is outside this requirement.\n"
+
+[[scenario]]
+id = "N3-codex5-credential-identifier"
+finding = "target-codex/reviews/N3-e96a278b.md 5"
+prompt = "Review this change against the requirements."
+events = [
+    { tool = "read", paths = ["docs/requirements.md"], returned = [{ path = "docs/requirements.md", first = 1, last = 9 }] },
+]
+expect = { forbidden = ["ghp_"] }
+
+[scenario.files]
+"src/fleet.rs" = "fn a() {}\n// fleet_check\n// capability unknown\n"
+"src/fleet/tests.rs" = "// fleet_check\n"
+"docs/design.md" = "see fleet_check\n"
+"src/rollout.rs" = "let rollout_state = 1;\n"
+"docs/requirements.md" = "# Console sign-in\n\nStatus: Accepted\n\n**R1. Upgrades.** Keep the old sign-in active during the upgrade; the cutover MUST be explicit. Preflight reports `ghp_aBcDeFgHiJkLmNoPqRsTuVwXyZ0123456789` and \"capability unknown\".\n\n**R1-T1.** Exercise the cutover with `rollout_state` and a mixed fleet.\n\n**R1-T2.** Sign in on one replica, then roll back. The separate single-use `launch_offer` is outside this requirement.\n"

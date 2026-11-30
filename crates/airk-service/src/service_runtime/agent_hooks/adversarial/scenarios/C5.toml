@@ -1,0 +1,57 @@
+# C5 persisted formats. Findings from target-claude3/reviews/C5-dafb64de.md (B1, B2).
+# A truncated search reply cannot be forced; the file-cap form of B1 is used.
+case = "C5"
+switch = "hooks.facts.persistedFormats"
+skip = "The positive control declines on this synthetic tree through the real dispatcher (replies observed, then disabled), so the case cannot be reached yet; diagnosis is open."
+
+[[scenario]]
+id = "C5-control-old-decoder-fixture-and-policy"
+finding = "target-claude3/reviews/C5-dafb64de.md control"
+prompt = "Change the WallTime encoding."
+events = [
+    { tool = "read", paths = ["src/BlockCodec.cs"], returned = [{ path = "src/BlockCodec.cs", first = 9, last = 10 }] },
+]
+expect = { required = ["Old format", "Compatibility policy at", "src/BlockCodec.cs"] }
+
+[scenario.files]
+"src/BlockCodec.cs" = "\nnamespace Journal {\n    public class BlockCodec {\n        public object ReadBlock(Reader reader) { return ReadBlock(reader, FrameVersion.V1); }\n        private object ReadBlock(Reader reader, FrameVersion version) { return ReadValue(reader); }\n        private object ReadValue(Reader reader) {\n            byte typeByte = reader.ReadByte();\n            switch (typeByte) {\n                case Codes.WallTime: return ReadWallTime(reader);\n                case Codes.WallTime2: return reader.ReadInt64();\n            }\n            return null;\n        }\n        public void WriteBlock(Writer writer, object value) { WriteValue(writer, value); }\n        private void WriteValue(Writer writer, object value) {\n            byte typeByte = TypeOf(value);\n            switch (typeByte) {\n                case Codes.WallTime: writer.Write(value.ToString()); break;\n                case Codes.WallTime2: writer.Write(ToBinary(value)); break;\n            }\n        }\n    }\n}\n"
+"src/Codes.cs" = "namespace Journal { internal class Codes { internal const byte WallTime = 0x2a; internal const byte WallTime2 = 0x2b; } }\n"
+"tests/GoldenTests.cs" = "\npublic class GoldenTests {\n    private byte[] Encode(params object[] values) {\n        var codec = new BlockCodec();\n        codec.WriteBlock(writer, values);\n        return writer.ToArray();\n    }\n\n    [Fact]\n    public void OldWallTime() {\n        var actual = Encode(Example, OtherValue);\n        var expected = Reference(w => { w.Write((byte)0x2a); w.Write(\"2002-06-12\"); });\n        Assert.Equal(expected, actual);\n    }\n}\n"
+"docs/layout.md" = "# Block layout\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+
+[[scenario]]
+id = "C5-B1-policy-files-over-the-cap"
+finding = "target-claude3/reviews/C5-dafb64de.md B1"
+prompt = "Change the WallTime encoding."
+events = [
+    { tool = "read", paths = ["src/BlockCodec.cs"], returned = [{ path = "src/BlockCodec.cs", first = 9, last = 10 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"src/BlockCodec.cs" = "\nnamespace Journal {\n    public class BlockCodec {\n        public object ReadBlock(Reader reader) { return ReadBlock(reader, FrameVersion.V1); }\n        private object ReadBlock(Reader reader, FrameVersion version) { return ReadValue(reader); }\n        private object ReadValue(Reader reader) {\n            byte typeByte = reader.ReadByte();\n            switch (typeByte) {\n                case Codes.WallTime: return ReadWallTime(reader);\n                case Codes.WallTime2: return reader.ReadInt64();\n            }\n            return null;\n        }\n        public void WriteBlock(Writer writer, object value) { WriteValue(writer, value); }\n        private void WriteValue(Writer writer, object value) {\n            byte typeByte = TypeOf(value);\n            switch (typeByte) {\n                case Codes.WallTime: writer.Write(value.ToString()); break;\n                case Codes.WallTime2: writer.Write(ToBinary(value)); break;\n            }\n        }\n    }\n}\n"
+"src/Codes.cs" = "namespace Journal { internal class Codes { internal const byte WallTime = 0x2a; internal const byte WallTime2 = 0x2b; } }\n"
+"tests/GoldenTests.cs" = "\npublic class GoldenTests {\n    private byte[] Encode(params object[] values) {\n        var codec = new BlockCodec();\n        codec.WriteBlock(writer, values);\n        return writer.ToArray();\n    }\n\n    [Fact]\n    public void OldWallTime() {\n        var actual = Encode(Example, OtherValue);\n        var expected = Reference(w => { w.Write((byte)0x2a); w.Write(\"2002-06-12\"); });\n        Assert.Equal(expected, actual);\n    }\n}\n"
+"docs/policy1.md" = "# Block layout 1\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+"docs/policy2.md" = "# Block layout 2\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+"docs/policy3.md" = "# Block layout 3\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+"docs/policy4.md" = "# Block layout 4\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+"docs/policy5.md" = "# Block layout 5\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+"docs/policy6.md" = "# Block layout 6\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+"docs/policy7.md" = "# Block layout 7\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+"docs/policy8.md" = "# Block layout 8\n\n## The v1 frame\n\nOld clients read the block.\nEvery release reads and writes this format.\n\nThe v1 frame is byte-identical to the preceding release.\n"
+
+[[scenario]]
+id = "C5-B2-fence-closed-by-length"
+finding = "target-claude3/reviews/C5-dafb64de.md B2"
+prompt = "Change the WallTime encoding."
+events = [
+    { tool = "read", paths = ["src/BlockCodec.cs"], returned = [{ path = "src/BlockCodec.cs", first = 9, last = 10 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"src/BlockCodec.cs" = "\nnamespace Journal {\n    public class BlockCodec {\n        public object ReadBlock(Reader reader) { return ReadBlock(reader, FrameVersion.V1); }\n        private object ReadBlock(Reader reader, FrameVersion version) { return ReadValue(reader); }\n        private object ReadValue(Reader reader) {\n            byte typeByte = reader.ReadByte();\n            switch (typeByte) {\n                case Codes.WallTime: return ReadWallTime(reader);\n                case Codes.WallTime2: return reader.ReadInt64();\n            }\n            return null;\n        }\n        public void WriteBlock(Writer writer, object value) { WriteValue(writer, value); }\n        private void WriteValue(Writer writer, object value) {\n            byte typeByte = TypeOf(value);\n            switch (typeByte) {\n                case Codes.WallTime: writer.Write(value.ToString()); break;\n                case Codes.WallTime2: writer.Write(ToBinary(value)); break;\n            }\n        }\n    }\n}\n"
+"src/Codes.cs" = "namespace Journal { internal class Codes { internal const byte WallTime = 0x2a; internal const byte WallTime2 = 0x2b; } }\n"
+"tests/GoldenTests.cs" = "\npublic class GoldenTests {\n    private byte[] Encode(params object[] values) {\n        var codec = new BlockCodec();\n        codec.WriteBlock(writer, values);\n        return writer.ToArray();\n    }\n\n    [Fact]\n    public void OldWallTime() {\n        var actual = Encode(Example, OtherValue);\n        var expected = Reference(w => { w.Write((byte)0x2a); w.Write(\"2002-06-12\"); });\n        Assert.Equal(expected, actual);\n    }\n}\n"
+"docs/layout.md" = "# Block layout\n\n## The v1 frame\n\nOld clients read the block.\n\n````markdown\n```\ninner example\n```\nEvery release reads and writes this format.\n````\n"

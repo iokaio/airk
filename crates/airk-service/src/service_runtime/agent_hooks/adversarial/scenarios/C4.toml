@@ -1,0 +1,34 @@
+# C4 dependency targets. Findings from target-claude/reviews/C4-8d6ef3e4.md (B1).
+case = "C4"
+switch = "hooks.facts.dependencyTargets"
+
+[[scenario]]
+id = "C4-control-dependency-consumer"
+finding = "target-claude/reviews/C4-8d6ef3e4.md control"
+prompt = "`cargo build -p reader` fails with E0599 in `handler.rs`: no method named `body_parts` found for `wire::Response`. Fix the compile error."
+events = [
+    { tool = "read", paths = ["apps/reader/src/handler.rs"], returned = [{ path = "apps/reader/src/handler.rs", first = 3, last = 3 }] },
+]
+expect = { required = ["Consumer reader"] }
+
+[scenario.files]
+"Cargo.toml" = "[workspace]\nmembers = [\"apps/*\"]\n\n[workspace.package]\nversion = \"0.4.0\"\n\n[workspace.dependencies]\nwire = { package = \"edge-client\", version = \"0.12\", features = [\"json\"], default-features = false }\nconfig = \"0.14\"\n"
+"apps/reader/Cargo.toml" = "[package]\nname = \"reader\"\nversion.workspace = true\n\n[dependencies]\nwire = { workspace = true }\nconfig = { workspace = true }\n"
+"Cargo.lock" = "version = 4\n\n[[package]]\nname = \"reader\"\nversion = \"0.4.0\"\ndependencies = [\"edge-client 0.12.28\", \"config 0.14.1\"]\n\n[[package]]\nname = \"edge-client\"\nversion = \"0.12.28\"\n\n[[package]]\nname = \"config\"\nversion = \"0.14.1\"\n"
+"apps/reader/src/handler.rs" = "fn receive(request: wire::Request) {\n    let mut response = request.prepare().send().await;\n    response.chunk();\n    wire::Response::bounded(&mut response, 8);\n}\n"
+
+[[scenario]]
+id = "C4-B1-local-module-is-not-the-dependency"
+finding = "target-claude/reviews/C4-8d6ef3e4.md B1"
+prompt = "`cargo build -p reader` fails with E0599 in `handler.rs`: no method named `load` found for `config::Settings`. Fix the compile error."
+events = [
+    { tool = "read", paths = ["apps/reader/src/handler.rs"], returned = [{ path = "apps/reader/src/handler.rs", first = 4, last = 4 }] },
+]
+expect = { forbidden = ["In-crate use", "for package config"] }
+
+[scenario.files]
+"Cargo.toml" = "[workspace]\nmembers = [\"apps/*\"]\n\n[workspace.package]\nversion = \"0.4.0\"\n\n[workspace.dependencies]\nwire = { package = \"edge-client\", version = \"0.12\", features = [\"json\"], default-features = false }\nconfig = \"0.14\"\n"
+"apps/reader/Cargo.toml" = "[package]\nname = \"reader\"\nversion.workspace = true\n\n[dependencies]\nwire = { workspace = true }\nconfig = { workspace = true }\n"
+"Cargo.lock" = "version = 4\n\n[[package]]\nname = \"reader\"\nversion = \"0.4.0\"\ndependencies = [\"edge-client 0.12.28\", \"config 0.14.1\"]\n\n[[package]]\nname = \"edge-client\"\nversion = \"0.12.28\"\n\n[[package]]\nname = \"config\"\nversion = \"0.14.1\"\n"
+"apps/reader/src/handler.rs" = "use crate::config;\n\nfn receive() {\n    let settings = config::Settings::load();\n    let _ = settings;\n}\n"
+"apps/reader/src/config.rs" = "pub struct Settings;\nimpl Settings {\n    pub fn open() -> Self { Settings }\n}\n"

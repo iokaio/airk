@@ -8,7 +8,6 @@ use airk_core::agent_assist::hook::{
 use airk_core::service::{ControlMethod, ControlResponse};
 use anyhow::{Context, Result};
 use std::{fs, path::Path};
-mod adversarial;
 mod common;
 
 fn write(root: &Path, path: &str, text: &str) -> Result<()> {

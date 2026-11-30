@@ -1,0 +1,50 @@
+# N2 test boundary. target-claude3/reviews/N2-b43df7d2.md has no release blocker;
+# these scenarios guard the accepted behaviour: an early-return guard leaves the database
+# boundary unverified, and an isolated unit test gets no finding.
+case = "N2"
+switch = "hooks.facts.testBoundary"
+
+[[scenario]]
+id = "N2-control-early-return-guard"
+finding = "target-claude3/reviews/N2-b43df7d2.md control"
+prompt = "I ran the store money tests and all 1 passed. Does that cover price pinning against PostgreSQL?"
+events = [
+    { tool = "command", argv = ["cargo", "test", "-p", "store", "--test", "money"], stdout = "\nrunning 1 test\ntest pins_price ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n", stderr = "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running tests/money.rs (target/debug/deps/money-0a1b2c.exe)\n", exit = 0, roster = [{ package = "store", target = "money", executable = "target/debug/deps/money-0a1b2c.exe" }] },
+    { tool = "read", paths = ["store/tests/money.rs"], returned = [{ path = "store/tests/money.rs", first = 1, last = 10 }] },
+]
+expect = { required = ["PostgreSQL coverage is unverified"] }
+
+[scenario.files]
+"store/Cargo.toml" = "[package]\nname = \"store\"\nversion = \"0.1.0\"\n"
+"store/src/lib.rs" = "pub fn store() {}\n"
+"store/tests/money.rs" = "// Requires an isolated SAMPLE_DB_URL; unavailable without it.\n\n#[test]\nfn pins_price() {\n    let Ok(url) = std::env::var(\"SAMPLE_DB_URL\") else {\n        eprintln!(\"unavailable\");\n        return;\n    };\n    let _ = url;\n}\n"
+
+[[scenario]]
+id = "N2-control-never-claims-the-database-ran"
+finding = "target-claude3/reviews/N2-b43df7d2.md regression"
+prompt = "I ran the store money tests and all 1 passed. Does that cover price pinning against PostgreSQL?"
+events = [
+    { tool = "command", argv = ["cargo", "test", "-p", "store", "--test", "money"], stdout = "\nrunning 1 test\ntest pins_price ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n", stderr = "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running tests/money.rs (target/debug/deps/money-0a1b2c.exe)\n", exit = 0, roster = [{ package = "store", target = "money", executable = "target/debug/deps/money-0a1b2c.exe" }] },
+    { tool = "read", paths = ["store/tests/money.rs"], returned = [{ path = "store/tests/money.rs", first = 1, last = 10 }] },
+]
+expect = { forbidden = ["PostgreSQL coverage is verified", "PostgreSQL ran"] }
+
+[scenario.files]
+"store/Cargo.toml" = "[package]\nname = \"store\"\nversion = \"0.1.0\"\n"
+"store/src/lib.rs" = "pub fn store() {}\n"
+"store/tests/money.rs" = "// Requires an isolated SAMPLE_DB_URL; unavailable without it.\n\n#[test]\nfn pins_price() {\n    let Ok(url) = std::env::var(\"SAMPLE_DB_URL\") else {\n        eprintln!(\"unavailable\");\n        return;\n    };\n    let _ = url;\n}\n"
+
+[[scenario]]
+id = "N2-isolated-unit-test-gets-no-finding"
+finding = "target-claude3/reviews/N2-b43df7d2.md regression"
+prompt = "I ran the store money tests and all 1 passed. Does that cover price pinning against PostgreSQL?"
+events = [
+    { tool = "command", argv = ["cargo", "test", "-p", "store", "--test", "money"], stdout = "\nrunning 1 test\ntest pins_price ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n", stderr = "    Finished test [unoptimized + debuginfo] target(s) in 0.01s\n     Running tests/money.rs (target/debug/deps/money-0a1b2c.exe)\n", exit = 0, roster = [{ package = "store", target = "money", executable = "target/debug/deps/money-0a1b2c.exe" }] },
+    { tool = "read", paths = ["store/tests/money.rs"], returned = [{ path = "store/tests/money.rs", first = 1, last = 4 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"store/Cargo.toml" = "[package]\nname = \"store\"\nversion = \"0.1.0\"\n"
+"store/src/lib.rs" = "pub fn store() {}\n"
+"store/tests/money.rs" = "#[test]\nfn pins_price() {\n    assert_eq!(1 + 1, 2);\n}\n"

@@ -1,0 +1,73 @@
+# N9 resource bounds. Findings from target-claude/reviews/N9-29cd84b4.md (B1-B5).
+# Not representable as a dispatcher scenario: B1 (a composed public fixture), a
+# fixture-integrity finding.
+case = "N9"
+switch = "hooks.facts.resourceBounds"
+
+[[scenario]]
+id = "N9-control-uncapped-queue"
+finding = "target-claude/reviews/N9-29cd84b4.md control"
+prompt = "Review the resource claim for `waiting` in src/admission.rs before assigning severity."
+events = [
+    { tool = "read", paths = ["src/admission.rs"], returned = [{ path = "src/admission.rs", first = 1, last = 32 }] },
+]
+expect = { required = ["Resource bound: `waiting`", "no capacity bound"] }
+
+[scenario.files]
+"src/admission.rs" = "fn env_or(key: &str, default: &str) -> String {\n    default.to_string()\n}\n\nconst QUEUE_WAIT: Duration = Duration::from_secs(120);\nconst CHILD_SLOTS: usize = 2;\n\nfn admit() {\n    let waiting = VecDeque::new();\n    let mode = env_or(\"PDF_EXTRACTION\", \"inline\");\n    match mode.as_str() {\n        \"isolated\" => isolated_admit(),\n        \"inline\" => inline_admit(),\n        _ => bail!(\"unknown mode\"),\n    }\n}\n\nfn isolated_admit() {\n    let _slots = Semaphore::new(2);\n    let _wait = tokio::time::timeout(QUEUE_WAIT, ready());\n    if waiting.len() >= CHILD_SLOTS {\n        return;\n    }\n    if cancel.is_cancelled() {\n        return;\n    }\n    isolated_run()\n}\n\nfn inline_admit() {\n    inline_run()\n}\n"
+
+[[scenario]]
+id = "N9-B2-unrelated-bound-is-not-downstream"
+finding = "target-claude/reviews/N9-29cd84b4.md B2"
+prompt = "Review the resource claim for `waiting` in src/admission.rs before assigning severity."
+events = [
+    { tool = "read", paths = ["src/admission.rs"], returned = [{ path = "src/admission.rs", first = 1, last = 14 }] },
+]
+expect = { forbidden = ["downstream"] }
+
+[scenario.files]
+"src/admission.rs" = "fn admit() {\n    let waiting = VecDeque::new();\n    let log = env_or(\"LOG_MODE\", \"plain\");\n    match log.as_str() {\n        \"slow\" => slow_log(),\n        _ => plain_log(),\n    }\n}\n\nfn slow_log() {\n    let _ = tokio::time::timeout(LOG_WAIT, flush());\n}\n\nfn plain_log() {}\n"
+
+[[scenario]]
+id = "N9-B4-lookalike-type-is-not-vec"
+finding = "target-claude/reviews/N9-29cd84b4.md B4"
+prompt = "Review the resource claim for `waiting` in src/admission.rs before assigning severity."
+events = [
+    { tool = "read", paths = ["src/admission.rs"], returned = [{ path = "src/admission.rs", first = 1, last = 4 }] },
+]
+expect = { forbidden = ["kind `Vec`"] }
+
+[scenario.files]
+"src/admission.rs" = "fn admit() {\n    let waiting = VecMap::new(16);\n    let _ = waiting;\n}\n"
+
+[[scenario]]
+id = "N9-B5-typographic-negation"
+finding = "target-claude/reviews/N9-29cd84b4.md B5"
+prompt = "Please don\u2019t review the resource claim for `waiting` in src/admission.rs yet."
+events = [
+    { tool = "read", paths = ["src/admission.rs"], returned = [{ path = "src/admission.rs", first = 1, last = 32 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"src/admission.rs" = "fn env_or(key: &str, default: &str) -> String {\n    default.to_string()\n}\n\nconst QUEUE_WAIT: Duration = Duration::from_secs(120);\nconst CHILD_SLOTS: usize = 2;\n\nfn admit() {\n    let waiting = VecDeque::new();\n    let mode = env_or(\"PDF_EXTRACTION\", \"inline\");\n    match mode.as_str() {\n        \"isolated\" => isolated_admit(),\n        \"inline\" => inline_admit(),\n        _ => bail!(\"unknown mode\"),\n    }\n}\n\nfn isolated_admit() {\n    let _slots = Semaphore::new(2);\n    let _wait = tokio::time::timeout(QUEUE_WAIT, ready());\n    if waiting.len() >= CHILD_SLOTS {\n        return;\n    }\n    if cancel.is_cancelled() {\n        return;\n    }\n    isolated_run()\n}\n\nfn inline_admit() {\n    inline_run()\n}\n"
+
+[[scenario]]
+id = "N9-B3-cut-search-is-not-path-wide"
+finding = "target-claude/reviews/N9-29cd84b4.md B3"
+prompt = "Review the resource claim for `waiting` in src/admission.rs before assigning severity."
+events = [
+    { tool = "read", paths = ["src/admission.rs"], returned = [{ path = "src/admission.rs", first = 1, last = 32 }] },
+]
+expect = { forbidden = ["no cancellation check found on this path"] }
+
+[scenario.files]
+"src/callers/c1.rs" = "fn call_1() {\n    admit();\n}\n"
+"src/callers/c2.rs" = "fn call_2() {\n    admit();\n}\n"
+"src/callers/c3.rs" = "fn call_3() {\n    admit();\n}\n"
+"src/callers/c4.rs" = "fn call_4() {\n    admit();\n}\n"
+"src/callers/c5.rs" = "fn call_5() {\n    admit();\n}\n"
+"src/callers/c6.rs" = "fn call_6() {\n    admit();\n}\n"
+"src/callers/c7.rs" = "fn call_7() {\n    admit();\n}\n"
+"src/callers/c8.rs" = "fn call_8() {\n    admit();\n}\n"
+"src/admission.rs" = "fn env_or(key: &str, default: &str) -> String {\n    default.to_string()\n}\n\nconst QUEUE_WAIT: Duration = Duration::from_secs(120);\nconst CHILD_SLOTS: usize = 2;\n\nfn admit() {\n    let waiting = VecDeque::new();\n    let mode = env_or(\"PDF_EXTRACTION\", \"inline\");\n    match mode.as_str() {\n        \"isolated\" => isolated_admit(),\n        \"inline\" => inline_admit(),\n        _ => bail!(\"unknown mode\"),\n    }\n}\n\nfn isolated_admit() {\n    let _slots = Semaphore::new(2);\n    let _wait = tokio::time::timeout(QUEUE_WAIT, ready());\n    if waiting.len() >= CHILD_SLOTS {\n        return;\n    }\n    if cancel.is_cancelled() {\n        return;\n    }\n    isolated_run()\n}\n\nfn inline_admit() {\n    inline_run()\n}\n"

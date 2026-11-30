@@ -7,14 +7,15 @@ This folder holds the synthetic negative scenarios harvested from the Bearing de
 - **`scenarios/<case>.toml`**: the scenarios for one case (`C1` to `C10`, `N1` to `N42`).
 - **`known_failures.toml`**: scenarios that still fail, each with the exception recorded in the case's decision or the finding still open.
 - **`../adversarial/tests.rs`** (this crate): checks the files on every build. It confirms that each file parses, the IDs are unique and prefixed by the case, returned ranges fall inside their files, the expectations are well formed, the known-failure list names existing scenarios, and no evaluation-repository name appears.
-- **`airk-cli/tests/adversarial/mod.rs`**: the runner, part of the `agent_hooks` integration test. It runs each scenario through the real private service and hook dispatcher. It needs the native build (`--features local-inference`), because the reviewed fixture indexes with the embedded model. There is one test per case (`adversarial::c7` and so on), so nextest runs the cases in parallel.
+- **`airk-cli/tests/adversarial/mod.rs`**: the runner, in its own integration-test target `bearing_adversarial` (`airk-cli/tests/bearing_adversarial.rs`). It runs each scenario through the real private service and hook dispatcher. It needs the native build (`--features local-inference`), because the reviewed fixture indexes with the embedded model. There is one test per case (`adversarial::c7` and so on), so nextest runs the cases in parallel.
 
 ## Running
 
-The suite runs in the native hook tests, for example:
+Each scenario starts and indexes its own service (about 15 seconds), so the suite stays out of the native hook gate (`--test agent_hooks --test bearing_replay`). Run it as its own target when a case or a shared primitive changes:
 
 ```powershell
-cargo nextest run -p airk-cli --features local-inference --locked --test agent_hooks -E 'test(adversarial::)'
+cargo nextest run -p airk-cli --features local-inference --locked --test bearing_adversarial
+cargo nextest run -p airk-cli --features local-inference --locked --test bearing_adversarial -E 'test(adversarial::c7)'
 ```
 
 Each case prints `adversarial <case>: <n> scenarios (<c> positive controls), <p> passing, <k> known failures`, or says that the case was skipped and why.
@@ -49,6 +50,7 @@ The prompt is always the first event. The runner asks the service which prompt d
 
 - `read`, `search` or `other`: a completed tool call (post-tool-use), with `paths` and the `returned` line ranges. The runner fingerprints each range from the current tree.
 - `edit`: a pending edit (pre-tool-use) of `paths`.
+- `command`: a completed Bash call carrying a typed A21 Cargo receipt. It takes `argv`, `stdout`, `stderr`, `exit` and `roster` (`[{ package, target, executable }]`, the attributed executables in run order). The runner parses it with the pinned libtest parser and sends it fenced to the running service instance, as the host capture does.
 - `mutate`: no hook event. It rewrites `files` and removes the `remove` paths after the index and before the next event, so the index and the live tree disagree.
 
 ### Shaping the tree and the index
@@ -71,11 +73,11 @@ A rewrite *during* one hook call (between the case's read and its delivery) cann
 `expect` is one or more of the following:
 - **`silent = [reasons]`**: every reply has no addition, and its reason is in the list. An empty list means the standard set: `nothing_to_add`, `already_supplied`, `observed` and `disabled`. `disabled` is included because a read the case declines then reaches the ordinary path, which the runner switches off.
 - **`forbidden = [literals]`**: no addition contains any of them.
-- **`required = [literals]`**: one addition contains all of them. Use this for a positive control. Each case file should have at least one control, so that its silent scenarios are not silent only because the harness never reached the case.
+- **`required = [literals]`**: one addition contains all of them. This is a positive control. **Every case file must have at least one.** The schema test enforces this. A failing control fails the suite and cannot be listed as a known failure, because it means the case's switch never applied, which would make the silent scenarios vacuous.
 
 ## Switch isolation
 
-Before the events, the runner sets every boolean `hooks.facts.*` setting off except the case's switch, including the default-on covering, related and sub-agent map facts. If the switch is not in this build's settings catalog, the case's code has not landed, and the case is skipped with that reason instead of failing.
+Before the events, the runner sets every boolean `hooks.facts.*` setting off except the case's switch, including the default-on covering, related and sub-agent map facts. It also raises `hooks.deadlineMs.afterTool` and `hooks.deadlineMs.afterToolWithModel` to their 60-second limit. A fresh service's first index lookups can otherwise exceed the default 3-second window, and the outcome would depend on timing. If the switch is not in this build's settings catalog, the case's code has not landed, and the case is skipped with that reason instead of failing.
 
 ## Known failures
 
