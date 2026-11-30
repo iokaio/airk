@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+mod graded;
+
 use super::fixture::{self, Tree};
 use super::format::{
     self, Case, CaseBook, EXPECTATION_SCHEMA, Expectation, ExpectationBook, Outcome, ids,
@@ -70,32 +72,39 @@ enum Expectations {
 }
 
 impl Expectations {
-    fn load(book: &CaseBook, path: Option<&Path>, checkout: &Path) -> Result<Self> {
-        let Some(path) = path else {
+    fn load(book: &CaseBook, paths: &[PathBuf], checkout: &Path) -> Result<Self> {
+        if paths.is_empty() {
             return Ok(Self::Public);
-        };
-        let bytes = heldout::read_outside_checkout(path, checkout, "expectation file")?;
-        let external: ExpectationBook = serde_json::from_slice(&bytes)
-            .map_err(|_| anyhow::anyhow!("invalid expectation file"))?;
-        ensure!(
-            external.schema == EXPECTATION_SCHEMA,
-            "unsupported expectation schema"
-        );
+        }
         let mut expectations = BTreeMap::new();
-        for (key, expectation) in external.expectations {
-            let case = book
-                .cases
-                .iter()
-                .find(|case| matches_key(case, &key))
-                .context("invalid external case expectation")?;
+        let keys: BTreeMap<_, _> = book
+            .cases
+            .iter()
+            .flat_map(|case| {
+                std::iter::once((case.key(), case))
+                    .chain(case.held_out_key.iter().map(move |key| (key.clone(), case)))
+            })
+            .collect();
+        for bytes in heldout::read_batch(paths, checkout, "expectation file") {
+            let external: ExpectationBook = serde_json::from_slice(&bytes?)
+                .map_err(|_| anyhow::anyhow!("invalid expectation file"))?;
             ensure!(
-                expectation.validate(case).is_ok(),
-                "invalid external case expectation"
+                external.schema == EXPECTATION_SCHEMA,
+                "unsupported expectation schema"
             );
-            ensure!(
-                expectations.insert(case.key(), expectation).is_none(),
-                "duplicate external case expectation"
-            );
+            for (key, expectation) in external.expectations {
+                let case = keys
+                    .get(&key)
+                    .context("invalid external case expectation")?;
+                ensure!(
+                    expectation.validate(case).is_ok(),
+                    "invalid external case expectation"
+                );
+                ensure!(
+                    expectations.insert(case.key(), expectation).is_none(),
+                    "duplicate external case expectation"
+                );
+            }
         }
         Ok(Self::External(expectations))
     }
@@ -165,8 +174,8 @@ pub(crate) fn run() -> Result<()> {
 
 fn run_in(checkout: &Path) -> Result<()> {
     let mut book = public_book()?;
-    let held_out_path = env::var_os(CASES_ENV).map(PathBuf::from);
-    heldout::merge(&mut book, held_out_path.as_deref(), checkout)?;
+    let held_out_paths = heldout::input_paths(CASES_ENV)?;
+    heldout::merge(&mut book, &held_out_paths, checkout)?;
     let mut roster: BTreeMap<_, Vec<_>> = ids().map(|id| (id, Vec::new())).collect();
     for case in &book.cases {
         roster
@@ -182,9 +191,15 @@ fn run_in(checkout: &Path) -> Result<()> {
         })
         .transpose()?;
     let selected = selected(&roster, selector.as_deref())?;
-    let expectation_path = env::var_os(EXPECTATIONS_ENV).map(PathBuf::from);
-    let expectations = Expectations::load(&book, expectation_path.as_deref(), checkout)?;
+    let expectation_paths = heldout::input_paths(EXPECTATIONS_ENV)?;
+    let expectations = Expectations::load(&book, &expectation_paths, checkout)?;
     let external_grading = matches!(expectations, Expectations::External(_));
+    let grading = env::var_os(graded::GRADE_ENV).as_deref() == Some(std::ffi::OsStr::new("1"));
+    ensure!(
+        !grading || external_grading,
+        "graded replay requires external expectations"
+    );
+    let mut report = grading.then(Vec::new);
     let repository_root = env::var_os("AIRK_BEARING_REPOSITORIES").map(PathBuf::from);
     let mut fixtures = BTreeMap::new();
     let mut failing = 0;
@@ -196,14 +211,22 @@ fn run_in(checkout: &Path) -> Result<()> {
         } else {
             Status::Pass
         };
+        let mut grade_row = grading.then(|| graded::CaseGrade::new(&id));
         for case in cases {
             let key = case.key();
             let expectation = expectations.get(case);
-            let pending = case.open
-                || case
-                    .requires_setting
-                    .as_deref()
-                    .is_some_and(|key| !supports(key));
+            let switch = grading
+                .then(|| graded::scenario_switch(case, &roster[&id]))
+                .flatten();
+            let pending = if grading {
+                switch.is_none() || (case.open && expectation.is_none())
+            } else {
+                case.open
+                    || case
+                        .requires_setting
+                        .as_deref()
+                        .is_some_and(|key| !supports(key))
+            };
             let status = if case.held_out_key.is_some() || external_grading {
                 let status = if pending {
                     Status::Open
@@ -211,7 +234,13 @@ fn run_in(checkout: &Path) -> Result<()> {
                     expectation.filter(|_| cfg!(feature = "local-inference"))
                 {
                     let session = case.held_out_key.as_deref().unwrap_or(&key);
-                    private_replay(case, &book.sources[&case.source], expectation, session)
+                    private_replay(
+                        case,
+                        &book.sources[&case.source],
+                        expectation,
+                        session,
+                        switch,
+                    )
                 } else {
                     Status::Unavailable
                 };
@@ -236,7 +265,13 @@ fn run_in(checkout: &Path) -> Result<()> {
                 println!("{key} unavailable (expectation missing)");
                 Status::Unavailable
             };
+            if let Some(grade_row) = &mut grade_row {
+                grade_row.record(status, &key, case.held_out_key.as_deref());
+            }
             row = row.max(status);
+        }
+        if let (Some(report), Some(grade_row)) = (&mut report, grade_row) {
+            report.push(grade_row.finish(row));
         }
         failing += usize::from(row == Status::Fail);
         *counts.entry(row).or_default() += 1;
@@ -254,6 +289,9 @@ fn run_in(checkout: &Path) -> Result<()> {
             counts.get(&status).copied().unwrap_or_default(),
             status.name()
         );
+    }
+    if let Some(rows) = report {
+        graded::report(&rows)?;
     }
     ensure!(failing == 0, "{failing} Bearing replay IDs failed");
     Ok(())
@@ -290,8 +328,9 @@ fn private_replay(
     source: &format::Source,
     expectation: &Expectation,
     session: &str,
+    switch: Option<&str>,
 ) -> Status {
-    let Ok(input) = serde_json::to_vec(&(case, source, expectation, session)) else {
+    let Ok(input) = serde_json::to_vec(&(case, source, expectation, session, switch)) else {
         return Status::Fail;
     };
     if input.len() > MAX_PRIVATE_REQUEST_BYTES {
@@ -348,18 +387,27 @@ fn private_child() -> Status {
         return Status::Fail;
     }
 
-    let Ok((case, source, expectation, session)) =
-        serde_json::from_slice::<(Case, format::Source, Expectation, String)>(&input)
+    let Ok((case, source, expectation, session, switch)) =
+        serde_json::from_slice::<(Case, format::Source, Expectation, String, Option<String>)>(
+            &input,
+        )
     else {
         return Status::Fail;
     };
     let repositories = env::var_os("AIRK_BEARING_REPOSITORIES").map(PathBuf::from);
     match Fixture::open(&source, repositories.as_deref()) {
-        Ok(Some(fixture)) => match fixture.run(&case, &expectation, &session) {
-            Ok(Some(())) => Status::Pass,
-            Ok(None) => Status::Unavailable,
-            Err(_) => Status::Fail,
-        },
+        Ok(Some(fixture)) => {
+            if let Some(key) = &switch
+                && graded::configure(&fixture.service, key).is_err()
+            {
+                return Status::Fail;
+            }
+            match fixture.run(&case, &expectation, &session, switch.is_some()) {
+                Ok(Some(())) => Status::Pass,
+                Ok(None) => Status::Unavailable,
+                Err(_) => Status::Fail,
+            }
+        }
         Ok(None) => Status::Unavailable,
         Err(_) => Status::Fail,
     }
@@ -378,7 +426,7 @@ fn fixture_status(
 ) -> Status {
     let key = case.key();
     match result {
-        Ok(Some(fixture)) => match fixture.run(case, expectation, &key) {
+        Ok(Some(fixture)) => match fixture.run(case, expectation, &key, false) {
             Ok(Some(())) => {
                 println!("{key} pass");
                 Status::Pass
@@ -445,7 +493,13 @@ impl Fixture {
         }))
     }
 
-    fn run(&self, case: &Case, expectation: &Expectation, session: &str) -> Result<Option<()>> {
+    fn run(
+        &self,
+        case: &Case,
+        expectation: &Expectation,
+        session: &str,
+        grading: bool,
+    ) -> Result<Option<()>> {
         let mut events = Vec::with_capacity(case.events.len());
         for step in &case.events {
             let Some(observations) = step
@@ -460,8 +514,12 @@ impl Fixture {
                 HookEventKind::UserPromptSubmit { names, clues }
                     if names.is_empty() && clues.is_empty() =>
                 {
-                    let (names, clues) = extract_prompt(&case.purpose);
-                    HookEventKind::UserPromptSubmit { names, clues }
+                    if grading {
+                        graded::prompt(&self.service, &self.cwd, &case.purpose)?
+                    } else {
+                        let (names, clues) = extract_prompt(&case.purpose);
+                        HookEventKind::UserPromptSubmit { names, clues }
+                    }
                 }
                 event => event.clone(),
             };
@@ -535,12 +593,12 @@ fn a_named_missing_expectation_file_fails_the_run() -> Result<()> {
     let book: CaseBook = toml::from_str(include_str!("cases.toml"))?;
     let directory = fixture::directory()?;
     let path = directory.path().join("missing-expectations.json");
-    let Err(error) = Expectations::load(&book, Some(&path), &checkout()) else {
+    let Err(error) = Expectations::load(&book, &[path], &checkout()) else {
         anyhow::bail!("accepted a missing expectation file");
     };
     assert_eq!(error.to_string(), "could not read the expectation file");
     assert!(matches!(
-        Expectations::load(&book, None, &checkout())?,
+        Expectations::load(&book, &[], &checkout())?,
         Expectations::Public
     ));
     Ok(())

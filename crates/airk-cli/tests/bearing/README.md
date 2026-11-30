@@ -123,11 +123,14 @@ cargo nextest run --profile ci -p airk-cli --no-default-features --locked --timi
 
 ## Evaluator-only case books
 
-Set `AIRK_BEARING_HELDOUT_CASES` to a TOML file using the same case-book
-schema as `cases.toml`. Keep the file outside the checkout. The runner
+Set `AIRK_BEARING_HELDOUT_CASES` to one or more TOML files using the same
+case-book schema as `cases.toml`. Keep every file outside the checkout.
+Separate files with the platform path-list separator (`;` on Windows,
+`:` on Unix). The runner merges them in memory. It accepts up to 128
+files, 1 MiB per file and 16 MiB per batch for each evaluator variable. The runner
 checks the resolved path and refuses a source name or case ID/variant
-pair already present in the public book. The held-out book can reference
-a public source without redeclaring it.
+pair already present in the public or any other held-out book. A held-out
+case can reference a source from either book without redeclaring it.
 
 Selection and grading cover both books. Use the original scenario key
 in a selector or expectation, or use the stable `ID.heldout.<digest>`
@@ -142,8 +145,9 @@ fixture files also stay outside the checkout.
 ## Grade replies
 
 Public expectations belong beside the case and support local development.
-An authorized evaluator can set `AIRK_BEARING_EXPECTATIONS` to a JSON file
-outside the checkout. Use schema
+An authorized evaluator can set `AIRK_BEARING_EXPECTATIONS` to one or more
+JSON files outside the checkout, using the same path-list separator. The
+runner refuses duplicate scenario labels across files or aliases. Use schema
 `airk.bearing.replay-expectations/1` with an `expectations` object keyed by
 scenario. An evaluator run grades only those labels. Missing or unreadable
 expectation files fail the run. A missing label on an eligible scenario is
@@ -166,3 +170,48 @@ locations so the checker can distinguish a correct witness from a plausible
 one. Actual client delivery timing, regenerated behavior, and independent
 grading of the actor's edits are separate study steps.
 [Replay and integration plan](../../../../docs/Bearing/product-roadmap.md#replay-integration-and-actor-evaluation)
+
+
+## Run a native evaluator batch
+
+Use the approved native model and ORT inputs. Set `CARGO_TARGET_DIR` to
+an existing evaluator-owned directory outside the checkout, and set
+`CARGO_HOME` to a populated cache inside that target. The script uses
+that cache offline and keeps build outputs, temporary fixtures, and the
+report under the target. This command is for the evaluator's PowerShell
+7 session. [Native preflight](../../../../CONTRIBUTING.md)
+
+```powershell
+$heldOut = Get-ChildItem -LiteralPath $heldOutDirectory -Filter '*.toml' -File
+$labels = Get-ChildItem -LiteralPath $expectationDirectory -Filter '*.json' -File
+./scripts/dev/bearing-grade.ps1 -ExpectedSid $humanSid -Repositories $repositories `
+  -HeldOutCases $heldOut.FullName -Expectations $labels.FullName
+```
+
+`$repositories` is the parent of the evaluation repositories. Omit the
+file arguments to use `AIRK_BEARING_HELDOUT_CASES` and
+`AIRK_BEARING_EXPECTATIONS` from the environment. Use `-Select 'C2,N2'`
+for a subset or omit it to use `AIRK_BEARING_SELECT`. With no selector
+the run includes every registered case. An external expectation batch is
+required.
+
+In grading mode, an external label makes an `open` scenario eligible when
+its switch is available. The fixture enables that switch and disables
+the other hook fact switches in its own service. It negotiates prompt
+clues with that service when the scenario leaves them unspecified.
+Set `requires_setting` on a held-out row when its case ID has several
+switches or no public switch. Otherwise the runner can inherit a unique
+switch from that case. C2's generated-owner rows and N2's
+covering-test-link subset have built-in switch names. An unknown or
+ambiguous switch leaves the scenario open. A row marked `open` without
+an external label stays open.
+
+The script writes a fresh `bearing-grade-*.json` and prints its path.
+Each case has its scenario count, counts for the four statuses, and
+failed scenario keys. The overall case status is the most severe
+scenario status in the order fail, unavailable, open, pass. A case with
+zero scenarios is open. A grading failure writes the report and exits 1.
+An incomplete native run exits unsuccessfully without a grade report.
+The report contains no scenario purposes, observations, labels, rendered
+additions, or runtime diagnostics. Keep the private inputs out of the
+checkout, including when diagnosing an incomplete run.

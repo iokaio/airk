@@ -77,7 +77,7 @@ impl Inputs {
     }
 
     fn merge(&self, book: &mut CaseBook) -> Result<()> {
-        heldout::merge(book, Some(&self.book), &self.checkout)
+        heldout::merge(book, std::slice::from_ref(&self.book), &self.checkout)
     }
 }
 
@@ -109,7 +109,11 @@ fn merges_both_books_and_selects_and_grades_held_out_aliases() -> Result<()> {
         assert_eq!(chosen[0].1.len(), 1);
         assert_eq!(chosen[0].1[0].key(), key);
         inputs.write_labels(&[selector, "N2.covering-test-link.first-edit"])?;
-        let labels = Expectations::load(&book, Some(&inputs.labels), &inputs.checkout)?;
+        let labels = Expectations::load(
+            &book,
+            std::slice::from_ref(&inputs.labels),
+            &inputs.checkout,
+        )?;
         assert!(labels.get(case).is_some());
         let public = book
             .cases
@@ -121,7 +125,7 @@ fn merges_both_books_and_selects_and_grades_held_out_aliases() -> Result<()> {
 
     inputs.write_labels(&[&key, alias])?;
     assert!(matches!(
-        Expectations::load(&book, Some(&inputs.labels), &inputs.checkout),
+        Expectations::load(&book, std::slice::from_ref(&inputs.labels), &inputs.checkout),
         Err(error) if error.to_string() == "duplicate external case expectation"
     ));
     Ok(())
@@ -156,11 +160,11 @@ fn refuses_case_source_and_checkout_collisions_without_private_details() -> Resu
     let inside = inputs.checkout.join("private-name-canary.toml");
     fs::copy(&inputs.book, &inside)?;
     assert!(matches!(
-        heldout::merge(&mut book, Some(&inside), &inputs.checkout),
+        heldout::merge(&mut book, std::slice::from_ref(&inside), &inputs.checkout),
         Err(error) if error.to_string() == "held-out case book must be outside the checkout"
     ));
     assert!(matches!(
-        Expectations::load(&book, Some(&inside), &inputs.checkout),
+        Expectations::load(&book, std::slice::from_ref(&inside), &inputs.checkout),
         Err(error) if error.to_string() == "expectation file must be outside the checkout"
     ));
 
@@ -169,7 +173,7 @@ fn refuses_case_source_and_checkout_collisions_without_private_details() -> Resu
         let alias = inputs.book.with_extension("symlink");
         std::os::unix::fs::symlink(&inside, &alias)?;
         assert!(matches!(
-            heldout::merge(&mut book, Some(&alias), &inputs.checkout),
+            heldout::merge(&mut book, std::slice::from_ref(&alias), &inputs.checkout),
             Err(error) if error.to_string() == "held-out case book must be outside the checkout"
         ));
     }
@@ -181,12 +185,12 @@ fn absent_book_keeps_the_public_run() -> Result<()> {
     let mut book = public_book()?;
     let cases: Vec<_> = book.cases.iter().map(Case::key).collect();
     let sources: Vec<_> = book.sources.keys().cloned().collect();
-    heldout::merge(&mut book, None, &checkout())?;
+    heldout::merge(&mut book, &[], &checkout())?;
     assert_eq!(book.cases.iter().map(Case::key).collect::<Vec<_>>(), cases);
     assert_eq!(book.sources.keys().cloned().collect::<Vec<_>>(), sources);
     assert!(book.cases.iter().all(|case| case.held_out_key.is_none()));
     assert!(matches!(
-        Expectations::load(&book, None, &checkout())?,
+        Expectations::load(&book, &[], &checkout())?,
         Expectations::Public
     ));
     Ok(())
@@ -225,6 +229,7 @@ fn report_uses_only_the_opaque_key_and_status_for_private_rows() -> Result<()> {
         command
             .args(["--exact", "bearing::replay::tests::report_uses_only_the_opaque_key_and_status_for_private_rows", "--nocapture"])
             .env_remove(PRIVATE_REPLAY)
+            .env_remove(graded::GRADE_ENV)
             .env_remove(EXPECTATIONS_ENV)
             .env(TEST_CHECKOUT, &inputs.checkout)
             .env(CASES_ENV, &inputs.book)
@@ -300,8 +305,88 @@ fn private_worker_returns_only_the_grade_status() -> Result<()> {
         files: vec!["private-path-canary.rs".into()],
     };
     assert_eq!(
-        private_replay(case, &source, label, alias),
+        private_replay(case, &source, label, alias, None),
         Status::Unavailable
+    );
+    Ok(())
+}
+
+#[test]
+fn merges_evaluator_batches_and_reports_status_counts_without_scenario_details() -> Result<()> {
+    const CHECKOUT: &str = "AIRK_BEARING_TEST_GRADE_CHECKOUT";
+    if let Some(checkout) = env::var_os(CHECKOUT) {
+        return run_in(Path::new(&checkout));
+    }
+
+    let contents = BOOK.replace(
+        "role = \"positive\"",
+        "role = \"positive\"\nopen = true\nrequires_setting = \"hooks.facts.coveringTests\"",
+    );
+    let earlier = Inputs::write(&contents
+        .replace("\n[sources.private-source-canary]\nkind = \"synthetic\"\nfixture = \"cover_ranking\"\n", "\n[sources]\n")
+        .replace("private-variant-canary", "earlier-variant-canary"))?;
+    let later = Inputs::write(&contents)?;
+    let books = [earlier.book.clone(), later.book.clone()];
+    let mut book = public_book()?;
+    heldout::merge(&mut book, &books, &earlier.checkout)?;
+
+    let earlier_case = &book.cases[book.cases.len() - 2];
+    let later_case = book.cases.last().unwrap();
+    let earlier_alias = earlier_case.held_out_key.as_deref().unwrap();
+    let later_alias = later_case.held_out_key.as_deref().unwrap();
+    earlier.write_labels(&[earlier_alias])?;
+    // Use a second expectation file with the original private key.
+    later.write_labels(&[&later_case.key()])?;
+    let labels = [earlier.labels.clone(), later.labels.clone()];
+    let expectations = Expectations::load(&book, &labels, &earlier.checkout)?;
+    assert!(expectations.get(earlier_case).is_some());
+    assert!(expectations.get(later_case).is_some());
+
+    later.write_labels(&[&earlier_case.key()])?;
+    assert!(matches!(
+        Expectations::load(&book, &labels, &earlier.checkout),
+        Err(error) if error.to_string() == "duplicate external case expectation"
+    ));
+    let mut duplicate = public_book()?;
+    assert!(matches!(
+        heldout::merge(&mut duplicate, &[earlier.book.clone(), earlier.book.clone(), later.book.clone()],
+                       &earlier.checkout),
+        Err(error) if error.to_string() == "held-out case ID/variant collision"
+    ));
+
+    // This row has no external label and must stay open. Its inline label
+    // cannot make it eligible during an evaluator run.
+    later.write_labels(&[])?;
+    let output = replay_command()?
+        .args([
+            "--exact",
+            "bearing::replay::tests::merges_evaluator_batches_and_reports_status_counts_without_scenario_details",
+            "--nocapture",
+        ])
+        .env_remove(PRIVATE_REPLAY)
+        .env(CHECKOUT, &earlier.checkout)
+        .env(graded::GRADE_ENV, "1")
+        .env(CASES_ENV, env::join_paths(&books)?)
+        .env(EXPECTATIONS_ENV, env::join_paths(&labels)?)
+        .env("AIRK_BEARING_SELECT", format!("{earlier_alias},{later_alias}"))
+        .output()?;
+    assert!(output.status.success());
+    assert!(output.stderr.is_empty());
+    let stdout = String::from_utf8(output.stdout)?;
+    assert!(!stdout.contains("canary"));
+    let report = stdout
+        .lines()
+        .find_map(|line| line.strip_prefix("BEARING_GRADE_REPORT "))
+        .context("missing evaluator report")?;
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(report)?,
+        json!({
+            "schema": "airk.bearing.grade/1",
+            "cases": [{
+                "id": "N2", "status": "unavailable", "scenarios": 2,
+                "pass": 0, "fail": 0, "unavailable": 1, "open": 1, "failed_scenarios": []
+            }]
+        })
     );
     Ok(())
 }
