@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Client side of the native service control transport: versioned and
 //! instance-checked control requests and the installer's initialized probe.
-use crate::ipc::control::{registry_busy_retry, request_once};
+use crate::ipc::control::{registry_busy_retry, request_once, response_budget};
 use airk_core::service::{ControlMethod, ControlResponse};
 use anyhow::{Result, ensure};
 use std::path::Path;
@@ -39,7 +39,8 @@ pub async fn request_for_version_and_instance_once(
     version: &str,
     expected: airk_core::identity::Incarnation,
 ) -> Result<ControlResponse> {
-    crate::runtime_install::require_baseline_control(root)?;
+    let deadline = std::time::Instant::now() + response_budget(&method);
+    crate::runtime_install::require_baseline_control(root, Some(deadline))?;
     request_once(root, method, version, Some(expected)).await
 }
 pub fn prebaseline_metadata_method(method: &ControlMethod) -> Result<bool> {
@@ -65,7 +66,9 @@ async fn request_scoped(
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse> {
     if !prebaseline_metadata_method(&method)? {
-        crate::runtime_install::require_baseline_control(root)?;
+        // The baseline read shares the request's own response budget.
+        let deadline = std::time::Instant::now() + response_budget(&method);
+        crate::runtime_install::require_baseline_control(root, Some(deadline))?;
     }
     // registry_busy means either an unaccepted metadata queue entry or a
     // classified read-only contention failure. Retain every request identity;

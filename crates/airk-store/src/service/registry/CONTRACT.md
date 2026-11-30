@@ -19,6 +19,18 @@ it never initializes, migrates, prunes receipts, mutates lifecycle state, or
 opens source/index content. An absent journal validates through `open_saved`
 without changing database bytes. Missing/foreign inputs refuse.
 
+Busy waits (recorded 30 November 2026, user-approved fix). The registry keeps
+its rollback journal (`journal_mode=DELETE`, `synchronous=FULL`), so a writer's
+commit blocks `open_saved` readers. A saved read with a caller deadline now
+waits for the writer until that deadline. Before, it gave up after a fixed two
+seconds even with time left, and a loaded machine could fail a client request
+with SQLite code 5 before it was sent. A read without a deadline still waits two
+seconds. The installer's baseline check before an ordinary control request opens
+the registry once per request (before, twice), bounded by that request's own
+response budget (`airk_ipc::control::response_budget`). No wire shape, digest
+input, persisted format or journal mode changes. Regression:
+`scope::tests::a_saved_open_waits_for_a_writer_until_its_deadline`.
+
 The caller must recapture and compare its complete read-only ownership/source
 roster after recovery before removal. Recovery is not authorization to remove
 unreviewed locations or to reuse an unproved pending operation. No wire shape,

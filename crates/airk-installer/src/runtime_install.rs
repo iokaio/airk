@@ -566,8 +566,9 @@ pub enum RuntimeCommand {
     },
 }
 
-pub(crate) fn require_baseline_control(control: &Path) -> Result<()> {
-    state_contract::require_control(control)
+/// `deadline` bounds the saved-registry read; pass the request's own deadline.
+pub(crate) fn require_baseline_control(control: &Path, deadline: Option<std::time::Instant>) -> Result<()> {
+    state_contract::require_control(control, deadline)
 }
 pub fn require_baseline_service(control: &Path) -> Result<()> {
     state_contract::require_service(control)

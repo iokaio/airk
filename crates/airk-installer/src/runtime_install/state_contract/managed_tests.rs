@@ -126,7 +126,7 @@ fn clean_break_managed_published_selection_uses_external_provider_baseline() -> 
             !required(&fixture.root)?,
             "published managed selection must keep external provider provenance"
         );
-        require_control(&fixture.control)?;
+        require_control(&fixture.control, None)?;
         let observed = report(&fixture.root)?;
         assert_eq!(observed["required"], false);
         assert_eq!(observed["installed_contract"], CONTRACT);
@@ -202,7 +202,7 @@ fn clean_break_managed_baseline_refuses_crossed_or_previous_public_selection() -
     ] {
         publish_selection(&fixture, active, previous)?;
         assert!(required(&fixture.root).is_err());
-        assert!(require_control(&fixture.control).is_err());
+        assert!(require_control(&fixture.control, None).is_err());
         let refused = require_service(&fixture.control)
             .err()
             .context("crossed managed selection was admitted for service startup")?;
@@ -225,13 +225,13 @@ fn clean_break_managed_old_versions_and_missing_or_future_contract_stay_fenced()
     let old = fixture(managed::ManagedLifecycle::UserOnDemand, true)?;
     publish_selection(&old, old.approval.manifest_sha256.clone(), None)?;
     assert!(required(&old.root)?);
-    assert!(require_control(&old.control).is_err());
+    assert!(require_control(&old.control, None).is_err());
     let current = fixture(managed::ManagedLifecycle::UserOnDemand, false)?;
     publish_selection(&current, current.approval.manifest_sha256.clone(), None)?;
     fs::remove_file(current.control.join(MARKER))?;
     assert!(required(&current.root)?);
     assert!(!current.control.join(MARKER).exists());
-    assert!(require_control(&current.control).is_err());
+    assert!(require_control(&current.control, None).is_err());
     let marker = Marker {
         schema: 1,
         state_contract: "airk-state/2".into(),

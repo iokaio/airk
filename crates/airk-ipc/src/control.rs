@@ -54,6 +54,23 @@ pub async fn request_once_before(
     request_once_inner(root, method, version, expected_instance, Some(deadline)).await
 }
 
+/// How long one control request waits for its response.
+pub fn response_budget(method: &ControlMethod) -> Duration {
+    if matches!(method, ControlMethod::ObserveUpgradeCheckpoint { .. }) {
+        Duration::from_secs(30)
+    } else if matches!(method, ControlMethod::UpgradeRecoveryProbe { .. }) {
+        Duration::from_secs(10)
+    } else if matches!(method, ControlMethod::Connect { .. }) {
+        Duration::from_secs(20)
+    } else if let ControlMethod::ToolsCall { tool, .. } = method {
+        // The service runs the call under the tool's context (125 s, or
+        // Answer's 605 s), plus 10 s for the reply.
+        airk_core::read_attempt::read_budget_for_tool(tool) + Duration::from_secs(10)
+    } else {
+        Duration::from_secs(5)
+    }
+}
+
 async fn request_once_inner(
     root: &Path,
     method: ControlMethod,
@@ -61,19 +78,7 @@ async fn request_once_inner(
     expected_instance: Option<airk_core::identity::Incarnation>,
     caller_deadline: Option<tokio::time::Instant>,
 ) -> Result<ControlResponse> {
-    let response_deadline = if matches!(method, ControlMethod::ObserveUpgradeCheckpoint { .. }) {
-        Duration::from_secs(30)
-    } else if matches!(method, ControlMethod::UpgradeRecoveryProbe { .. }) {
-        Duration::from_secs(10)
-    } else if matches!(method, ControlMethod::Connect { .. }) {
-        Duration::from_secs(20)
-    } else if let ControlMethod::ToolsCall { tool, .. } = &method {
-        // The service runs the call under the tool's context (125 s, or
-        // Answer's 605 s), plus 10 s for the reply.
-        airk_core::read_attempt::read_budget_for_tool(tool) + Duration::from_secs(10)
-    } else {
-        Duration::from_secs(5)
-    };
+    let response_deadline = response_budget(&method);
     let original_deadline = match &method {
         ControlMethod::ArbiterFocusRank { request }
         | ControlMethod::ArbiterResidentFocusRank { request } => {

@@ -41,6 +41,12 @@ pub(super) fn modern(value: &str) -> Result<bool> {
 }
 
 fn read(root: &Path, control: &Path) -> Result<Option<Marker>> {
+    read_before(root, control, None)
+}
+
+/// The initialized marker of `control`, verified against the saved registry's namespace. The
+/// registry open waits for a writer until `deadline` (two seconds without one).
+fn read_before(root: &Path, control: &Path, deadline: Option<std::time::Instant>) -> Result<Option<Marker>> {
     let path = control.join(MARKER);
     if !exists(&path)? {
         return Ok(None);
@@ -56,7 +62,7 @@ fn read(root: &Path, control: &Path) -> Result<Option<Marker>> {
     ensure!(
         marker.install == root.canonicalize()?
             && marker.control == control.canonicalize()?
-            && airk_store::service::registry::ServiceRegistry::open_saved(control)?
+            && airk_store::service::registry::ServiceRegistry::open_saved_before(control, deadline)?
                 .incarnation()?
                 == marker.namespace,
         "state_contract_identity_changed: installation, control or namespace differs from the initialized state"
@@ -66,6 +72,17 @@ fn read(root: &Path, control: &Path) -> Result<Option<Marker>> {
 
 /// This observation does not initialize or repair a missing marker.
 pub fn required(root: &Path) -> Result<bool> {
+    required_with(root, None, None)
+}
+
+/// [`required`], reusing the marker already read for `known` (a control and whether it was
+/// initialized) when that is the installation's saved control, so one control request opens the
+/// saved registry once. Other reads wait for a writer until `deadline`.
+fn required_with(
+    root: &Path,
+    known: Option<(&Path, bool)>,
+    deadline: Option<std::time::Instant>,
+) -> Result<bool> {
     // A public selection identifies the approved runtime; it does not change a
     // managed provider into an owned payload copied beneath this installation.
     let (main, approval) = if let Some(policy) = managed::read(root)? {
@@ -80,9 +97,12 @@ pub fn required(root: &Path) -> Result<bool> {
         return Ok(false);
     };
     let control = airk_host::install_layout::saved_control(root)?;
-    let marker = read(root, &control)?;
+    let initialized = match known {
+        Some((path, initialized)) if path.canonicalize()? == control.canonicalize()? => initialized,
+        _ => read_before(root, &control, deadline)?.is_some(),
+    };
     Ok(
-        requires_reset_for_version(&approval.version, marker.is_some())?
+        requires_reset_for_version(&approval.version, initialized)?
             || !runtime_pair::single_executable(&main)?,
     )
 }
@@ -165,11 +185,16 @@ pub(super) fn require_initialized(root: &Path, control: &Path) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn require_control(control: &Path) -> Result<()> {
+/// The baseline check before an ordinary control request. It opens the saved registry once,
+/// waiting for a writer until `deadline`, the request's own deadline.
+pub(super) fn require_control(control: &Path, deadline: Option<std::time::Instant>) -> Result<()> {
     if let Some(root) = airk_host::install_layout::installation_for_control(control)? {
-        require_initialized(&root, control)?;
         ensure!(
-            !required(&root)?,
+            read_before(&root, control, deadline)?.is_some(),
+            "clean_break_required: settled state has no initialized baseline contract"
+        );
+        ensure!(
+            !required_with(&root, Some((control, true)), deadline)?,
             "clean_break_required: installed source reads and enrollment require the initialized 1.8.16 baseline"
         );
     }

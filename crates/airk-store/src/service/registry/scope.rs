@@ -448,6 +448,34 @@ mod tests {
         );
         Ok(())
     }
+
+    /// A saved read-only open waits for a writer until its caller's deadline, not for a fixed
+    /// two seconds. The writer holds its rollback-journal lock for longer than two seconds; the
+    /// hold is the measured quantity here, not a synchronization delay.
+    #[test]
+    fn a_saved_open_waits_for_a_writer_until_its_deadline() -> Result<()> {
+        let directory = tempfile::tempdir()?;
+        drop(ServiceRegistry::open(directory.path(), Incarnation::from_bytes([32; 16]))?);
+        let writer = Connection::open(directory.path().join("service-1.4.sqlite3"))?;
+        writer.execute_batch("BEGIN EXCLUSIVE;")?;
+        let (started, holding) = std::sync::mpsc::channel::<()>();
+        let holder = std::thread::spawn(move || -> Result<()> {
+            // Released 2.5 s after the reader starts, whether or not a message ever arrives.
+            let _ = holding.recv();
+            let _ = std::sync::mpsc::channel::<()>().1.recv_timeout(Duration::from_millis(4_500));
+            writer.execute_batch("COMMIT;")?;
+            Ok(())
+        });
+        started.send(())?;
+        let opened = ServiceRegistry::open_saved_before(
+            directory.path(),
+            Some(std::time::Instant::now() + Duration::from_secs(20)),
+        );
+        holder.join().expect("lock holder panicked")?;
+        let opened = opened?;
+        assert_eq!(opened.incarnation()?, Incarnation::from_bytes([32; 16]));
+        Ok(())
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -474,6 +502,9 @@ pub fn source_scope_retryable(error: &anyhow::Error) -> bool {
                 rusqlite::ErrorCode::DatabaseBusy | rusqlite::ErrorCode::DatabaseLocked))
             })
 }
+/// The busy wait for the next registry statement. A caller with a deadline waits for a writer
+/// until that deadline; without one, two seconds. The registry uses a rollback journal, so a
+/// writer's commit blocks readers, and on a loaded machine a commit can outlast two seconds.
 pub(super) fn scope_remaining(deadline: Option<std::time::Instant>) -> Result<Duration> {
     let remaining = deadline.map_or(Duration::from_secs(2), |until| {
         until.saturating_duration_since(std::time::Instant::now())
@@ -481,7 +512,7 @@ pub(super) fn scope_remaining(deadline: Option<std::time::Instant>) -> Result<Du
     if remaining.is_zero() {
         return Err(SavedScopeExpired.into());
     }
-    Ok(remaining.min(Duration::from_secs(2)))
+    Ok(remaining)
 }
 impl ServiceRegistry {
     /// One authenticated scalar row, zero project payload decodes. Not a deep audit.
