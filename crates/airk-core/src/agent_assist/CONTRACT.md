@@ -1425,6 +1425,17 @@ under the session lock.
 Recorded exception: list-numbered decisions without an ADR or Decision label,
 and superseded text that exists only in Git history, are out of scope.
 
+A64 migration: the proposal request is a session task slot
+(`TaskKind::ProposalCheck`), installed from the prompt clues only when the
+switch is on. One `Resolution` covers the searches and both blocking passes,
+reads go through `Evidence` and end in `verify_cited`, and the reply is built
+only from render tokens and citations before `admit_after_read` takes the
+`VerifiedFact`. Ambiguity delivers nothing: qualified invariant names,
+unmatched or non-unique fragment links, marked duplicate decisions, negated
+exceptions, conflicting status markers, and an implementation lookup with
+several non-test definitions or a line that does not define the name are
+refused or omitted. The header count is the number of rendered rows.
+
 ## Decision A29: caller review evidence (Bearing N1)
 
 An explicit `review_change` prompt of the form “Review the change from BASE

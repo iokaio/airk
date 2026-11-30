@@ -92,8 +92,6 @@ pub struct Working {
     /// Bounded clues from the current prompt, kept in working memory only.
     pub clues: PromptClues,
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
-    /// N6's explicit proposal-review request and the working root it was made in, open until the first edit.
-    proposal_check: Option<String>,
     /// N17's explicit prose-edit request and the working root it was made in, open until the first edit.
     prose_check: Option<String>,
     /// C8's explicit expectation-update request and the working root it was made in, open until the first edit.
@@ -185,6 +183,7 @@ pub enum TaskKind {
     AcceptanceReview,
     ClaimCheck,
     Definition,
+    ProposalCheck,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -206,6 +205,7 @@ pub enum TaskPayload {
     Contention,
     ClaimCheck,
     Definition(String),
+    ProposalCheck,
     UpgradeGuide { from: String, to: String },
     ReviewChange { base: String, head: String },
     ReportReconciliation(Option<HeldReport>),
@@ -248,6 +248,7 @@ impl TaskPayload {
             Self::AcceptanceReview => TaskKind::AcceptanceReview,
             Self::ClaimCheck => TaskKind::ClaimCheck,
             Self::Definition(_) => TaskKind::Definition,
+            Self::ProposalCheck => TaskKind::ProposalCheck,
         }
     }
 }
@@ -703,7 +704,6 @@ impl Sessions {
     pub fn close_configuration_launch(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.tasks.clear();
-            working.proposal_check = None;
             working.prose_check = None;
             working.expectation_check = None;
         }
@@ -736,21 +736,6 @@ impl Sessions {
             .get(key)
             .and_then(|record| record.working.as_ref())
             .and_then(|working| working.prose_check.as_deref())
-            == Some(root)
-    }
-
-    /// Retain an explicit proposal-review request for the current worktree (decision A28).
-    pub fn set_proposal_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.proposal_check = clues.review_proposal().then(|| root.to_owned());
-        }
-    }
-
-    pub fn proposal_check(&self, key: &SessionKey, root: &str) -> bool {
-        self.records
-            .get(key)
-            .and_then(|record| record.working.as_ref())
-            .and_then(|working| working.proposal_check.as_deref())
             == Some(root)
     }
 

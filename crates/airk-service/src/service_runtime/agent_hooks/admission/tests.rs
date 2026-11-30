@@ -36,7 +36,6 @@ fn legacy_admission_is_confined_to_unmigrated_modules() {
         "diagnostic.rs",
         "expectations.rs",
         "persisted.rs",
-        "proposals.rs",
         "prose.rs",
         "revision_history.rs", // Legacy N12 and N33 dispatch only.
     ];

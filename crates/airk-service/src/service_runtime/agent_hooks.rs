@@ -583,6 +583,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::Definition(term.to_owned()),
                         });
                     }
+                    if s.fact_proposal_decisions && clues.review_proposal() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ProposalCheck,
+                        });
+                    }
                     if s.fact_configuration_overrides
                         && let Some(launch) = clues.configuration_launch()
                     {
@@ -681,11 +687,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_release_notes(&key, root, clues);
-                }
-                if current_prompt && s.fact_proposal_decisions
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_proposal_check(&key, root, clues);
                 }
                 if current_prompt && s.fact_prose_invariants
                     && let Some((_, root)) = &prompt_folder

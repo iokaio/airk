@@ -2,28 +2,37 @@
 //! N6, decision A28: which decisions a design proposal rests on, and what each one's status is.
 //!
 //! After an explicit `review_proposal` request and a completed read of a Markdown document, the
-//! decisions the document names are resolved: at most six ADR or decision identifiers ("ADR 0028",
-//! "Decision A14") or relative links to decision files. Each identifier is found through the
-//! index's own text search, then read from the working folder. A decision is the heading, or the
-//! leading identifier of a line, that names it, together with the section below it. Its status is
-//! the nearest marker of the shared N19 reader inside that section, and an "Open questions"
-//! section is labelled open. An explicit exception line in the same section is listed, and the
-//! backticked code identifier of an invariant line in an accepted decision is looked up as a
-//! definition (at most four lookups) to name the implementation that relies on it.
+//! decisions the observed lines of the document name are resolved: at most six ADR or decision
+//! identifiers ("ADR 0028", "Decision A14") or relative links to decision files. Each identifier is
+//! found through the index's own text search, then read from the working folder. A decision is the
+//! heading, or the leading identifier of a line, that names it. Its status is the marker of the
+//! shared N19 reader in the decision's own body, never one inherited from a nested decision, and an
+//! "Open questions" section is labelled open. An explicit exception line is listed when it carries no
+//! negation, and the backticked unqualified code name of an invariant line in an accepted decision is
+//! looked up as a definition (at most four lookups) to name the implementation that relies on it.
 //!
-//! Output holds identifiers, paths, lines and closed status words, never decision prose. A
-//! superseded decision is labelled as unable to block. When no cited decision resolves, none has a
-//! status marker, or any file is unreadable, stale or over a bound, nothing is delivered.
+//! Output is built only from validated tokens and citations; it holds identifiers, paths, lines and
+//! closed status words, never decision prose. A superseded decision is labelled as unable to block.
+//! The method is narrow and refuses: when a decision is defined twice with status markers, a
+//! fragment link matches no single heading, a definition is not unique or cannot be verified, a
+//! search fails, or any file is unreadable, stale or over a bound, the affected item is omitted or
+//! nothing is delivered.
 
-use super::claims::{MAX_DOC_BYTES, Tree, head_commit, is_prose, safe_path};
+use super::budget::{Resolution, ScanBudget, ScanLimits};
+use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{Status, block_text, has_term, heading, nearest, statuses, word_byte};
-use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated, read_within, tool_reply};
+use super::evidence::{Evidence, ReadLimits};
+use super::render::{
+    CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+};
+use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within, tool_reply};
+use airk_core::agent_assist::session::TaskKind;
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings, tools::FIND_SCHEMA};
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::time::Duration;
 use tokio::time::Instant;
 
 const MAX_DECISIONS: usize = 6;
@@ -31,7 +40,11 @@ const MAX_LOOKUPS: usize = 4;
 const MAX_CANDIDATES: usize = 4;
 const MAX_EXCEPTIONS: usize = 2;
 const MAX_INVARIANTS: usize = 2;
+const MAX_FILES: usize = 40;
 const SEARCH_LIMIT: usize = 16;
+const DEFINITION_LIMIT: usize = 4;
+const SCAN_MATCHES: usize = 400_000;
+const SCAN_BYTES: usize = 8 * MAX_DOC_BYTES as usize;
 const INVARIANT_WORDS: [&str; 10] = [
     "must",
     "never",
@@ -43,6 +56,9 @@ const INVARIANT_WORDS: [&str; 10] = [
     "requires",
     "required",
     "cannot",
+];
+const NEGATIONS: [&str; 9] = [
+    "no", "not", "none", "denied", "deny", "without", "never", "rejected", "declined",
 ];
 const SECRET_MARKERS: [&str; 10] = [
     "secret",
@@ -68,9 +84,7 @@ fn cites(line: &str) -> Vec<(usize, String)> {
         while let Some(at) = lower[from..].find(word) {
             let (start, end) = (from + at, from + at + word.len());
             from = end;
-            if (start > 0 && word_byte(bytes[start - 1]))
-                || !matches!(bytes.get(end), Some(b' ' | b'-'))
-            {
+            if (start > 0 && word_byte(bytes[start - 1])) || !matches!(bytes.get(end), Some(b' ' | b'-')) {
                 continue;
             }
             let mut at = end + 1;
@@ -82,26 +96,15 @@ fn cites(line: &str) -> Vec<(usize, String)> {
                 letter.push(bytes[at].to_ascii_uppercase() as char);
                 at += 1;
             }
-            let digits = bytes[at..]
-                .iter()
-                .take_while(|b| b.is_ascii_digit())
-                .count();
-            let sized = if adr {
-                (2..=5).contains(&digits)
-            } else {
-                (1..=3).contains(&digits)
-            };
+            let digits = bytes[at..].iter().take_while(|b| b.is_ascii_digit()).count();
+            let sized = if adr { (2..=5).contains(&digits) } else { (1..=3).contains(&digits) };
             if !sized || bytes.get(at + digits).is_some_and(|b| word_byte(*b)) {
                 continue;
             }
             let number = &lower[at..at + digits];
             found.push((
                 start,
-                if adr {
-                    format!("ADR {number}")
-                } else {
-                    format!("Decision {letter}{number}")
-                },
+                if adr { format!("ADR {number}") } else { format!("Decision {letter}{number}") },
             ));
         }
     }
@@ -109,26 +112,21 @@ fn cites(line: &str) -> Vec<(usize, String)> {
     found
 }
 
-/// Relative Markdown link targets of a line that name a decision file.
-fn links(line: &str, dir: &str) -> Vec<String> {
-    let mut found = Vec::new();
+/// Relative Markdown link targets of a line that name a decision file, with any fragment.
+fn links(line: &str, dir: &str) -> Vec<(String, Option<String>)> {
+    let mut found: Vec<(String, Option<String>)> = Vec::new();
     let mut rest = line;
     while let Some(at) = rest.find("](") {
         rest = &rest[at + 2..];
         let Some(end) = rest.find(')') else { break };
-        let target = rest[..end].split('#').next().unwrap_or("");
-        if target.is_empty()
-            || target.contains("://")
-            || target.starts_with(['/', '#'])
-            || !is_prose(target)
-        {
+        let (target, fragment) = match rest[..end].split_once('#') {
+            Some((target, fragment)) => (target, Some(fragment.to_ascii_lowercase())),
+            None => (&rest[..end], None),
+        };
+        if target.is_empty() || target.contains("://") || target.starts_with(['/', '#']) || !is_prose(target) {
             continue;
         }
-        let mut parts: Vec<&str> = if dir.is_empty() {
-            Vec::new()
-        } else {
-            dir.split('/').collect()
-        };
+        let mut parts: Vec<&str> = if dir.is_empty() { Vec::new() } else { dir.split('/').collect() };
         for part in target.split('/') {
             match part {
                 "." => {}
@@ -146,8 +144,9 @@ fn links(line: &str, dir: &str) -> Vec<String> {
             .to_ascii_lowercase()
             .split(['/', '-', '_', '.'])
             .any(|word| matches!(word, "adr" | "adrs" | "decision" | "decisions" | "rfc"));
-        if decision_file && safe_path(&path) && !found.contains(&path) {
-            found.push(path);
+        let link = (path, fragment.filter(|f| !f.is_empty()));
+        if decision_file && safe_path(&link.0) && !found.contains(&link) {
+            found.push(link);
         }
     }
     found
@@ -169,41 +168,45 @@ fn identifier(token: &str) -> bool {
     let bytes = last.as_bytes();
     (3..=64).contains(&token.len())
         && !secret(token)
-        && token
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':')
+        && token.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':')
         && token.split("::").all(|part| {
-            part.bytes()
-                .next()
-                .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
-                && !part.contains(':')
+            part.bytes().next().is_some_and(|b| b.is_ascii_alphabetic() || b == b'_') && !part.contains(':')
         })
         && bytes.len() >= 3
         && token.bytes().filter(u8::is_ascii_digit).count() <= 4
         && !(token.len() >= 16 && token.bytes().all(|b| b.is_ascii_hexdigit()))
         && (token.contains("::")
             || last.contains('_')
-            || (bytes.iter().skip(1).any(u8::is_ascii_uppercase)
-                && bytes.iter().any(u8::is_ascii_lowercase)))
+            || (bytes.iter().skip(1).any(u8::is_ascii_uppercase) && bytes.iter().any(u8::is_ascii_lowercase)))
 }
 
+/// Unqualified backticked names only: a qualified path names no single definition.
 fn backticked(line: &str) -> Vec<String> {
     line.split('`')
         .skip(1)
         .step_by(2)
-        .filter(|token| identifier(token))
+        .filter(|token| identifier(token) && !token.contains("::"))
         .map(str::to_owned)
         .collect()
 }
 
-fn lookup_name(ident: &str) -> &str {
-    ident.rsplit("::").next().unwrap_or(ident)
+fn exception(line: &str) -> bool {
+    ["exception", "exceptions", "except"].iter().any(|word| has_term(line, word))
 }
 
-fn exception(line: &str) -> bool {
-    ["exception", "exceptions", "except"]
-        .iter()
-        .any(|word| has_term(line, word))
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Exception {
+    Proposed,
+    Granted,
+}
+
+/// A negated or hedged exception line is not reported: it may be denied.
+fn exception_kind(line: &str) -> Option<Exception> {
+    if NEGATIONS.iter().any(|word| has_term(line, word)) {
+        return None;
+    }
+    let proposed = ["proposed", "requested", "pending"].iter().any(|word| has_term(line, word));
+    Some(if proposed { Exception::Proposed } else { Exception::Granted })
 }
 
 fn invariant(line: &str) -> bool {
@@ -218,11 +221,45 @@ fn superseded_by(line: &str) -> Option<String> {
     cites(&line[at..]).into_iter().next().map(|(_, id)| id)
 }
 
+/// A heading title as a link fragment: lowercase words joined by hyphens.
+fn slug(title: &str) -> String {
+    title
+        .to_ascii_lowercase()
+        .chars()
+        .filter(|c| c.is_alphanumeric() || matches!(c, ' ' | '-' | '_'))
+        .map(|c| if c == ' ' { '-' } else { c })
+        .collect()
+}
+
+/// A real definition line of `name`: a Rust item keyword, not a comment or a use.
+fn defines(line: &str, name: &str) -> bool {
+    let mut rest = line.trim();
+    loop {
+        let before = rest;
+        for prefix in ["pub(crate) ", "pub(super) ", "pub(self) ", "pub ", "async ", "unsafe "] {
+            rest = rest.strip_prefix(prefix).unwrap_or(rest);
+        }
+        if rest.len() == before.len() {
+            break;
+        }
+    }
+    if let Some(after) = rest.strip_prefix("const fn ") {
+        rest = after;
+    }
+    ["fn ", "struct ", "enum ", "trait ", "type ", "const ", "static ", "mod ", "union "]
+        .iter()
+        .find_map(|keyword| rest.strip_prefix(keyword))
+        .and_then(|after| after.trim_start().strip_prefix(name))
+        .is_some_and(|tail| tail.bytes().next().is_none_or(|b| !word_byte(b)))
+}
+
 /// One document, parsed once.
 struct Parsed {
     lines: Vec<String>,
     fenced: Vec<bool>,
     headings: Vec<(u32, usize)>,
+    /// The link fragment of each heading, in step with `headings`.
+    slugs: Vec<String>,
     /// Lines that name a decision: a heading's identifiers, or the identifier a line starts with.
     anchors: Vec<(u32, Option<usize>, Vec<String>)>,
     markers: Vec<(u32, Status)>,
@@ -230,12 +267,13 @@ struct Parsed {
 }
 
 impl Parsed {
-    fn new(text: &str) -> Self {
+    fn new(text: &str, budget: &ScanBudget<'_>) -> Option<Self> {
         let lines: Vec<String> = text.lines().map(str::to_owned).collect();
         let mut fenced = vec![false; lines.len()];
-        let (mut headings, mut anchors) = (Vec::new(), Vec::new());
+        let (mut headings, mut slugs, mut anchors) = (Vec::new(), Vec::new(), Vec::new());
         let mut inside = false;
-        for (index, raw) in lines.iter().enumerate() {
+        for item in budget.iter(lines.iter().enumerate()) {
+            let (index, raw) = item.ok()?;
             let number = index as u32 + 1;
             if fence(raw) {
                 inside = !inside;
@@ -249,6 +287,7 @@ impl Parsed {
             let line = raw.trim();
             if let Some((level, title)) = heading(line) {
                 headings.push((number, level));
+                slugs.push(slug(title));
                 let ids: Vec<String> = cites(title).into_iter().map(|(_, id)| id).collect();
                 if !ids.is_empty() {
                     anchors.push((number, Some(level), ids));
@@ -261,14 +300,7 @@ impl Parsed {
             }
         }
         let (markers, open) = statuses(text);
-        Self {
-            lines,
-            fenced,
-            headings,
-            anchors,
-            markers,
-            open,
-        }
+        Some(Self { lines, fenced, headings, slugs, anchors, markers, open })
     }
 
     fn end_of(&self, line: u32, level: Option<usize>) -> u32 {
@@ -279,29 +311,29 @@ impl Parsed {
             .map(|(at, _)| at - 1);
         let next_anchor = level
             .is_none()
-            .then(|| {
-                self.anchors
-                    .iter()
-                    .find(|(at, ..)| *at > line)
-                    .map(|(at, ..)| at - 1)
-            })
+            .then(|| self.anchors.iter().find(|(at, ..)| *at > line).map(|(at, ..)| at - 1))
             .flatten();
-        [next_heading, next_anchor]
-            .into_iter()
-            .flatten()
-            .min()
-            .unwrap_or(self.lines.len() as u32)
+        [next_heading, next_anchor].into_iter().flatten().min().unwrap_or(self.lines.len() as u32)
+    }
+
+    fn open_at(&self, line: u32) -> Option<u32> {
+        self.open.iter().find(|(start, stop)| (*start..=*stop).contains(&line)).map(|(start, _)| *start)
     }
 }
 
+enum Label {
+    Decision(String),
+    File,
+}
+
 struct Row {
-    label: String,
+    label: Label,
     path: String,
     line: u32,
     status: Option<(u32, Status)>,
     superseded_by: Option<String>,
     open: Option<u32>,
-    exceptions: Vec<(u32, bool)>,
+    exceptions: Vec<(u32, Exception)>,
     invariants: Vec<(u32, String)>,
 }
 
@@ -311,52 +343,50 @@ impl Row {
     }
 }
 
-fn row_of(parsed: &Parsed, path: &str, label: String, line: u32, level: Option<usize>) -> Row {
-    let end = parsed.end_of(line, level);
-    let within: Vec<(u32, Status)> = parsed
-        .markers
-        .iter()
-        .copied()
-        .filter(|(at, _)| (line..=end).contains(at))
-        .collect();
-    let status = nearest(&within, line);
+/// The row of one decision. Its status comes from its own body only, up to the next heading or
+/// decision; exceptions and invariants come from its sections, up to the next decision.
+fn row_of(parsed: &Parsed, path: &str, label: Label, line: u32, level: Option<usize>) -> Row {
+    let total = parsed.lines.len() as u32;
+    let next_anchor = parsed.anchors.iter().map(|(at, ..)| *at).find(|at| *at > line);
+    let next_heading = parsed.headings.iter().map(|(at, _)| *at).find(|at| *at > line);
+    let direct_end = [next_anchor, next_heading].into_iter().flatten().min().map_or(total, |at| at - 1);
+    let end = parsed.end_of(line, level).min(next_anchor.map_or(total, |at| at - 1));
+    let within: Vec<(u32, Status)> =
+        parsed.markers.iter().copied().filter(|(at, _)| (line..=direct_end).contains(at)).collect();
+    let status = match within.first() {
+        Some((_, first)) if within.iter().all(|(_, status)| status == first) => nearest(&within, line),
+        _ => None,
+    };
     let superseded_by = match status {
         Some((at, Status::Superseded)) => superseded_by(&parsed.lines[at as usize - 1]),
         _ => None,
     };
+    let open = parsed.open_at(line);
     let mut row = Row {
         label,
         path: path.to_owned(),
         line,
         status,
         superseded_by,
-        open: parsed
-            .open
-            .iter()
-            .find(|(start, stop)| (*start..=*stop).contains(&line))
-            .map(|(start, _)| *start),
+        open,
         exceptions: Vec::new(),
         invariants: Vec::new(),
     };
     for number in line + 1..=end {
         let index = number as usize - 1;
         let text = &parsed.lines[index];
-        if parsed.fenced[index] || status.is_some_and(|(at, _)| at == number) {
+        if parsed.fenced[index] || status.is_some_and(|(at, _)| at == number) || parsed.open_at(number) != open {
             continue;
         }
         if exception(text) {
-            if row.exceptions.len() < MAX_EXCEPTIONS {
-                let lower = text.to_ascii_lowercase();
-                row.exceptions.push((
-                    number,
-                    lower.contains("proposed") || lower.contains("requested"),
-                ));
+            if row.exceptions.len() < MAX_EXCEPTIONS
+                && let Some(kind) = exception_kind(text)
+            {
+                row.exceptions.push((number, kind));
             }
         } else if invariant(text) {
             for name in backticked(text) {
-                if row.invariants.len() < MAX_INVARIANTS
-                    && !row.invariants.iter().any(|(_, known)| *known == name)
-                {
+                if row.invariants.len() < MAX_INVARIANTS && !row.invariants.iter().any(|(_, known)| *known == name) {
                     row.invariants.push((number, name));
                 }
             }
@@ -365,117 +395,235 @@ fn row_of(parsed: &Parsed, path: &str, label: String, line: u32, level: Option<u
     row
 }
 
-#[derive(Clone)]
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Link {
+    path: String,
+    fragment: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Cited {
     doc: String,
     ids: Vec<String>,
-    links: Vec<String>,
+    links: Vec<Link>,
     /// Citations beyond the decision bound, which are not examined.
-    more: usize,
+    more: bool,
 }
 
-/// The decision identifiers and decision-file links of the document that was read.
-fn cited(root: &Path, returned: &[Observation], cancel: &AtomicBool) -> Option<Cited> {
-    let mut tree = Tree::new(root, cancel)?;
-    let doc = returned
-        .iter()
-        .find(|o| is_prose(&o.path) && safe_path(&o.path))?
-        .path
-        .clone();
-    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc).cloned().collect();
-    let text = tree.read(&doc, MAX_DOC_BYTES)?;
-    generated::observed_lines(&text, &observed)?;
+/// The decision identifiers and decision-file links on the observed lines of the document.
+fn extract(doc: &str, text: &str, seen: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option<Cited> {
     let dir = doc.rsplit_once('/').map_or("", |(dir, _)| dir);
-    let (mut ids, mut linked) = (Vec::<String>::new(), Vec::<String>::new());
-    let mut inside = false;
-    for line in text.lines() {
+    let (mut ids, mut linked) = (Vec::<String>::new(), Vec::<Link>::new());
+    let (mut inside, mut more) = (false, false);
+    for item in budget.iter(text.split('\n').enumerate()) {
+        let (index, line) = item.ok()?;
         if fence(line) {
             inside = !inside;
             continue;
         }
-        if inside {
+        if inside || !seen.contains(&(index as u32 + 1)) {
             continue;
         }
         for (_, id) in cites(line) {
-            if !ids.contains(&id) {
+            if ids.contains(&id) {
+                continue;
+            }
+            if ids.len() + linked.len() >= MAX_DECISIONS {
+                more = true;
+            } else {
                 ids.push(id);
             }
         }
-        for path in links(line, dir) {
-            if !linked.contains(&path) {
-                linked.push(path);
+        for (path, fragment) in links(line, dir) {
+            let link = Link { path, fragment };
+            if linked.contains(&link) {
+                continue;
+            }
+            if ids.len() + linked.len() >= MAX_DECISIONS {
+                more = true;
+            } else {
+                linked.push(link);
             }
         }
     }
-    let total = ids.len() + linked.len();
-    ids.truncate(MAX_DECISIONS);
-    linked.truncate(MAX_DECISIONS - ids.len());
-    let more = total - (ids.len() + linked.len());
-    (total > 0 && !tree.over).then_some(Cited {
-        doc,
-        ids,
-        links: linked,
-        more,
-    })
+    (!ids.is_empty() || !linked.is_empty()).then_some(Cited { doc: doc.to_owned(), ids, links: linked, more })
 }
 
-struct Def {
-    ident: String,
-    path: String,
-    line: u32,
+fn open_files<'a>(root: &Path, budget: &ScanBudget<'a>) -> Option<Evidence<'a>> {
+    Evidence::open(
+        root,
+        budget.token(),
+        ReadLimits { files: MAX_FILES, file_bytes: MAX_DOC_BYTES, total_bytes: 8 * MAX_DOC_BYTES },
+    )
+    .ok()
+}
+
+/// The proposal document, its text and the lines the agent observed of it.
+fn proposal(
+    files: &mut Evidence<'_>,
+    budget: &ScanBudget<'_>,
+    returned: &[Observation],
+) -> Option<(String, String, BTreeSet<u32>)> {
+    let doc = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
+    let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc).cloned().collect();
+    let text = files.load(&doc).ok()??;
+    budget.charge_bytes(text.len()).ok()?;
+    let seen = generated::observed_lines(&text, &observed)?;
+    Some((doc, text, seen))
+}
+
+fn cited(root: &Path, returned: &[Observation], budget: &ScanBudget<'_>) -> Option<Cited> {
+    let mut files = open_files(root, budget)?;
+    let (doc, text, seen) = proposal(&mut files, budget, returned)?;
+    extract(&doc, &text, &seen, budget)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Lookup {
+    Found { path: String, line: u32 },
+    NoImplementation,
+}
+
+enum Site {
+    Found(String, u32),
+    NoImplementation,
+    Omitted,
+}
+
+#[derive(Clone)]
+struct Shared {
+    root: PathBuf,
+    style: CitationStyle,
+    prefix: bool,
+    limit: usize,
+    returned: Vec<Observation>,
+    cited: Cited,
+    candidates: Vec<(String, Vec<String>)>,
 }
 
 struct Resolved {
-    worktree: PathBuf,
-    text: String,
-    /// Invariant identifiers still to look up, at most `MAX_LOOKUPS`.
+    /// Invariant names still to look up, at most `MAX_LOOKUPS`.
     identifiers: Vec<String>,
+    fact: VerifiedFact,
 }
 
-struct Request<'a> {
-    root: &'a Path,
-    wiki: bool,
-    prefix: bool,
-    returned: &'a [Observation],
-    cited: &'a Cited,
-    candidates: &'a [(String, Vec<String>)],
-    defs: &'a [Def],
-}
-
-fn load<'m>(
-    tree: &mut Tree<'_>,
-    docs: &'m mut BTreeMap<String, Option<Parsed>>,
+/// Reads and parses a document once; `None` refuses the whole resolution.
+fn ensure(
+    files: &mut Evidence<'_>,
+    budget: &ScanBudget<'_>,
+    docs: &mut BTreeMap<String, Option<Parsed>>,
     path: &str,
-) -> Option<&'m Parsed> {
-    if !docs.contains_key(path) {
-        let parsed = if safe_path(path) && is_prose(path) {
-            tree.read(path, MAX_DOC_BYTES)
-                .map(|text| Parsed::new(&text))
-        } else {
-            None
-        };
-        docs.insert(path.to_owned(), parsed);
+) -> Option<()> {
+    if docs.contains_key(path) {
+        return Some(());
     }
-    docs.get(path)?.as_ref()
+    let parsed = if safe_path(path) && is_prose(path) {
+        match files.load(path).ok()? {
+            Some(text) => {
+                budget.charge_bytes(text.len()).ok()?;
+                Some(Parsed::new(&text, budget)?)
+            }
+            None => None,
+        }
+    } else {
+        None
+    };
+    docs.insert(path.to_owned(), parsed);
+    Some(())
 }
 
-fn resolve(request: &Request<'_>, cancel: &AtomicBool) -> Option<Resolved> {
-    let mut tree = Tree::new(request.root, cancel)?;
-    let cited = request.cited;
-    let doc_path = &cited.doc;
-    let observed: Vec<Observation> = request
-        .returned
-        .iter()
-        .filter(|o| o.path == *doc_path)
-        .cloned()
-        .collect();
-    let text = tree.read(doc_path, MAX_DOC_BYTES)?;
-    generated::observed_lines(&text, &observed)?;
-    let mut docs = BTreeMap::from([(doc_path.clone(), Some(Parsed::new(&text)))]);
+fn cite(path: &str, line: u32, style: CitationStyle) -> Option<Guarded<String>> {
+    render_citation(path, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), style)
+}
+
+/// A canonical decision identifier (`ADR 0028`, `Decision A14`): the fixed kind word, then its
+/// number as a guarded value.
+fn push_id(out: &mut FactText, id: &str) -> Option<()> {
+    let (kind, number) = id.split_once(' ')?;
+    out.literal(match kind {
+        "ADR" => "ADR ",
+        "Decision" => "Decision ",
+        _ => return None,
+    })?;
+    out.push(&render_token(TokenKind::Value, number)?)
+}
+
+fn write_row(out: &mut FactText, row: &Row, sites: &[(String, Site)], style: CitationStyle) -> Option<()> {
+    out.literal("\n- ")?;
+    match &row.label {
+        Label::Decision(id) => push_id(out, id)?,
+        Label::File => out.push(&render_token(TokenKind::Path, &row.path)?)?,
+    }
+    out.literal(" ")?;
+    out.push(&cite(&row.path, row.line, style)?)?;
+    out.literal(": ")?;
+    match row.status {
+        Some((at, Status::Superseded)) => {
+            out.literal("superseded")?;
+            if let Some(by) = &row.superseded_by {
+                out.literal(" by ")?;
+                push_id(out, by)?;
+            }
+            out.literal(" (marker ")?;
+            out.push(&cite(&row.path, at, style)?)?;
+            out.literal("), so it cannot block")?;
+        }
+        Some((at, status)) => {
+            out.literal(status.word())?;
+            out.literal(" (marker ")?;
+            out.push(&cite(&row.path, at, style)?)?;
+            out.literal(")")?;
+        }
+        None => out.literal("no status marker")?,
+    }
+    if let Some(at) = row.open {
+        out.literal("; inside open questions (")?;
+        out.push(&cite(&row.path, at, style)?)?;
+        out.literal(")")?;
+    }
+    if row.governing() {
+        for (at, kind) in &row.exceptions {
+            out.literal(match kind {
+                Exception::Proposed => "\n  proposed exception at ",
+                Exception::Granted => "\n  accepted exception at ",
+            })?;
+            out.push(&cite(&row.path, *at, style)?)?;
+        }
+        for (at, name) in &row.invariants {
+            let Some((_, site)) = sites.iter().find(|(known, _)| known == name) else { continue };
+            if matches!(site, Site::Omitted) {
+                continue;
+            }
+            out.literal("\n  invariant ")?;
+            out.push(&cite(&row.path, *at, style)?)?;
+            out.literal(" names `")?;
+            out.push(&render_token(TokenKind::Identifier, name)?)?;
+            match site {
+                Site::Found(path, line) => {
+                    out.literal("`; implementation ")?;
+                    out.push(&cite(path, *line, style)?)?;
+                }
+                _ => out.literal("`; no implementation found")?,
+            }
+        }
+    }
+    Some(())
+}
+
+/// Resolves the cited decisions against the working folder. Every read goes through one evidence
+/// set that is verified again before the fact is returned.
+fn resolve(shared: &Shared, lookups: &[(String, Lookup)], budget: &ScanBudget<'_>) -> Option<Resolved> {
+    let mut files = open_files(&shared.root, budget)?;
+    let (doc_path, text, seen) = proposal(&mut files, budget, &shared.returned)?;
+    if doc_path != shared.cited.doc || extract(&doc_path, &text, &seen, budget)? != shared.cited {
+        return None;
+    }
+    let mut docs = BTreeMap::from([(doc_path.clone(), Some(Parsed::new(&text, budget)?))]);
+    let cited = &shared.cited;
     let mut rows: Vec<Row> = Vec::new();
-    let mut unresolved: Vec<String> = Vec::new();
+    let mut unresolved: Vec<(bool, String)> = Vec::new();
     for id in &cited.ids {
-        let mut paths: Vec<String> = request
+        let mut paths: Vec<String> = shared
             .candidates
             .iter()
             .find(|(known, _)| known == id)
@@ -483,155 +631,137 @@ fn resolve(request: &Request<'_>, cancel: &AtomicBool) -> Option<Resolved> {
             .unwrap_or_default();
         paths.truncate(MAX_CANDIDATES);
         paths.push(doc_path.clone());
-        let mut best: Option<Row> = None;
-        'search: for path in paths
-            .iter()
-            .enumerate()
-            .filter(|(n, p)| !paths[..*n].contains(p))
-            .map(|(_, p)| p)
-        {
-            let Some(parsed) = load(&mut tree, &mut docs, path) else {
-                continue;
-            };
-            for (line, level, named) in &parsed.anchors {
-                if !named.contains(id) {
-                    continue;
-                }
-                let row = row_of(parsed, path, id.clone(), *line, *level);
-                let marked = row.status.is_some();
-                if marked || best.is_none() {
-                    best = Some(row);
-                }
-                if marked {
-                    break 'search;
+        let mut unique: Vec<String> = Vec::new();
+        for path in paths {
+            if !unique.contains(&path) {
+                unique.push(path);
+            }
+        }
+        let (mut marked, mut unmarked) = (Vec::new(), Vec::new());
+        for path in &unique {
+            ensure(&mut files, budget, &mut docs, path)?;
+            let Some(parsed) = docs.get(path.as_str()).and_then(Option::as_ref) else { continue };
+            for anchor in budget.iter(parsed.anchors.iter()) {
+                let (line, level, named) = anchor.ok()?;
+                if named.contains(id) {
+                    let row = row_of(parsed, path, Label::Decision(id.clone()), *line, *level);
+                    if row.status.is_some() { marked.push(row) } else { unmarked.push(row) }
                 }
             }
         }
-        match best {
-            Some(row) => rows.push(row),
-            None => unresolved.push(id.clone()),
+        // Two marked definitions compete; the first one is not chosen over the other.
+        match (marked.len(), unmarked.into_iter().next()) {
+            (1, _) => rows.extend(marked),
+            (0, Some(row)) => rows.push(row),
+            _ => unresolved.push((false, id.clone())),
         }
     }
-    for path in &cited.links {
-        let Some(parsed) = load(&mut tree, &mut docs, path) else {
-            unresolved.push(path.clone());
+    for link in &cited.links {
+        ensure(&mut files, budget, &mut docs, &link.path)?;
+        let Some(parsed) = docs.get(link.path.as_str()).and_then(Option::as_ref) else {
+            unresolved.push((true, link.path.clone()));
             continue;
         };
-        let line = parsed.headings.first().map_or(1, |(at, _)| *at);
-        rows.push(row_of(parsed, path, path.clone(), line, None));
+        let target = match &link.fragment {
+            Some(fragment) => {
+                let hits: Vec<usize> =
+                    parsed.slugs.iter().enumerate().filter(|(_, slug)| *slug == fragment).map(|(n, _)| n).collect();
+                match hits.as_slice() {
+                    [n] => Some((parsed.headings[*n].0, Some(parsed.headings[*n].1))),
+                    _ => None,
+                }
+            }
+            None if parsed.anchors.len() > 1 => None,
+            None => Some((parsed.headings.first().map_or(1, |(at, _)| *at), None)),
+        };
+        match target {
+            Some((line, level)) => rows.push(row_of(parsed, &link.path, Label::File, line, level)),
+            None => unresolved.push((true, link.path.clone())),
+        }
     }
-    if rows.is_empty() || rows.iter().all(|row| row.status.is_none()) || tree.over {
+    if rows.is_empty() || rows.iter().all(|row| row.status.is_none()) {
         return None;
     }
     let mut identifiers: Vec<String> = Vec::new();
-    for name in rows
-        .iter()
-        .filter(|row| row.governing())
-        .flat_map(|row| row.invariants.iter().map(|(_, name)| name))
-    {
+    for name in rows.iter().filter(|row| row.governing()).flat_map(|row| row.invariants.iter().map(|(_, name)| name)) {
         if !identifiers.contains(name) && identifiers.len() < MAX_LOOKUPS {
             identifiers.push(name.clone());
         }
     }
-    let mut sites: Vec<(String, String, u32)> = Vec::new();
-    for def in request.defs {
-        let Some(text) = tree.read(&def.path, MAX_DOC_BYTES) else {
-            continue;
+    let mut sites: Vec<(String, Site)> = Vec::new();
+    for name in &identifiers {
+        let site = match lookups.iter().find(|(known, _)| known == name) {
+            Some((_, Lookup::NoImplementation)) => Site::NoImplementation,
+            Some((_, Lookup::Found { path, line })) => {
+                // The indexed line must still be a real definition of the name in the working file.
+                let held = if safe_path(path) && !is_prose(path) {
+                    match files.load(path).ok()? {
+                        Some(source) => {
+                            budget.charge_bytes(source.len()).ok()?;
+                            (*line as usize)
+                                .checked_sub(1)
+                                .and_then(|at| source.lines().nth(at))
+                                .is_some_and(|text| defines(text, name))
+                        }
+                        None => false,
+                    }
+                } else {
+                    false
+                };
+                if held { Site::Found(path.clone(), *line) } else { Site::Omitted }
+            }
+            None => Site::Omitted,
         };
-        let name = lookup_name(&def.ident).to_ascii_lowercase();
-        let first = (def.line as usize).saturating_sub(1);
-        let near = text.lines().skip(first).take(2);
-        if def.line > 0 && near.into_iter().any(|line| has_term(line, &name)) {
-            sites.push((def.ident.clone(), def.path.clone(), def.line));
-        }
+        sites.push((name.clone(), site));
     }
-    let mut files: Vec<&str> = docs
-        .iter()
-        .filter(|(_, parsed)| parsed.is_some())
-        .map(|(path, _)| path.as_str())
-        .collect();
-    files.extend(sites.iter().map(|(_, path, _)| path.as_str()));
-    if !tree.current(&files) {
+    let style = shared.style;
+    let kept: Vec<&Row> =
+        rows.iter().filter(|row| write_row(&mut FactText::new(shared.limit), row, &sites, style).is_some()).collect();
+    if kept.is_empty() {
         return None;
     }
-    let worktree = std::fs::canonicalize(request.root).ok()?;
-    let (wiki, prefix) = (request.wiki, request.prefix);
-    let p = |path: &str, line: u32| {
-        if wiki {
-            format!("[[{path}]]:{line}")
-        } else {
-            format!("`{path}:{line}`")
-        }
-    };
-    let label = match (prefix, head_commit(&worktree)) {
-        (true, Some(commit)) => format!(" (AIRK, working copy at commit {commit})"),
-        (true, None) => " (AIRK, read from the working folder)".to_owned(),
-        (false, Some(commit)) => format!(" (commit {commit})"),
-        (false, None) => String::new(),
-    };
-    let mut text = format!(
-        "Decisions cited by the proposal{label}: {} resolved.",
-        rows.len()
-    );
-    for row in &rows {
-        text.push_str(&format!("\n- {} {}: ", row.label, p(&row.path, row.line)));
-        match row.status {
-            Some((at, Status::Superseded)) => {
-                let by = row
-                    .superseded_by
-                    .as_ref()
-                    .map(|id| format!(" by {id}"))
-                    .unwrap_or_default();
-                text.push_str(&format!(
-                    "superseded{by} (marker {}), so it cannot block",
-                    p(&row.path, at)
-                ));
-            }
-            Some((at, status)) => {
-                text.push_str(&format!("{} (marker {})", status.word(), p(&row.path, at)))
-            }
-            None => text.push_str("no status marker"),
-        }
-        if let Some(at) = row.open {
-            text.push_str(&format!("; inside open questions ({})", p(&row.path, at)));
-        }
-        if row.governing() {
-            for (at, proposed) in &row.exceptions {
-                let kind = if *proposed { "proposed" } else { "accepted" };
-                text.push_str(&format!("\n  {kind} exception at {}", p(&row.path, *at)));
-            }
-            for (at, name) in &row.invariants {
-                if !identifiers.contains(name) {
-                    continue;
-                }
-                match sites.iter().find(|(known, ..)| known == name) {
-                    Some((_, path, line)) => text.push_str(&format!(
-                        "\n  invariant {} names `{name}`; implementation {}",
-                        p(&row.path, *at),
-                        p(path, *line)
-                    )),
-                    None => text.push_str(&format!(
-                        "\n  invariant {} names `{name}`; no implementation found",
-                        p(&row.path, *at)
-                    )),
-                }
-            }
-        }
+    let mut out = FactText::new(shared.limit);
+    out.literal("Decisions cited by the proposal")?;
+    if shared.prefix {
+        out.literal(" (AIRK, read from the working folder)")?;
     }
-    if !unresolved.is_empty() {
-        text.push_str(&format!("\nNot resolved: {}.", unresolved.join(", ")));
+    out.literal(": ")?;
+    out.push(&render_token(TokenKind::Value, &kept.len().to_string())?)?;
+    out.literal(" resolved.")?;
+    for row in &kept {
+        write_row(&mut out, row, &sites, style)?;
     }
-    if cited.more > 0 {
-        text.push_str(&format!(
-            "\n{} further citations not examined (limit {MAX_DECISIONS}).",
-            cited.more
-        ));
+    // Unresolved links are guarded paths; unresolved identifiers keep their fixed kind word and a
+    // guarded number. Names that fail their guard are left out, as before.
+    let names: Vec<&(bool, String)> = unresolved
+        .iter()
+        .filter(|(path, name)| {
+            if *path {
+                render_token(TokenKind::Path, name).is_some()
+            } else {
+                push_id(&mut FactText::new(shared.limit), name).is_some()
+            }
+        })
+        .collect();
+    if !names.is_empty() {
+        out.literal("\nNot resolved: ")?;
+        for (index, (path, name)) in names.iter().enumerate() {
+            if index > 0 {
+                out.literal(", ")?;
+            }
+            if *path {
+                out.push(&render_token(TokenKind::Path, name)?)?;
+            } else {
+                push_id(&mut out, name)?;
+            }
+        }
+        out.literal(".")?;
     }
-    Some(Resolved {
-        worktree,
-        text,
-        identifiers,
-    })
+    if cited.more {
+        out.literal("\nFurther citations were not examined (limit six).")?;
+    }
+    let fact = out.finish(files.verify_cited(&shared.root)?)?;
+    Some(Resolved { identifiers, fact })
 }
 
 /// Markdown files returned for one search, at most `MAX_CANDIDATES`.
@@ -652,26 +782,33 @@ pub(super) fn indexed_markdown(reply: &Value) -> Vec<String> {
     found
 }
 
-/// The first non-test definition of a name in a definition search reply.
-fn indexed_definition(reply: &Value) -> Option<(String, u32)> {
-    reply.get("results")?.as_array()?.iter().find_map(|item| {
+/// The unique non-test definition of a name in a definition search reply. `None` omits the name:
+/// a full result page, several definitions or an unreadable hit make the owner ambiguous.
+fn lookup_of(reply: &Value) -> Option<Lookup> {
+    let results = reply.get("results")?.as_array()?;
+    if results.len() >= DEFINITION_LIMIT {
+        return None;
+    }
+    let mut found = None;
+    for item in results {
+        if item.get("kind").and_then(Value::as_str) != Some("definition")
+            || item.get("role").and_then(Value::as_str) == Some("test")
+        {
+            continue;
+        }
         let path = item.get("path")?.as_str()?;
         let line = u32::try_from(item.get("line")?.as_u64()?).ok()?;
-        (item.get("kind")?.as_str()? == "definition"
-            && item.get("role").and_then(Value::as_str) != Some("test")
-            && !is_prose(path)
-            && safe_path(path))
-        .then(|| (path.to_owned(), line))
-    })
+        if found.replace(Lookup::Found { path: path.to_owned(), line }).is_some() {
+            return None;
+        }
+    }
+    Some(found.unwrap_or(Lookup::NoImplementation))
 }
 
-/// Whether this event may start a proposal review: the switch, an open request and a prose read.
-fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]) -> bool {
-    settings.fact_proposal_decisions
-        && requested
-        && returned
-            .iter()
-            .any(|o| is_prose(&o.path) && safe_path(&o.path))
+/// Whether this event may start a proposal review: the switch and a prose read. The open request
+/// is the installed `ProposalCheck` slot.
+fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
+    settings.fact_proposal_decisions && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
 }
 
 /// One bounded index search. `None` means the window closed or the read failed.
@@ -699,6 +836,16 @@ pub(super) async fn find(
     Some(tool_reply(&response, FIND_SCHEMA))
 }
 
+async fn pass(job: &mut Resolution, shared: &Shared, lookups: Vec<(String, Lookup)>) -> Option<Resolved> {
+    let shared = shared.clone();
+    job.blocking(ScanLimits { matches: SCAN_MATCHES, bytes: SCAN_BYTES }, move |budget| {
+        resolve(&shared, &lookups, budget)
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
 pub(in crate::service_runtime::agent_hooks) async fn after_read(
     cx: &Context<'_>,
     index: &str,
@@ -707,113 +854,74 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     deadline: Instant,
 ) -> Option<anyhow::Result<HookReply>> {
     let ticket = cx.ticket.as_ref()?;
-    {
+    let slot_id = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        let requested = hooks.sessions.proposal_check(cx.key, root);
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket)
-            || !admitted(cx.s, requested, returned)
-        {
+        let slot = hooks.sessions.task_slot(cx.key, TaskKind::ProposalCheck, root)?;
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, returned) {
             return None;
         }
-    }
-    let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    let late = || Some(Ok(HookReply::nothing(HookReason::Late)));
-    let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    if Instant::now() >= deadline {
-        return late();
-    }
-    let session = format!("{:?}", cx.key);
-    let (root_path, observed) = (Path::new(root).to_owned(), returned.to_vec());
-    let cited = match generated::run(&gate, session.clone(), deadline, {
-        let (root_path, observed) = (root_path.clone(), observed.clone());
-        move |cancel| cited(&root_path, &observed, cancel)
-    })
-    .await
-    {
-        generated::Run::Done(Some(cited)) => cited,
-        generated::Run::Late => return late(),
-        _ => return nothing(),
+        slot.id
     };
+    let gate = generated::gate_of(&cx.state.agent_hooks)?;
+    let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+        return nothing();
+    };
+    let cutoff = job.deadline();
+    let root_path = Path::new(root).to_owned();
+    let observed = returned.to_vec();
+    let found = {
+        let (root_path, observed) = (root_path.clone(), observed.clone());
+        job.blocking(ScanLimits { matches: SCAN_MATCHES, bytes: SCAN_BYTES }, move |budget| {
+            cited(&root_path, &observed, budget)
+        })
+        .await
+    };
+    let Ok(Some(cited)) = found else { return nothing() };
+    // A search that fails or runs out of time is not the same as one that finds nothing.
     let mut candidates = Vec::new();
     for id in &cited.ids {
-        let Some(reply) = find(cx, index, id, "text", SEARCH_LIMIT, deadline).await else {
-            return late();
+        let Ok(Some(Some(reply))) = job.search(find(cx, index, id, "text", SEARCH_LIMIT, cutoff)).await else {
+            return nothing();
         };
-        candidates.push((
-            id.clone(),
-            reply
-                .map(|reply| indexed_markdown(&reply))
-                .unwrap_or_default(),
-        ));
+        candidates.push((id.clone(), indexed_markdown(&reply)));
     }
-    let wording = (cx.wording.wiki, cx.wording.prefix);
-    let pass = |defs: Vec<Def>| {
-        let (root_path, observed, cited) = (root_path.clone(), observed.clone(), cited.clone());
-        let candidates = candidates.clone();
-        let gate = gate.clone();
-        let session = session.clone();
-        async move {
-            generated::run(&gate, session, deadline, move |cancel| {
-                resolve(
-                    &Request {
-                        root: &root_path,
-                        wiki: wording.0,
-                        prefix: wording.1,
-                        returned: &observed,
-                        cited: &cited,
-                        candidates: &candidates,
-                        defs: &defs,
-                    },
-                    cancel,
-                )
-            })
-            .await
-        }
+    let shared = Shared {
+        root: root_path,
+        style: if cx.wording.wiki { CitationStyle::Wiki } else { CitationStyle::Code },
+        prefix: cx.wording.prefix,
+        limit: cx.wording.max_bytes,
+        returned: observed,
+        cited,
+        candidates,
     };
-    let first = match pass(Vec::new()).await {
-        generated::Run::Done(Some(first)) => first,
-        generated::Run::Late => return late(),
-        _ => return nothing(),
-    };
-    let mut defs = Vec::new();
-    for ident in &first.identifiers {
-        let Some(reply) = find(cx, index, lookup_name(ident), "definition", 4, deadline).await
-        else {
-            return late();
-        };
-        if let Some((path, line)) = reply.as_ref().and_then(indexed_definition) {
-            defs.push(Def {
-                ident: ident.clone(),
-                path,
-                line,
-            });
-        }
-    }
-    let prepared = if defs.is_empty() {
-        first
+    let Some(first) = pass(&mut job, &shared, Vec::new()).await else { return nothing() };
+    let prepared = if first.identifiers.is_empty() {
+        first.fact
     } else {
-        match pass(defs).await {
-            generated::Run::Done(Some(done)) => done,
-            generated::Run::Late => return late(),
-            _ => return nothing(),
+        let mut lookups = Vec::new();
+        for name in &first.identifiers {
+            let Ok(Some(Some(reply))) =
+                job.search(find(cx, index, name, "definition", DEFINITION_LIMIT, cutoff)).await
+            else {
+                return nothing();
+            };
+            if let Some(lookup) = lookup_of(&reply) {
+                lookups.push((name.clone(), lookup));
+            }
         }
+        let Some(second) = pass(&mut job, &shared, lookups).await else { return nothing() };
+        second.fact
     };
     let digest = framed_digest(
-        b"proposal-decisions/1",
-        &[
-            index.as_bytes(),
-            prepared.worktree.as_os_str().as_encoded_bytes(),
-            prepared.text.as_bytes(),
-        ],
+        b"proposal-decisions/2",
+        &[index.as_bytes(), prepared.root().as_os_str().as_encoded_bytes(), prepared.text().as_bytes()],
     );
     let fact = format!("proposals:{digest}");
-    Some(Ok(admit_legacy_after_read(
-        cx,
-        &fact,
-        prepared.text,
-        deadline,
-        |sessions| sessions.proposal_check(cx.key, root),
-    )))
+    let reply = admit_after_read(cx, &fact, prepared, cutoff, |sessions| {
+        sessions.task_slot(cx.key, TaskKind::ProposalCheck, root).is_some_and(|slot| slot.id == slot_id)
+    });
+    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
 }
 
 #[cfg(test)]
