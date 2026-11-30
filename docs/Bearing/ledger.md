@@ -808,3 +808,5 @@ The coordinator checked `rust-toolchain.toml`. Report: `artifacts/bearing/return
 - **Rollout order:** none prescribed ("upgrade in any order", `migrating-to-v7.md:9-11`). `EnableWireV2=false` is the only phasing control.
 
 The coordinator checked the any-order text. Report: `artifacts/bearing/returns/N4-fixture-copilot-1.report.md` (`0F96B646…`).
+
+**Dispatch — N11-fixture-copilot-1.** Copilot, dispatch `ctx_0f9921d45dfd`. Field-documentation fixture: omitted, null and default behavior, a change between versions, and a documented claim to check.
