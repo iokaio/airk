@@ -9,10 +9,9 @@
 //! value in a `.bind(...)`, `serde_json::to_*`, a log macro, `fs::write` or `.write_all`) is reached
 //! when one of its arguments carries the field, either directly or through the single write of a
 //! local. More than one reaching write, a whole-struct value in a local or an unlisted method on a
-//! carried local refuses the fact. A redaction is established only for a known digest call directly
-//! in the sink argument; any other call named like a redaction is reported as a candidate whose
-//! effect is not established. A serde skip on the field applies only to `serde_json` serializing the
-//! whole typed parameter. Output is built only from guarded tokens and verified citations.
+//! carried local refuses the fact. A sink reports raw input when the trace finds one. Candidate
+//! transforms and whole-struct serialization have an unestablished effect. Output is built only
+//! from guarded tokens and verified citations.
 
 #[cfg(test)]
 mod tests;
@@ -36,7 +35,6 @@ use airk_core::identity::{RevisionToken, framed_digest};
 use serde_json::{Map, json};
 use sha2::{Digest, Sha256};
 use std::{
-    cell::RefCell,
     collections::{BTreeMap, BTreeSet},
     path::Path,
 };
@@ -57,18 +55,10 @@ const MAX_TOTAL_BYTES: u64 = 512 * 1024;
 const MAX_DEPTH: usize = 4;
 /// Sinks rendered; the rest are counted.
 const MAX_SINKS: usize = 8;
-/// Other redaction-named calls rendered for each sink; the rest are counted.
-const MAX_OTHER: usize = 3;
 /// Token visits, occurrence evaluations and candidate sinks charged to one resolution.
 const MAX_WORK: usize = 400_000;
 /// Calls named like these are candidate transforms only; their effect is not established.
 const REDACTION_CUES: [&str; 4] = ["redact", "mask", "hash", "digest"];
-/// Closed digest forms that establish a redaction when they wrap the field in the sink argument.
-const KNOWN_DIGESTS: [(&str, &str); 3] = [
-    ("Sha256", "digest"),
-    ("Sha512", "digest"),
-    ("blake3", "hash"),
-];
 /// Methods on a carried local that neither change it nor move it elsewhere.
 const READ_ONLY_METHODS: [&str; 12] = [
     "len", "is_empty", "as_str", "as_bytes", "as_ref", "clone", "to_string", "to_owned", "trim",
@@ -140,23 +130,11 @@ struct Declaration {
     /// The struct's full path: crate, modules and the type name.
     full: Vec<String>,
     line: u32,
-    /// `#[serde(skip)]` or `#[serde(skip_serializing)]` on the field.
-    serde_skip: Option<u32>,
 }
 
-fn serde_skip(tokens: &[Token<'_>], start: usize, end: usize) -> bool {
-    tokens.get(start).is_some_and(|t| t.text == "serde")
-        && tokens.get(start + 1).is_some_and(|t| t.text == "(")
-        && tokens.get(start + 2..end).is_some_and(|inner| {
-            inner
-                .iter()
-                .any(|t| t.kind == Kind::Word && matches!(t.text, "skip" | "skip_serializing"))
-        })
-}
-
-/// Struct fields named like `field` (in its type when named): the type, the line, any skip and
-/// whether the struct sits at the file's top level.
-fn declarations(tokens: &[Token<'_>], field: &Field) -> Vec<(String, u32, Option<u32>, bool)> {
+/// Struct fields named like `field` (in its type when named): the type, the line and whether the
+/// struct sits at the file's top level.
+fn declarations(tokens: &[Token<'_>], field: &Field) -> Vec<(String, u32, bool)> {
     let mut found = Vec::new();
     for (i, token) in tokens.iter().enumerate() {
         if token.kind != Kind::Word || token.text != "struct" || token.opaque {
@@ -179,24 +157,18 @@ fn declarations(tokens: &[Token<'_>], field: &Field) -> Vec<(String, u32, Option
             continue;
         }
         let end = tokens[j].close;
-        let (mut at, mut skip) = (j + 1, None);
+        let mut at = j + 1;
         while at < end {
             let t = &tokens[at];
             if t.text == "#" && tokens.get(at + 1).is_some_and(|n| n.text == "[") {
-                let close = tokens[at + 1].close;
-                if serde_skip(tokens, at + 2, close) {
-                    skip = Some(t.line);
-                }
-                at = close + 1;
+                at = tokens[at + 1].close + 1;
                 continue;
             }
-            if t.text == "," {
-                skip = None;
-            } else if t.kind == Kind::Word
+            if t.kind == Kind::Word
                 && t.text == field.name
                 && tokens.get(at + 1).is_some_and(|n| n.text == ":")
             {
-                found.push((name.text.to_owned(), t.line, skip, token.parent.is_none()));
+                found.push((name.text.to_owned(), t.line, token.parent.is_none()));
             }
             at = t.close.max(at) + 1;
         }
@@ -238,7 +210,7 @@ fn prepare(
         let lines = generated::observed_lines(&content, &observed)?;
         let tokens = syntax::lex(&content, budget.token().flag())?;
         budget.charge_matches(tokens.len()).ok()?;
-        for (ty, line, serde_skip, top) in declarations(&tokens, field) {
+        for (ty, line, top) in declarations(&tokens, field) {
             if lines.contains(&line) {
                 found.push((
                     Declaration {
@@ -247,7 +219,6 @@ fn prepare(
                         full: Vec::new(),
                         ty,
                         line,
-                        serde_skip,
                     },
                     top,
                 ));
@@ -348,11 +319,11 @@ struct Site {
 }
 
 /// What a value reaching a sink carries.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Carry {
     No,
-    /// The field, after calls named like a redaction: (call token, established digest).
-    Redacted(BTreeSet<(usize, bool)>),
+    /// The field may reach the sink, with the effect of the operation unestablished.
+    NotEstablished,
     Raw,
     /// Provenance the tracer cannot settle; the whole fact is refused.
     Unknown,
@@ -364,10 +335,7 @@ impl Carry {
             (Carry::Unknown, _) | (_, Carry::Unknown) => Carry::Unknown,
             (Carry::Raw, _) | (_, Carry::Raw) => Carry::Raw,
             (Carry::No, other) | (other, Carry::No) => other,
-            (Carry::Redacted(mut a), Carry::Redacted(b)) => {
-                a.extend(b);
-                Carry::Redacted(a)
-            }
+            (Carry::NotEstablished, Carry::NotEstablished) => Carry::NotEstablished,
         }
     }
 }
@@ -388,22 +356,17 @@ struct Sink {
     /// The sink's call token, so two calls on one line stay distinct.
     token: usize,
     kind: SinkKind,
-    /// `serde_json` serialized the whole struct; with a serde skip it does not carry the field.
+    /// The serialization call receives the whole typed parameter.
     whole: bool,
     reader: String,
     reader_at: Site,
-    /// Calls named like a redaction on every reaching path, with whether each is an established
-    /// digest directly in the sink argument; empty for a raw sink.
-    on_path: Vec<(Site, bool)>,
-    /// Calls named like a redaction in a value that reaches the sink raw by another branch.
-    branch: Vec<Site>,
+    raw: bool,
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
 struct Trace {
     readers: usize,
     sinks: Vec<Sink>,
-    redactions: BTreeSet<Site>,
 }
 
 const LOG_MACROS: [&str; 10] = [
@@ -697,32 +660,23 @@ impl<'a> Rust<'_, 'a> {
             && !(i > 0 && self.word(i - 1) == Some("fn"))
     }
 
-    /// A closed digest form such as `Sha256::digest(`.
-    fn known_digest(&self, call: usize) -> bool {
-        call >= 2
-            && self.punct(call - 1, "::")
-            && KNOWN_DIGESTS
-                .iter()
-                .any(|(path, name)| self.word(call - 2) == Some(path) && self.word(call) == Some(name))
-    }
-
     /// A redaction-shaped call enclosing `occurrence` within `from..`, or a method call on its
     /// value expression (`value.field.mask()`), whose result is the value used.
-    fn redaction_around(&self, occurrence: usize, from: usize) -> Option<usize> {
+    fn has_candidate_transform(&self, occurrence: usize, from: usize) -> bool {
         let mut at = occurrence;
         while let Some(parent) = self.tokens[at].parent {
             if parent < from {
                 break;
             }
             if self.punct(parent, "(") && parent > 0 && self.redaction_call(parent - 1) {
-                return Some(parent - 1);
+                return true;
             }
             at = parent;
         }
         let mut tail = occurrence + 1;
         while self.punct(tail, ".") && self.word(tail + 1).is_some() {
             if self.redaction_call(tail + 1) {
-                return Some(tail + 1);
+                return true;
             }
             tail = if self.punct(tail + 2, "(") {
                 self.next(tail + 2)
@@ -730,7 +684,7 @@ impl<'a> Rust<'_, 'a> {
                 tail + 2
             };
         }
-        None
+        false
     }
 
     /// The end of the statement or expression that starts after `from` in `from`'s parent.
@@ -801,8 +755,6 @@ struct Walk<'r, 't, 'a> {
     reader: &'r Reader<'a>,
     field: &'r str,
     budget: &'r ScanBudget<'r>,
-    /// Calls named like a redaction met while tracing the current sink.
-    seen: RefCell<BTreeSet<usize>>,
 }
 
 impl Walk<'_, '_, '_> {
@@ -880,12 +832,10 @@ impl Walk<'_, '_, '_> {
         self.budget.charge_matches(1)?;
         let rust = self.rust;
         if self.is_read(i) {
-            return Ok(match rust.redaction_around(i, from) {
-                Some(call) => {
-                    self.seen.borrow_mut().insert(call);
-                    Carry::Redacted(BTreeSet::from([(call, depth == 0 && rust.known_digest(call))]))
-                }
-                None => Carry::Raw,
+            return Ok(if rust.has_candidate_transform(i, from) {
+                Carry::NotEstablished
+            } else {
+                Carry::Raw
             });
         }
         let Some(name) = self.local(i) else {
@@ -917,16 +867,11 @@ impl Walk<'_, '_, '_> {
         let mut carry = Carry::No;
         for j in start..end {
             if self.is_read(j) || self.local(j).is_some_and(|n| n != name) {
-                let value = match rust.redaction_around(j, start) {
-                    Some(call) => {
-                        self.seen.borrow_mut().insert(call);
-                        match self.carried(j, start, depth + 1)? {
-                            Carry::No => Carry::No,
-                            Carry::Unknown => Carry::Unknown,
-                            _ => Carry::Redacted(BTreeSet::from([(call, false)])),
-                        }
-                    }
-                    None => self.carried(j, start, depth + 1)?,
+                let value = self.carried(j, start, depth + 1)?;
+                let value = if value == Carry::Raw && rust.has_candidate_transform(j, start) {
+                    Carry::NotEstablished
+                } else {
+                    value
                 };
                 carry = carry.combine(value);
             }
@@ -1247,17 +1192,6 @@ fn trace(
         lexed.insert(path.as_str(), tokens);
     }
     let mut result = Trace::default();
-    for (path, tokens) in &lexed {
-        let rust = Rust { tokens };
-        for i in 0..tokens.len() {
-            if rust.redaction_call(i) {
-                result.redactions.insert(Site {
-                    path: (*path).to_owned(),
-                    line: rust.line(i),
-                });
-            }
-        }
-    }
     for entry in budget.iter(&uses.functions) {
         let function = entry.ok()?;
         let tokens = lexed.get(function.path.as_str())?;
@@ -1284,7 +1218,6 @@ fn trace(
             reader: &reader,
             field: &field.name,
             budget,
-            seen: RefCell::new(BTreeSet::new()),
         };
         let reader_at = Site {
             path: function.path.clone(),
@@ -1306,16 +1239,12 @@ fn trace(
                 continue;
             };
             budget.charge_matches(1).ok()?;
-            walk.seen.borrow_mut().clear();
             let whole = matches!(kind, SinkKind::Serialize(_))
                 && ranges.len() == 1
                 && whole_argument(&rust, ranges[0], &reader.receivers);
             let carry = if whole {
-                if declaration.serde_skip.is_some() {
-                    Carry::No
-                } else {
-                    Carry::Raw
-                }
+                // A whole argument leaves the selected field's serialization unsettled.
+                Carry::NotEstablished
             } else {
                 let mut carry = Carry::No;
                 for range in &ranges {
@@ -1326,41 +1255,20 @@ fn trace(
             if carry == Carry::Unknown {
                 return None;
             }
-            if carry == Carry::No && !(whole && declaration.serde_skip.is_some()) {
+            if carry == Carry::No {
                 continue;
             }
-            let site = |call: usize| Site {
-                path: function.path.clone(),
-                line: rust.line(call),
-            };
-            let on_path: Vec<(Site, bool)> = match &carry {
-                Carry::Redacted(calls) => calls
-                    .iter()
-                    .map(|&(call, established)| (site(call), established))
-                    .collect::<BTreeSet<_>>()
-                    .into_iter()
-                    .collect(),
-                _ => Vec::new(),
-            };
-            let on: BTreeSet<&Site> = on_path.iter().map(|(s, _)| s).collect();
-            let branch: Vec<Site> = walk
-                .seen
-                .borrow()
-                .iter()
-                .map(|&call| site(call))
-                .filter(|s| !on.contains(s))
-                .collect::<BTreeSet<_>>()
-                .into_iter()
-                .collect();
             result.sinks.push(Sink {
-                at: site(i),
+                at: Site {
+                    path: function.path.clone(),
+                    line: rust.line(i),
+                },
                 token: i,
                 kind,
                 whole,
                 reader: function.name.clone(),
                 reader_at: reader_at.clone(),
-                on_path,
-                branch,
+                raw: carry == Carry::Raw,
             });
         }
     }
@@ -1481,79 +1389,11 @@ fn render(
         text.literal(" (")?;
         cite(&mut text, &sink.reader_at, wiki)?;
         text.literal(").\n")?;
-        if sink.whole
-            && let Some(line) = declaration.serde_skip
-        {
-            text.literal("  The serde skip at ")?;
-            cite(
-                &mut text,
-                &Site {
-                    path: declaration.path.clone(),
-                    line,
-                },
-                wiki,
-            )?;
-            text.literal(" omits the field from this serde_json serialization.\n")?;
-            continue;
-        }
-        if sink.on_path.is_empty() {
-            text.literal("  On this path: no redaction on this path.\n")?;
-        } else if sink.on_path.iter().all(|(_, established)| *established) {
-            for (site, _) in &sink.on_path {
-                text.literal(
-                    "  On this path: every value reaching the sink passed the digest call at ",
-                )?;
-                cite(&mut text, site, wiki)?;
-                text.literal(".\n")?;
-            }
+        text.literal(if sink.raw {
+            "  On this path: raw.\n"
         } else {
-            for (site, _) in &sink.on_path {
-                text.literal("  On this path: a call named like a redaction at ")?;
-                cite(&mut text, site, wiki)?;
-                text.literal("; that it redacts the value is not established.\n")?;
-            }
-        }
-        if let Some(line) = declaration.serde_skip {
-            text.literal("  The serde skip at ")?;
-            cite(
-                &mut text,
-                &Site {
-                    path: declaration.path.clone(),
-                    line,
-                },
-                wiki,
-            )?;
-            text.literal(
-                " applies to serializing the whole struct only and does not cover this sink.\n",
-            )?;
-        }
-        for site in sink.branch.iter().take(MAX_OTHER) {
-            text.literal("  A call named like a redaction at ")?;
-            cite(&mut text, site, wiki)?;
-            text.literal(" is in another branch of a value that reaches this sink unredacted.\n")?;
-        }
-        let near: BTreeSet<&Site> = sink
-            .on_path
-            .iter()
-            .map(|(s, _)| s)
-            .chain(sink.branch.iter())
-            .collect();
-        let other: Vec<&Site> = traced
-            .redactions
-            .iter()
-            .filter(|site| !near.contains(site))
-            .collect();
-        for site in other.iter().take(MAX_OTHER) {
-            text.literal("  A call named like a redaction at ")?;
-            cite(&mut text, site, wiki)?;
-            text.literal(" is not on this sink's traced path.\n")?;
-        }
-        let more = other.len().saturating_sub(MAX_OTHER) + sink.branch.len().saturating_sub(MAX_OTHER);
-        if more > 0 {
-            text.literal("  ")?;
-            number(&mut text, more)?;
-            text.literal(" more call(s) named like a redaction are not listed.\n")?;
-        }
+            "  On this path: not established.\n"
+        })?;
     }
     if sinks.len() > MAX_SINKS {
         number(&mut text, sinks.len() - MAX_SINKS)?;
@@ -1569,7 +1409,7 @@ fn render(
         number(&mut text, uses.untraced)?;
         text.literal(" other use(s) outside Rust functions were not traced")?;
     }
-    text.literal("; a redaction is established only for a known digest call in the sink argument; calls into other functions, whole-body captures and retention after storage are not traced.")?;
+    text.literal("; calls into other functions, whole-body captures and retention after storage are not traced.")?;
     Some(text)
 }
 

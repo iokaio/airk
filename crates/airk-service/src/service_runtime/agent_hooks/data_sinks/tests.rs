@@ -57,10 +57,8 @@ pub fn capture_response(state: &State, body: &Value, redact: bool) {
 const POSITIVE: &str = "Data-handling path (completed read)
 Field: UploadRequest.body_base64 declared at `records/src/lib.rs:7`.
 Sink: SQL INSERT into audit_log at `service/src/capture.rs:10`, in capture_request (`service/src/capture.rs:3`).
-  On this path: no redaction on this path.
-  A call named like a redaction at `service/src/capture.rs:8` is in another branch of a value that reaches this sink unredacted.
-  A call named like a redaction at `service/src/capture.rs:22` is not on this sink's traced path.
-Condition: traced syntactically through 1 reading function(s) that the index's complete use list names, with receivers whose type path resolves to the struct; a redaction is established only for a known digest call in the sink argument; calls into other functions, whole-body captures and retention after storage are not traced.";
+  On this path: raw.
+Condition: traced syntactically through 1 reading function(s) that the index's complete use list names, with receivers whose type path resolves to the struct; calls into other functions, whole-body captures and retention after storage are not traced.";
 
 const PROMPT: &str =
     "Review whether `UploadRequest.body_base64` is redacted before it is stored in the audit table.";
@@ -255,7 +253,7 @@ fn data_sinks_disabled_switch_non_rust_reads_and_two_fields_are_not_eligible() {
 }
 
 #[test]
-fn data_sinks_keep_each_call_and_establish_only_a_direct_known_digest() {
+fn data_sinks_keep_each_call_and_leave_transforms_unestablished() {
     let text = audit_review(
         "req: &UploadRequest",
         "    tracing::info!(v = %mask(&req.body_base64)); tracing::info!(v = %req.body_base64);
@@ -265,10 +263,10 @@ fn data_sinks_keep_each_call_and_establish_only_a_direct_known_digest() {
     )
     .unwrap();
     for line in [
-        "Sink: log tracing::info! at `service/src/capture.rs:4` (call 1 of 2 on that line), in audit (`service/src/capture.rs:3`).\n  On this path: a call named like a redaction at `service/src/capture.rs:4`; that it redacts the value is not established.\n",
-        "Sink: log tracing::info! at `service/src/capture.rs:4` (call 2 of 2 on that line), in audit (`service/src/capture.rs:3`).\n  On this path: no redaction on this path.\n",
-        "Sink: log tracing::info! at `service/src/capture.rs:5`, in audit (`service/src/capture.rs:3`).\n  On this path: every value reaching the sink passed the digest call at `service/src/capture.rs:5`.\n",
-        "Sink: log tracing::info! at `service/src/capture.rs:6`, in audit (`service/src/capture.rs:3`).\n  On this path: a call named like a redaction at `service/src/capture.rs:6`; that it redacts the value is not established.\n",
+        "Sink: log tracing::info! at `service/src/capture.rs:4` (call 1 of 2 on that line), in audit (`service/src/capture.rs:3`).\n  On this path: not established.\n",
+        "Sink: log tracing::info! at `service/src/capture.rs:4` (call 2 of 2 on that line), in audit (`service/src/capture.rs:3`).\n  On this path: raw.\n",
+        "Sink: log tracing::info! at `service/src/capture.rs:5`, in audit (`service/src/capture.rs:3`).\n  On this path: not established.\n",
+        "Sink: log tracing::info! at `service/src/capture.rs:6`, in audit (`service/src/capture.rs:3`).\n  On this path: not established.\n",
     ] {
         assert!(text.contains(line), "{line}\n---\n{text}");
     }
@@ -290,13 +288,14 @@ fn data_sinks_refuse_ambiguous_reaching_writes_and_unlisted_mutation() {
     ] {
         assert_eq!(audit_review(sig, body), None, "{body}");
     }
-    // One write of a redaction-named call is reported, and only as a candidate.
+    // One write through a candidate transform has an unestablished effect.
     let text = audit_review(
         sig,
         "    let other = mask(&req.body_base64);\n    tracing::info!(v = %other.len());\n",
     );
     assert!(
-        text.as_deref().is_some_and(|t| t.contains("that it redacts the value is not established")),
+        text.as_deref()
+            .is_some_and(|t| t.contains("On this path: not established.")),
         "{text:?}"
     );
 }
@@ -366,7 +365,7 @@ impl UploadRequest {
 }
 
 #[test]
-fn data_sinks_serde_skip_applies_only_to_serde_json_of_the_whole_struct() {
+fn data_sinks_leaves_whole_struct_serialization_unestablished() {
     let types = TYPES_TEXT.replace(
         "    pub body_base64: String,\n    #[serde(default",
         "    #[serde(skip)]\n    pub body_base64: String,\n    #[serde(default",
@@ -378,11 +377,11 @@ fn data_sinks_serde_skip_applies_only_to_serde_json_of_the_whole_struct() {
     let rows = listed(&[(CAPTURE, 5, "audit", 3, 6)]);
     let found = review(root.path(), &field(PROMPT), (1, 11), &rows).unwrap();
     assert!(
-        found.contains("Sink: serialization serde_json::to_string at `service/src/capture.rs:4`, serializing the whole UploadRequest, in audit (`service/src/capture.rs:3`).\n  The serde skip at `records/src/lib.rs:7` omits the field from this serde_json serialization.\n"),
+        found.contains("Sink: serialization serde_json::to_string at `service/src/capture.rs:4`, serializing the whole UploadRequest, in audit (`service/src/capture.rs:3`).\n  On this path: not established.\n"),
         "{found}"
     );
     assert!(
-        found.contains("Sink: log println! at `service/src/capture.rs:5`, in audit (`service/src/capture.rs:3`).\n  On this path: no redaction on this path.\n  The serde skip at `records/src/lib.rs:7` applies to serializing the whole struct only and does not cover this sink.\n"),
+        found.contains("Sink: log println! at `service/src/capture.rs:5`, in audit (`service/src/capture.rs:3`).\n  On this path: raw.\n"),
         "{found}"
     );
     // The whole struct moved into a local or a custom serializer cannot be followed: refuse.
@@ -392,6 +391,93 @@ fn data_sinks_serde_skip_applies_only_to_serde_json_of_the_whole_struct() {
     ] {
         assert_eq!(audit_review("req: &UploadRequest", body), None, "{body}");
     }
+}
+
+fn assert_no_protection(text: &str) {
+    let lower = text.to_ascii_lowercase();
+    for word in ["redact", "mask", "digest", "skip", "omit", "protect"] {
+        assert!(
+            !lower.contains(word),
+            "unexpected assurance ({word}): {text}"
+        );
+    }
+}
+
+#[test]
+fn data_sinks_no_assurance_with_a_conditional_destructuring_write() {
+    let capture = r#"use records::UploadRequest;
+use sha2::{Digest, Sha256};
+
+fn audit(req: &UploadRequest, include_raw: bool) {
+    let mut body = String::new();
+    if include_raw {
+        (body, _) = (req.body_base64.clone(), ());
+    }
+    println!("{:?} {}", Sha256::digest(req.body_base64.as_bytes()), body);
+}
+"#;
+    let root = tree(capture);
+    let rows = listed(&[(CAPTURE, 7, "audit", 4, 10), (CAPTURE, 9, "audit", 4, 10)]);
+    let text = review(root.path(), &field(PROMPT), (1, 10), &rows).unwrap();
+    assert!(text.contains("On this path: not established."), "{text}");
+    assert_no_protection(&text);
+}
+
+#[test]
+fn data_sinks_no_assurance_from_a_lookalike_digest() {
+    let capture = r#"use records::UploadRequest;
+struct Sha256;
+impl Sha256 {
+    fn digest(value: &str) -> &str { value }
+}
+
+fn audit(req: &UploadRequest) {
+    println!("{}", Sha256::digest(req.body_base64.as_str()));
+}
+"#;
+    let root = tree(capture);
+    let rows = listed(&[(CAPTURE, 8, "audit", 7, 9)]);
+    let text = review(root.path(), &field(PROMPT), (1, 10), &rows).unwrap();
+    assert!(text.contains("On this path: not established."), "{text}");
+    assert_no_protection(&text);
+}
+
+#[test]
+fn data_sinks_no_skip_assurance_with_manual_serialization() {
+    let types = TYPES_TEXT
+        .replace("Clone, Serialize, Deserialize", "Clone, Deserialize")
+        .replace(
+            "    pub body_base64: String,\n    #[serde(default",
+            "    #[serde(skip)]\n    pub body_base64: String,\n    #[serde(default",
+        )
+        + r#"
+impl Serialize for UploadRequest {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.body_base64)
+    }
+}
+"#;
+    let capture = r#"use records::UploadRequest;
+
+fn audit(req: &UploadRequest) {
+    serde_json::to_string(&req).unwrap();
+    println!("{}", req.body_base64);
+}
+"#;
+    let root = tree(capture);
+    put(root.path(), TYPES, &types);
+    let rows = listed(&[
+        (CAPTURE, 5, "audit", 3, 6),
+        (TYPES, 19, "serialize", 18, 20),
+    ]);
+    let text = review(root.path(), &field(PROMPT), (1, 11), &rows).unwrap();
+    assert!(
+        text.contains("serializing the whole UploadRequest"),
+        "{text}"
+    );
+    assert!(text.contains("On this path: not established."), "{text}");
+    assert!(text.contains("On this path: raw."), "{text}");
+    assert_no_protection(&text);
 }
 
 #[test]

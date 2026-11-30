@@ -1939,16 +1939,12 @@ and the whole struct moved into a local, a method or a non-`serde_json`
 serializer are unknown provenance and refuse the fact. Each sink call keeps its
 own identity, and calls sharing a line are numbered.
 
-A redaction is established only for a closed digest form (`Sha256::digest`,
-`Sha512::digest`, `blake3::hash`) wrapping the field directly in the sink
-argument. Any other call named like `redact`, `mask`, `hash` or `digest` on the
-path is reported as a candidate whose effect is not established. A raw input
-makes the sink "no redaction on this path". A redaction-named call in another
-branch of a value that reaches the sink raw is reported as such, and others in
-the opened files as not on the sink's traced path. A serde `skip` or
-`skip_serializing` on the field applies only to `serde_json` serializing exactly
-a typed parameter, and is then reported as omitting the field. Only guarded
-identifiers, values and verified citations are rendered.
+A sink reports "raw" when the trace finds a raw input for the field. A
+candidate transform on the traced value or a serialization call that receives
+the whole typed parameter reports "not established" when no raw input is
+found. Call names and serde attributes do not prove that data is redacted,
+masked, digested or skipped. The fact gives no assurance of protection.
+Only guarded identifiers, values and verified citations are rendered.
 
 Recorded exceptions: a value reached through another function, a field access
 on an untyped receiver or a longer chain, a whole-body capture of the raw
