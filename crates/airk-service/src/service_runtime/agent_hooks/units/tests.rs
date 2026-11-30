@@ -645,17 +645,23 @@ fn credential_values_and_names_never_appear() {
 }
 
 #[test]
-fn unit_names_and_doc_comments() {
+fn units_require_a_closed_suffix() {
     assert_eq!(unit_of_name("heap_bytes"), Some(Unit::Bytes));
     assert_eq!(unit_of_name("ACME_HEAP_MIB"), Some(Unit::MiB));
     assert_eq!(unit_of_name("--heap-bytes"), Some(Unit::Bytes));
     assert_eq!(unit_of_name("timeout_secs"), Some(Unit::Secs));
     assert_eq!(unit_of_name("bytes"), None);
     assert_eq!(unit_of_name("status"), None);
-    assert_eq!(doc_unit("The limit, in bytes."), Some(Unit::Bytes));
-    assert_eq!(doc_unit("Seconds or milliseconds"), None);
-    assert_eq!(doc_unit("Address-space limit."), None);
     assert!(!safe_name("TOKEN_BYTES") && !safe_name("--api-key-bytes") && safe_name("MIB"));
+}
+
+#[test]
+fn a_comment_cannot_supply_an_otherwise_missing_unit() {
+    let source = "struct Limits {\n    /// capacity in bytes\n    value: u64,\n}";
+    let cancel = AtomicBool::new(false);
+    let clock = Clock::new(&cancel, std::time::Instant::now() + Duration::from_secs(1), None);
+    let rust = Rust::parse("src/limits.rs", source, &clock).unwrap();
+    assert!(candidates(&rust, &BTreeSet::from([2, 3]), &clock).unwrap().is_empty());
 }
 
 #[test]
@@ -671,15 +677,17 @@ fn search_hits_become_bounded_rust_paths() {
     let response = airk_core::service::ControlResponse::ToolResult {
         result: json!({"content": [{"type": "text", "text": reply.to_string()}]}),
     };
-    assert_eq!(search_paths(&response, "read.rs"), vec!["a.rs".to_owned(), "b.rs".to_owned()]);
+    let cancel = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&cancel, None), ScanLimits { matches: 128, bytes: 8192 });
+    assert_eq!(search_paths(&response, "read.rs", &scan).unwrap(), ["a.rs", "b.rs"]);
     let failed = airk_core::service::ControlResponse::ToolResult { result: json!({"isError": true}) };
-    assert!(search_paths(&failed, "read.rs").is_empty());
+    assert!(search_paths(&failed, "read.rs", &scan).unwrap().is_empty());
 }
 
 #[test]
-fn module_source_has_no_evaluation_repository_literals() {
+fn module_source_has_no_fixture_literals() {
     let source = include_str!("../units.rs");
-    for word in ["munarium", "MUNARIUM", "askthefiles", "ServiceWire", "memory_bytes", "RLIMIT", "IsolatedPdf", "mebibytes"] {
+    for word in ["memory_bytes", "RLIMIT", "IsolatedPdf", "mebibytes"] {
         assert!(!source.contains(word), "{word}");
     }
 }

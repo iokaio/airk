@@ -1271,8 +1271,7 @@ is silence, never an inferred answer. Owners are `prompt.rs`, `session.rs`,
   read, and only for known values.
 - **Units.** A closed identifier suffix (`_bytes`, `_kib`, `_mib`, `_gib`,
   `_ms`, `_millis`, `_secs`, `_seconds`, `_us`, `_ns`), also on environment
-  names and command-line flags, or exactly one unit word in the field's doc
-  comment; a suffix and a doc unit that disagree deliver nothing. A `Duration`
+  names and command-line flags. Comments do not supply a unit. A `Duration`
   constructor or accessor counts only when it resolves syntactically to
   `std::time::Duration`: the full path, a `use std::time::Duration` in the
   file, or a field declared with that exact type on the resolved receiver.

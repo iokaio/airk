@@ -7,14 +7,13 @@
 //! files that the index names for it. The rules are deliberately narrow; anything outside them is
 //! silence, never a guess.
 //!
-//! - **Code only.** Matching runs on the shared bounded token pass (`behavior::syntax::lex`).
+//! - **Code only.** Matching runs on the bounded live Rust token pass (`behavior::syntax::lex_live`).
 //!   Comments, string bodies and raw strings are never code, and the interior of every macro
 //!   invocation and `macro_rules!` definition is opaque, except `assert_eq!` arguments, which are
 //!   read only for known values.
 //! - **Units.** A closed identifier suffix (`_bytes`, `_kib`, `_mib`, `_gib`, `_ms`, `_millis`,
-//!   `_secs`, `_seconds`, `_us`, `_ns`), also on environment names and flags; exactly one unit
-//!   word in the field's doc comment; or a `std::time::Duration` constructor or accessor whose type
-//!   resolves syntactically to the standard type.
+//!   `_secs`, `_seconds`, `_us`, `_ns`), also on environment names and flags, or a
+//!   `std::time::Duration` constructor or accessor syntactically resolved to the standard type.
 //! - **Endpoints.** Exactly one sender, `.arg("--flag").arg(<receiver>.field...)`, and exactly one
 //!   receiver, a `"--flag" => local = ...` arm whose local initializes one field of one struct,
 //!   joined by the same literal flag, with no other writer or parser of that flag. Receivers
@@ -32,9 +31,7 @@
 //! citation; string values and source excerpts never appear.
 
 use super::behavior::syntax::{self, Kind, Token};
-use super::budget::{Resolution, ScanBudget, ScanLimits};
-#[cfg(test)]
-use super::budget::StopToken;
+use super::budget::{Resolution, ScanBudget, ScanLimits, StopToken, checked_u64};
 use super::evidence::{Evidence, ReadLimits};
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
 use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, open_call, open_reads};
@@ -62,8 +59,12 @@ const READ_LIMITS: ReadLimits =
     ReadLimits { files: 1 + MAX_FOLLOW_UPS, file_bytes: MAX_FILE_BYTES, total_bytes: MAX_TOTAL_BYTES };
 /// Follow-up candidates and bytes charged to the resolution's scan budget.
 const SCAN_LIMITS: ScanLimits = ScanLimits { matches: MAX_FOLLOW_UPS, bytes: MAX_TOTAL_BYTES as usize };
-/// Scan steps between two cancellation and deadline checks.
-const CHECK_EVERY: usize = 256;
+/// Bound the source passes, including the opened file's initial selection
+/// and the second pass that binds it to the other files.
+const SOURCE_SCANS: ScanLimits = ScanLimits {
+    matches: 2_000_000,
+    bytes: (MAX_TOTAL_BYTES + MAX_FILE_BYTES) as usize,
+};
 const SEARCH_LIMIT: u64 = 16;
 const SECRET_SEGMENTS: [&str; 9] = [
     "password", "passwd", "secret", "credential", "credentials", "key", "token", "apikey", "private",
@@ -140,16 +141,6 @@ const SUFFIXES: [(&str, Unit); 10] = [
     ("_us", Unit::Micros),
     ("_ns", Unit::Nanos),
 ];
-const DOC_WORDS: [(&str, Unit); 8] = [
-    ("bytes", Unit::Bytes),
-    ("kib", Unit::KiB),
-    ("mib", Unit::MiB),
-    ("gib", Unit::GiB),
-    ("nanoseconds", Unit::Nanos),
-    ("microseconds", Unit::Micros),
-    ("milliseconds", Unit::Millis),
-    ("seconds", Unit::Secs),
-];
 const DURATION_CTORS: [(&str, Unit); 4] = [
     ("from_secs", Unit::Secs),
     ("from_millis", Unit::Millis),
@@ -219,7 +210,7 @@ fn integer(token: &str) -> Option<u64> {
     (!digits.is_empty()
         && digits.bytes().next().is_some_and(|b| b.is_ascii_digit())
         && digits.bytes().all(|b| b.is_ascii_digit() || b == b'_'))
-    .then(|| digits.replace('_', "").parse().ok())?
+    .then(|| checked_u64(&digits.replace('_', "")))?
 }
 
 fn env_like(text: &str) -> bool {
@@ -237,36 +228,21 @@ fn flag(literal: &str) -> Option<&str> {
     .then_some(name)
 }
 
-/// Exactly one unit word in a doc comment.
-fn doc_unit(doc: &str) -> Option<Unit> {
-    let lower = doc.to_ascii_lowercase();
-    let mut found: Vec<Unit> = Vec::new();
-    for word in lower.split(|c: char| !c.is_ascii_alphanumeric()) {
-        if let Some((_, unit)) = DOC_WORDS.iter().find(|(w, _)| *w == word)
-            && !found.contains(unit)
-        {
-            found.push(*unit);
-        }
-    }
-    match found.as_slice() {
-        [one] => Some(*one),
-        _ => None,
-    }
-}
-
-/// Cancellation and the absolute deadline, checked every few scan steps in every loop.
+/// The shared budget for C6's source and analysis scans. The test seam
+/// cancels at the first scan of a specific analysis stage.
 struct Clock<'c> {
-    cancel: &'c AtomicBool,
-    deadline: std::time::Instant,
-    steps: Cell<usize>,
+    scan: ScanBudget<'c>,
     stage: Cell<&'static str>,
-    /// Test seam: raise the cancellation flag on the first step of this stage.
     cancel_in: Option<&'static str>,
 }
 
 impl<'c> Clock<'c> {
     fn new(cancel: &'c AtomicBool, deadline: std::time::Instant, cancel_in: Option<&'static str>) -> Self {
-        Self { cancel, deadline, steps: Cell::new(0), stage: Cell::new(""), cancel_in }
+        Self {
+            scan: ScanBudget::new(StopToken::new(cancel, Some(Instant::from_std(deadline))), SOURCE_SCANS),
+            stage: Cell::new(""),
+            cancel_in,
+        }
     }
 
     fn enter(&self, stage: &'static str) -> bool {
@@ -275,17 +251,14 @@ impl<'c> Clock<'c> {
     }
 
     fn go(&self) -> bool {
-        let steps = self.steps.get() + 1;
-        self.steps.set(steps);
         if self.cancel_in.is_some_and(|stage| stage == self.stage.get()) {
-            self.cancel.store(true, Ordering::Relaxed);
-            return false;
+            self.scan.token().flag().store(true, Ordering::Relaxed);
         }
-        !(steps.is_multiple_of(CHECK_EVERY) && self.stopped())
+        self.scan.charge_matches(1).is_ok()
     }
 
     fn stopped(&self) -> bool {
-        self.cancel.load(Ordering::Relaxed) || std::time::Instant::now() >= self.deadline
+        self.scan.checkpoint().is_err()
     }
 }
 
@@ -303,7 +276,6 @@ type Fields<'a> = Vec<(&'a str, usize, &'a str, bool)>;
 /// One tokenized Rust source and the item structure C6 needs.
 struct Rust<'a> {
     path: &'a str,
-    lines: Vec<&'a str>,
     t: Vec<Token<'a>>,
     test: Vec<bool>,
     fns: Vec<Fun>,
@@ -317,7 +289,7 @@ struct Rust<'a> {
 
 impl<'a> Rust<'a> {
     fn parse(path: &'a str, text: &'a str, clock: &Clock<'_>) -> Option<Self> {
-        let mut t = syntax::lex(text, clock.cancel)?;
+        let mut t = syntax::lex_live(text, &clock.scan)?;
         // Macro interiors are opaque: invocations other than `assert_eq!`, and every
         // `macro_rules!` definition.
         for i in 0..t.len() {
@@ -329,7 +301,8 @@ impl<'a> Rust<'a> {
             let defined = i >= 3 && t[i - 2].text == "!" && t[i - 3].text == "macro_rules";
             if opens && (invoked && t[i - 2].text != "assert_eq" || defined) {
                 let close = t[i].close;
-                for token in &mut t[i + 1..close] {
+                for token in clock.scan.iter(&mut t[i + 1..close]) {
+                    let token = token.ok()?;
                     token.kind = Kind::Opaque;
                     token.text = "";
                 }
@@ -343,7 +316,6 @@ impl<'a> Rust<'a> {
             || path.contains("/tests/");
         let mut rust = Self {
             path,
-            lines: text.split('\n').collect(),
             test: vec![whole; t.len()],
             t,
             fns: Vec::new(),
@@ -411,6 +383,7 @@ impl<'a> Rust<'a> {
                     self.std_duration = true;
                 } else if self.is(i + 5, "{") {
                     let close = self.t[i + 5].close;
+                    clock.scan.charge_matches(close.saturating_sub(i + 6)).ok()?;
                     if (i + 6..close).any(|j| self.is(j, "Duration") && self.t[j].parent == Some(i + 5)) {
                         self.std_duration = true;
                     }
@@ -449,7 +422,7 @@ impl<'a> Rust<'a> {
             if self.is(i, "impl")
                 && let Some(open) = self.find(i + 1, n, &["{", ";"], clock)
                 && self.is(open, "{")
-                && let Some(ty) = self.impl_type(i + 1, open)
+                && let Some(ty) = self.impl_type(i + 1, open, clock)
             {
                 self.impls.push((open, self.t[open].close, ty));
             }
@@ -471,7 +444,7 @@ impl<'a> Rust<'a> {
                 && self.is(eq, "=")
                 && let Some(end) = self.find(eq + 1, n, &[";"], clock)
             {
-                let value = self.evaluate(eq + 1, end, &self.consts.clone());
+                let value = self.evaluate(eq + 1, end, &self.consts, clock);
                 let entry = self.consts.entry(name).or_insert(value);
                 if *entry != value {
                     *entry = None;
@@ -482,10 +455,12 @@ impl<'a> Rust<'a> {
         Some(())
     }
 
-    fn impl_type(&self, from: usize, open: usize) -> Option<&'a str> {
+    fn impl_type(&self, from: usize, open: usize, clock: &Clock<'_>) -> Option<&'a str> {
+        clock.scan.charge_matches(open.saturating_sub(from)).ok()?;
         let start = (from..open).find(|&j| self.is(j, "for")).map_or(from, |j| j + 1);
         let mut angle = 0i32;
-        for j in start..open {
+        for item in clock.scan.iter(start..open) {
+            let j = item.ok()?;
             match self.t[j].text {
                 "<" => angle += 1,
                 ">" => angle -= 1,
@@ -509,6 +484,7 @@ impl<'a> Rust<'a> {
             }
             if self.t[j].parent == Some(open) && self.word(j).is_some() && self.is(j + 1, ":") {
                 let end = self.find(j + 2, close, &[","], clock).unwrap_or(close);
+                clock.scan.charge_matches(end.saturating_sub(j + 2).saturating_mul(2)).ok()?;
                 let ty = self.texts(j + 2, end);
                 let last = ty
                     .iter()
@@ -526,13 +502,14 @@ impl<'a> Rust<'a> {
     }
 
     /// A product or quotient of integer literals and known constants over `[a, b)`.
-    fn evaluate(&self, a: usize, b: usize, consts: &BTreeMap<&str, Option<u64>>) -> Option<u64> {
+    fn evaluate(&self, a: usize, b: usize, consts: &BTreeMap<&str, Option<u64>>, clock: &Clock<'_>) -> Option<u64> {
         if a >= b || b - a > 15 || (b - a).is_multiple_of(2) {
             return None;
         }
         let mut value: Option<u64> = None;
         let mut op = "*";
-        for (n, j) in (a..b).enumerate() {
+        for item in clock.scan.iter((a..b).enumerate()) {
+            let (n, j) = item.ok()?;
             let text = self.t[j].text;
             if n % 2 == 1 {
                 if !matches!(text, "*" | "/") || self.t[j].kind != Kind::Punct {
@@ -566,20 +543,7 @@ impl<'a> Rust<'a> {
         self.impls.iter().filter(|(o, c, _)| *o < k && k < *c).max_by_key(|(o, _, _)| *o).map(|(_, _, t)| *t)
     }
 
-    fn doc_above(&self, at: usize) -> String {
-        let mut doc = Vec::new();
-        let mut line = (self.line(at) as usize).saturating_sub(1);
-        while line > 0 {
-            line -= 1;
-            let text = self.lines[line].trim();
-            if let Some(rest) = text.strip_prefix("///") {
-                doc.push(rest);
-            } else if !text.starts_with("#[") {
-                break;
-            }
-        }
-        doc.join(" ")
-    }
+
 }
 
 /// Every source of one resolution and the cross-file lookups on them.
@@ -608,6 +572,7 @@ impl<'a> World<'a, '_> {
 
     /// The one declaration of struct `name`, if it is declared exactly once.
     fn decl(&self, name: &str) -> Option<(usize, &Fields<'a>)> {
+        self.clock.scan.charge_matches(self.files.len()).ok()?;
         let mut found = self.files.iter().enumerate().filter(|(_, f)| f.structs.contains_key(name));
         let (file, rust) = found.next()?;
         (found.next().is_none() && !rust.duplicate_structs.contains(name)).then(|| (file, &rust.structs[name]))
@@ -615,6 +580,7 @@ impl<'a> World<'a, '_> {
 
     fn field(&self, ty: &str, field: &str) -> Option<(usize, usize, String, bool)> {
         let (file, fields) = self.decl(ty)?;
+        self.clock.scan.charge_matches(fields.len()).ok()?;
         let (_, at, field_type, standard) = fields.iter().find(|(n, ..)| *n == field)?;
         Some((file, *at, (*field_type).to_owned(), *standard))
     }
@@ -628,6 +594,7 @@ impl<'a> World<'a, '_> {
     fn value_type(&self, file: usize, mut j: usize, end: usize) -> Option<String> {
         let r = &self.files[file];
         while j < end && (r.is(j, "&") || r.is(j, "mut") || r.is(j, "match")) {
+            if !self.clock.go() { return None; }
             j += 1;
         }
         let first = r.word(j)?;
@@ -635,11 +602,13 @@ impl<'a> World<'a, '_> {
             return Some(first.to_owned());
         }
         if r.is(j + 1, "(") {
+            self.clock.scan.charge_matches(r.fns.len()).ok()?;
             let mut found = r.fns.iter().filter(|f| r.word(f.name) == Some(first));
             let f = found.next()?;
             if found.next().is_some() {
                 return None;
             }
+            self.clock.scan.charge_matches(f.ret.1.saturating_sub(f.ret.0)).ok()?;
             let mut names = (f.ret.0..f.ret.1).filter_map(|k| r.word(k)).filter(|w| self.is_struct(w));
             let ty = names.next()?;
             return names.next().is_none().then(|| ty.to_owned());
@@ -653,8 +622,10 @@ impl<'a> World<'a, '_> {
     fn local_type(&self, file: usize, k: usize, name: &str) -> Option<String> {
         let r = &self.files[file];
         if name == "self" {
+            self.clock.scan.charge_matches(r.impls.len()).ok()?;
             return r.enclosing_impl(k).map(str::to_owned);
         }
+        self.clock.scan.charge_matches(r.fns.len()).ok()?;
         let f = r.enclosing_fn(k)?;
         let mut bindings = Vec::new();
         let (open, close) = f.params;
@@ -687,6 +658,7 @@ impl<'a> World<'a, '_> {
         let at = *at;
         if *parameter {
             let end = r.find(at + 2, close, &[","], self.clock).unwrap_or(close);
+            self.clock.scan.charge_matches(end.saturating_sub(at + 2)).ok()?;
             let ty = (at + 2..end).filter_map(|x| r.word(x)).rfind(|w| *w != "mut")?;
             return self.is_struct(ty).then(|| ty.to_owned());
         }
@@ -696,6 +668,7 @@ impl<'a> World<'a, '_> {
         }
         let eq = r.find(at + 1, f.body.1, &["=", ";"], self.clock)?;
         if r.is(at + 1, ":") {
+            self.clock.scan.charge_matches(eq.saturating_sub(at + 2)).ok()?;
             return (at + 2..eq).filter_map(|x| r.word(x)).next_back().filter(|w| self.is_struct(w)).map(str::to_owned);
         }
         if !r.is(eq, "=") {
@@ -714,6 +687,9 @@ impl<'a> World<'a, '_> {
         let mut path = Vec::new();
         let mut dot = k - 1;
         loop {
+            if !self.clock.go() || path.len() == 16 {
+                return None;
+            }
             let word = r.word(dot.checked_sub(1)?)?;
             path.push(word);
             match dot.checked_sub(2) {
@@ -728,8 +704,8 @@ impl<'a> World<'a, '_> {
         }
         path.reverse();
         let mut ty = self.local_type(file, k, path[0])?;
-        for step in &path[1..] {
-            let (_, _, field_type, _) = self.field(&ty, step)?;
+        for step in self.clock.scan.iter(&path[1..]) {
+            let (_, _, field_type, _) = self.field(&ty, step.ok()?)?;
             if !self.is_struct(&field_type) {
                 return None;
             }
@@ -744,6 +720,7 @@ impl<'a> World<'a, '_> {
         let r = &self.files[file];
         let mut j = a;
         while j < b && r.word(j).is_some() && r.is(j + 1, ".") && r.word(j + 2).is_some() && !r.is(j + 3, "(") {
+            if !self.clock.go() { return None; }
             j += 2;
         }
         if r.word(j) != Some(field) || j < a + 2 {
@@ -803,12 +780,12 @@ fn candidates(rust: &Rust<'_>, seen: &BTreeSet<u32>, clock: &Clock<'_>) -> Optio
         let name = token.text;
         let snake = name.bytes().next().is_some_and(|b| b.is_ascii_lowercase())
             && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'_');
-        let documented = rust.is(j + 1, ":") && doc_unit(&rust.doc_above(j)).is_some();
-        if snake && (unit_of_name(name).is_some() || documented) && !out.iter().any(|n| n == name) {
-            out.push(name.to_owned());
-            if out.len() >= MAX_CANDIDATES {
-                break;
+        clock.scan.charge_matches(out.len()).ok()?;
+        if snake && unit_of_name(name).is_some() && !out.iter().any(|n| n == name) {
+            if out.len() == MAX_CANDIDATES {
+                return None;
             }
+            out.push(name.to_owned());
         }
     }
     Some(out)
@@ -816,14 +793,16 @@ fn candidates(rust: &Rust<'_>, seen: &BTreeSet<u32>, clock: &Clock<'_>) -> Optio
 
 /// One field from the returned lines: the only candidate, or the only one whose name stem is
 /// contained in a prompt identifier.
-fn choose(found: Vec<String>, identifiers: &[String]) -> Option<Field> {
+fn choose(found: Vec<String>, identifiers: &[String], clock: &Clock<'_>) -> Option<Field> {
     if let [one] = found.as_slice() {
         return Some(Field { name: one.clone(), linked: None });
     }
     let mut matches = Vec::new();
-    for identifier in identifiers {
+    for identifier in clock.scan.iter(identifiers) {
+        let identifier = identifier.ok()?;
         let words: Vec<String> = identifier.to_ascii_lowercase().split(['_', '-']).map(str::to_owned).collect();
-        for name in &found {
+        for name in clock.scan.iter(&found) {
+            let name = name.ok()?;
             let stem = stem(name);
             if !stem.is_empty() && stem.iter().all(|w| words.contains(w)) && !matches.iter().any(|(n, _)| n == name) {
                 matches.push((name.clone(), identifier.clone()));
@@ -945,7 +924,8 @@ fn parsers<'a>(world: &World<'a, '_>, file: usize) -> Option<Vec<Parser<'a>>> {
 /// Non-test initializers of `ty.field` in struct literals of `ty` (or `Self` inside `impl ty`).
 fn initializers(world: &World<'_, '_>, ty: &str, field: &str) -> Option<Vec<(usize, usize, usize)>> {
     let mut out = Vec::new();
-    for (file, r) in world.files.iter().enumerate() {
+    for entry in world.clock.scan.iter(world.files.iter().enumerate()) {
+        let (file, r) = entry.ok()?;
         for open in 1..r.t.len() {
             if !world.clock.go() {
                 return None;
@@ -1036,8 +1016,13 @@ fn helper_conversion(world: &World<'_, '_>, file: usize, name: &str, expected: u
 /// Values that test assertions pin for `field` of one of `types`, cited only as values.
 fn test_values(world: &World<'_, '_>, types: &[String], field: &str) -> Option<Vec<(At, u64)>> {
     let mut out = Vec::new();
-    for (file, r) in world.files.iter().enumerate() {
-        for f in r.fns.iter().filter(|f| r.test[f.name]) {
+    for entry in world.clock.scan.iter(world.files.iter().enumerate()) {
+        let (file, r) = entry.ok()?;
+        for function in world.clock.scan.iter(&r.fns) {
+            let f = function.ok()?;
+            if !r.test[f.name] {
+                continue;
+            }
             let mut j = f.body.0 + 1;
             while j < f.body.1 {
                 if !world.clock.go() {
@@ -1051,7 +1036,7 @@ fn test_values(world: &World<'_, '_>, types: &[String], field: &str) -> Option<V
                             if b == a + 3
                                 && r.is(a + 1, ".")
                                 && r.word(a + 2) == Some(field)
-                                && let Some(value) = r.evaluate(c, d, &r.consts)
+                                && let Some(value) = r.evaluate(c, d, &r.consts, world.clock)
                                 && world.local_type(file, a, r.t[a].text).is_some_and(|t| types.contains(&t))
                             {
                                 out.push((world.at(file, a + 2), value));
@@ -1070,7 +1055,7 @@ fn test_values(world: &World<'_, '_>, types: &[String], field: &str) -> Option<V
                                     }
                                     if r.t[x].parent == Some(k) && r.word(x) == Some(field) && r.is(x + 1, ":") {
                                         let end = r.find(x + 2, close, &[","], world.clock).unwrap_or(close);
-                                        if let Some(value) = r.evaluate(x + 2, end, &r.consts) {
+                                        if let Some(value) = r.evaluate(x + 2, end, &r.consts, world.clock) {
                                             out.push((world.at(file, x), value));
                                         }
                                     }
@@ -1104,21 +1089,24 @@ fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option
         if r.word(j) == Some(name) && !r.test[j] && seen.contains(&r.line(j)) {
             if let Some(ty) = world.receiver(0, j) {
                 touched.insert(ty);
-            } else if let Some((ty, _)) = r.structs.iter().find(|(_, fs)| fs.iter().any(|(n, at, ..)| *n == name && *at == j)) {
-                touched.insert((*ty).to_owned());
+            } else {
+                for declaration in clock.scan.iter(&r.structs) {
+                    let (ty, fields) = declaration.ok()?;
+                    for field in clock.scan.iter(fields) {
+                        let (field, at, ..) = field.ok()?;
+                        if *field == name && *at == j {
+                            touched.insert((*ty).to_owned());
+                        }
+                    }
+                }
             }
         }
     }
     let touched: Vec<String> = touched.into_iter().collect();
     let [read_type] = touched.as_slice() else { return None };
     let unit = |ty: &str| -> Option<Unit> {
-        let (file, at, _, standard) = world.field(ty, name)?;
-        let doc = doc_unit(&world.files[file].doc_above(at));
-        match (unit_of_name(name), doc) {
-            (Some(a), Some(b)) if a != b => None,
-            (Some(a), _) | (None, Some(a)) if !standard => Some(a),
-            _ => None,
-        }
+        let (_, _, _, standard) = world.field(ty, name)?;
+        (!standard).then(|| unit_of_name(name)).flatten()
     };
     let u = unit(read_type)?;
 
@@ -1126,20 +1114,30 @@ fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option
     clock.enter("endpoints").then_some(())?;
     let mut all_writers = Vec::new();
     let mut all_parsers = Vec::new();
-    for file in 0..world.files.len() {
-        all_writers.extend(writers(world, file)?.into_iter().map(|w| (file, w)));
-        all_parsers.extend(parsers(world, file)?.into_iter().map(|p| (file, p)));
-        if all_writers.len() > MAX_ENDPOINTS || all_parsers.len() > MAX_ENDPOINTS {
+    for file in clock.scan.iter(0..world.files.len()) {
+        let file = file.ok()?;
+        let sender = writers(world, file)?;
+        let receiver = parsers(world, file)?;
+        let count = sender.len() + receiver.len();
+        clock.scan.charge_matches(count).ok()?;
+        if all_writers.len() + sender.len() > MAX_ENDPOINTS
+            || all_parsers.len() + receiver.len() > MAX_ENDPOINTS
+        {
             return None;
         }
+        all_writers.extend(sender.into_iter().map(|w| (file, w)));
+        all_parsers.extend(receiver.into_iter().map(|p| (file, p)));
     }
     let mut sending = Vec::new();
-    for (file, (flag_name, lit, a, b)) in &all_writers {
+    for writer in clock.scan.iter(&all_writers) {
+        let (file, (flag_name, lit, a, b)) = writer.ok()?;
+        clock.scan.charge_matches(b.saturating_sub(*a)).ok()?;
         let r = &world.files[*file];
         let Some(k) = (*a..*b).find(|&k| r.word(k) == Some(name) && r.is(k.wrapping_sub(1), ".")) else { continue };
         // A writer of this field whose receiver does not resolve refuses the whole hint.
         sending.push((*file, *flag_name, *lit, *a, *b, world.receiver(*file, k)?));
     }
+    clock.scan.charge_matches(2 * all_parsers.len() + all_writers.len()).ok()?;
     let receiving: Vec<_> = all_parsers.iter().filter(|(_, (_, _, _, f))| f == name).collect();
     let ([(w_file, flag_name, lit, a, b, sender)], [(p_file, (p_flag, p_at, receiver, _))]) = (sending.as_slice(), receiving.as_slice())
     else {
@@ -1170,9 +1168,10 @@ fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option
     let inits = initializers(world, sender, name)?;
     let mut constants = Vec::new();
     let mut producers = Vec::new();
-    for &(file, a, z) in &inits {
+    for init in clock.scan.iter(&inits) {
+        let &(file, a, z) = init.ok()?;
         let r = &world.files[file];
-        match r.evaluate(a, z, &r.consts) {
+        match r.evaluate(a, z, &r.consts, clock) {
             Some(value) => constants.push((world.at(file, a), value)),
             None => producers.push((file, a, z)),
         }
@@ -1183,6 +1182,7 @@ fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option
     let [(file, a, z)] = producers.as_slice() else { return None };
     let (file, a, z) = (*file, *a, *z);
     let r = &world.files[file];
+    clock.scan.charge_matches(z.saturating_sub(a)).ok()?;
     let envs: BTreeSet<&str> = (a..z).filter_map(|k| r.literal(k)).filter(|l| env_like(l) && unit_of_name(l).is_some()).collect();
     let [env] = envs.into_iter().collect::<Vec<_>>()[..] else { return None };
     if field.linked.as_deref().is_some_and(|l| l != env) {
@@ -1216,6 +1216,7 @@ fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option
         }
     }
     // A standard Duration field read through an accessor into this one.
+    clock.scan.charge_matches(z.saturating_sub(a)).ok()?;
     if let Some(k) = (a..z).find(|&k| r.is(k, ".") && r.word(k + 1).is_some_and(|m| DURATION_ACCESSORS.iter().any(|(n, _)| *n == m)) && r.is(k + 2, "("))
         && r.t[k + 2].close + 1 == z
         && let Some(member) = r.word(k - 1)
@@ -1238,7 +1239,8 @@ fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option
     // Consumers: resolved accesses used as a call argument or compared.
     clock.enter("consumers").then_some(())?;
     let mut consumers: Vec<(bool, At)> = Vec::new();
-    'files: for (file, r) in world.files.iter().enumerate() {
+    'files: for entry in clock.scan.iter(world.files.iter().enumerate()) {
+        let (file, r) = entry.ok()?;
         for k in 0..r.t.len() {
             if !clock.go() {
                 return None;
@@ -1273,6 +1275,7 @@ fn analyze(world: &World<'_, '_>, seen: &BTreeSet<u32>, field: &Field) -> Option
             let call = r.t[k].parent.is_some_and(|open| r.is(open, "(") && r.word(open.wrapping_sub(1)).is_some_and(|w| !NOT_CALLS.contains(&w)));
             let mut start = k;
             while start >= 2 && r.is(start - 1, ".") && r.word(start - 2).is_some() {
+                clock.scan.charge_matches(1).ok()?;
                 start -= 2;
             }
             let angle = |x: usize| r.is(x, "<") || r.is(x, ">");
@@ -1484,10 +1487,10 @@ fn resolve_within(job: Job, scan: &ScanBudget<'_>) -> Option<Prepared> {
     let mut evidence = Evidence::open(&job.root, scan.token(), READ_LIMITS).ok()?;
     let opened = evidence.load(&job.read).ok()??;
     scan.charge_bytes(opened.len()).ok()?;
-    let seen = generated::observed_lines(&opened, &job.observed)?;
+    let seen = generated::observed_lines_bounded(&opened, &job.observed, &clock.scan)?;
     let field = {
         let rust = Rust::parse(&job.read, &opened, &clock)?;
-        choose(candidates(&rust, &seen, &clock)?, &job.identifiers)?
+        choose(candidates(&rust, &seen, &clock)?, &job.identifiers, &clock)?
     };
     if !safe_name(&field.name) || !clock.enter("search") {
         return None;
@@ -1511,7 +1514,8 @@ fn resolve_within(job: Job, scan: &ScanBudget<'_>) -> Option<Prepared> {
     }
     clock.enter("parse").then_some(())?;
     let mut parsed = Vec::new();
-    for (path, text) in &texts {
+    for item in clock.scan.iter(&texts) {
+        let (path, text) = item.ok()?;
         parsed.push(Rust::parse(path, text, &clock)?);
     }
     let world = World { files: parsed, clock: &clock };
@@ -1525,44 +1529,61 @@ fn resolve_within(job: Job, scan: &ScanBudget<'_>) -> Option<Prepared> {
 }
 
 /// Rust paths the index's lexical hits name, in hit order.
-fn search_paths(response: &airk_core::service::ControlResponse, read: &str) -> Vec<String> {
-    fn walk(value: &Value, out: &mut Vec<String>, depth: usize) {
-        if depth > 16 || out.len() > 64 {
-            return;
+fn search_paths(
+    response: &airk_core::service::ControlResponse,
+    read: &str,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<String>> {
+    fn walk(value: &Value, read: &str, out: &mut Vec<String>, depth: usize, scan: &ScanBudget<'_>) -> Option<()> {
+        scan.charge_matches(1).ok()?;
+        if depth > 16 {
+            return None;
         }
         match value {
             Value::Object(map) => {
-                if let Some(Value::Array(hits)) = map.get("hits") {
-                    for hit in hits {
-                        if let Some(path) = hit.pointer("/citation/path").and_then(Value::as_str) {
-                            out.push(path.to_owned());
+                for item in scan.iter(map) {
+                    let (key, value) = item.ok()?;
+                    if key == "hits" {
+                        let hits = value.as_array()?;
+                        if hits.len() > SEARCH_LIMIT as usize {
+                            return None;
                         }
+                        for hit in scan.iter(hits) {
+                            if let Some(path) = hit.ok()?.pointer("/citation/path").and_then(Value::as_str)
+                                && is_rust(path) && safe_path(path) && path != read
+                                && out.len() < MAX_FOLLOW_UPS
+                                && !out.iter().any(|seen| seen == path)
+                            {
+                                out.push(path.to_owned());
+                            }
+                        }
+                    } else {
+                        walk(value, read, out, depth + 1, scan)?;
                     }
                 }
-                map.values().for_each(|v| walk(v, out, depth + 1));
             }
-            Value::Array(items) => items.iter().for_each(|v| walk(v, out, depth + 1)),
+            Value::Array(items) => {
+                for item in scan.iter(items) {
+                    walk(item.ok()?, read, out, depth + 1, scan)?;
+                }
+            }
             _ => {}
         }
+        Some(())
     }
-    let airk_core::service::ControlResponse::ToolResult { result } = response else { return Vec::new() };
+    let airk_core::service::ControlResponse::ToolResult { result } = response else { return Some(Vec::new()) };
     if result.get("isError").and_then(Value::as_bool) == Some(true) {
-        return Vec::new();
+        return Some(Vec::new());
     }
-    let mut found = Vec::new();
-    for part in result.get("content").and_then(Value::as_array).into_iter().flatten() {
-        if let Some(value) = part.get("text").and_then(Value::as_str).and_then(|t| serde_json::from_str::<Value>(t).ok()) {
-            walk(&value, &mut found, 0);
+    let mut paths = Vec::new();
+    for part in scan.iter(result.get("content").and_then(Value::as_array).into_iter().flatten()) {
+        if let Some(text) = part.ok()?.get("text").and_then(Value::as_str) {
+            scan.charge_bytes(text.len()).ok()?;
+            let value = serde_json::from_str::<Value>(text).ok()?;
+            walk(&value, read, &mut paths, 0, scan)?;
         }
     }
-    let mut out: Vec<String> = Vec::new();
-    for path in found {
-        if is_rust(&path) && safe_path(&path) && path != read && !out.contains(&path) {
-            out.push(path);
-        }
-    }
-    out.truncate(MAX_FOLLOW_UPS);
-    out
+    Some(paths)
 }
 
 /// Whether this event may start a resolution: the switch, an open request and a Rust read.
@@ -1610,7 +1631,11 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         arguments.insert("verification".into(), json!("off"));
         let call = open_call(&index_name, "airk_search", arguments);
         let response = runtime.block_on(tokio::time::timeout_at(cutoff, open_reads::response(&state, call))).ok()?;
-        (!cancel.load(Ordering::Relaxed)).then(|| search_paths(&response, &search_read))
+        let scan = ScanBudget::new(
+            StopToken::new(cancel, Some(cutoff)),
+            ScanLimits { matches: 4096, bytes: 128 * 1024 },
+        );
+        search_paths(&response, &search_read, &scan)
     });
     let job = Job {
         root: Path::new(root).to_owned(),

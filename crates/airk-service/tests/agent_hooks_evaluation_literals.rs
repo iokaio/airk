@@ -101,10 +101,7 @@ crates/airk-service/src/service_runtime/agent_hooks/revision_history/tutorial/te
 crates/airk-service/src/service_runtime/agent_hooks/revision_history/tutorial/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/revision_history/upgrade.rs|readme.md|1
 crates/airk-service/src/service_runtime/agent_hooks/support/tests.rs|readme.md|1
-crates/airk-service/src/service_runtime/agent_hooks/support.rs|readme.md|1
-crates/airk-service/src/service_runtime/agent_hooks/units/tests.rs|askthefiles|1
-crates/airk-service/src/service_runtime/agent_hooks/units/tests.rs|munarium|2
-crates/airk-service/src/service_runtime/agent_hooks/units/tests.rs|servicewire|1"#;
+crates/airk-service/src/service_runtime/agent_hooks/support.rs|readme.md|1"#;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Kind {

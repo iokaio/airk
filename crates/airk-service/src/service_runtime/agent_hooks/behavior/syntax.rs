@@ -48,6 +48,108 @@ pub(in crate::service_runtime::agent_hooks) fn lex<'a>(
     lex_checked(source, cancel, None)
 }
 
+/// Tokenize original live code spans and explicit Rust operands in source order.
+pub(in crate::service_runtime::agent_hooks) fn lex_live<'a>(
+    source: &'a str,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<Token<'a>>> {
+    use super::super::text::{OperandKind, TextFormat, structural_spans};
+
+    let layout = structural_spans(source.as_bytes(), TextFormat::Rust, scan).ok()?;
+    let mut code = layout.live.into_iter().peekable();
+    let mut operands = layout.operands.into_iter().peekable();
+    let mut tokens = Vec::new();
+    let mut nesting = Vec::new();
+    loop {
+        scan.checkpoint().ok()?;
+        if let Some(operand) = operands.peek()
+            && code
+                .peek()
+                .is_none_or(|span| operand.text.as_ptr() < span.text.as_ptr())
+        {
+            let operand = operands.next()?;
+            scan.charge_matches(1).ok()?;
+            let literal = if operand.kind == OperandKind::RustString {
+                plain_string(operand.text, scan)?
+            } else {
+                None
+            };
+            let (kind, text) = literal.map_or((Kind::Opaque, ""), |value| (Kind::Literal, value));
+            push_token(
+                &mut tokens,
+                &mut nesting,
+                kind,
+                text,
+                u32::try_from(operand.line).ok()?,
+                operand.text,
+            )?;
+        } else if let Some(span) = code.next() {
+            scan.charge_matches(1).ok()?;
+            let line = u32::try_from(span.line).ok()?;
+            let mut remaining = span.text;
+            while !remaining.is_empty() {
+                scan.charge_matches(1).ok()?;
+                let first = remaining.chars().next()?;
+                if first.is_ascii_whitespace() {
+                    remaining = &remaining[first.len_utf8()..];
+                    continue;
+                }
+                let (kind, width) = if word_char(first) {
+                    let mut width = 0;
+                    for ch in scan.iter(remaining.chars()) {
+                        let ch = ch.ok()?;
+                        if !word_char(ch) {
+                            break;
+                        }
+                        width += ch.len_utf8();
+                    }
+                    (Kind::Word, width)
+                } else {
+                    (Kind::Punct, punctuation_width(remaining.as_bytes()))
+                };
+                let (raw, rest) = remaining.split_at_checked(width)?;
+                push_token(&mut tokens, &mut nesting, kind, raw, line, raw)?;
+                remaining = rest;
+            }
+        } else {
+            break;
+        }
+    }
+    nesting.is_empty().then_some(tokens)
+}
+
+/// An ordinary unescaped, single-line Rust string. The outer reader has
+/// already isolated its full literal spelling.
+fn plain_string<'a>(raw: &'a str, scan: &ScanBudget<'_>) -> Option<Option<&'a str>> {
+    let Some(body) = raw
+        .strip_prefix('"')
+        .and_then(|value| value.strip_suffix('"'))
+    else {
+        return Some(None);
+    };
+    for byte in scan.iter(body.bytes()) {
+        if matches!(byte.ok()?, b'\\' | b'\n') {
+            return Some(None);
+        }
+    }
+    Some(Some(body))
+}
+
+fn word_char(ch: char) -> bool {
+    ch.is_alphanumeric() || ch == '_' || !ch.is_ascii()
+}
+
+fn punctuation_width(bytes: &[u8]) -> usize {
+    if [b"::", b"=>", b"==", b"!=", b"&&", b"||", b"->"]
+        .iter()
+        .any(|pair| bytes.starts_with(*pair))
+    {
+        2
+    } else {
+        1
+    }
+}
+
 fn lex_checked<'a>(
     source: &'a str,
     cancel: &AtomicBool,
@@ -159,60 +261,66 @@ fn lex_checked<'a>(
         } else if rest[0].is_ascii_alphanumeric() || rest[0] == b'_' || !rest[0].is_ascii() {
             i += source[i..]
                 .char_indices()
-                .find_map(|(j, ch)| {
-                    (!(ch.is_alphanumeric() || ch == '_' || !ch.is_ascii())).then_some(j)
-                })
+                .find_map(|(j, ch)| (!word_char(ch)).then_some(j))
                 .unwrap_or(rest.len());
             (Kind::Word, &source[start..i])
         } else {
-            i += if [b"::", b"=>", b"==", b"!=", b"&&", b"||", b"->"]
-                .iter()
-                .any(|pair| rest.starts_with(*pair))
-            {
-                2
-            } else {
-                1
-            };
+            i += punctuation_width(rest);
             (Kind::Punct, &source[start..i])
         };
-        let parent = nesting.last().copied();
-        let opaque = parent.is_some_and(|p| tokens[p].opaque || tokens[p].text != "{")
-            || matches!(text, "{" | "(" | "[")
-                && (tokens.last().is_some_and(|t| t.text == "!")
-                    || tokens.len() >= 3
-                        && tokens[tokens.len() - 2].text == "!"
-                        && tokens[tokens.len() - 3].text.starts_with("macro_rules"));
-        let pos = tokens.len();
-        let close = if kind == Kind::Punct && matches!(text, ")" | "]" | "}") {
-            let open = nesting.pop()?;
-            if !matches!(
-                (tokens[open].text, text),
-                ("(", ")") | ("[", "]") | ("{", "}")
-            ) {
-                return None;
-            }
-            tokens[open].close = pos;
-            open
-        } else {
-            if kind == Kind::Punct && matches!(text, "(" | "[" | "{") {
-                if nesting.len() == MAX_DEPTH {
-                    return None;
-                }
-                nesting.push(pos);
-            }
-            pos
-        };
-        tokens.push(Token {
-            text,
-            kind,
-            line: at,
-            parent,
-            close,
-            opaque,
-            raw: &source[start..i],
-        });
+        push_token(&mut tokens, &mut nesting, kind, text, at, &source[start..i])?;
     }
     nesting.is_empty().then_some(tokens)
+}
+
+fn push_token<'a>(
+    tokens: &mut Vec<Token<'a>>,
+    nesting: &mut Vec<usize>,
+    kind: Kind,
+    text: &'a str,
+    at: u32,
+    raw: &'a str,
+) -> Option<()> {
+    if tokens.len() == MAX_TOKENS {
+        return None;
+    }
+    let parent = nesting.last().copied();
+    let opaque = parent.is_some_and(|p| tokens[p].opaque || tokens[p].text != "{")
+        || matches!(text, "{" | "(" | "[")
+            && (tokens.last().is_some_and(|t| t.text == "!")
+                || tokens.len() >= 3
+                    && tokens[tokens.len() - 2].text == "!"
+                    && tokens[tokens.len() - 3].text.starts_with("macro_rules"));
+    let pos = tokens.len();
+    let close = if kind == Kind::Punct && matches!(text, ")" | "]" | "}") {
+        let open = nesting.pop()?;
+        if !matches!(
+            (tokens[open].text, text),
+            ("(", ")") | ("[", "]") | ("{", "}")
+        ) {
+            return None;
+        }
+        tokens[open].close = pos;
+        open
+    } else {
+        if kind == Kind::Punct && matches!(text, "(" | "[" | "{") {
+            if nesting.len() == MAX_DEPTH {
+                return None;
+            }
+            nesting.push(pos);
+        }
+        pos
+    };
+    tokens.push(Token {
+        text,
+        kind,
+        line: at,
+        parent,
+        close,
+        opaque,
+        raw,
+    });
+    Some(())
 }
 
 fn char_end(source: &str, quote: usize) -> Option<usize> {

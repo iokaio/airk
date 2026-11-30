@@ -2430,36 +2430,25 @@ fn accessibility_request(lower: &str) -> bool {
 }
 
 fn unit_fix_request(lower: &str) -> bool {
-    lower.split(['.', '?', '!', '\n']).any(|sentence| {
-        let sentence = sentence.trim();
-        if sentence.starts_with(['"', '\'', '`', '“', '‘']) {
-            return false;
-        }
-        let words: Vec<&str> = sentence
-            .split_whitespace()
-            .map(|w| w.trim_matches(|c: char| ",;:()[]\"'`".contains(c)))
-            .filter(|w| !w.is_empty())
-            .collect();
-        let has = |set: &[&str]| words.iter().position(|w| set.contains(w));
-        if has(&["not", "don't", "dont", "never", "without", "no", "avoid", "skip", "instead", "explain"]).is_some()
-            || words.windows(2).any(|pair| pair[0] == "how" && matches!(pair[1], "to" | "do" | "would" | "should"))
+    const ACTIONS: &[&str] = &["fix", "correct", "repair"];
+    const QUANTITIES: &[&str] = &[
+        "size", "sizes", "timeout", "timeouts", "limit", "limits", "deadline",
+        "deadlines", "budget", "interval", "duration", "cap", "quota",
+    ];
+    lower.split(';').flat_map(sentences).any(|sentence| {
+        if cue::has_request_cue(sentence, ACTIONS, QUANTITIES)
+            && cue::has_request_cue(sentence, ACTIONS, &["the", "a", "our", "this"])
         {
-            return false;
+            return true;
         }
-        let Some(verb) = has(&["fix", "correct", "repair"]) else {
+        let Some(diagnosis) = sentence.trim().strip_suffix(", and fix it") else {
             return false;
         };
-        let nouns = [
-            "size", "sizes", "timeout", "timeouts", "limit", "limits", "deadline", "deadlines",
-            "budget", "interval", "duration", "cap", "quota",
-        ];
-        let Some(noun) = has(&nouns) else {
-            return false;
-        };
-        let named_quantity = words.get(verb + 1)
-            .is_some_and(|word| matches!(*word, "the" | "a" | "our" | "this"));
-        (noun > verb && named_quantity)
-            || has(&["wrong", "incorrect", "mismatch", "mismatched", "broken"]).is_some()
+        [" wrong", " incorrect", " mismatched", " broken"]
+            .iter()
+            .any(|end| diagnosis.ends_with(end))
+            && cue::has_request_cue(diagnosis, &["find"], &["out why"])
+            && cue::has_request_cue(diagnosis, &["find"], QUANTITIES)
     })
 }
 
@@ -4098,6 +4087,9 @@ mod tests {
             "\"Fix the memory limit.\"",
             "Fix the typo in the README.",
             "The memory limit seems wrong.",
+            "Fix SocketFactory timeout.",
+            "Can you find out why the memory limit seems wrong; and fix it?",
+            "Can you find out why the memory limit seems wrong, and not fix it?",
             "Fact-check the timeout table before publishing corrections.",
         ] {
             let (_, clues) = extract_prompt(prompt);
