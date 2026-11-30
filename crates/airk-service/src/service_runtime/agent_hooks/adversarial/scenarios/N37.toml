@@ -1,0 +1,124 @@
+case = "N37"
+switch = "hooks.facts.speakerAttribution"
+# Speaker attribution (codex N37-5d56c0f3). #7 (cancellation during a long scan) cannot be timed
+# deterministically, and the fact delivered for the readable line is correct, so it has no scenario.
+
+[[scenario]]
+id = "N37-1-lower-bound-as-deadline"
+finding = "target-codex/reviews/N37-5d56c0f3.md 1"
+prompt = "Please list the action items from the minutes."
+events = [
+    { tool = "read", paths = ["notes/minutes.md"], returned = [{ path = "notes/minutes.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["due Friday"] }
+
+[scenario.files]
+"notes/minutes.md" = """
+# Minutes
+
+[Ada] I will deploy later than Friday.
+"""
+
+[[scenario]]
+id = "N37-2-whitespace-hides-negation"
+finding = "target-codex/reviews/N37-5d56c0f3.md 2"
+prompt = "Please list the action items from the minutes."
+events = [
+    { tool = "read", paths = ["notes/minutes.md"], returned = [{ path = "notes/minutes.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["Ada owns", "due Friday"] }
+
+[scenario.files]
+"notes/minutes.md" = """
+# Minutes
+
+[Ada] I will definitely   not deploy by Friday.
+"""
+
+[[scenario]]
+id = "N37-3-range-as-correction-target"
+finding = "target-codex/reviews/N37-5d56c0f3.md 3"
+prompt = "Please list the action items from the minutes."
+events = [
+    { tool = "read", paths = ["notes/minutes.md"], returned = [{ path = "notes/minutes.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["amended", "changed by a later correction"] }
+
+[scenario.files]
+"notes/minutes.md" = """
+# Minutes
+[Ada] I will deploy the cache by Friday.
+[Ada] Correction: line 2-4 in the draft needs renumbering.
+"""
+
+[[scenario]]
+id = "N37-4-correct-and-withdraw-same-line"
+finding = "target-codex/reviews/N37-5d56c0f3.md 4"
+prompt = "Please list the action items from the minutes."
+events = [
+    { tool = "read", paths = ["notes/minutes.md"], returned = [{ path = "notes/minutes.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["changed by a later correction"] }
+
+[scenario.files]
+"notes/minutes.md" = """
+[Ada] I will deploy the cache by Friday.
+[Ada] Correction: line 1 should say Monday.
+[Ada] I withdraw line 1.
+"""
+
+[[scenario]]
+id = "N37-5-checklist-marker-as-speaker"
+finding = "target-codex/reviews/N37-5d56c0f3.md 5"
+prompt = "Please list the action items from the minutes."
+events = [
+    { tool = "read", paths = ["notes/minutes.md"], returned = [{ path = "notes/minutes.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["by x", "decision by `x`", "x:"] }
+
+[scenario.files]
+"notes/minutes.md" = """
+# Minutes
+
+- [x] Decision: move the cache.
+"""
+
+[[scenario]]
+id = "N37-6-gapped-read-hides-retraction"
+finding = "target-codex/reviews/N37-5d56c0f3.md 6"
+prompt = "Please list the action items from the minutes."
+events = [
+    { tool = "read", paths = ["notes/minutes.md"], returned = [{ path = "notes/minutes.md", first = 1, last = 1 }] },
+    { tool = "read", paths = ["notes/minutes.md"], returned = [{ path = "notes/minutes.md", first = 3, last = 3 }] },
+]
+expect = { forbidden = ["notes/minutes.md:1-3", "Ada owns"] }
+
+[scenario.files]
+"notes/minutes.md" = """
+[Ada] I will deploy the cache by Friday.
+[Ada] I retract line 1.
+[Bob] I will review the dashboard by Monday.
+"""
+
+[[scenario]]
+id = "N37-control-minutes"
+finding = "target-codex/reviews/N37-5d56c0f3.md control"
+prompt = "Please list the action items from the minutes."
+events = [
+    { tool = "read", paths = ["notes/sync.md"], returned = [{ path = "notes/sync.md", first = 1, last = 10 }] },
+]
+expect = { required = ["notes/sync.md"] }
+
+[scenario.files]
+"notes/sync.md" = """
+[Platform team] Proposal: move the nightly build to the shared runner on every branch.
+[lead] Agreed: move the nightly build to the shared runner.
+[Platform team] The shared runner lacks the signing key for release branches.
+[lead] Release branches keep their own runner; only main moves.
+[Platform team] I'll update the runner labels and the pipeline docs by 24 November.
+[Docs owner] Should we archive the old build logs next week?
+[lead] No archiving. Keep the logs until the audit closes.
+[Security lead] I'll take the certificate rotation.
+[lead] Decision: the audit export stays weekly.
+[Docs owner] I'll publish the summary page.
+"""

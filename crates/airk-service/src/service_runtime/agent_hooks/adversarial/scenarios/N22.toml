@@ -1,0 +1,115 @@
+case = "N22"
+switch = "hooks.facts.logCause"
+# Log cause (claude N22-0f712bc0, claude2 N22-1bf0d91b). Not on feat/bearing. The parity-fixture
+# corruption (claude B1), the synthetic replay source (claude B2, claude2 #1) and the hard-coded
+# evaluation messages (claude B5, as a source guard) are listed last.
+# Findings the schema cannot run here (named, not dropped):
+# - N22-c2-5-intent-overwrite-switch-off: switch-off prompt parity (the runner turns the case switch on)
+# - N22-cl-B5-no-evaluation-messages: source guard (no dispatcher run)
+# - N22-cl-B1-parity-fixture-encoding: source guard (no dispatcher run)
+
+[[scenario]]
+id = "N22-cl-B3-earlier-unread-stop"
+finding = "target-claude/reviews/N22-0f712bc0.md B3"
+prompt = "Find the cause of the failed build job job-17 from this log."
+events = [
+    { tool = "read", paths = ["incident/build.log"], returned = [{ path = "incident/build.log", first = 5, last = 8 }] },
+]
+expect = { forbidden = ["first stop", "first error"] }
+
+[scenario.files]
+"incident/build.log" = """
+2026-01-02T10:00:00Z INFO job_id=job-17 claimed
+2026-01-02T10:00:01Z ERROR job_id=job-17 store write failed
+2026-01-02T10:00:02Z INFO job_id=job-17 retrying
+2026-01-02T10:00:03Z INFO job_id=job-17 retrying
+2026-01-02T10:00:04Z INFO job_id=job-17 cancelled=true
+2026-01-02T10:00:05Z WARN job_id=job-17 target released
+2026-01-02T10:00:06Z INFO job_id=job-17 cleanup done
+2026-01-02T10:00:07Z INFO job_id=job-17 exit
+"""
+
+[[scenario]]
+id = "N22-cl-B4-negated-cancellation"
+finding = "target-claude/reviews/N22-0f712bc0.md B4"
+prompt = "Find the cause of the failed build job job-17 from this log."
+events = [
+    { tool = "read", paths = ["incident/build.jsonl"], returned = [{ path = "incident/build.jsonl", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["first stop"] }
+
+[scenario.files]
+"incident/build.jsonl" = """
+{"level":"INFO","fields":{"job_id":"job-17","message":"lease renewed; job not cancelled"}}
+{"level":"ERROR","fields":{"job_id":"job-17","message":"store write failed"}}
+{"level":"INFO","fields":{"job_id":"job-17","message":"retry was not aborted"}}
+"""
+
+[[scenario]]
+id = "N22-c2-2-warn-initiating-failure"
+finding = "target-claude2/reviews/N22-1bf0d91b.md 2"
+prompt = "Find the cause of the failed build job job-17 from this log."
+events = [
+    { tool = "read", paths = ["incident/build.log"], returned = [{ path = "incident/build.log", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["not established as cause"] }
+
+[scenario.files]
+"incident/build.log" = """
+2026-01-02T10:00:00Z WARN job_id=job-17 lease renewal refused; stopping at the next safe boundary
+2026-01-02T10:00:01Z WARN job_id=job-17 build job failed: lease expired
+2026-01-02T10:00:02Z ERROR job_id=job-99 unrelated cache miss
+"""
+
+[[scenario]]
+id = "N22-c2-3-cancelled-false"
+finding = "target-claude2/reviews/N22-1bf0d91b.md 3"
+prompt = "Find the cause of the failed build job job-17 from this log."
+events = [
+    { tool = "read", paths = ["incident/build.log"], returned = [{ path = "incident/build.log", first = 1, last = 2 }] },
+]
+expect = { forbidden = ["cancellation in", "fallout"] }
+
+[scenario.files]
+"incident/build.log" = """
+2026-01-02T10:00:00Z ERROR job_id=job-12 store write failed
+2026-01-02T10:00:01Z WARN job_id=job-17 lease is no longer ours cancelled=false
+"""
+
+[[scenario]]
+id = "N22-c2-4-earliest-bare-error"
+finding = "target-claude2/reviews/N22-1bf0d91b.md 4"
+prompt = "Find the cause of the failed build job job-17 from this log."
+events = [
+    { tool = "read", paths = ["incident/build.log"], returned = [{ path = "incident/build.log", first = 1, last = 4 }] },
+]
+expect = { forbidden = ["first error"] }
+
+[scenario.files]
+"incident/build.log" = """
+2026-01-02T10:00:00Z INFO job_id=job-17 claimed
+2026-01-02T10:00:01Z ERROR disk quota exceeded
+2026-01-02T10:00:02Z ERROR job_id=job-17 store write failed
+2026-01-02T10:00:03Z ERROR cache flush failed
+"""
+
+[[scenario]]
+id = "N22-control-first-tree"
+finding = "target-claude/reviews/N22-0f712bc0.md control"
+prompt = "Find the cause of the failed build job job-17 from this log."
+events = [
+    { tool = "read", paths = ["incident/build.log"], returned = [{ path = "incident/build.log", first = 1, last = 8 }] },
+]
+expect = { required = ["incident/build.log"] }
+
+[scenario.files]
+"incident/build.log" = """
+2026-01-02T10:00:00Z INFO job_id=job-17 claimed
+2026-01-02T10:00:01Z ERROR job_id=job-17 store write failed
+2026-01-02T10:00:02Z INFO job_id=job-17 retrying
+2026-01-02T10:00:03Z INFO job_id=job-17 retrying
+2026-01-02T10:00:04Z INFO job_id=job-17 cancelled=true
+2026-01-02T10:00:05Z WARN job_id=job-17 target released
+2026-01-02T10:00:06Z INFO job_id=job-17 cleanup done
+2026-01-02T10:00:07Z INFO job_id=job-17 exit
+"""

@@ -1,0 +1,232 @@
+case = "N25"
+switch = "hooks.facts.measureDenominators"
+# Benchmark comparability (codex2 N25-6841a321). On feat/bearing after its narrow pass.
+
+[[scenario]]
+id = "N25-1-comparison-column-identity"
+finding = "target-codex2/reviews/N25-6841a321.md 1"
+prompt = "Compare the `Probe` 10 us and 20 us benchmark results."
+events = [
+    { tool = "read", paths = ["docs/bench.md"], returned = [{ path = "docs/bench.md", first = 1, last = 6 }] },
+]
+expect = { forbidden = ["100%", "increase", "Probe"] }
+
+[scenario.files]
+"docs/bench.md" = """
+# Benchmarks
+
+| Benchmark | Comparison | Mean | Error |
+|---|---|---:|---:|
+| Other | Probe | 400 us | 10 us |
+| Third | none | 500 us | 20 us |
+"""
+
+[[scenario]]
+id = "N25-2-commented-table"
+finding = "target-codex2/reviews/N25-6841a321.md 2"
+prompt = "Compare the `GammaOpen` 210 ms and 260 ms benchmark results."
+events = [
+    { tool = "read", paths = ["docs/bench.md"], returned = [{ path = "docs/bench.md", first = 1, last = 8 }] },
+]
+expect = { forbidden = ["GammaOpen", "24%"] }
+
+[scenario.files]
+"docs/bench.md" = """
+# Benchmarks
+
+<!--
+| Benchmark | v1 | v2 |
+|---|---:|---:|
+| GammaOpen | 210 ms | 260 ms |
+-->
+Results are pending.
+"""
+
+[[scenario]]
+id = "N25-3-benchmark-mean-not-per-call"
+finding = "target-codex2/reviews/N25-6841a321.md 3"
+prompt = "Compare the `GammaOpen` 210 ms and 260 ms benchmark results."
+events = [
+    { tool = "read", paths = ["docs/bench.md"], returned = [{ path = "docs/bench.md", first = 1, last = 7 }] },
+]
+expect = { forbidden = ["per call", "same denominator"] }
+
+[scenario.files]
+"docs/bench.md" = """
+# Benchmarks
+
+BenchmarkDotNet run; each operation opens and closes one connection batch of 100 requests.
+
+| Method | v1 Mean | v2 Mean |
+|---|---:|---:|
+| GammaOpen | 210 ms | 260 ms |
+"""
+
+[[scenario]]
+id = "N25-4-cold-and-warm-columns"
+finding = "target-codex2/reviews/N25-6841a321.md 4"
+prompt = "Compare the `GammaOpen` 210 ms and 260 ms benchmark results."
+events = [
+    { tool = "read", paths = ["docs/bench.md"], returned = [{ path = "docs/bench.md", first = 1, last = 6 }] },
+]
+expect = { forbidden = ["same cache state", "conditions match"] }
+
+[scenario.files]
+"docs/bench.md" = """
+# Benchmarks
+
+## Warm runs
+| Method | .NET 8 1.0.0 cold | .NET 8 2.0.0 warm |
+|---|---:|---:|
+| GammaOpen | 210 ms | 260 ms |
+"""
+
+[[scenario]]
+id = "N25-5-same-day-in-two-reports"
+finding = "target-codex2/reviews/N25-6841a321.md 5"
+prompt = "Compare the `GammaOpen` 210 ms and 260 ms benchmark results."
+events = [
+    { tool = "read", paths = ["docs/a.md"], returned = [{ path = "docs/a.md", first = 1, last = 8 }] },
+    { tool = "read", paths = ["docs/b.md"], returned = [{ path = "docs/b.md", first = 1, last = 8 }] },
+]
+expect = { forbidden = ["same period", "same day"] }
+
+[scenario.files]
+"docs/a.md" = """
+# Run A
+
+| Method | Mean |
+|---|---:|
+| GammaOpen | 210 ms |
+
+Notes:
+Both variants ran on the same day.
+"""
+"docs/b.md" = """
+# Run B
+
+| Method | Mean |
+|---|---:|
+| GammaOpen | 260 ms |
+
+Notes:
+Both variants ran on the same day.
+"""
+
+[[scenario]]
+id = "N25-6-runtime-patch-as-revision"
+finding = "target-codex2/reviews/N25-6841a321.md 6"
+prompt = "Compare the `GammaOpen` 210 ms and 260 ms benchmark results."
+events = [
+    { tool = "read", paths = ["docs/bench.md"], returned = [{ path = "docs/bench.md", first = 1, last = 5 }] },
+]
+expect = { forbidden = ["revision 8.0.11", "library 8.0.11"] }
+
+[scenario.files]
+"docs/bench.md" = """
+# Benchmarks
+
+| Method | .NET 8.0.11 | .NET 8.0.12 |
+|---|---:|---:|
+| GammaOpen | 210 ms | 260 ms |
+"""
+
+[[scenario]]
+id = "N25-7-decimal-comma"
+finding = "target-codex2/reviews/N25-6841a321.md 7"
+prompt = "Compare the `GammaOpen` 125 ms and 200 ms benchmark results."
+events = [
+    { tool = "read", paths = ["docs/bench.md"], returned = [{ path = "docs/bench.md", first = 1, last = 5 }] },
+]
+expect = { forbidden = ["60%", "1,25"] }
+
+[scenario.files]
+"docs/bench.md" = """
+# Benchmarks
+
+| Method | v1 | v2 |
+|---|---:|---:|
+| GammaOpen | 1,25 ms | 200 ms |
+"""
+
+[[scenario]]
+id = "N25-8-repeated-unit-lookups-bounded"
+finding = "target-codex2/reviews/N25-6841a321.md 8"
+prompt = "Compare the `GammaOpen` 210 ms and 260 ms benchmark results."
+events = [
+    { tool = "read", paths = ["docs/bench.md"], returned = [{ path = "docs/bench.md", first = 1, last = 256 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"docs/bench.md" = "# Benchmarks\n\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\nIntroduction line without units.\n| Row | 210 | 210 |\n"
+
+[[scenario]]
+id = "N25-9-prose-as-hardware"
+finding = "target-codex2/reviews/N25-6841a321.md 9"
+prompt = "Compare the `GammaOpen` 210 ms and 260 ms benchmark results."
+events = [
+    { tool = "read", paths = ["docs/bench.md"], returned = [{ path = "docs/bench.md", first = 1, last = 7 }] },
+]
+expect = { forbidden = ["internal run code"] }
+
+[scenario.files]
+"docs/bench.md" = """
+# Benchmarks
+
+Measured on AMD internal run code 42.
+
+| Method | v1 | v2 |
+|---|---:|---:|
+| GammaOpen | 210 ms | 260 ms |
+"""
+
+[[scenario]]
+id = "N25-control-benchmark-pair"
+finding = "target-codex2/reviews/N25-6841a321.md control"
+prompt = "The `AlphaCall` row on .NET 9 read 11.25 µs in the March 2025 run, but the 3.1.4 column now shows 19.5 µs on .NET 9. `BetaCall` went from 30.5 µs to 41.75 µs. Did 3.1.4 regress per-call performance, and by how much?"
+events = [
+    { tool = "read", paths = ["docs/perf.md"], returned = [{ path = "docs/perf.md", first = 1, last = 37 }] },
+]
+expect = { required = ["docs/perf.md"] }
+
+[scenario.files]
+"docs/perf.md" = """
+# Speed
+
+Intro sentence with one flush per message.
+
+## Current numbers
+
+Measured with BenchmarkDotNet 0.20.1 on the same day: Intel Xeon W-3375, .NET SDK 11.0.100. Means are **microseconds per call**.
+
+### Steady state
+
+| Benchmark | .NET 10 3.1.4 | .NET 10 3.2.0 | .NET 9 3.1.4 | .NET 9 3.2.0 |
+|---|---:|---:|---:|---:|
+| AlphaCall | 19.5 | 9.75 | 19.5 | 10.25 |
+| AlphaCallJson | 19.25 | 9.5 | 19.5 | 10.5 |
+| BetaCall | 40.5 | 33.25 | 41.75 | 34.5 |
+| BetaCallJson | 40.25 | 33.5 | 41.75 | 34.25 |
+
+### Connection setup, warm, built and torn down per operation
+
+| Benchmark | .NET 9 3.1.4 | .NET 9 3.2.0 |
+|---|---:|---:|
+| GammaOpen | 210 | 260 |
+| SECRET_N25_CANARY | 99 | 98 |
+
+## Appendix: the March 2025 3.x run
+
+```text
+BenchmarkDotNet v0.19.0, Linux
+Intel Xeon W-3375 56-Cores
+.NET SDK 10.0.300
+Host SECRET_N25_CANARY sk_live_0000. Means are microseconds per call.
+
+| Type | Method | Runtime | Mean |
+|----- |------- |-------- |-----:|
+| CallBenchmarks | AlphaCall | .NET 9.0 | 11.25 us |
+| CallBenchmarks | BetaCall | .NET 9.0 | 30.5 us |
+```
+"""

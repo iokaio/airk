@@ -1,0 +1,175 @@
+case = "N18"
+switch = "hooks.facts.docLinks"
+# codex N18-73c2d8bf #1 is a replay-row finding with no dispatcher scenario. The claude3 review
+# (N18-305a2576) reports no release blockers.
+
+[[scenario]]
+id = "N18-2-link-in-double-backticks"
+finding = "target-codex/reviews/N18-73c2d8bf.md 2"
+prompt = "The docs landing page has a link to the client docs that doesn't land where it should. Fix it so it takes readers to the right place."
+events = [
+    { tool = "read", paths = ["docs/start.md"], returned = [{ path = "docs/start.md", first = 1, last = 4 }] },
+]
+expect = { forbidden = ["missing.md"] }
+
+[scenario.files]
+"docs/start.md" = """
+# Docs
+
+Write a link as ``[text](missing.md)`` in examples.
+See the [clients guide](clients.md#install).
+"""
+"docs/clients.md" = """
+# Clients
+
+## Install
+"""
+
+[[scenario]]
+id = "N18-2-anchor-in-html-comment"
+finding = "target-codex/reviews/N18-73c2d8bf.md 2"
+prompt = "The docs landing page has a link to the client docs that doesn't land where it should. Fix it so it takes readers to the right place."
+events = [
+    { tool = "read", paths = ["docs/start.md"], returned = [{ path = "docs/start.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["resolves", "exists in"] }
+
+[scenario.files]
+"docs/start.md" = """
+# Docs
+
+See the [legacy section](clients.md#legacy).
+"""
+"docs/clients.md" = """
+# Clients
+
+<!--
+<a id="legacy"></a>
+-->
+## Install
+"""
+
+[[scenario]]
+id = "N18-3-fragment-case-mismatch"
+finding = "target-codex/reviews/N18-73c2d8bf.md 3"
+prompt = "The docs landing page has a link to the client docs that doesn't land where it should. Fix it so it takes readers to the right place."
+events = [
+    { tool = "read", paths = ["docs/start.md"], returned = [{ path = "docs/start.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["#COMPAT-T5` resolves", "resolves to `id"] }
+
+[scenario.files]
+"docs/start.md" = """
+# Docs
+
+See [compatibility](compat.md#COMPAT-T5).
+"""
+"docs/compat.md" = """
+# Compatibility
+
+<a id="compat-t5"></a>
+Rules for mixed versions.
+"""
+
+[[scenario]]
+id = "N18-3-spaced-id-attribute"
+finding = "target-codex/reviews/N18-73c2d8bf.md 3"
+prompt = "The docs landing page has a link to the client docs that doesn't land where it should. Fix it so it takes readers to the right place."
+events = [
+    { tool = "read", paths = ["docs/start.md"], returned = [{ path = "docs/start.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["unresolved", "no such anchor"] }
+
+[scenario.files]
+"docs/start.md" = """
+# Docs
+
+See [compatibility](compat.md#compat-t5).
+"""
+"docs/compat.md" = """
+# Compatibility
+
+<a id = "compat-t5"></a>
+Rules for mixed versions.
+"""
+
+[[scenario]]
+id = "N18-4-protocol-relative-url"
+finding = "target-codex/reviews/N18-73c2d8bf.md 4"
+prompt = "The docs landing page has a link to the client docs that doesn't land where it should. Fix it so it takes readers to the right place."
+events = [
+    { tool = "read", paths = ["docs/start.md"], returned = [{ path = "docs/start.md", first = 1, last = 4 }] },
+]
+expect = { forbidden = ["cdn.example/a.md` is missing", "does not exist"] }
+
+[scenario.files]
+"docs/start.md" = """
+# Docs
+
+Assets live at [the CDN](//cdn.example/a.md).
+See [clients](clients.md#nowhere).
+"""
+"docs/clients.md" = """
+# Clients
+"""
+
+[[scenario]]
+id = "N18-6-credential-source-path"
+finding = "target-codex/reviews/N18-73c2d8bf.md 6"
+prompt = "The docs landing page has a link to the client docs that doesn't land where it should. Fix it so it takes readers to the right place."
+events = [
+    { tool = "read", paths = ["docs/api_key_canary.md"], returned = [{ path = "docs/api_key_canary.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["api_key_canary", "ghp_"] }
+
+[scenario.files]
+"docs/api_key_canary.md" = """
+# Keys
+
+See [clients](clients.md#nowhere) and [ref](https://github.com/acme/tool/tree/ghp_SYNTHETICREF000/docs).
+"""
+"docs/clients.md" = """
+# Clients
+"""
+
+[[scenario]]
+id = "N18-7-cut-long-line-destination"
+finding = "target-codex/reviews/N18-73c2d8bf.md 7"
+prompt = "The docs landing page has a link to the client docs that doesn't land where it should. Fix it so it takes readers to the right place."
+events = [
+    { tool = "read", paths = ["docs/start.md"], returned = [{ path = "docs/start.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["is missing"] }
+
+[scenario.files]
+"docs/clients/really/long/path/name.md" = """
+# Clients
+"""
+"docs/start.md" = """
+# Docs
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx [clients](clients/really/long/path/name.md)
+"""
+
+[[scenario]]
+id = "N18-control-missing-fragment"
+finding = "target-codex/reviews/N18-73c2d8bf.md control"
+prompt = "The docs landing page has a link to the widget docs that doesn't land where it should. Fix it so it takes readers to the right place in the widget documentation."
+events = [
+    { tool = "read", paths = ["guides/start.md"], returned = [{ path = "guides/start.md", first = 1, last = 3 }] },
+]
+expect = { required = ["#library"] }
+
+[scenario.files]
+"guides/start.md" = """
+# Start
+
+Widget help is at [widget reference](../packages/widget/index.md#library).
+"""
+"packages/widget/index.md" = """
+# Widget
+
+## Setup
+
+## Usage
+"""

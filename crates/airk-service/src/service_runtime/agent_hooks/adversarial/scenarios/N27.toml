@@ -1,0 +1,59 @@
+case = "N27"
+switch = "hooks.facts.decisionRationale"
+# Decision rationale (claude2 N27-deee905d; claude3 N27-8bff12c9 reports no blockers).
+# Not on feat/bearing.
+# Findings the schema cannot run here (named, not dropped):
+# - N27-1-debugging-question-switch-off: switch-off prompt parity (the runner turns the case switch on)
+
+[[scenario]]
+id = "N27-2a-rejected-alternatives-under-decisions"
+finding = "target-claude2/reviews/N27-deee905d.md 2a"
+prompt = "Why did we choose the append-only journal for the store?"
+events = [
+    { tool = "read", paths = ["docs/decisions.md"], returned = [{ path = "docs/decisions.md", first = 1, last = 9 }] },
+]
+expect = { forbidden = ["dated accepted decision", "decided on 2026-02-01"] }
+
+[[scenario.history]]
+message = "Record decisions"
+[scenario.history.files]
+"docs/decisions.md" = """
+# Decisions
+
+## Maintainer decisions (2026-02-01)
+
+### Rejected alternatives
+1. Use an append-only journal for the store.
+
+### Open questions
+2. Keep the journal compact?
+"""
+
+[scenario.files]
+"docs/decisions.md" = """
+# Decisions
+
+## Maintainer decisions (2026-02-01)
+
+### Rejected alternatives
+1. Use an append-only journal for the store.
+
+### Open questions
+2. Keep the journal compact?
+"""
+
+[[scenario]]
+id = "N27-control-pending"
+finding = "target-claude3/reviews/N27-pending.md control"
+prompt = "Please review `docs/notes.md`."
+events = [
+    { tool = "read", paths = ["docs/notes.md"], returned = [{ path = "docs/notes.md", first = 1, last = 3 }] },
+]
+expect = { required = ["docs/notes.md"] }
+
+[scenario.files]
+"docs/notes.md" = """
+# Notes
+
+Placeholder control for a case not on this branch.
+"""

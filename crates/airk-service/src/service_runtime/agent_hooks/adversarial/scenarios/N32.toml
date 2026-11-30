@@ -1,0 +1,52 @@
+case = "N32"
+switch = "hooks.facts.changeHandoff"
+skip = "the only guard and the control need named branches; the runner builds tagged commits only"
+# The claude3 review (N32-529416ac) reports no release blockers. One guard for follow-up F4
+# (silence on a wide range).
+# Findings the schema cannot run here (named, not dropped):
+# - N32-F4-wide-range-silent: branch history (the runner builds tagged commits only)
+
+[[scenario]]
+id = "N32-control-tagged-range"
+finding = "target-claude3/reviews/N32-529416ac.md control"
+prompt = "Please prepare a handoff from baseline to stable."
+events = [
+    { tool = "read", paths = ["docs/handoff.md"], returned = [{ path = "docs/handoff.md", first = 1, last = 5 }] },
+]
+expect = { required = ["baseline"] }
+
+[[scenario.history]]
+message = "Base"
+tag = "baseline"
+[scenario.history.files]
+"docs/handoff.md" = """
+# Handoff
+
+## Steps
+1. Copy the archive.
+2. Switch readers.
+"""
+
+[[scenario.history]]
+message = "Step one"
+[scenario.history.files]
+"CHANGES.txt" = """
+Step one
+"""
+
+[[scenario.history]]
+message = "Head"
+tag = "stable"
+[scenario.history.files]
+"CHANGES.txt" = """
+Head
+"""
+
+[scenario.files]
+"docs/handoff.md" = """
+# Handoff
+
+## Steps
+1. Copy the archive.
+2. Switch readers.
+"""

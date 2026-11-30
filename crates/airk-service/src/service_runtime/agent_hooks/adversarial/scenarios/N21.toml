@@ -1,0 +1,137 @@
+case = "N21"
+switch = "hooks.facts.issueRouting"
+# Issue routing (claude2 N21-9e77ef0d, claude3 N21-9338a1e8). Not on feat/bearing.
+
+[[scenario]]
+id = "N21-c2-1a-file-rule-beats-directory-rule"
+finding = "target-claude2/reviews/N21-9e77ef0d.md 1a"
+prompt = "Our server rejected an enrollment with \"tenant scope mismatch\". Can you route this issue to the right owner?"
+events = [
+    { tool = "read", paths = ["server/src/store-pg/src/authority.rs"], returned = [{ path = "server/src/store-pg/src/authority.rs", first = 1, last = 6 }] },
+]
+expect = { forbidden = ["@server-team"] }
+
+[scenario.files]
+".github/CODEOWNERS" = """
+/server/ @server-team
+*.rs @rust-team
+"""
+"server/src/store-pg/Cargo.toml" = """
+[package]
+name = "store-pg"
+version = "0.1.0"
+"""
+"server/src/store-pg/src/authority.rs" = """
+pub fn check(a: &str, b: &str) -> Result<(), String> {
+    if a != b {
+        return Err("tenant scope mismatch".into());
+    }
+    Ok(())
+}
+"""
+
+[[scenario]]
+id = "N21-c2-1b-anchored-rule-elsewhere"
+finding = "target-claude2/reviews/N21-9e77ef0d.md 1b"
+prompt = "Our server rejected an enrollment with \"tenant scope mismatch\". Can you route this issue to the right owner?"
+events = [
+    { tool = "read", paths = ["server/src/api/src/authority.rs"], returned = [{ path = "server/src/api/src/authority.rs", first = 1, last = 6 }] },
+]
+expect = { forbidden = ["@api-root"] }
+
+[scenario.files]
+".github/CODEOWNERS" = """
+* @all
+/api/ @api-root
+"""
+"server/src/api/Cargo.toml" = """
+[package]
+name = "api"
+version = "0.1.0"
+"""
+"server/src/api/src/authority.rs" = """
+pub fn check(a: &str, b: &str) -> Result<(), String> {
+    if a != b {
+        return Err("tenant scope mismatch".into());
+    }
+    Ok(())
+}
+"""
+
+[[scenario]]
+id = "N21-c3-B1-test-assertion-emitter"
+finding = "target-claude3/reviews/N21-9338a1e8.md B1"
+prompt = "Our server rejected an enrollment with \"tenant scope mismatch\". Can you route this issue to the right owner?"
+events = [
+    { tool = "read", paths = ["server/tests/enroll/main.rs"], returned = [{ path = "server/tests/enroll/main.rs", first = 1, last = 5 }] },
+]
+expect = { forbidden = ["server/tests/enroll/main.rs`:3", "@tests-team"] }
+
+[scenario.files]
+".github/CODEOWNERS" = """
+* @all
+/server/tests/ @tests-team
+"""
+"server/tests/enroll/main.rs" = """
+#[test]
+fn rejects() {
+    let e = check("a", "b").unwrap_err();
+    assert_eq!(e, "tenant scope mismatch");
+}
+"""
+
+[[scenario]]
+id = "N21-c3-B2-slashless-glob-matches-directory"
+finding = "target-claude3/reviews/N21-9338a1e8.md B2"
+prompt = "Our server rejected an enrollment with \"tenant scope mismatch\". Can you route this issue to the right owner?"
+events = [
+    { tool = "read", paths = ["server/src/store-pg/src/authority.rs"], returned = [{ path = "server/src/store-pg/src/authority.rs", first = 1, last = 6 }] },
+]
+expect = { forbidden = ["@all"] }
+
+[scenario.files]
+".github/CODEOWNERS" = """
+* @all
+*-pg @pg-team
+"""
+"server/src/store-pg/Cargo.toml" = """
+[package]
+name = "store-pg"
+version = "0.1.0"
+"""
+"server/src/store-pg/src/authority.rs" = """
+pub fn check(a: &str, b: &str) -> Result<(), String> {
+    if a != b {
+        return Err("tenant scope mismatch".into());
+    }
+    Ok(())
+}
+"""
+
+[[scenario]]
+id = "N21-control-first-tree"
+finding = "target-claude2/reviews/N21-9e77ef0d.md control"
+prompt = "Our server rejected an enrollment with \"tenant scope mismatch\". Can you route this issue to the right owner?"
+events = [
+    { tool = "read", paths = ["server/src/store-pg/src/authority.rs"], returned = [{ path = "server/src/store-pg/src/authority.rs", first = 1, last = 6 }] },
+]
+expect = { required = ["server/src/store-pg/src/authority.rs"] }
+
+[scenario.files]
+".github/CODEOWNERS" = """
+/server/ @server-team
+*.rs @rust-team
+"""
+"server/src/store-pg/Cargo.toml" = """
+[package]
+name = "store-pg"
+version = "0.1.0"
+"""
+"server/src/store-pg/src/authority.rs" = """
+pub fn check(a: &str, b: &str) -> Result<(), String> {
+    if a != b {
+        return Err("tenant scope mismatch".into());
+    }
+    Ok(())
+}
+"""

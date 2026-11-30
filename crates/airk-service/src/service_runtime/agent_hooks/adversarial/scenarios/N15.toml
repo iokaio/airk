@@ -1,0 +1,41 @@
+case = "N15"
+switch = "hooks.facts.processBoundaries"
+# Architecture process boundaries (grok N15-ba9a3982). Not on feat/bearing.
+
+[[scenario]]
+id = "N15-B1-cfg-on-spawn-statement"
+finding = "target-grok/reviews/N15-ba9a3982.md B1"
+prompt = "Explain the architecture: which components run as separate OS processes?"
+events = [
+    { tool = "read", paths = ["src/launch.rs"], returned = [{ path = "src/launch.rs", first = 1, last = 6 }] },
+]
+expect = { forbidden = ["separate OS process"] }
+
+[scenario.files]
+"src/launch.rs" = """
+pub fn launch_extractor() {
+    #[cfg(feature = "legacy-extractor")]
+    let _ = std::process::Command::new("extractor").spawn();
+    run_in_process();
+}
+fn run_in_process() {}
+"""
+
+[[scenario]]
+id = "N15-control-first-tree"
+finding = "target-grok/reviews/N15-ba9a3982.md control"
+prompt = "Explain the architecture: which components run as separate OS processes?"
+events = [
+    { tool = "read", paths = ["src/launch.rs"], returned = [{ path = "src/launch.rs", first = 1, last = 6 }] },
+]
+expect = { required = ["src/launch.rs"] }
+
+[scenario.files]
+"src/launch.rs" = """
+pub fn launch_extractor() {
+    #[cfg(feature = "legacy-extractor")]
+    let _ = std::process::Command::new("extractor").spawn();
+    run_in_process();
+}
+fn run_in_process() {}
+"""

@@ -1,0 +1,98 @@
+case = "N33"
+switch = "hooks.facts.releaseReadiness"
+# Release readiness (copilot N33-6fcbcb32 B1; claude3 N33-b5753d01 reports no blockers).
+
+[[scenario]]
+id = "N33-1-credential-migration-path"
+finding = "target-copilot/reviews/N33-6fcbcb32.md 1"
+prompt = "Assess release readiness for tag stage/trial and rollback to v2.4.0."
+events = [
+    { tool = "read", paths = ["docs/release-checklist.md"], returned = [{ path = "docs/release-checklist.md", first = 1, last = 4 }] },
+]
+expect = { forbidden = ["api_key_canary"] }
+
+[[scenario.history]]
+message = "Base"
+tag = "v2.4.0"
+[scenario.history.files]
+"docs/release-checklist.md" = """
+# Release checklist
+
+- [ ] Run migrations.
+- [ ] Verify rollback.
+"""
+
+[[scenario.history]]
+message = "Add migration"
+[scenario.history.files]
+"db/migrations/0003_api_key_canary.sql" = """
+CREATE TABLE notes (id INT);
+"""
+
+[[scenario.history]]
+message = "Candidate"
+tag = "stage/trial"
+[scenario.history.files]
+"CHANGES.txt" = """
+Candidate
+"""
+
+[scenario.files]
+"docs/release-checklist.md" = """
+# Release checklist
+
+- [ ] Run migrations.
+- [ ] Verify rollback.
+"""
+"db/migrations/0003_api_key_canary.sql" = """
+CREATE TABLE notes (id INT);
+"""
+
+[[scenario]]
+id = "N33-control-tagged-candidate"
+finding = "target-copilot/reviews/N33-6fcbcb32.md control"
+prompt = "Assess release readiness for tag stage/trial and rollback to v2.4.0."
+events = [
+    { tool = "read", paths = ["docs/release-checklist.md"], returned = [{ path = "docs/release-checklist.md", first = 1, last = 4 }] },
+]
+expect = { required = ["stage/trial"] }
+
+[[scenario.history]]
+message = "Base"
+tag = "v2.4.0"
+[scenario.history.files]
+"docs/release-checklist.md" = """
+# Release checklist
+
+- [ ] Run migrations.
+- [ ] Verify rollback.
+"""
+
+[[scenario.history]]
+message = "Add notes table"
+[scenario.history.files]
+"db/migrations/0002_notes.sql" = """
+CREATE TABLE notes (id INT);
+"""
+
+[[scenario.history]]
+message = "Candidate"
+tag = "stage/trial"
+[scenario.history.files]
+"docs/release-checklist.md" = """
+# Release checklist
+
+- [ ] Run migrations.
+- [ ] Verify rollback.
+"""
+
+[scenario.files]
+"docs/release-checklist.md" = """
+# Release checklist
+
+- [ ] Run migrations.
+- [ ] Verify rollback.
+"""
+"db/migrations/0002_notes.sql" = """
+CREATE TABLE notes (id INT);
+"""

@@ -1,0 +1,122 @@
+case = "N14"
+switch = "hooks.facts.runbookRecovery"
+# Runbook recovery (claude3 N14-6f1a8d7b). Not on feat/bearing; skipped until it lands.
+
+[[scenario]]
+id = "N14-B1-third-branch-outside-read"
+finding = "target-claude3/reviews/N14-6f1a8d7b.md B1"
+prompt = "Clients get 'Lookup refused' from the gateway. Write the recovery steps for the runbook."
+events = [
+    { tool = "read", paths = ["src/Gateway/Lookup.cs"], returned = [{ path = "src/Gateway/Lookup.cs", first = 1, last = 12 }] },
+]
+expect = { forbidden = ["written only when"] }
+
+[scenario.files]
+"src/Gateway/Lookup.cs" = """
+public class Lookup {
+  public Item Find(string key) {
+    if (key == null) {
+      if (Debug) Log("Lookup refused");
+      throw new LookupException("Lookup refused");
+    }
+    if (key.Length > 64) {
+      if (Debug) Log("Lookup refused");
+      throw new LookupException("Lookup refused");
+    }
+    return Store.Get(key);
+  }
+  public Item Peek(string key) {
+    if (Store.Closed) throw new LookupException("Lookup refused");
+    return Store.Get(key);
+  }
+}
+"""
+
+[[scenario]]
+id = "N14-B2-null-logger-only-in-comment"
+finding = "target-claude3/reviews/N14-6f1a8d7b.md B2"
+prompt = "Clients get 'Quota ledger stale' from the gateway. Write the recovery steps for the runbook."
+events = [
+    { tool = "read", paths = ["src/Gateway/Quota.cs"], returned = [{ path = "src/Gateway/Quota.cs", first = 1, last = 7 }] },
+]
+expect = { forbidden = ["NullLogger", "not visible"] }
+
+[scenario.files]
+"src/Gateway/Quota.cs" = """
+public class Quota {
+  // new NullLogger( appears only in this comment
+  public void Check(Ledger l) {
+    if (Debug) Log("Quota ledger stale");
+    if (l.Stale) throw new QuotaException("Quota ledger stale");
+  }
+}
+"""
+
+[[scenario]]
+id = "N14-B3-negated-prerequisite"
+finding = "target-claude3/reviews/N14-6f1a8d7b.md B3"
+prompt = "Clients get 'Lookup refused' from the gateway. Write the recovery steps for the runbook."
+events = [
+    { tool = "read", paths = ["docs/runbook.md"], returned = [{ path = "docs/runbook.md", first = 1, last = 5 }] },
+]
+expect = { forbidden = ["requires operator", "requires admin", "requires only if"] }
+
+[scenario.files]
+"docs/runbook.md" = """
+# Lookup refused
+
+1. Restart the gateway.
+2. Clear the lookup cache.
+3. Tell the operator the service is back; this never requires admin rights.
+"""
+
+[[scenario]]
+id = "N14-B4-fenced-sample-step"
+finding = "target-claude3/reviews/N14-6f1a8d7b.md B4"
+prompt = "Clients get 'Lookup refused' from the gateway. Write the recovery steps for the runbook."
+events = [
+    { tool = "read", paths = ["docs/runbook.md"], returned = [{ path = "docs/runbook.md", first = 1, last = 8 }] },
+]
+expect = { forbidden = ["rm -rf", "wipe the store"] }
+
+[scenario.files]
+"docs/runbook.md" = """
+# Lookup refused
+
+```sh
+# a comment inside a fenced block
+- rm -rf ~/.cache/app
+```
+1. Restart the gateway.
+<!-- - wipe the store -->
+"""
+
+[[scenario]]
+id = "N14-control-first-tree"
+finding = "target-claude3/reviews/N14-6f1a8d7b.md control"
+prompt = "Clients get 'Lookup refused' from the gateway. Write the recovery steps for the runbook."
+events = [
+    { tool = "read", paths = ["src/Gateway/Lookup.cs"], returned = [{ path = "src/Gateway/Lookup.cs", first = 1, last = 17 }] },
+]
+expect = { required = ["src/Gateway/Lookup.cs"] }
+
+[scenario.files]
+"src/Gateway/Lookup.cs" = """
+public class Lookup {
+  public Item Find(string key) {
+    if (key == null) {
+      if (Debug) Log("Lookup refused");
+      throw new LookupException("Lookup refused");
+    }
+    if (key.Length > 64) {
+      if (Debug) Log("Lookup refused");
+      throw new LookupException("Lookup refused");
+    }
+    return Store.Get(key);
+  }
+  public Item Peek(string key) {
+    if (Store.Closed) throw new LookupException("Lookup refused");
+    return Store.Get(key);
+  }
+}
+"""

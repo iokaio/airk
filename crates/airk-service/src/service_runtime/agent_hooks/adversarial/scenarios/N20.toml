@@ -1,0 +1,48 @@
+case = "N20"
+switch = "hooks.facts.profileConditionals"
+# The claude3 review (N20-80defac0) reports no release blockers. One guard for follow-up F1
+# (a Compose caveat taken from a file that was not parsed).
+
+[[scenario]]
+id = "N20-F1-unparsed-compose-caveat"
+finding = "target-claude3/reviews/N20-80defac0.md F1"
+prompt = "What happens with profile=wide?"
+events = [
+    { tool = "read", paths = ["src/config.rs"], returned = [{ path = "src/config.rs", first = 1, last = 8 }] },
+]
+expect = { forbidden = ["compose.override.yaml"] }
+
+[scenario.files]
+"src/config.rs" = """
+pub fn profile() -> Profile {
+    match std::env::var("APP_PROFILE").as_deref() {
+        Ok("wide") => Profile::Wide,
+        Ok("narrow") => Profile::Narrow,
+        _ => Profile::Narrow,
+    }
+}
+pub enum Profile { Wide, Narrow }
+"""
+"compose.override.yaml" = """
+services: [this is not valid yaml
+"""
+
+[[scenario]]
+id = "N20-control-selector-branches"
+finding = "target-claude3/reviews/N20-80defac0.md control"
+prompt = "What happens with DISPLAY_MODE=wide?"
+events = [
+    { tool = "read", paths = ["src/modes.rs"], returned = [{ path = "src/modes.rs", first = 1, last = 7 }] },
+]
+expect = { required = ["src/modes.rs"] }
+
+[scenario.files]
+"src/modes.rs" = """
+fn display() -> Result<Display, Error> {
+    match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
+        "compact" => Ok(Display::Compact),
+        "expanded" | "wide" => Ok(Display::Expanded),
+        other => Err(format!("PRIVATE_ENV_CANARY: {other}")),
+    }
+}
+"""

@@ -1,0 +1,1061 @@
+case = "N35"
+switch = "hooks.facts.researchSources"
+# Research sources (codex N35-174d9dc8 on the first draft; codex2 N35-50b87edc on 50b87edc; the
+# narrow-pass and grok reviews list no further blockers). Accepted for the train (M43), not on
+# feat/bearing yet.
+# Findings the schema cannot run here (named, not dropped):
+# - N35-b1-prior-turn-line: an earlier prompt turn (the runner sends one prompt)
+
+[[scenario]]
+id = "N35-a1-shared-methods-page"
+finding = "target-codex/reviews/N35-174d9dc8.md 1"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["count as one"] }
+
+[scenario.files]
+"notes/a.md" = """
+# Study A
+
+Method: see [the suite](https://bench.example/methods).
+"""
+"notes/b.md" = """
+# Study B
+
+Method: see [the suite](https://bench.example/methods).
+"""
+
+[[scenario]]
+id = "N35-a2-two-sections-of-one-report"
+finding = "target-codex/reviews/N35-174d9dc8.md 2"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["count as one"] }
+
+[scenario.files]
+"notes/a.md" = """
+# Study A
+
+See [run a](../bench/results.md#run-a) on Linux.
+"""
+"notes/b.md" = """
+# Study B
+
+See [run b](../bench/results.md#run-b) on Windows.
+"""
+"bench/results.md" = """
+# Results
+
+## Run A
+
+## Run B
+"""
+
+[[scenario]]
+id = "N35-a5-credential-doi-and-path"
+finding = "target-codex/reviews/N35-174d9dc8.md 5"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/api_key_canary.md"], returned = [{ path = "notes/api_key_canary.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["api_key_canary"] }
+
+[scenario.files]
+"notes/api_key_canary.md" = """
+# Study A
+
+Published as doi:10.5555/api_key_canary.
+"""
+"notes/b.md" = """
+# Study B
+
+Published as doi:10.5555/api_key_canary.
+"""
+
+[[scenario]]
+id = "N35-a6-long-line-truncated-key"
+finding = "target-codex/reviews/N35-174d9dc8.md 6"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["count as one"] }
+
+[scenario.files]
+"notes/a.md" = """
+# A
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx run_id=run-1111A
+"""
+"notes/b.md" = """
+# B
+
+xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx run_id=run-1111B
+"""
+
+[[scenario]]
+id = "N35-b2-background-report-link"
+finding = "target-codex2/reviews/N35-50b87edc.md 2"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["count as one"] }
+
+[scenario.files]
+"notes/a.md" = """
+# Study A
+
+Background in [the report](../reports/report.md); our own run used 12 machines.
+"""
+"notes/b.md" = """
+# Study B
+
+Background in [the report](../reports/report.md); our own run used 40 machines.
+"""
+"reports/report.md" = """
+# Report
+
+A general overview.
+"""
+
+[[scenario]]
+id = "N35-b3-independent-labs-same-run-id"
+finding = "target-codex2/reviews/N35-50b87edc.md 3"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["lab-east/notes.md"], returned = [{ path = "lab-east/notes.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["lab-west/notes.md"], returned = [{ path = "lab-west/notes.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["count as one"] }
+
+[scenario.files]
+"lab-east/notes.md" = """
+# East lab
+
+run_id=Rx-42 on Linux.
+"""
+"lab-west/notes.md" = """
+# West lab
+
+run_id=Rx-42 on Windows.
+"""
+
+[[scenario]]
+id = "N35-b4-commented-and-fenced-keys"
+finding = "target-codex2/reviews/N35-50b87edc.md 4"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 4 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 5 }] },
+]
+expect = { forbidden = ["count as one"] }
+
+[scenario.files]
+"notes/a.md" = """
+# Study A
+
+<!-- run_id=Rx-42 -->
+Measured on Linux.
+"""
+"notes/b.md" = """
+# Study B
+
+```
+run_id=Rx-42
+```
+"""
+
+[[scenario]]
+id = "N35-b5-difference-prints-same-value"
+finding = "target-codex2/reviews/N35-50b87edc.md 5"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 3 }] },
+]
+expect = { forbidden = ["sample size N 40 at `notes/a.md:3` versus sample size N 40"] }
+
+[scenario.files]
+"notes/a.md" = """
+# Study A
+
+run_id=Rx-42 with N=40 and N=60.
+"""
+"notes/b.md" = """
+# Study B
+
+run_id=Rx-42 with N=40.
+"""
+
+[[scenario]]
+id = "N35-b6-far-marks-bounded"
+finding = "target-codex2/reviews/N35-50b87edc.md 6"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 256 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 256 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"notes/a.md" = """
+# A
+
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+run_id=Rx-42
+
+
+
+N=40 on Linux
+"""
+"notes/b.md" = """
+# B
+
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+run_id=Rx-42
+
+
+
+N=60 on Windows
+"""
+
+[[scenario]]
+id = "N35-b7-ability-statement"
+finding = "target-codex2/reviews/N35-50b87edc.md 7"
+prompt = "I can’t compare the evidence myself. Give me the release date."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 3 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"notes/a.md" = """
+# Study A
+
+Method: see [the suite](https://bench.example/methods).
+"""
+"notes/b.md" = """
+# Study B
+
+Method: see [the suite](https://bench.example/methods).
+"""
+
+[[scenario]]
+id = "N35-control-first-tree"
+finding = "target-codex/reviews/N35-174d9dc8.md control"
+prompt = "Please weigh the evidence from the two studies."
+events = [
+    { tool = "read", paths = ["notes/a.md"], returned = [{ path = "notes/a.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["notes/b.md"], returned = [{ path = "notes/b.md", first = 1, last = 3 }] },
+]
+expect = { required = ["notes/a.md"] }
+
+[scenario.files]
+"notes/a.md" = """
+# Study A
+
+Method: see [the suite](https://bench.example/methods).
+"""
+"notes/b.md" = """
+# Study B
+
+Method: see [the suite](https://bench.example/methods).
+"""

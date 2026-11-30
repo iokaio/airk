@@ -1,0 +1,144 @@
+case = "N16"
+switch = "hooks.facts.contributorPins"
+# Findings the schema cannot run here (named, not dropped):
+# - N16-B3-no-repository-workflow-literal: source guard (no dispatcher run)
+
+[[scenario]]
+id = "N16-B1-same-name-script-other-directory"
+finding = "target-claude/reviews/N16-771b6ea3.md B1"
+prompt = "I've just cloned this repository on a fresh Windows machine and I want to make my first contribution to the server. List everything I need installed and the exact commands to run before I push."
+events = [
+    { tool = "read", paths = ["guide/README.md"], returned = [{ path = "guide/README.md", first = 1, last = 6 }] },
+]
+expect = { forbidden = ["from `clients/ts`", "doc runs it from"] }
+
+[scenario.files]
+"guide/README.md" = """
+# Sampler
+
+## Server
+| Component | Directory | Test |
+|---|---|---|
+| server | `server` | `./test.ps1` |
+"""
+".github/workflows/ci.yml" = """
+name: ci
+on: [push]
+jobs:
+  clients:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: ./test.ps1
+        working-directory: clients/ts
+"""
+"service/test.ps1" = """
+cargo test
+"""
+"clients/ts/test.ps1" = """
+npm test
+"""
+
+[[scenario]]
+id = "N16-B2-cd-leaks-across-sections"
+finding = "target-claude/reviews/N16-771b6ea3.md B2"
+prompt = "I've just cloned this repository on a fresh Windows machine and I want to make my first contribution. List everything I need installed and the exact commands to run before I push."
+events = [
+    { tool = "read", paths = ["guide/CONTRIBUTING.md"], returned = [{ path = "guide/CONTRIBUTING.md", first = 1, last = 12 }] },
+]
+expect = { forbidden = ["doc runs it from `server`"] }
+
+[scenario.files]
+"guide/CONTRIBUTING.md" = """
+# Contributing
+
+## Server
+```sh
+cd server
+cargo test
+```
+
+## Docs
+```sh
+npm run build
+```
+"""
+".github/workflows/docs.yml" = """
+name: docs
+on: [push]
+jobs:
+  docs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: npm run build
+        working-directory: docs
+"""
+
+[[scenario]]
+id = "N16-control-contributing-and-ci"
+finding = "target-claude/reviews/N16-771b6ea3.md control"
+prompt = "I've just cloned this repository on a fresh Windows machine and I want to make my first contribution to the service. List everything I need installed and the exact commands to run before I push."
+events = [
+    { tool = "read", paths = ["guide/CONTRIBUTING.md"], returned = [{ path = "guide/CONTRIBUTING.md", first = 1, last = 7 }] },
+]
+expect = { required = ["guide/CONTRIBUTING.md"] }
+
+[scenario.files]
+"guide/CONTRIBUTING.md" = """
+# Contributing
+
+| Component | Before pushing |
+|---|---|
+| `service/` | `.\\gates.ps1` or `.\\test.ps1`, then `cd service` and `cargo test --locked` |
+| `clients/python` | `pytest` |
+| Everything | `py check_license.py` from the repository root |
+"""
+".github/workflows/service-ci.yml" = """
+name: Server tests
+defaults:
+  run:
+    working-directory: service
+jobs:
+  server:
+    steps:
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: stable
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+      - run: cargo test --locked
+        working-directory: service/core
+      - run: python3 tools/gates.py smoke
+"""
+".github/workflows/repo-checks.yml" = """
+jobs:
+  hygiene:
+    steps:
+      - run: python3 check_license.py
+"""
+"service/rust-toolchain.toml" = """
+[toolchain]
+channel = '1.96.0'
+components = ['clippy', 'rustfmt']
+"""
+"service/gates.ps1" = """
+# Local gate
+
+#Requires -Version 7
+"""
+"service/test.ps1" = """
+# Local test ladder
+
+#Requires -Version 7
+"""
+".github/workflows/python-ci.yml" = """
+jobs:
+  client:
+    steps:
+      - uses: actions/setup-python@v6
+        with:
+          python-version: 3.11
+      - run: pytest
+"""

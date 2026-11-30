@@ -1,0 +1,20 @@
+case = "N23"
+switch = "hooks.facts.reviewSize"
+# The claude3 review (N23-99a21884) reports no release blockers, so this case has no scenarios.
+# The case is also not on feat/bearing.
+
+[[scenario]]
+id = "N23-control-pending"
+finding = "target-claude3/reviews/N23-99a21884.md control"
+prompt = "Please review `docs/notes.md`."
+events = [
+    { tool = "read", paths = ["docs/notes.md"], returned = [{ path = "docs/notes.md", first = 1, last = 3 }] },
+]
+expect = { required = ["docs/notes.md"] }
+
+[scenario.files]
+"docs/notes.md" = """
+# Notes
+
+Placeholder control for a case not on this branch.
+"""

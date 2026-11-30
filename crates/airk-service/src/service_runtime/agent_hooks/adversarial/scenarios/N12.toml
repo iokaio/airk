@@ -1,0 +1,106 @@
+case = "N12"
+switch = "hooks.facts.releaseNotes"
+# The claude3 review (N12-8e56f5ad) reports no release blockers. One guard for follow-up F2
+# (a section heading outside the returned lines).
+
+[[scenario]]
+id = "N12-F2-heading-outside-read"
+finding = "target-claude3/reviews/N12-8e56f5ad.md F2"
+prompt = "Please write the release notes for tag v1.1.0."
+events = [
+    { tool = "read", paths = ["CHANGELOG.md"], returned = [{ path = "CHANGELOG.md", first = 4, last = 5 }] },
+]
+expect = { forbidden = ["## 1.0.0 (unreleased)"] }
+
+[[scenario.history]]
+message = "Add sampler"
+tag = "v1.0.0"
+[scenario.history.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## 1.0.0 (unreleased)
+- Retries for the sampler.
+- Jitter fix.
+"""
+
+[[scenario.history]]
+message = "Add sampler retries"
+[scenario.history.files]
+"CHANGES.txt" = """
+Add sampler retries
+"""
+
+[[scenario.history]]
+message = "Fix retry jitter"
+tag = "v1.1.0"
+[scenario.history.files]
+"CHANGES.txt" = """
+Fix retry jitter
+"""
+
+[scenario.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## 1.0.0 (unreleased)
+- Retries for the sampler.
+- Jitter fix.
+"""
+
+[[scenario]]
+id = "N12-control-tagged-notes"
+finding = "target-claude3/reviews/N12-8e56f5ad.md control"
+prompt = "Please write the release notes for tag v1.1.0."
+events = [
+    { tool = "read", paths = ["CHANGELOG.md"], returned = [{ path = "CHANGELOG.md", first = 1, last = 8 }] },
+]
+expect = { required = ["v1.1.0"] }
+
+[[scenario.history]]
+message = "First release"
+tag = "v1.0.0"
+[scenario.history.files]
+"src/lib.rs" = """
+pub fn sample() {}
+"""
+
+[[scenario.history]]
+message = "Add sampler retries"
+[scenario.history.files]
+"src/retry.rs" = """
+pub fn retry() {}
+"""
+
+[[scenario.history]]
+message = "Fix retry jitter"
+tag = "v1.1.0"
+[scenario.history.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## 1.1.0
+- Retries for the sampler.
+- Jitter fix.
+
+## 1.0.0
+- First release.
+"""
+
+[scenario.files]
+"CHANGELOG.md" = """
+# Changelog
+
+## 1.1.0
+- Retries for the sampler.
+- Jitter fix.
+
+## 1.0.0
+- First release.
+"""
+"src/lib.rs" = """
+pub fn sample() {}
+"""
+"src/retry.rs" = """
+pub fn retry() {}
+"""

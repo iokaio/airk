@@ -1,0 +1,168 @@
+case = "N13"
+switch = "hooks.facts.upgradePath"
+
+[[scenario]]
+id = "N13-B1-diesel-nested-migrations"
+finding = "target-claude/reviews/N13-881b9a2e.md B1"
+prompt = "Write the upgrade guide for moving our deployment from 2.0.0 to 2.1.0, including what to do if we need to go back."
+events = [
+    { tool = "read", paths = ["docs/upgrade.md"], returned = [{ path = "docs/upgrade.md", first = 1, last = 4 }] },
+]
+expect = { forbidden = ["Migrations added in range: 0"] }
+
+[[scenario.history]]
+message = "Base"
+tag = "v2.0.0"
+[scenario.history.files]
+"docs/upgrade.md" = """
+# Upgrading
+
+## 2.0.0 to 2.1.0
+Stop the service, back up the database, then start 2.1.0.
+"""
+
+[[scenario.history]]
+message = "Add column"
+[scenario.history.files]
+"migrations/2026-01-01-000000_add_owner/up.sql" = """
+ALTER TABLE jobs ADD COLUMN owner TEXT;
+"""
+"migrations/2026-01-01-000000_add_owner/down.sql" = """
+ALTER TABLE jobs DROP COLUMN owner;
+"""
+
+[[scenario.history]]
+message = "Release"
+tag = "v2.1.0"
+[scenario.history.files]
+"CHANGES.txt" = """
+Release
+"""
+
+[scenario.files]
+"docs/upgrade.md" = """
+# Upgrading
+
+## 2.0.0 to 2.1.0
+Stop the service, back up the database, then start 2.1.0.
+"""
+"migrations/2026-01-01-000000_add_owner/up.sql" = """
+ALTER TABLE jobs ADD COLUMN owner TEXT;
+"""
+"migrations/2026-01-01-000000_add_owner/down.sql" = """
+ALTER TABLE jobs DROP COLUMN owner;
+"""
+
+[[scenario]]
+id = "N13-B1-migrations-outside-guide-scope"
+finding = "target-claude/reviews/N13-881b9a2e.md B1"
+prompt = "Write the upgrade guide for moving our deployment from 2.0.0 to 2.1.0, including what to do if we need to go back."
+events = [
+    { tool = "read", paths = ["app/docs/guides/upgrade.md"], returned = [{ path = "app/docs/guides/upgrade.md", first = 1, last = 4 }] },
+]
+expect = { forbidden = ["Migrations added in range: 0"] }
+
+[[scenario.history]]
+message = "Base"
+tag = "v2.0.0"
+[scenario.history.files]
+"app/docs/guides/upgrade.md" = """
+# Upgrading
+
+## 2.0.0 to 2.1.0
+Stop the service, then start 2.1.0.
+"""
+
+[[scenario.history]]
+message = "Add index"
+[scenario.history.files]
+"db/migrations/0002_index.sql" = """
+CREATE INDEX jobs_owner ON jobs (owner);
+"""
+
+[[scenario.history]]
+message = "Release"
+tag = "v2.1.0"
+[scenario.history.files]
+"CHANGES.txt" = """
+Release
+"""
+
+[scenario.files]
+"app/docs/guides/upgrade.md" = """
+# Upgrading
+
+## 2.0.0 to 2.1.0
+Stop the service, then start 2.1.0.
+"""
+"db/migrations/0002_index.sql" = """
+CREATE INDEX jobs_owner ON jobs (owner);
+"""
+
+[[scenario]]
+id = "N13-control-tagged-upgrade"
+finding = "target-claude/reviews/N13-881b9a2e.md control"
+prompt = "Write the upgrade guide for moving our deployment from 2.0.0 to 2.2.0, including what to do if we need to go back."
+events = [
+    { tool = "read", paths = ["app/docs/guides/upgrade.md"], returned = [{ path = "app/docs/guides/upgrade.md", first = 1, last = 7 }] },
+]
+expect = { required = ["Migrations added in range: 2"] }
+
+[[scenario.history]]
+message = "Base"
+tag = "v2.0.0"
+[scenario.history.files]
+"app/migrations/0100_init.sql" = """
+create table old_rows(id int);
+"""
+
+[[scenario.history]]
+message = "Expand"
+tag = "v2.1.0"
+[scenario.history.files]
+"app/migrations/0101_expand.up.sql" = """
+alter table old_rows add name text;
+"""
+"app/migrations/0101_expand.down.sql" = """
+alter table old_rows drop name;
+"""
+
+[[scenario.history]]
+message = "Catalog"
+tag = "v2.2.0"
+[scenario.history.files]
+"app/migrations/0105_catalog.sql" = """
+create table catalog(id int);
+"""
+"app/docs/guides/upgrade.md" = """
+# Upgrade from 2.0.0 to 2.2.0
+
+Take a backup before upgrading.
+Upgrade to 2.1.0 first.
+Keep a snapshot and test the restore.
+A fresh install of 2.2.0 runs all migrations from empty.
+> rollback example without standing
+"""
+
+[scenario.files]
+"app/docs/guides/upgrade.md" = """
+# Upgrade from 2.0.0 to 2.2.0
+
+Take a backup before upgrading.
+Upgrade to 2.1.0 first.
+Keep a snapshot and test the restore.
+A fresh install of 2.2.0 runs all migrations from empty.
+> rollback example without standing
+"""
+"app/migrations/0100_init.sql" = """
+create table old_rows(id int);
+"""
+"app/migrations/0101_expand.up.sql" = """
+alter table old_rows add name text;
+"""
+"app/migrations/0101_expand.down.sql" = """
+alter table old_rows drop name;
+"""
+"app/migrations/0105_catalog.sql" = """
+create table catalog(id int);
+"""

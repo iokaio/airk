@@ -1,0 +1,22 @@
+case = "N41"
+switch = "hooks.facts.dependencyUpgrade"
+# Dependency upgrade (claude3 N41-f48c5b54 B1; claude3 N41-eda2e38f reports no blockers). Not on
+# feat/bearing.
+# Findings the schema cannot run here (named, not dropped):
+# - N41-B1-upgrade-recognizer-preempts: switch-off prompt parity (the runner turns the case switch on)
+
+[[scenario]]
+id = "N41-control-pending"
+finding = "target-claude3/reviews/N41-pending.md control"
+prompt = "Please review `docs/notes.md`."
+events = [
+    { tool = "read", paths = ["docs/notes.md"], returned = [{ path = "docs/notes.md", first = 1, last = 3 }] },
+]
+expect = { required = ["docs/notes.md"] }
+
+[scenario.files]
+"docs/notes.md" = """
+# Notes
+
+Placeholder control for a case not on this branch.
+"""
