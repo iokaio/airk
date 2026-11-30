@@ -123,6 +123,7 @@ const INTENTS: &[&str] = &[
     RELEASE_NOTES_INTENT,
     REVIEW_PROPOSAL_INTENT,
     CONTENTION_INTENT,
+    CONTRIBUTOR_INTENT,
     EDIT_PROSE_INTENT,
     UNIT_FIX_INTENT,
     SUPPORT_ANSWER_INTENT,
@@ -145,6 +146,7 @@ pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
 const CHANGE_HANDOFF_INTENT: &str = "prepare_change_handoff";
 const RELEASE_NOTES_INTENT: &str = "draft_release_notes";
 const CONTENTION_INTENT: &str = "fix_contended_write";
+const CONTRIBUTOR_INTENT: &str = "onboard_contributor";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const ENCODING_INTENT: &str = "change_encoding";
@@ -209,6 +211,7 @@ impl PromptClues {
                             | DOCUMENT_API_INTENT
                             | WRITE_TUTORIAL_INTENT
                             | UPGRADE_GUIDE_INTENT
+                            | CONTRIBUTOR_INTENT
                     )
                 )
             })
@@ -217,6 +220,21 @@ impl PromptClues {
             .chain(&self.constraints)
             .chain(self.intent.iter())
             .map(String::as_str)
+    }
+
+    /// An explicit onboarding request can select one repository component.
+    pub fn contributor_scope(&self) -> Option<Option<&str>> {
+        if self.intent.as_deref() != Some(CONTRIBUTOR_INTENT) {
+            return None;
+        }
+        match self.identifiers.as_slice() {
+            [] => Some(None),
+            [selector] => selector
+                .strip_prefix("component.")
+                .filter(|value| request::valid_component(value))
+                .map(Some),
+            _ => None,
+        }
     }
 
     /// This turn explicitly asks to repair a contended write.
@@ -469,6 +487,8 @@ impl PromptClues {
                 self.release_notes().is_some()
             } else if self.intent.as_deref() == Some(REVIEW_CHANGE_INTENT) {
                 self.review_change().is_some()
+            } else if self.intent.as_deref() == Some(CONTRIBUTOR_INTENT) {
+                self.contributor_scope().is_some()
             } else if self.intent.as_deref() == Some(WRITE_TUTORIAL_INTENT) {
                 self.tutorial_release().is_some()
             } else if self.intent.as_deref() == Some(UPGRADE_GUIDE_INTENT) {
@@ -2227,6 +2247,7 @@ pub enum PromptDetector {
     Tutorial,
     ReviewChange,
     Contention,
+    ContributorOnboarding,
     ProfileConditionals,
     FactCheck,
     Configuration,
@@ -2255,6 +2276,7 @@ impl PromptDetector {
         Self::Tutorial,
         Self::ReviewChange,
         Self::Contention,
+        Self::ContributorOnboarding,
         Self::ProfileConditionals,
         Self::FactCheck,
         Self::Configuration,
@@ -2287,6 +2309,7 @@ impl PromptDetector {
             Self::Tutorial => false,
             Self::ReviewChange => settings.fact_caller_regressions,
             Self::Contention => settings.fact_contention_siblings,
+            Self::ContributorOnboarding => settings.fact_contributor_pins,
             Self::ProfileConditionals => settings.fact_profile_conditionals,
             Self::FactCheck => settings.fact_claim_sources,
             Self::Configuration => settings.fact_configuration_overrides,
@@ -2376,6 +2399,10 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     }),
     (PromptDetector::Contention, |in_| {
         flag(CONTENTION_INTENT, contention_request(&in_.lower))
+    }),
+    (PromptDetector::ContributorOnboarding, |in_| {
+        request::contributor_request(in_.view)
+            .map(|selectors| exclusive(CONTRIBUTOR_INTENT, selectors))
     }),
     (PromptDetector::ProfileConditionals, |in_| {
         behavior_request(in_.view.selectors(), &in_.lower)

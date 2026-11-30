@@ -184,6 +184,7 @@ pub enum TaskKind {
     PersistedEncoding,
     /// N26 (A39): an explicit request to draft a support answer for one product version.
     SupportAnswer,
+    ContributorOnboarding,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -220,6 +221,7 @@ pub enum TaskPayload {
     PersistedEncoding(Vec<String>),
     /// The requested product version and the first search term.
     SupportAnswer { version: String, term: Option<String> },
+    ContributorOnboarding(Option<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -261,6 +263,7 @@ impl TaskPayload {
             Self::ProseEdit(_) => TaskKind::ProseEdit,
             Self::PersistedEncoding(_) => TaskKind::PersistedEncoding,
             Self::SupportAnswer { .. } => TaskKind::SupportAnswer,
+            Self::ContributorOnboarding(_) => TaskKind::ContributorOnboarding,
         }
     }
 }

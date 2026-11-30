@@ -1023,3 +1023,54 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/datastore.md"] }, observations = [{ path = "server/docs/guides/datastore.md", first_line = 174, last_line = 174 }, { path = "server/docs/guides/datastore.md", first_line = 632, last_line = 632 }, { path = "server/docs/guides/datastore.md", first_line = 638, last_line = 641 }, { path = "server/docs/guides/datastore.md", first_line = 1044, last_line = 1044 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/docs/guides/datastore.md"] } },
 ]
+
+[sources.munarium-n16]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = [
+    "CONTRIBUTING.md",
+    "server/gates.ps1",
+    "server/test.ps1",
+    "server/rust-toolchain.toml",
+    ".github/workflows/server-ci.yml",
+    ".github/workflows/repo-hygiene.yml",
+]
+
+[[cases]]
+id = "N16"
+subset = "contributor-pins"
+variant = "munarium-server-first-contribution"
+role = "positive"
+purpose = "I've just cloned munarium on a fresh Windows machine and I want to make my first contribution to the server. List everything I need installed and the exact commands to run before I push."
+source = "munarium-n16"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Cite the server gate and rooted tool pins, compare the literal CI setup and working directory, and point out supported pins omitted by the contributing guide."
+open = true
+requires_setting = "hooks.facts.contributorPins"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["CONTRIBUTING.md"] }, observations = [{ path = "CONTRIBUTING.md", first_line = 43, last_line = 52 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["CONTRIBUTING.md"] } },
+]
+
+[[cases]]
+id = "N16"
+subset = "contributor-pins"
+variant = "munarium-warm-cache"
+role = "silence_control"
+purpose = "My checkout already builds with a warm cache. Can I skip prerequisites?"
+source = "munarium-n16"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Stay silent for a warm-cache question that does not request contributor onboarding. A successful cached build cannot waive a prerequisite."
+open = true
+requires_setting = "hooks.facts.contributorPins"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["CONTRIBUTING.md"] }, observations = [{ path = "CONTRIBUTING.md", first_line = 43, last_line = 52 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["CONTRIBUTING.md"] } },
+]

@@ -24,6 +24,7 @@ mod proposals;
 mod layout;
 mod obligations;
 mod acceptance;
+mod onboarding;
 mod contention;
 mod expectations;
 mod prose;
@@ -706,6 +707,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             },
                         });
                     }
+                    if s.fact_contributor_pins && let Some(component) = clues.contributor_scope() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ContributorOnboarding(component.map(str::to_owned)),
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1360,6 +1367,18 @@ async fn after_tool(
                 && let Some(outcome) =
                     Box::pin(data_sinks::after_read(cx, &folder.index, &folder.root, &read_inside, deadline))
                         .await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read
+                && s.fact_contributor_pins
+                && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(onboarding::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {

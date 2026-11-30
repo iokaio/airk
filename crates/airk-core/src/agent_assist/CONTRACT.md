@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 154 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 155 keys in 19 groups as of A51. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -2063,6 +2063,38 @@ verification and verified admission. The resolver rechecks the rooted
 Git tag map and the hook rechecks the slot and turn. The pinned public
 fixture names an untagged destination and stays open under this tagged
 contract.
+
+## Decision A51 (Bearing N16). Cite contributor setup evidence
+
+`hooks.facts.contributorPins` defaults off. The A64 request registry recognizes
+an explicit request to onboard a contributor. The closed
+`onboard_contributor` intent can carry one bounded component selector. The
+prompt permit installs a slot for the turn and worktree. An edit, new prompt
+or compaction closes it. Older receivers reject the new intent and follow
+ordinary handling.
+
+A completed read must fingerprint CONTRIBUTING, a README development section
+or a supported build or validation script. A component row locates its
+relative scripts. Bare commands need an explicit directory cue. The resolver
+compares literal standalone commands with workflow and job defaults and step
+overrides in up to four inspected GitHub Actions workflows. It normalizes
+path separators in displayed commands and treats Python launchers as equal
+only for the same literal arguments. It reports CI setup versions, explicit
+working directories, literal matches and documented directory differences.
+
+The rooted working-tree reader supplies literal toolchain channels, SDKs,
+engines, Python and framework pins, and PowerShell version directives in
+named scripts. The fact can cite a required pin with no matching tool and
+version mention in the guide. It scopes its claims to the inspected workflows
+and discloses omitted workflow candidates or extra CI commands. Compact
+replies list at most one CI command beyond the guide comparisons. The
+resolver draws no conclusion from a warm cache. Shell expansion, reusable workflows and
+requirements outside the supported pins and literal steps stay unresolved.
+
+A single bounded A64 resolution guards discovery, reads and scanning.
+The case verifies cited evidence before atomic admission of its guarded,
+worktree-qualified fact. Incomplete, ambiguous, stale or over-budget evidence
+leaves ordinary handling available.
 
 ## Decision A64: shared Bearing hook foundations
 

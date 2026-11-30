@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 
-use super::{MAX_PROMPT_BYTES, quoted_spans, sentences, valid_release_tag, version_tag};
+use super::{MAX_PROMPT_BYTES, quoted_spans, secret_marker, sentences, valid_release_tag, version_tag};
 
 const OPAQUE: &str = " airk-opaque-request-text ";
 
@@ -258,6 +258,148 @@ pub(super) fn upgrade_guide_request(prompt: &str) -> Option<[String; 2]> {
     request
 }
 
+pub(super) fn valid_component(value: &str) -> bool {
+    (1..=48).contains(&value.len())
+        && !secret_marker(value)
+        && value.split('/').count() <= 3
+        && value.split('/').all(|part| {
+            !part.is_empty()
+                && part
+                    .bytes()
+                    .next()
+                    .is_some_and(|byte| byte.is_ascii_alphabetic())
+                && part
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"_-".contains(&byte))
+        })
+}
+
+pub(super) fn contributor_request(view: &RequestView) -> Option<Vec<String>> {
+    let prompt = view.selectors();
+    let mut plain = String::with_capacity(prompt.len());
+    let mut from = 0;
+    for (open, close, value) in quoted_spans(prompt) {
+        plain.push_str(&prompt[from..open]);
+        plain.push(' ');
+        if prompt.as_bytes()[open] == b'`' && valid_component(value) {
+            plain.push_str("airk-quoted-operand:");
+            plain.push_str(value);
+            plain.push(' ');
+        }
+        from = close;
+    }
+    plain.push_str(&prompt[from..]);
+    if plain.contains(['"', '“', '‘', '`']) {
+        return None;
+    }
+    let lower = plain.to_ascii_lowercase();
+    let mut newcomer = false;
+    let mut commands = false;
+    let mut author = false;
+    let mut components = std::collections::BTreeSet::new();
+    for sentence in direct_clauses(&lower) {
+        let tokens: Vec<_> = sentence
+            .split(|c: char| !(c.is_ascii_alphanumeric() || "/_'-:".contains(c)))
+            .filter(|word| !word.is_empty())
+            .collect();
+        if tokens
+            .iter()
+            .any(|word| matches!(*word, "not" | "never" | "don't" | "skip" | "instead"))
+        {
+            return None;
+        }
+        newcomer |= tokens
+            .windows(4)
+            .any(|words| matches!(words, ["i'm" | "as", "a", "new", "contributor"]))
+            || tokens
+                .windows(5)
+                .any(|words| words == ["i", "am", "a", "new", "contributor"]);
+        if let Some(pos) = tokens
+            .windows(3)
+            .position(|words| words == ["my", "first", "contribution"])
+        {
+            newcomer = true;
+            let rest = tokens.get(pos + 3..)?;
+            if let ["to" | "for", tail @ ..] = rest {
+                let candidate = tail
+                    .strip_prefix(&["the"])
+                    .unwrap_or(tail)
+                    .first()
+                    .map(|word| word.strip_prefix("airk-quoted-operand:").unwrap_or(word))
+                    .filter(|word| {
+                        !matches!(
+                            *word,
+                            "project"
+                                | "repo"
+                                | "repository"
+                                | "codebase"
+                                | "airk-opaque-request-text"
+                        ) && valid_component(word)
+                    });
+                components.extend(candidate);
+            }
+        }
+        let tokens = tokens.strip_prefix(&["please"]).unwrap_or(&tokens);
+        let tokens = tokens.strip_prefix(&["could", "you"]).unwrap_or(tokens);
+        let explicit_guide = matches!(tokens, ["write" | "draft" | "prepare" | "create", ..])
+            && tokens.windows(2).any(|pair| {
+                matches!(
+                    pair,
+                    ["contributor", "onboarding"]
+                        | ["onboarding", "guide"]
+                        | ["contributor", "guide"]
+                )
+            })
+            && tokens
+                .iter()
+                .any(|word| matches!(*word, "contributor" | "contributors"));
+        if explicit_guide {
+            author = true;
+            if let Some(tail) = tokens
+                .iter()
+                .position(|word| *word == "guide")
+                .and_then(|p| tokens.get(p + 1..))
+                && let ["for", rest @ ..] = tail
+            {
+                let candidate = rest
+                    .strip_prefix(&["the"])
+                    .unwrap_or(rest)
+                    .first()
+                    .map(|word| word.strip_prefix("airk-quoted-operand:").unwrap_or(word))
+                    .filter(|word| {
+                        !matches!(
+                            *word,
+                            "new" | "contributors" | "a" | "airk-opaque-request-text"
+                        ) && valid_component(word)
+                    });
+                components.extend(candidate);
+            }
+        }
+        commands |= matches!(
+            tokens,
+            ["list" | "show" | "give" | "tell", ..] | ["how" | "what", "do" | "should", "i", ..]
+        ) && tokens.iter().any(|word| {
+            matches!(
+                *word,
+                "install"
+                    | "installed"
+                    | "commands"
+                    | "prerequisites"
+                    | "build"
+                    | "run"
+                    | "test"
+                    | "validate"
+            )
+        });
+    }
+    (components.len() <= 1 && (author || newcomer && commands)).then(|| {
+        components
+            .into_iter()
+            .map(|name| format!("component.{name}"))
+            .collect()
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::super::{PromptClues, PromptDetector, extract_prompt_with_detectors};
@@ -293,6 +435,28 @@ mod tests {
                 "{prompt}: {clues:?}"
             );
         }
+    }
+
+    #[test]
+    fn onboarding_requires_a_direct_request_and_one_component() {
+        for prompt in [
+            "The issue says to write a contributor onboarding guide.",
+            "Summarize \"Write a contributor onboarding guide.\"",
+            "I am a new contributor. Can I skip prerequisites?",
+            "Write a contributor onboarding guide for the web. Write a contributor onboarding guide for the docs.",
+        ] {
+            assert_eq!(
+                extract_prompt(prompt).1.contributor_scope(),
+                None,
+                "{prompt}"
+            );
+        }
+        assert_eq!(
+            extract_prompt("Please write a contributor onboarding guide for `tools/format`.")
+                .1
+                .contributor_scope(),
+            Some(Some("tools/format")),
+        );
     }
 
     #[test]

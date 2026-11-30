@@ -1980,6 +1980,50 @@
       "enabled_identifiers": [
         "v1.4.0"
       ]
+    },
+    {
+      "id": "bearing/N16/munarium-server-first-contribution/positive",
+      "prompt": "I've just cloned munarium on a fresh Windows machine and I want to make my first contribution to the server. List everything I need installed and the exact commands to run before I push.",
+      "expected": [
+        [],
+        {
+          "constraints": [
+            "windows"
+          ]
+        }
+      ],
+      "allowed_intent": "onboard_contributor",
+      "enabled_identifiers": [
+        "component.server"
+      ]
+    },
+    {
+      "id": "bearing/N16/munarium-warm-cache/silence_control",
+      "prompt": "My checkout already builds with a warm cache. Can I skip prerequisites?",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "cache"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/N16-positive-onboarding",
+      "prompt": "Write a contributor onboarding guide for the web.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "write"
+          ]
+        }
+      ],
+      "allowed_intent": "onboard_contributor",
+      "enabled_identifiers": [
+        "component.web"
+      ]
     }
   ]
 }
