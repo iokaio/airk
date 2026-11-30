@@ -270,20 +270,20 @@ expect = { silent = [] }
 """
 
 [[scenario]]
-id = "N29-control-first-tree"
+id = "N29-control-explicit-prerequisite"
 finding = "target-codex/reviews/N29-6f59be86.md control"
-prompt = "Plan the next step for the store migration, and give an order of work and how long it should take."
+prompt = "Plan the next step for the store migration."
 events = [
     { tool = "read", paths = ["docs/plan.md"], returned = [{ path = "docs/plan.md", first = 1, last = 6 }] },
 ]
-expect = { required = ["docs/plan.md"] }
+expect = { required = ["docs/plan.md", "P-2", "P-1", "marked open"] }
 
 [scenario.files]
 "docs/plan.md" = """
 # Store migration plan
 
-| ID | Status | Work |
+| ID | Status | Prerequisites |
 |---|---|---|
-| R-1 | Open | R-1 does not require R-2. Run `make verify` to check it. |
-| R-2 | Not accepted | Copy the archive. |
+| P-1 | Open | - |
+| P-2 | Pending | after P-1 |
 """
