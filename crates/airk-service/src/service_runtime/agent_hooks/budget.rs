@@ -77,6 +77,14 @@ impl<'a> ScanBudget<'a> {
         self.token
     }
 
+    /// What is left, so a later stage of the same resolution can continue the one budget.
+    pub(super) fn remaining(&self) -> ScanLimits {
+        ScanLimits {
+            matches: self.remaining_matches.get(),
+            bytes: self.remaining_bytes.get(),
+        }
+    }
+
     pub(super) fn charge_matches(&self, count: usize) -> Result<(), Stop> {
         self.charge(&self.remaining_matches, count)
     }

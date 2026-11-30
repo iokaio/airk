@@ -720,7 +720,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.dependencyTargets cites a Cargo target's locked dependency and local uses.
 - hooks.facts.reproSteps cites a verified test recipe and an attributable session result when available.
 - hooks.facts.docLinks cites an unresolved local Markdown fragment after an explicit doc-link repair request.
-- hooks.facts.dataSinks. After an explicit data-handling review naming one Rust field, reading its declaration lists the SQL, serde, log and file-write sinks its typed readers reach, and says a sink is redacted only when every value reaching it passed a redaction call.
+- hooks.facts.dataSinks. After an explicit data-handling review naming one Rust field, reading its declaration lists the SQL, serde, log and file-write sinks its typed readers reach, and calls a sink redacted only for a known digest call in its argument.
 
 ## settings-hook-release-facts
 title: Which release and history hook facts can I turn on?

@@ -1372,12 +1372,22 @@ fn data_handling_request(lower: &str) -> bool {
 }
 
 /// The one field a data-handling review names: the single `Type.field`, else the single bare
-/// snake_case field. None or two select nothing.
+/// snake_case field. A bare name may repeat the qualified field; any second distinct field, or
+/// two qualified names, selects nothing (A37).
 fn data_handling_selector(identifiers: &[String]) -> Option<String> {
     let qualified: Vec<&String> = identifiers.iter().filter(|name| qualified_field(name)).collect();
     let bare: Vec<&String> = identifiers.iter().filter(|name| field_name(name)).collect();
+    let fields: std::collections::BTreeSet<&str> = qualified
+        .iter()
+        .filter_map(|name| name.split_once('.').map(|(_, field)| field))
+        .chain(bare.iter().map(|name| name.as_str()))
+        .collect();
+    if fields.len() != 1 {
+        return None;
+    }
     match (qualified.as_slice(), bare.as_slice()) {
-        ([one], _) | ([], [one]) => Some((*one).clone()),
+        ([one], _) => Some((*one).clone()),
+        ([], [one, ..]) => Some((*one).clone()),
         _ => None,
     }
 }

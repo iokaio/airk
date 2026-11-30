@@ -1890,46 +1890,77 @@ direct request view: a review verb (`review`, `check`, `verify`, `audit`,
 `trace`, `confirm`, `assess`) and a data-handling cue (redaction, retention,
 erasure, purge, privacy, logging, storage, sink) in the opening sentence, with
 no negation, and an ordinary intent that is absent or `trace`. Its one operand
-is the single `Type.field` identifier, else the single snake_case field name;
-none or two select nothing, and a credential-like name never selects. The
-operand is installed as the typed `DataHandling` task slot under the A64 prompt
-permit and closes at the first edit or compaction. Event, reply and persisted
-shapes are unchanged.
+is the single `Type.field` identifier, else the single snake_case field name.
+A bare name may repeat the qualified field; a second distinct field, two
+qualified names or none select nothing, and a credential-like name never
+selects. The operand is installed as the typed `DataHandling` task slot under
+the A64 prompt permit and closes at the first edit or compaction. Event, reply
+and persisted shapes are unchanged.
 
 After a completed Rust read whose hash-verified returned range contains the
-field's declaration in exactly one struct (at most 4 returned files), one A64
-resolution asks the index for the field's uses (`airk_find_code`, kind `uses`,
-limit 32). A cut, stale, moved or full list, uses in more than 8 files, or more
-than 6 reading functions delivers nothing. A function is a reader only with
-typed evidence: a parameter whose type is exactly the struct (optionally behind
-`&`, `&mut` or a path), `self` in `impl` of the struct, or a `Type { field }`
-`let` or match pattern; an indexed use line must still hold such a read. Reader
-files are opened through the rooted evidence reader and every cited file is
-reverified immediately before admission.
+field's declaration in exactly one top-level struct (at most 4 returned files),
+one A64 resolution asks the index for the field's uses (`airk_find_code`, kind
+`uses`, limit 32). The list must be complete and current: no `limit_reached`,
+no dropped results, no changed files, totals equal to the results, every use
+live, at most 8 files and at most 6 reading functions. The finder discloses a
+list cut for size or an incomplete index page as `limit_reached: size` even
+before its deadline. Every indexed use line must still name the field, or the
+list is stale. One work and byte budget spans the whole resolution: the reader
+stage continues what the declaration stage left, and backward scans charge
+every token they visit.
+
+A function is a reader only with typed evidence whose full type path resolves
+to the declaring struct. The struct's path is its crate (the directory before
+`src`), its module directories and file, and its name. A written path resolves
+through `crate::`, a single `use` import of the name or an external crate
+prefix, and a bare name declared in the same module resolves there. A path
+that ends in the struct's name but resolves elsewhere or not at all (a glob
+import, `self::`, `super::`, two imports) refuses the whole fact, as does a
+receiver that the body rebinds. Readers are a parameter, `self` in `impl` of
+the struct, or a `Type { field }` `let` or match pattern. Reader files are
+opened through the rooted evidence reader and every cited file is reverified
+immediately before admission.
 
 A sink from the closed set is reached when one of its argument ranges carries
-the field, directly or through the latest assignment of a local (at most 4
-assignments back): an `INSERT INTO t (cols)` or `UPDATE t SET col =` literal
-that is the only argument of `query`, `query_as` or `query_scalar`, with the
-value inside a `.bind(...)` of that chain; `serde_json::to_*` or
-`<path>::to_vec`; a `tracing::`, `log::` or bare log macro, `println!` or
-`eprintln!`; `fs::write`; `.write_all`. A sink is reported as redacted only
-when every value that reaches it passed a call named like `redact`, `mask`,
-`hash`, `digest` or `truncate` in that value's expression, or an in-place
-`String::truncate` statement after the local's last write. Any raw input makes
-the sink "no redaction on this path"; a standalone redaction call whose result
-is discarded redacts nothing. A serde `skip` or `skip_serializing` on the field
-applies only to a serializer whose single argument is exactly a typed
-parameter; it is then reported as omitting the field, and the serialized result
-is not followed. Delivery cites each sink and its reader, the on-path redaction
-or "no redaction on this path", and redaction calls elsewhere in the opened
-files as "on a different path and does not cover this sink". Only guarded
+the field, directly or through the single write of a local:
+- an executed `query`, `query_as` or `query_scalar` chain (`execute` or a
+  `fetch` method, then `.await`) whose statement literal starts with
+  `INSERT INTO t (cols)` or `UPDATE t SET col =`, with the value in a `.bind`;
+- `serde_json::to_*`;
+- a `tracing::`, `log::` or bare log macro, `println!` or `eprintln!`;
+- `fs::write` or `.write_all`.
+
+Write keywords elsewhere in an SQL literal, a bound write that is not executed
+in its chain, unreadable columns or table, and a sink shape inside an
+unexpanded macro refuse the fact. Several writes of a local, a write in a block
+that does not enclose the use, provenance deeper than four writes, a method
+outside a closed read-only list or a compound assignment on a carried local,
+and the whole struct moved into a local, a method or a non-`serde_json`
+serializer are unknown provenance and refuse the fact. Each sink call keeps its
+own identity, and calls sharing a line are numbered.
+
+A redaction is established only for a closed digest form (`Sha256::digest`,
+`Sha512::digest`, `blake3::hash`) wrapping the field directly in the sink
+argument. Any other call named like `redact`, `mask`, `hash` or `digest` on the
+path is reported as a candidate whose effect is not established. A raw input
+makes the sink "no redaction on this path". A redaction-named call in another
+branch of a value that reaches the sink raw is reported as such, and others in
+the opened files as not on the sink's traced path. A serde `skip` or
+`skip_serializing` on the field applies only to `serde_json` serializing exactly
+a typed parameter, and is then reported as omitting the field. Only guarded
 identifiers, values and verified citations are rendered.
 
-Recorded exception: a value reached through another function, a field access
+Recorded exceptions: a value reached through another function, a field access
 on an untyped receiver or a longer chain, a whole-body capture of the raw
 request, a length comparison and a non-Rust reader are not traced, so they
-deliver nothing rather than a guess.
+deliver nothing rather than a guess. Re-exported paths and names imported
+through a glob refuse rather than resolve. The finder's live check confirms
+each cited range, but a reader changed after that check is caught only if a
+listed use line no longer names the field; final verification proves the cited
+files current, not that the use list is. The public N5 request names no struct
+field, so the detector selects nothing and the replay row stays open. Its
+active sink is a whole-body capture, which this slice does not trace. The
+synthetic tests use their own names, not the evaluation repository's.
 
 ## Decision A38: reconcile reported numbers before explaining them (Bearing N40)
 

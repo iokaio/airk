@@ -475,6 +475,11 @@ impl Kernel {
         if Instant::now() >= deadline && reply.limit_reached.is_none() && cut {
             reply.limit_reached = Some(LimitReached::Time);
         }
+        // A list cut for size or an incomplete index page before the deadline is still partial;
+        // disclose it so a caller that needs every use can refuse it (Bearing N5, decision A37).
+        if cut && reply.limit_reached.is_none() {
+            reply.limit_reached = Some(LimitReached::Size);
+        }
         reply.changed = live.changed();
         reply.outcome = if reply.results.is_empty() {
             Outcome::NothingFound

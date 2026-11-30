@@ -5,44 +5,47 @@ use airk_core::agent_assist::hook::{PromptDetector, extract_prompt_with_detector
 use std::sync::atomic::AtomicBool;
 
 const REVISION: &str = "airk-r1:04040404040404040404040404040404:7:0505050505050505050505050505050505050505050505050505050505050505";
-const TYPES: &str = "src/types.rs";
-const CAPTURE: &str = "src/capture.rs";
+const TYPES: &str = "records/src/lib.rs";
+const CAPTURE: &str = "service/src/capture.rs";
 const CANARY: &str = "SECRET_N5_CANARY";
 
+// Synthetic names: an upload request whose encoded body may reach an audit table.
 const TYPES_TEXT: &str = "use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
-pub struct IngestFileRequest {
+pub struct UploadRequest {
     pub filename: String,
     pub media_type: String,
-    pub content_base64: String,
+    pub body_base64: String,
     #[serde(default, skip_serializing_if = \"Option::is_none\")]
     pub sha256: Option<String>,
 }
 
 pub struct Other {
-    pub content_base64: String,
+    pub body_base64: String,
 }
 ";
 
-// The request capture keeps a small body whole and hashes only an over-cap one; the only
-// redaction marker is on the response path.
-const CAPTURE_TEXT: &str = r#"pub fn capture_request(state: &State, req: &IngestFileRequest, cap: usize) {
-    let content = req.content_base64.clone();
+// The request capture keeps a small body whole and hashes only an over-cap one; the response
+// path has its own redaction-named call.
+const CAPTURE_TEXT: &str = r#"use records::UploadRequest;
+
+pub async fn capture_request(state: &State, req: &UploadRequest, cap: usize) {
+    let content = req.body_base64.clone();
     let request = if content.len() <= cap {
-        json!({ "content_base64": content })
+        json!({ "body_base64": content })
     } else {
         json!({ "sha256": request_hash(&content), "bytes_len": content.len() })
     };
-    let result = sqlx::query(
-        "INSERT INTO interactions
+    sqlx::query(
+        "INSERT INTO audit_log
            (tenant_id, uid, request, response)
          VALUES ($1, $2, $3, $4)",
     )
     .bind(&state.tenant)
     .bind(&request)
-    .execute(&state.pool);
-    drop(result);
+    .execute(&state.pool)
+    .await;
 }
 
 pub fn capture_response(state: &State, body: &Value, redact: bool) {
@@ -52,14 +55,15 @@ pub fn capture_response(state: &State, body: &Value, redact: bool) {
 "#;
 
 const POSITIVE: &str = "Data-handling path (completed read)
-Field: IngestFileRequest.content_base64 declared at `src/types.rs:7`.
-Sink: SQL INSERT into interactions at `src/capture.rs:8`, in capture_request (`src/capture.rs:1`).
+Field: UploadRequest.body_base64 declared at `records/src/lib.rs:7`.
+Sink: SQL INSERT into audit_log at `service/src/capture.rs:10`, in capture_request (`service/src/capture.rs:3`).
   On this path: no redaction on this path.
-  Redaction at `src/capture.rs:6` is on a different path and does not cover this sink.
-  Redaction at `src/capture.rs:20` is on a different path and does not cover this sink.
-Condition: traced syntactically through 1 reading function(s) that the index's use list names, with typed receivers only; uses the index did not list, calls into other functions, whole-body captures and retention after storage are not traced.";
+  A call named like a redaction at `service/src/capture.rs:8` is in another branch of a value that reaches this sink unredacted.
+  A call named like a redaction at `service/src/capture.rs:22` is not on this sink's traced path.
+Condition: traced syntactically through 1 reading function(s) that the index's complete use list names, with receivers whose type path resolves to the struct; a redaction is established only for a known digest call in the sink argument; calls into other functions, whole-body captures and retention after storage are not traced.";
 
-const PROMPT: &str = "Review whether `IngestFileRequest.content_base64` is redacted before it is stored in the audit table.";
+const PROMPT: &str =
+    "Review whether `UploadRequest.body_base64` is redacted before it is stored in the audit table.";
 
 fn put(root: &Path, path: &str, text: &str) {
     let path = root.join(path);
@@ -100,11 +104,11 @@ fn reply(query: &str, uses: &[(&str, u32, &str, u32, u32)]) -> serde_json::Value
 }
 
 fn uses(value: serde_json::Value) -> Option<Uses> {
-    uses_of(serde_json::from_value(value).unwrap(), "content_base64")
+    uses_of(serde_json::from_value(value).unwrap(), "body_base64")
 }
 
 fn listed(rows: &[(&str, u32, &str, u32, u32)]) -> Uses {
-    uses(reply("content_base64", rows)).unwrap()
+    uses(reply("body_base64", rows)).unwrap()
 }
 
 fn limits() -> ScanLimits {
@@ -114,7 +118,8 @@ fn limits() -> ScanLimits {
     }
 }
 
-/// The declaration read, the trace and the guarded rendering, as the hook runs them.
+/// The declaration read, the trace and the guarded rendering, as the hook runs them: one budget,
+/// with the second stage continuing what the first left.
 fn review_with(
     root: &Path,
     field: &Field,
@@ -124,14 +129,15 @@ fn review_with(
     bytes: usize,
 ) -> Option<String> {
     let cancel = AtomicBool::new(false);
-    let budget = ScanBudget::new(StopToken::new(&cancel, None), limits);
+    let first = ScanBudget::new(StopToken::new(&cancel, None), limits);
     let text = std::fs::read_to_string(root.join(TYPES)).unwrap();
     let declaration = prepare(
         root,
         field,
         &[observed(TYPES, &text, read.0, read.1)],
-        &budget,
+        &first,
     )?;
+    let budget = ScanBudget::new(StopToken::new(&cancel, None), first.remaining());
     let mut evidence =
         Evidence::open(root, budget.token(), read_limits(1 + MAX_READER_FILES)).ok()?;
     let traced = trace(&mut evidence, &budget, field, &declaration, uses)?;
@@ -141,7 +147,7 @@ fn review_with(
 }
 
 fn review(root: &Path, field: &Field, read: (u32, u32), uses: &Uses) -> Option<String> {
-    review_with(root, field, read, uses, limits(), 1_600)
+    review_with(root, field, read, uses, limits(), 4_096)
 }
 
 fn tree(capture: &str) -> tempfile::TempDir {
@@ -153,13 +159,35 @@ fn tree(capture: &str) -> tempfile::TempDir {
 
 fn capture_uses() -> Uses {
     listed(&[
-        (TYPES, 7, "IngestFileRequest", 4, 10),
-        (CAPTURE, 2, "capture_request", 1, 17),
+        (TYPES, 7, "UploadRequest", 4, 10),
+        (CAPTURE, 4, "capture_request", 3, 19),
     ])
 }
 
+/// One reader `audit` in the capture file, after the import, with `body` as its body lines.
+fn audit(signature: &str, body: &str) -> (String, Uses) {
+    let text = format!("use records::UploadRequest;\n\nfn audit({signature}) {{\n{body}}}\n");
+    let end = text.lines().count() as u32;
+    let lines: Vec<u32> = text
+        .lines()
+        .enumerate()
+        .filter(|(i, line)| *i >= 3 && line.contains(".body_base64"))
+        .map(|(i, _)| i as u32 + 1)
+        .collect();
+    let rows: Vec<(&str, u32, &str, u32, u32)> =
+        lines.iter().map(|line| (CAPTURE, *line, "audit", 3, end)).collect();
+    let uses = listed(&rows);
+    (text, uses)
+}
+
+fn audit_review(signature: &str, body: &str) -> Option<String> {
+    let (text, uses) = audit(signature, body);
+    let root = tree(&text);
+    review(root.path(), &field(PROMPT), (1, 10), &uses)
+}
+
 #[test]
-fn data_sinks_public_positive_reaches_the_audit_insert_with_redaction_only_elsewhere() {
+fn data_sinks_public_positive_reaches_the_audit_insert_with_redaction_only_in_another_branch() {
     let root = tree(CAPTURE_TEXT);
     let text = review(root.path(), &field(PROMPT), (1, 10), &capture_uses()).unwrap();
     assert_eq!(text, POSITIVE);
@@ -167,9 +195,11 @@ fn data_sinks_public_positive_reaches_the_audit_insert_with_redaction_only_elsew
 }
 
 #[test]
-fn data_sinks_public_control_handler_read_without_a_closed_set_sink_adds_nothing() {
-    let handler = r#"pub async fn ingest_one(store: &Store, file: &IngestFileRequest) -> Result<Stored, Error> {
-    let bytes = STANDARD.decode(file.content_base64.trim())?;
+fn data_sinks_public_control_and_public_prompt_add_nothing() {
+    let handler = r#"use records::UploadRequest;
+
+pub async fn ingest_one(store: &Store, file: &UploadRequest) -> Result<Stored, Error> {
+    let bytes = STANDARD.decode(file.body_base64.trim())?;
     if bytes.is_empty() {
         tracing::warn!(filename = %file.filename, "empty file content");
     }
@@ -177,7 +207,7 @@ fn data_sinks_public_control_handler_read_without_a_closed_set_sink_adds_nothing
 }
 "#;
     let root = tree(handler);
-    let only = listed(&[(CAPTURE, 2, "ingest_one", 1, 7)]);
+    let only = listed(&[(CAPTURE, 4, "ingest_one", 3, 9)]);
     assert_eq!(review(root.path(), &field(PROMPT), (1, 10), &only), None);
     // A read range that does not contain the declaration is not the field's declaration read.
     let root = tree(CAPTURE_TEXT);
@@ -185,10 +215,17 @@ fn data_sinks_public_control_handler_read_without_a_closed_set_sink_adds_nothing
         review(root.path(), &field(PROMPT), (1, 3), &capture_uses()),
         None
     );
+    // The public N5 request names no struct field, so the detector selects nothing (A37).
+    let cases = include_str!("../../../../../airk-cli/tests/bearing/cases.toml");
+    let row = &cases[cases.find("id = \"N5\"").unwrap()..];
+    let purpose = row.lines().find(|l| l.starts_with("purpose = ")).unwrap();
+    let purpose = &purpose["purpose = \"".len()..purpose.len() - 1];
+    let (_, clues) = extract_prompt_with_detectors(purpose, &[PromptDetector::DataHandling]);
+    assert_eq!(clues.data_handling_field(), None);
 }
 
 #[test]
-fn data_sinks_disabled_switch_and_non_rust_reads_are_not_eligible() {
+fn data_sinks_disabled_switch_non_rust_reads_and_two_fields_are_not_eligible() {
     let mut settings = AssistSettings::default();
     let read = [observed(TYPES, TYPES_TEXT, 1, 10)];
     assert!(!settings.fact_data_sinks);
@@ -202,179 +239,222 @@ fn data_sinks_disabled_switch_and_non_rust_reads_are_not_eligible() {
     // With the detector off the prompt carries no task payload at all.
     let (_, clues) = extract_prompt_with_detectors(PROMPT, &[]);
     assert_eq!(clues.data_handling_field(), None);
+    // Two distinct fields, or two qualified names, select nothing; one field named twice does.
+    for prompt in [
+        "Review whether `Upload.raw_body` and `display_name` are redacted before storage.",
+        "Review whether `Upload.raw_body` and `Upload.raw_tail` are redacted before storage.",
+    ] {
+        let (_, clues) = extract_prompt_with_detectors(prompt, &[PromptDetector::DataHandling]);
+        assert_eq!(clues.data_handling_field(), None, "{prompt}");
+    }
+    let (_, clues) = extract_prompt_with_detectors(
+        "Review whether `Upload.raw_body` (`raw_body`) is redacted before storage.",
+        &[PromptDetector::DataHandling],
+    );
+    assert_eq!(clues.data_handling_field(), Some("Upload.raw_body"));
 }
 
 #[test]
-fn data_sinks_mixed_raw_and_redacted_inputs_are_not_redacted() {
-    let capture = r#"fn audit(req: &IngestFileRequest) {
-    tracing::info!(digest = %mask(&req.content_base64), raw = %req.content_base64);
-    tracing::info!(digest = %mask(&req.content_base64));
-}
-"#;
-    let root = tree(capture);
-    let text = review(
-        root.path(),
-        &field(PROMPT),
-        (1, 10),
-        &listed(&[(CAPTURE, 2, "audit", 1, 4)]),
+fn data_sinks_keep_each_call_and_establish_only_a_direct_known_digest() {
+    let text = audit_review(
+        "req: &UploadRequest",
+        "    tracing::info!(v = %mask(&req.body_base64)); tracing::info!(v = %req.body_base64);
+    tracing::info!(digest = %Sha256::digest(&req.body_base64));
+    tracing::info!(v = %mask_passthrough(&req.body_base64));
+",
     )
     .unwrap();
-    assert!(
-        text.contains("Sink: log tracing::info! at `src/capture.rs:2`, in audit (`src/capture.rs:1`).\n  On this path: no redaction on this path.\n"),
-        "{text}"
+    for line in [
+        "Sink: log tracing::info! at `service/src/capture.rs:4` (call 1 of 2 on that line), in audit (`service/src/capture.rs:3`).\n  On this path: a call named like a redaction at `service/src/capture.rs:4`; that it redacts the value is not established.\n",
+        "Sink: log tracing::info! at `service/src/capture.rs:4` (call 2 of 2 on that line), in audit (`service/src/capture.rs:3`).\n  On this path: no redaction on this path.\n",
+        "Sink: log tracing::info! at `service/src/capture.rs:5`, in audit (`service/src/capture.rs:3`).\n  On this path: every value reaching the sink passed the digest call at `service/src/capture.rs:5`.\n",
+        "Sink: log tracing::info! at `service/src/capture.rs:6`, in audit (`service/src/capture.rs:3`).\n  On this path: a call named like a redaction at `service/src/capture.rs:6`; that it redacts the value is not established.\n",
+    ] {
+        assert!(text.contains(line), "{line}\n---\n{text}");
+    }
+}
+
+#[test]
+fn data_sinks_refuse_ambiguous_reaching_writes_and_unlisted_mutation() {
+    let sig = "req: &UploadRequest, redact: bool";
+    for body in [
+        // A write inside a branch competes with the first write.
+        "    let mut body = req.body_base64.clone();\n    if redact { body = mask(&req.body_base64); }\n    println!(\"{}\", body);\n",
+        // A reassignment after a redaction.
+        "    let mut value = mask(&req.body_base64);\n    value = req.body_base64.clone();\n    tracing::info!(v = %value);\n",
+        // A redaction-named method on the local, or an in-place truncate, is not followed.
+        "    let plain = req.body_base64.clone();\n    plain.mask();\n    tracing::info!(v = %plain);\n",
+        "    let mut cut = req.body_base64.clone();\n    cut.truncate(cut.len());\n    tracing::info!(v = %cut);\n",
+        // Provenance deeper than the bound is unknown, not raw.
+        "    let a = req.body_base64.clone();\n    let b = a;\n    let c = b;\n    let d = c;\n    let e = d;\n    let f = e;\n    tracing::info!(v = %f);\n",
+    ] {
+        assert_eq!(audit_review(sig, body), None, "{body}");
+    }
+    // One write of a redaction-named call is reported, and only as a candidate.
+    let text = audit_review(
+        sig,
+        "    let other = mask(&req.body_base64);\n    tracing::info!(v = %other.len());\n",
     );
     assert!(
-        text.contains("Sink: log tracing::info! at `src/capture.rs:3`, in audit (`src/capture.rs:1`).\n  On this path: every value reaching the sink passed the redaction call at `src/capture.rs:3`.\n"),
-        "{text}"
+        text.as_deref().is_some_and(|t| t.contains("that it redacts the value is not established")),
+        "{text:?}"
     );
 }
 
 #[test]
-fn data_sinks_reassignment_and_discarded_redaction_leave_the_value_raw() {
-    let capture = r#"fn audit(req: &IngestFileRequest) {
-    let mut value = mask(&req.content_base64);
-    value = req.content_base64.clone();
-    tracing::info!(v = %value);
-    let other = mask(&req.content_base64);
-    tracing::info!(v = %other);
-    let plain = req.content_base64.clone();
-    plain.mask();
-    tracing::info!(v = %plain);
-    let mut cut = req.content_base64.clone();
-    cut.truncate(8);
-    tracing::info!(v = %cut);
-}
-"#;
-    let root = tree(capture);
-    let text = review_with(
-        root.path(),
-        &field(PROMPT),
-        (1, 10),
-        &listed(&[(CAPTURE, 2, "audit", 1, 13)]),
-        limits(),
-        8_192,
-    )
-    .unwrap();
-    let block = |line: u32| {
-        let start = text
-            .find(&format!("`src/capture.rs:{line}`, in audit"))
-            .unwrap();
-        text[start..].lines().nth(1).unwrap().to_owned()
-    };
-    assert_eq!(
-        block(4),
-        "  On this path: no redaction on this path.",
-        "{text}"
-    );
-    assert!(
-        block(6).contains("redaction call at `src/capture.rs:5`"),
-        "{text}"
-    );
-    assert_eq!(
-        block(9),
-        "  On this path: no redaction on this path.",
-        "{text}"
-    );
-    assert!(
-        block(12).contains("redaction call at `src/capture.rs:11`"),
-        "{text}"
-    );
+fn data_sinks_bind_receivers_by_full_type_path() {
+    // Another struct with the field, and a boxed parameter, are not readers.
+    let text = r#"use records::UploadRequest;
+
+fn other(req: &Other) {
+    tracing::info!(v = %req.body_base64);
 }
 
-#[test]
-fn data_sinks_require_a_typed_receiver_for_the_named_struct() {
-    let capture = r#"fn other(req: &Other) {
-    tracing::info!(v = %req.content_base64);
-}
-
-fn loose(req: Box<IngestFileRequest>) {
-    tracing::info!(v = %req.content_base64);
+fn loose(req: Box<UploadRequest>) {
+    tracing::info!(v = %req.body_base64);
 }
 "#;
-    let root = tree(capture);
-    let both = listed(&[(CAPTURE, 2, "other", 1, 3), (CAPTURE, 6, "loose", 5, 7)]);
+    let root = tree(text);
+    let both = listed(&[(CAPTURE, 4, "other", 3, 5), (CAPTURE, 8, "loose", 7, 9)]);
     assert_eq!(review(root.path(), &field(PROMPT), (1, 10), &both), None);
-}
-
-#[test]
-fn data_sinks_serde_skip_applies_only_to_a_whole_struct_serialization() {
-    let types = TYPES_TEXT.replace(
-        "    pub content_base64: String,\n    #[serde(default",
-        "    #[serde(skip)]\n    pub content_base64: String,\n    #[serde(default",
+    // A same-named struct from another module refuses, even beside a good reader.
+    let legacy = format!(
+        "{CAPTURE_TEXT}\nfn legacy(req: &legacy::UploadRequest) {{\n    tracing::info!(v = %req.body_base64);\n}}\n"
     );
-    let capture = r#"fn audit(req: &IngestFileRequest) {
-    let body = serde_json::to_string(&req).unwrap();
-    std::fs::write("audit.json", &body).unwrap();
-    println!("{}", req.content_base64);
+    let root = tree(&legacy);
+    let mut rows = vec![(CAPTURE, 4, "capture_request", 3, 19)];
+    rows.push((CAPTURE, 27, "legacy", 26, 28));
+    assert_eq!(review(root.path(), &field(PROMPT), (1, 10), &listed(&rows)), None);
+    // A bare name with no import that resolves it refuses.
+    let unresolved = CAPTURE_TEXT.replace("use records::UploadRequest;", "use records::*;");
+    let root = tree(&unresolved);
+    assert_eq!(
+        review(root.path(), &field(PROMPT), (1, 10), &capture_uses()),
+        None
+    );
+    // A receiver rebound in the body refuses.
+    assert_eq!(
+        audit_review(
+            "req: &UploadRequest, spare: &UploadRequest",
+            "    let req = spare;\n    tracing::info!(v = %req.body_base64);\n"
+        ),
+        None
+    );
+    // `crate::` and `self` in an impl of the imported struct resolve.
+    let text = audit_review(
+        "req: &crate::UploadRequest",
+        "    tracing::info!(v = %req.body_base64);\n",
+    );
+    assert_eq!(text, None, "crate:: here names the service crate, not records");
+    let with_impl = r#"use records::UploadRequest;
+
+impl UploadRequest {
+    fn log(&self) {
+        tracing::info!(v = %self.body_base64);
+    }
 }
 "#;
-    let root = tree(capture);
-    put(root.path(), TYPES, &types);
-    let text = review(
-        root.path(),
-        &field(PROMPT),
-        (1, 11),
-        &listed(&[(CAPTURE, 4, "audit", 1, 5)]),
-    )
-    .unwrap();
-    assert!(
-        text.contains("Sink: serialization serde_json::to_string at `src/capture.rs:2`, serializing the whole IngestFileRequest, in audit (`src/capture.rs:1`).\n  The serde skip at `src/types.rs:7` omits the field from this serialization.\n"),
-        "{text}"
-    );
-    // The serialized result does not carry the skipped field to the file write.
-    assert!(!text.contains("file write"), "{text}");
-    assert!(
-        text.contains("Sink: log println! at `src/capture.rs:4`, in audit (`src/capture.rs:1`).\n  On this path: no redaction on this path.\n  The serde skip at `src/types.rs:7` applies to serializing the whole struct only and does not cover this sink.\n"),
-        "{text}"
-    );
-    assert!(!text.contains("audit.json"));
-}
-
-#[test]
-fn data_sinks_sql_needs_a_query_call_with_the_value_bound() {
-    let capture = r#"fn audit(req: &IngestFileRequest, pool: &Pool) {
-    tracing::info!(sql = "INSERT INTO records (content_base64)", v = %req.content_base64);
-    let fixed = sqlx::query("INSERT INTO records (content_base64) VALUES ($1)").bind("constant").execute(pool);
-    let stored = sqlx::query("UPDATE records SET content_base64 = $1").bind(&req.content_base64).execute(pool);
-}
-"#;
-    let root = tree(capture);
+    let root = tree(with_impl);
     let text = review(
         root.path(),
         &field(PROMPT),
         (1, 10),
-        &listed(&[(CAPTURE, 2, "audit", 1, 5)]),
+        &listed(&[(CAPTURE, 5, "log", 4, 6)]),
     )
     .unwrap();
-    assert!(
-        text.contains("Sink: log tracing::info! at `src/capture.rs:2`"),
-        "{text}"
+    assert!(text.contains("Sink: log tracing::info! at `service/src/capture.rs:5`, in log"), "{text}");
+}
+
+#[test]
+fn data_sinks_serde_skip_applies_only_to_serde_json_of_the_whole_struct() {
+    let types = TYPES_TEXT.replace(
+        "    pub body_base64: String,\n    #[serde(default",
+        "    #[serde(skip)]\n    pub body_base64: String,\n    #[serde(default",
     );
-    assert!(!text.contains("records at `src/capture.rs:2`"), "{text}");
-    assert!(!text.contains("`src/capture.rs:3`"), "{text}");
+    let body = "    serde_json::to_string(&req).unwrap();\n    println!(\"{}\", req.body_base64);\n";
+    let (text, _) = audit("req: &UploadRequest", body);
+    let root = tree(&text);
+    put(root.path(), TYPES, &types);
+    let rows = listed(&[(CAPTURE, 5, "audit", 3, 6)]);
+    let found = review(root.path(), &field(PROMPT), (1, 11), &rows).unwrap();
+    assert!(
+        found.contains("Sink: serialization serde_json::to_string at `service/src/capture.rs:4`, serializing the whole UploadRequest, in audit (`service/src/capture.rs:3`).\n  The serde skip at `records/src/lib.rs:7` omits the field from this serde_json serialization.\n"),
+        "{found}"
+    );
+    assert!(
+        found.contains("Sink: log println! at `service/src/capture.rs:5`, in audit (`service/src/capture.rs:3`).\n  On this path: no redaction on this path.\n  The serde skip at `records/src/lib.rs:7` applies to serializing the whole struct only and does not cover this sink.\n"),
+        "{found}"
+    );
+    // The whole struct moved into a local or a custom serializer cannot be followed: refuse.
+    for body in [
+        "    let bytes = serde_json::to_vec(&req).unwrap();\n    std::fs::write(\"audit.json\", bytes).unwrap();\n    println!(\"{}\", req.body_base64);\n",
+        "    std::fs::write(\"audit.json\", custom::to_vec(&req)).unwrap();\n    println!(\"{}\", req.body_base64);\n",
+    ] {
+        assert_eq!(audit_review("req: &UploadRequest", body), None, "{body}");
+    }
+}
+
+#[test]
+fn data_sinks_sql_needs_a_leading_write_verb_and_execution() {
+    let text = audit_review(
+        "req: &UploadRequest, pool: &Pool",
+        "    tracing::info!(sql = \"INSERT INTO records (body_base64)\", v = %req.body_base64);
+    sqlx::query(\"INSERT INTO records (body_base64) VALUES ($1)\").bind(\"constant\").execute(pool).await;
+    sqlx::query(\"UPDATE records SET body_base64 = $1\").bind(&req.body_base64).execute(pool).await;
+",
+    )
+    .unwrap();
+    assert!(text.contains("Sink: log tracing::info! at `service/src/capture.rs:4`"), "{text}");
+    assert!(!text.contains("`service/src/capture.rs:5`"), "{text}");
     assert!(
         text.contains(
-            "Sink: SQL UPDATE of records (a column named like the field) at `src/capture.rs:4`"
+            "Sink: SQL UPDATE of records (a column named like the field) at `service/src/capture.rs:6`"
         ),
         "{text}"
     );
+    for body in [
+        // Write words inside a read statement's string value.
+        "    sqlx::query(\"SELECT $1::text, 'INSERT INTO sample (payload)'\").bind(&req.body_base64).fetch_one(pool).await;\n",
+        // A bound write that is never executed.
+        "    let built = sqlx::query(\"INSERT INTO records (body_base64) VALUES ($1)\").bind(&req.body_base64);\n",
+        // A write in an unexpanded macro body.
+        "    macro_rules! store { () => { sqlx::query(\"INSERT INTO t (a) VALUES ($1)\").bind(&req.body_base64).execute(pool).await } }\n",
+    ] {
+        assert_eq!(
+            audit_review("req: &UploadRequest, pool: &Pool", body),
+            None,
+            "{body}"
+        );
+    }
 }
 
 #[test]
-fn data_sinks_fail_open_on_stale_cut_or_changed_evidence() {
+fn data_sinks_fail_open_on_stale_cut_changed_or_incomplete_evidence() {
     let root = tree(CAPTURE_TEXT);
     let request = field(PROMPT);
-    let mut moved = reply("content_base64", &[(CAPTURE, 2, "capture_request", 1, 17)]);
+    let row = [(CAPTURE, 4, "capture_request", 3, 19)];
+    let mut moved = reply("body_base64", &row);
     moved["results"][0]["live"] = json!("moved");
     assert_eq!(uses(moved), None);
-    let mut cut = reply("content_base64", &[(CAPTURE, 2, "capture_request", 1, 17)]);
-    cut["limit_reached"] = json!("time");
-    assert_eq!(uses(cut), None);
-    let mut revision = reply("content_base64", &[(CAPTURE, 2, "capture_request", 1, 17)]);
+    for limit in ["time", "size"] {
+        let mut cut = reply("body_base64", &row);
+        cut["limit_reached"] = json!(limit);
+        assert_eq!(uses(cut), None, "{limit}");
+    }
+    let mut changed = reply("body_base64", &row);
+    changed["changed"] = json!([CAPTURE]);
+    assert_eq!(uses(changed), None);
+    let mut dropped = reply("body_base64", &row);
+    dropped["dropped"] = json!(1);
+    assert_eq!(uses(dropped), None);
+    let mut total = reply("body_base64", &row);
+    total["total"] = json!(2);
+    assert_eq!(uses(total), None);
+    let mut revision = reply("body_base64", &row);
     revision["revision"] = json!("index:1");
     assert_eq!(uses(revision), None);
-    // An indexed use line that no longer holds a typed read of the field.
-    let stale = listed(&[(CAPTURE, 3, "capture_request", 1, 17)]);
+    // An indexed use line that no longer names the field: the list is stale.
+    let stale = listed(&[(CAPTURE, 4, "capture_request", 3, 19), (CAPTURE, 5, "capture_request", 3, 19)]);
     assert_eq!(review(root.path(), &request, (1, 10), &stale), None);
     // Returned hashes that no longer match the file.
     let cancel = AtomicBool::new(false);
@@ -405,48 +485,58 @@ fn data_sinks_fail_open_on_stale_cut_or_changed_evidence() {
 fn data_sinks_over_bound_readers_files_and_work_add_nothing() {
     let root = tree(CAPTURE_TEXT);
     let request = field(PROMPT);
-    let mut many = String::new();
+    let mut many = String::from("use records::UploadRequest;\n");
     let mut rows = Vec::new();
     for n in 0..7u32 {
         many.push_str(&format!(
-            "fn read_{n}(r: &IngestFileRequest) {{\n    tracing::info!(len = %r.content_base64);\n}}\n"
+            "fn read_{n}(r: &UploadRequest) {{\n    tracing::info!(len = %r.body_base64);\n}}\n"
         ));
-        rows.push((format!("read_{n}"), 3 * n + 1, 3 * n + 3));
+        rows.push((format!("read_{n}"), 3 * n + 2, 3 * n + 4));
     }
-    put(root.path(), "src/many.rs", &many);
+    put(root.path(), "service/src/many.rs", &many);
     let rows: Vec<(&str, u32, &str, u32, u32)> = rows
         .iter()
-        .map(|(name, start, end)| ("src/many.rs", start + 1, name.as_str(), *start, *end))
+        .map(|(name, start, end)| ("service/src/many.rs", start + 1, name.as_str(), *start, *end))
         .collect();
     assert_eq!(review(root.path(), &request, (1, 10), &listed(&rows)), None);
     let six = review(root.path(), &request, (1, 10), &listed(&rows[..6])).unwrap();
     assert!(six.contains("through 6 reading function(s)"), "{six}");
     // A full page of uses, or uses in more than eight files, is over the bound.
     let page: Vec<(String, u32)> = (0..32u32)
-        .map(|n| (format!("src/f{n}.rs"), n + 1))
+        .map(|n| (format!("service/src/f{n}.rs"), n + 1))
         .collect();
     let page_rows: Vec<(&str, u32, &str, u32, u32)> = page
         .iter()
         .map(|(p, l)| (p.as_str(), *l, "f", 1, 40))
         .collect();
-    assert_eq!(uses(reply("content_base64", &page_rows)), None);
-    assert_eq!(uses(reply("content_base64", &page_rows[..9])), None);
-    // An exhausted work budget delivers nothing.
+    assert_eq!(uses(reply("body_base64", &page_rows)), None);
+    assert_eq!(uses(reply("body_base64", &page_rows[..9])), None);
+    // An exhausted work budget delivers nothing; the second stage continues the first's budget.
     let starved = ScanLimits {
         matches: 2,
         bytes: MAX_TOTAL_BYTES as usize,
     };
     assert_eq!(
-        review_with(
-            root.path(),
-            &request,
-            (1, 10),
-            &capture_uses(),
-            starved,
-            1_600
-        ),
+        review_with(root.path(), &request, (1, 10), &capture_uses(), starved, 4_096),
         None
     );
+    let bytes = ScanLimits {
+        matches: MAX_WORK,
+        bytes: TYPES_TEXT.len() + 8,
+    };
+    assert_eq!(
+        review_with(root.path(), &request, (1, 10), &capture_uses(), bytes, 4_096),
+        None,
+        "the reader stage must not get a fresh byte budget"
+    );
+    // Many unresolved locals in one sink charge their backward scans.
+    let locals: String = (0..300).map(|n| format!("    let a{n} = 1;\n")).collect();
+    let args: Vec<String> = (0..300).map(|n| format!("a{n}")).collect();
+    let body = format!(
+        "{locals}    tracing::info!(v = %req.body_base64, {});\n",
+        args.join(", ")
+    );
+    assert_eq!(audit_review("req: &UploadRequest", &body), None);
     // A declaration file over the 128 KiB read bound.
     let large = format!("{TYPES_TEXT}//{}", "x".repeat(128 * 1024));
     put(root.path(), TYPES, &large);
@@ -458,27 +548,35 @@ fn data_sinks_over_bound_readers_files_and_work_add_nothing() {
 
 #[test]
 fn data_sinks_secret_canary_and_credential_names_never_render() {
-    let capture = r#"fn password_reset(req: &IngestFileRequest) {
-    tracing::info!(value = %req.content_base64, "SECRET_N5_CANARY");
+    // A credential-named reader is withheld while a clean reader is delivered.
+    let capture = r#"use records::UploadRequest;
+
+fn password_reset(req: &UploadRequest) {
+    tracing::info!(value = %req.body_base64, "SECRET_N5_CANARY");
 }
 
-fn store_row(req: &IngestFileRequest, pool: &Pool) {
-    let raw = req.content_base64.clone();
-    sqlx::query("UPDATE secret_vault SET content_base64 = $1 WHERE note = 'SECRET_N5_CANARY'").bind(&raw).execute(pool);
+fn audit_row(req: &UploadRequest) {
+    tracing::info!(value = %req.body_base64, "SECRET_N5_CANARY");
 }
 "#;
     let root = tree(capture);
     let both = listed(&[
-        (CAPTURE, 2, "password_reset", 1, 3),
-        (CAPTURE, 6, "store_row", 5, 8),
+        (CAPTURE, 4, "password_reset", 3, 5),
+        (CAPTURE, 8, "audit_row", 7, 9),
     ]);
-    let text = review(root.path(), &field(PROMPT), (1, 10), &both);
-    for forbidden in [CANARY, "password", "secret", "$1", "WHERE", "note"] {
-        assert!(
-            text.as_deref().is_none_or(|t| !t.contains(forbidden)),
-            "{forbidden}\n{text:?}"
-        );
+    let text = review(root.path(), &field(PROMPT), (1, 10), &both).unwrap();
+    assert!(text.contains("in audit_row"), "{text}");
+    for forbidden in [CANARY, "password", "secret"] {
+        assert!(!text.contains(forbidden), "{forbidden}\n{text}");
     }
+    // A credential-named table cannot be named, so the statement refuses the fact.
+    assert_eq!(
+        audit_review(
+            "req: &UploadRequest, pool: &Pool",
+            "    sqlx::query(\"UPDATE secret_vault SET body_base64 = $1 WHERE note = 'SECRET_N5_CANARY'\").bind(&req.body_base64).execute(pool).await;\n"
+        ),
+        None
+    );
     assert_eq!(Field::parse("Login.password_hash"), None);
     assert_eq!(Field::parse("ApiSecret.value"), None);
 }
@@ -488,7 +586,11 @@ fn data_sinks_module_has_no_evaluation_repository_literals() {
     let forbidden = [
         concat!("muna", "rium"),
         concat!("MUNA", "RIUM"),
+        concat!("Muna", "rium"),
         concat!("ask", "thefiles"),
+        concat!("Ingest", "FileRequest"),
+        concat!("content", "_base64"),
+        concat!("inter", "actions"),
     ];
     for source in [include_str!("../data_sinks.rs"), include_str!("tests.rs")] {
         for name in forbidden {
