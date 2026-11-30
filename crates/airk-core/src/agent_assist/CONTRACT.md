@@ -1911,13 +1911,13 @@ foundation. Owners are `prompt.rs`, `session.rs`, `settings.rs` and
   older service rejects the intent and falls through; there is no retry path.
 - **Audience.** The document read and at most six more Markdown files from a
   text search of the index for the term are classified by a closed rule set.
-  Internal: a `design` or `internal` directory, a path segment containing
-  `ledger`, or front matter `audience: internal`. Public: a `guides`
-  directory, `docs/api/`, a README, or front matter `audience: public`.
-  Internal wins; anything else is unknown and neither cited nor counted. A
-  front-matter block that is unclosed within 64 lines, declares the audience
-  twice with different values, or gives any other value (including a trailing
-  comment) refuses the whole resolution. Hits that are internal by path are
+  Internal paths include a `design` or `internal` directory or a segment
+  containing `ledger`. A `guides` directory, `docs/api/` or a README supplies
+  a public classification when the file has no front matter. A file with
+  front matter requires a closed block within 64 lines whose sole field is
+  the exact plain `audience: public` declaration. Other blocks refuse the
+  resolution. Internal paths take precedence. Other paths without front
+  matter are unknown and neither cited nor counted. Hits internal by path are
   excluded before candidates are chosen and counted unread; more than six
   remaining candidates refuse rather than truncate. The output says only
   "internal note excluded" with the count.
@@ -1947,13 +1947,13 @@ about a stuck job. It gives no direct instruction to draft a support
 answer, so the detector leaves the replay silent. The parity corpus also
 covers a separate prompt that directly requests a draft.
 
-Safety pass after the re-review of `a8c0a271`. A byte-order mark, another
-front-matter syntax, a quoted or flow-style audience key, or any other line
-that mentions the audience refuses rather than falling back to the path. The
-marker scan copies only the word before each version, checks cancellation
-every kilobyte of a line, charges each marker and stops at the second. The
-version operand must pass the event identifier grammar, so a version with
-more than four digits is not a request.
+Safety passes after the re-reviews of `a8c0a271` and `ba8dc923`. A byte-order
+mark, alternate front-matter syntax or any other field in the block refuses
+rather than falling back to the path. The marker scan checks cancellation at
+each step through the line, numeric run and preceding cue. It bounds the
+version before splitting it and charges each recognized marker. The version
+operand must pass the event identifier grammar, so a version with more than
+four digits is not a request.
 
 Known exceptions, recorded when N26 closed complete with exceptions:
 - A row that mixes a newer and an older version's behaviour is labelled by

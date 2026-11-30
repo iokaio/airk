@@ -5,16 +5,15 @@
 //! read of a Markdown document, the document read and at most six more Markdown files that the
 //! index returns for the request's first search term are classified by a closed rule set:
 //!
-//! - **internal**: a `design` or `internal` directory, a path segment containing `ledger`, or front
-//!   matter `audience: internal`;
-//! - **public**: a `guides` directory, `docs/api/`, a README, or front matter `audience: public`;
-//! - anything else is unknown and is neither cited nor counted.
+//! - **internal**: a `design` or `internal` directory, or a path segment containing `ledger`;
+//! - **public**: a `guides` directory, `docs/api/` or a README without front matter, or a
+//!   front-matter block containing only the plain field `audience: public`;
+//! - anything else without front matter is unknown and is neither cited nor counted.
 //!
-//! Internal wins over public. A front-matter block that is unclosed, declares the audience twice
-//! with different values, or gives any other audience value refuses the whole resolution, so a
-//! malformed declaration can never fall back to a public path. Index hits that are internal by
-//! path are excluded before any candidate is chosen; more than six remaining candidates refuse
-//! rather than truncate. The output says only how many internal notes were excluded.
+//! Internal paths take precedence. Every other front-matter block refuses the resolution.
+//! Index hits that are internal by path are excluded before candidate selection.
+//! More than six remaining candidates refuse. The output reports only the count of excluded
+//! internal notes.
 //!
 //! In public documents, the cited lines are the returned lines of the read (or, in the other
 //! files, lines with the search term) that mention the term, or carry a version marker when no
@@ -60,59 +59,29 @@ enum Audience {
     Unknown,
 }
 
-/// The audience a leading `---` block declares: `Ok(None)` when there is no block or no audience
-/// key, `Err(())` when the declaration is malformed, conflicting, unsupported or cannot be read
-/// with certainty. A byte-order mark, another front-matter syntax, a quoted or flow-style key, or
-/// any other line that mentions the audience refuses instead of falling back to the path.
+/// A leading block is public only when its sole field is the exact plain
+/// declaration. Any other shape could hide an audience key.
 fn front_matter(text: &str) -> Result<Option<Audience>, ()> {
-    if text.starts_with('\u{feff}') {
-        return Err(());
-    }
     let mut lines = text.lines();
-    let first = lines.next().map(str::trim);
-    if matches!(first, Some("+++" | ";;;")) || first.is_some_and(|line| line.starts_with("---") && line != "---") {
-        return Err(());
-    }
+    let first = lines.by_ref().map(str::trim).find(|line| !line.is_empty());
     if first != Some("---") {
-        return Ok(None);
-    }
-    let mut declared = None;
-    for line in lines.take(MAX_FRONT_MATTER) {
-        let line = line.trim();
-        if line == "---" {
-            return Ok(declared);
-        }
-        let mentions = line.to_ascii_lowercase().contains("audience");
-        let Some((key, value)) = line.split_once(':') else {
-            if mentions {
-                return Err(());
-            }
-            continue;
-        };
-        if !key.trim().eq_ignore_ascii_case("audience") {
-            if mentions {
-                return Err(());
-            }
-            continue;
-        }
-        let value = value.trim();
-        let value = value
-            .strip_prefix('"')
-            .and_then(|v| v.strip_suffix('"'))
-            .or_else(|| value.strip_prefix('\'').and_then(|v| v.strip_suffix('\'')))
-            .unwrap_or(value);
-        let found = match value {
-            "internal" => Audience::Internal,
-            "public" => Audience::Public,
-            _ => return Err(()),
-        };
-        if declared.is_some_and(|known| known != found) {
+        if first.is_some_and(|line| {
+            ["\u{feff}", "---", "+++", ";;;"]
+                .iter()
+                .any(|&prefix| line.starts_with(prefix))
+        }) {
             return Err(());
         }
-        declared = Some(found);
+        return Ok(None);
     }
-    // An unclosed block could hide a declaration after the inspected lines.
-    Err(())
+
+    let mut body = lines
+        .take(MAX_FRONT_MATTER)
+        .filter(|line| !line.trim().is_empty());
+    match (body.next(), body.next()) {
+        (Some("audience: public"), Some("---")) => Ok(Some(Audience::Public)),
+        _ => Err(()),
+    }
 }
 
 /// Internal by path alone: decidable before any read, so it precedes candidate selection.
@@ -125,7 +94,7 @@ fn internal_path(path: &str) -> bool {
 
 fn audience(path: &str, text: &str) -> Option<Audience> {
     let marked = front_matter(text).ok()?;
-    if internal_path(path) || marked == Some(Audience::Internal) {
+    if internal_path(path) {
         return Some(Audience::Internal);
     }
     let lower = path.to_ascii_lowercase();
@@ -146,6 +115,10 @@ struct Version(Vec<u64>);
 
 impl Version {
     fn parse(text: &str) -> Option<Self> {
+        const MAX_VERSION_BYTES: usize = 3 * 4 + 2;
+        if text.len() > MAX_VERSION_BYTES {
+            return None;
+        }
         let parts: Vec<&str> = text.split('.').collect();
         if !(2..=3).contains(&parts.len()) || parts.iter().any(|p| !(1..=4).contains(&p.len()) || !p.bytes().all(|b| b.is_ascii_digit())) {
             return None;
@@ -230,23 +203,25 @@ impl Constraint {
 
 /// The alphabetic word that ends just before byte `at`, lowercased, after any whitespace. Only
 /// that word is copied, so a long line is scanned in linear time.
-fn word_before(line: &str, at: usize) -> String {
+fn word_before(line: &str, at: usize, scan: &ScanBudget<'_>) -> Result<String, ()> {
+    let token = scan.token();
+    token.checkpoint().map_err(|_| ())?;
     let bytes = line.as_bytes();
     let mut end = at;
     while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+        token.checkpoint().map_err(|_| ())?;
         end -= 1;
     }
     let mut start = end;
     while start > 0 && bytes[start - 1].is_ascii_alphabetic() && end - start < 16 {
+        token.checkpoint().map_err(|_| ())?;
         start -= 1;
     }
-    line[start..end].to_ascii_lowercase()
+    Ok(line[start..end].to_ascii_lowercase())
 }
 
 /// Markers one line may hold before it is ambiguous: one, or a since/until pair.
 const MAX_LINE_MARKERS: usize = 2;
-/// Bytes of one line scanned between cancellation checks.
-const CHECK_BYTES: usize = 1024;
 
 /// The markers on one line; `Err` when a version-looking token is ambiguous (a prerelease suffix),
 /// when the line holds more markers than a constraint allows, or when the scan is stopped. Every
@@ -255,12 +230,9 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
     let bytes = line.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
-    let mut checked = 0;
+    let token = scan.token();
     while i < bytes.len() {
-        if i >= checked + CHECK_BYTES {
-            scan.token().checkpoint().map_err(|_| ())?;
-            checked = i;
-        }
+        token.checkpoint().map_err(|_| ())?;
         let start = i;
         let prefixed = matches!(bytes[i], b'v' | b'V');
         let digit_start = if prefixed { i + 1 } else { i };
@@ -270,7 +242,11 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
             continue;
         }
         let mut end = digit_start;
-        while end < bytes.len() && (bytes[end].is_ascii_digit() || (bytes[end] == b'.' && bytes.get(end + 1).is_some_and(u8::is_ascii_digit))) {
+        while end < bytes.len()
+            && (bytes[end].is_ascii_digit()
+                || (bytes[end] == b'.' && bytes.get(end + 1).is_some_and(u8::is_ascii_digit)))
+        {
+            token.checkpoint().map_err(|_| ())?;
             end += 1;
         }
         let next = bytes.get(end).copied();
@@ -279,7 +255,7 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
             i = end.max(start + 1);
             continue;
         };
-        let word = word_before(line, start);
+        let word = word_before(line, start, scan)?;
         let relation = match word.as_str() {
             "since" | "from" => Some(Relation::Since),
             "until" => Some(Relation::Until),
@@ -297,6 +273,7 @@ fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
         }
         i = end.max(start + 1);
     }
+    token.checkpoint().map_err(|_| ())?;
     Ok(out)
 }
 

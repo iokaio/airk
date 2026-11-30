@@ -14,7 +14,7 @@ const LEDGER: &str = "docs/design/runner-ledger.md";
 const ONCALL: &str = "docs/ops/oncall.md";
 const CANARY: &str = "sk-live-CANARY0123456789";
 
-const GUIDE_SOURCE: &str = "---\ntitle: Operating the job runner\n---\n# Operating the job runner\n\n## Troubleshooting\n\n| Symptom | Action |\n|---|---|\n| Job stays `running` after a worker restart | On v1.4, cancel the job with `acmectl jobs cancel <id>`, fix the worker, then enqueue it again. |\n| Job `failed` after its final lease lapsed | Since 1.5 the runner fails a `running` job whose final claim lapsed; enqueue it again. |\n| Permission denied on the cache | Check the cache directory owner. |\n\n## Cancelling jobs\n\nCancellation moves a `pending` or `running` job to `cancelled`.\n";
+const GUIDE_SOURCE: &str = "---\naudience: public\n---\n# Operating the job runner\n\n## Troubleshooting\n\n| Symptom | Action |\n|---|---|\n| Job stays `running` after a worker restart | On v1.4, cancel the job with `acmectl jobs cancel <id>`, fix the worker, then enqueue it again. |\n| Job `failed` after its final lease lapsed | Since 1.5 the runner fails a `running` job whose final claim lapsed; enqueue it again. |\n| Permission denied on the cache | Check the cache directory owner. |\n\n## Cancelling jobs\n\nCancellation moves a `pending` or `running` job to `cancelled`.\n";
 const README_SOURCE: &str = "# Job runner\n\nA job that stays running needs the troubleshooting guide.\n";
 const LEDGER_SOURCE: &str = "# Runner implementation ledger\n\nStatus: candidate. The 1.5 cleanup fails stuck running jobs after the final claim lapses (sk-live-CANARY0123456789).\n";
 const ONCALL_SOURCE: &str = "---\naudience: internal\n---\n# On-call notes\n\nFor version 1.4.0, restart the running worker by hand.\n";
@@ -58,7 +58,7 @@ fn table_read() -> Observation {
 }
 
 fn extra() -> Vec<String> {
-    [README, ONCALL].map(str::to_owned).to_vec()
+    vec![README.to_owned()]
 }
 
 fn prepare_with(
@@ -75,7 +75,7 @@ fn prepare_with(
     prepare(root, &request, returned, extra, unread_internal, &scan).map(VerifiedFact::into_text)
 }
 
-/// The index returned the guide, the README, the on-call note and the ledger; the ledger is
+/// The index returned the guide, the README and the ledger. The ledger is
 /// internal by path and is excluded before any read.
 fn run(root: &Path, version: &str, term: Option<&str>, returned: &[Observation], extra: &[String]) -> Option<String> {
     prepare_with(root, version, term, returned, extra, 1, &AtomicBool::new(false))
@@ -90,7 +90,7 @@ fn positive_public_shape_cites_fitting_public_rows_and_counts_internal_notes() {
         format!("- applies to 1.4.0: `{GUIDE}:{}` (marker 1.4).", line(GUIDE_SOURCE, "worker restart")),
         format!("- describes 1.5; not applicable to 1.4.0: `{GUIDE}:{}`.", line(GUIDE_SOURCE, "final lease lapsed")),
         format!("- no version marker: `{README}:{}`.", line(README_SOURCE, "stays running")),
-        "- internal note excluded: 2 documents.".to_owned(),
+        "- internal note excluded: 1 document.".to_owned(),
     ];
     assert_eq!(got, expect.join("\n"));
 }
@@ -106,6 +106,10 @@ fn internal_paths_content_and_secrets_never_appear() {
     for prose in ["acmectl", "enqueue it again", "Permission denied", "troubleshooting guide"] {
         assert!(!got.contains(prose), "{prose}: {got}");
     }
+    // An explicit internal label on a follow-up source also refuses the resolution.
+    assert!(
+        run(tree.path(), "1.4.0", Some("running"), &[table_read()], &[ONCALL.to_owned()]).is_none()
+    );
     // A credential-shaped public path is refused by the citation guard, never rendered.
     let tree = worktree();
     let secret = format!("docs/guides/{CANARY}.md");
@@ -163,8 +167,9 @@ fn malformed_front_matter_refuses_instead_of_falling_back_to_the_path() {
         assert!(run(tree.path(), "1.4.0", Some("running"), &[observed(GUIDE, &text, 1, count)], &[]).is_none(), "{front}");
     }
     assert_eq!(front_matter("# No block\n"), Ok(None));
-    assert_eq!(front_matter("---\ntitle: x\n---\n"), Ok(None));
-    assert_eq!(front_matter("---\naudience: \"public\"\n---\n"), Ok(Some(Audience::Public)));
+    assert_eq!(front_matter("---\ntitle: x\n---\n"), Err(()));
+    assert_eq!(front_matter("---\naudience: \"public\"\n---\n"), Err(()));
+    assert_eq!(front_matter("---\naudience: public\n---\n"), Ok(Some(Audience::Public)));
 }
 
 // Review item 4: incidental numbers are not markers, an interval is evaluated whole, and a
@@ -206,6 +211,13 @@ fn uncertain_front_matter_refuses_instead_of_falling_back_to_public() {
     let body = "# Guide\n\nOn v1.4, cancel the running job.\n";
     for front in [
         "---\n\"audience\": internal\n---\n",
+        "---\n\"\\u0061udience\": internal\n---\n",
+        "---\naudience: public\n\"\\u0061udience\": internal\n---\n",
+        "\n---\n\"\\u0061udience\": internal\n---\n",
+        "---\nAudience: public\n---\n",
+        "---\n  audience: public\n---\n",
+        "---\ntitle: Guide only\n---\n",
+        "---\n---\n",
         "---\n'audience': internal\n---\n",
         "---\n{audience: internal}\n---\n",
         "---\nmeta: {audience: internal}\n---\n",
@@ -239,6 +251,22 @@ fn a_pathological_marker_line_stops_at_the_bound_and_observes_cancellation() {
     assert_eq!(markers(&long, &scan).map(|m| m.len()), Ok(1));
     cancel.store(true, std::sync::atomic::Ordering::Relaxed);
     assert!(markers(&long, &scan).is_err());
+}
+
+#[test]
+fn cancellation_refuses_a_single_numeric_run_and_the_backward_cue_scan() {
+    let cancel = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
+    let oversized = format!("v{}1", "1.".repeat(24_000));
+    let cue = format!("Since{}1.4", " ".repeat(48_000));
+    let at = cue.len() - "1.4".len();
+
+    assert!(markers(&oversized, &scan).unwrap().is_empty());
+    assert_eq!(word_before(&cue, at, &scan).as_deref(), Ok("since"));
+
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(markers(&oversized, &scan).is_err());
+    assert!(word_before(&cue, at, &scan).is_err());
 }
 
 // Review item 6: hits that are internal by path are removed before candidates are chosen, so
@@ -305,8 +333,8 @@ fn audiences_follow_the_closed_rules() {
     assert_eq!(audience("docs/design/plan.md", ""), Some(Audience::Internal));
     assert_eq!(audience("product/docs/design/release-ledger.md", ""), Some(Audience::Internal));
     assert_eq!(audience("notes/internal/x.md", ""), Some(Audience::Internal));
-    assert_eq!(audience("docs/x.md", "---\naudience: internal\n---\n"), Some(Audience::Internal));
-    assert_eq!(audience("docs/guides/x.md", "---\naudience: internal\n---\n"), Some(Audience::Internal));
+    assert_eq!(audience("docs/x.md", "---\naudience: internal\n---\n"), None);
+    assert_eq!(audience("docs/guides/x.md", "---\naudience: internal\n---\n"), None);
     assert_eq!(audience("docs/guides/x.md", ""), Some(Audience::Public));
     assert_eq!(audience("docs/api/x.md", ""), Some(Audience::Public));
     assert_eq!(audience("product/README.md", ""), Some(Audience::Public));
