@@ -186,6 +186,7 @@ pub enum TaskKind {
     ReviewChange,
     ReportReconciliation,
     DataHandling,
+    AcceptanceReview,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -210,6 +211,8 @@ pub enum TaskPayload {
     ReportReconciliation(Option<HeldReport>),
     /// N5's one named field (`Type.field` or a snake_case name), decision A37.
     DataHandling(String),
+    /// N3's explicit request to review a change against its requirement.
+    AcceptanceReview,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -242,6 +245,7 @@ impl TaskPayload {
             Self::ReviewChange { .. } => TaskKind::ReviewChange,
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
             Self::DataHandling(_) => TaskKind::DataHandling,
+            Self::AcceptanceReview => TaskKind::AcceptanceReview,
         }
     }
 }

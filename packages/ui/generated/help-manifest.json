@@ -2323,6 +2323,24 @@
       "body": "# Which evidence and measurement hook facts can I turn on?\n\nEach of these switches defaults off and enters the settings digest.\n- hooks.facts.reportReconciliation. After an explicit request to reconcile reported numbers, reading two Markdown or SVG sources in one turn pairs their percent and ratio figures with the same metric, unit and direction. A pair that agrees at the coarser precision with the same stated scope is rounding only; otherwise both values and their qualifiers are cited by path:line, with no cause."
     },
     {
+      "id": "engine.settings-hook-acceptance-facts",
+      "title": "Engine: Which acceptance review hook fact can I turn on?",
+      "area": "engine",
+      "aliases": [
+        "settings-hook-acceptance-facts",
+        "settings",
+        "hook",
+        "acceptance",
+        "facts"
+      ],
+      "applicability": "implemented",
+      "relatedAirkHelp": [
+        "settings-hook-acceptance-facts"
+      ],
+      "source": "crates/airk-mcp/src/help/content.json",
+      "body": "# Which acceptance review hook fact can I turn on?\n\nThis switch defaults off and enters the settings digest.\n- hooks.facts.acceptanceCriteria. After an explicit request to review a change against a requirement, reading a Markdown requirements file lists up to eight criteria with ID, path:line and exceptions or exclusions, and where their backticked names occur in code, tests or docs, or that no reference was found. A reference is an index locator, not evidence about the change, and a missing reference is never reported as a missing feature. No prose is quoted."
+    },
+    {
       "id": "engine.settings-events",
       "title": "Engine: How do I turn a hook event off, or change hook timeouts?",
       "area": "engine",
@@ -18188,6 +18206,11 @@
         "id": "settings-hook-evidence-facts",
         "text": "Each of these switches defaults off and enters the settings digest.\n- hooks.facts.reportReconciliation. After an explicit request to reconcile reported numbers, reading two Markdown or SVG sources in one turn pairs their percent and ratio figures with the same metric, unit and direction. A pair that agrees at the coarser precision with the same stated scope is rounding only; otherwise both values and their qualifiers are cited by path:line, with no cause.",
         "title": "Which evidence and measurement hook facts can I turn on?"
+      },
+      {
+        "id": "settings-hook-acceptance-facts",
+        "text": "This switch defaults off and enters the settings digest.\n- hooks.facts.acceptanceCriteria. After an explicit request to review a change against a requirement, reading a Markdown requirements file lists up to eight criteria with ID, path:line and exceptions or exclusions, and where their backticked names occur in code, tests or docs, or that no reference was found. A reference is an index locator, not evidence about the change, and a missing reference is never reported as a missing feature. No prose is quoted.",
+        "title": "Which acceptance review hook fact can I turn on?"
       },
       {
         "id": "settings-events",

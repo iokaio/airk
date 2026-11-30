@@ -36,8 +36,9 @@
 
 use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
-use super::definitions::{Markers, heading, nearest, statuses};
+use super::definitions::{Markers, nearest, statuses};
 use super::evidence::{Evidence, ReadFailure, ReadLimits};
+use super::layout::{self, Note};
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::{
@@ -73,10 +74,10 @@ const GRANT_WORDS: [&str; 20] = [
     "since", "from", "effective", "accepted", "decided", "requested", "filed", "issued", "updated",
     "on", "logged",
 ];
-const NOT_IDENTIFIERS: [&str; 10] = ["SHA", "UTF", "ISO", "MD", "RFC", "CVE", "TLS", "AES", "RSA", "USB"];
+pub(super) const NOT_IDENTIFIERS: [&str; 10] = ["SHA", "UTF", "ISO", "MD", "RFC", "CVE", "TLS", "AES", "RSA", "USB"];
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 
-type Day = (u32, u32, u32);
+pub(super) use super::layout::Day;
 
 /// The calendar day of a Unix time in seconds.
 pub(super) fn day_of(seconds: u64) -> Day {
@@ -150,7 +151,7 @@ fn date_at(tokens: &[&str]) -> Option<Day> {
 /// The expiry of one exception line. A date after an expiry cue is the expiry; an undated cue or
 /// conflicting dates leave it unstated. A bare ISO date counts only beside no approval or grant
 /// wording, so an approval date is never reported as an expiry.
-fn expiry(line: &str) -> Option<Day> {
+pub(super) fn expiry(line: &str) -> Option<Day> {
     let tokens = words(line);
     let (mut dated, mut undated) = (BTreeSet::new(), 0usize);
     for (at, token) in tokens.iter().enumerate() {
@@ -203,7 +204,7 @@ fn identifier(token: &str) -> bool {
         && (prefix == "REQ" || rest.bytes().any(|b| b.is_ascii_digit()))
 }
 
-fn identifiers(line: &str) -> Vec<String> {
+pub(super) fn identifiers(line: &str) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for word in words(line) {
         if identifier(word) && !found.iter().any(|known| known == word) {
@@ -214,7 +215,7 @@ fn identifiers(line: &str) -> Vec<String> {
 }
 
 /// The text of `line` outside inline code and double quotes; an unclosed span runs to the end.
-fn operative(line: &str) -> String {
+pub(super) fn operative(line: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let (mut code, mut quoted) = (false, false);
     for c in line.chars() {
@@ -228,7 +229,7 @@ fn operative(line: &str) -> String {
     out
 }
 
-fn obligation(operative: &str) -> bool {
+pub(super) fn obligation(operative: &str) -> bool {
     let lower = operative.to_ascii_lowercase();
     if lower.contains("rfc 2119") || lower.contains("rfc2119") || lower.contains("rfc 8174") || lower.contains("bcp 14") {
         return false;
@@ -239,7 +240,7 @@ fn obligation(operative: &str) -> bool {
 }
 
 /// An exception cue that no negation or "none" disowns.
-fn exception(operative: &str) -> bool {
+pub(super) fn exception(operative: &str) -> bool {
     let tokens: Vec<String> = operative
         .split(|c: char| !(c.is_ascii_alphabetic() || c == '\''))
         .filter(|w| !w.is_empty())
@@ -257,23 +258,6 @@ fn exception(operative: &str) -> bool {
         let none = tokens.get(at + 1).is_some_and(|next| matches!(next.as_str(), "none" | "nil" | "na"));
         !negated && !none
     })
-}
-
-/// A fence marker of at least three backticks or tildes: its character and length.
-fn opens(line: &str) -> Option<(char, usize)> {
-    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let length = line.chars().take_while(|c| *c == mark).count();
-    (length >= 3).then_some((mark, length))
-}
-
-fn closes(line: &str, mark: char, length: usize) -> bool {
-    line.chars().all(|c| c == mark || c == ' ') && line.chars().take_while(|c| *c == mark).count() >= length
-}
-
-fn bullet(line: &str) -> bool {
-    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
-    let marked = line.starts_with(['-', '*', '+']) && (line.len() == 1 || line[1..].starts_with(' '));
-    marked || line.starts_with('|') || (rest.len() < line.len() && (rest.starts_with(". ") || rest.starts_with(") ")))
 }
 
 /// A relative path as written, normalized below `dir`; `None` when it leaves the working folder.
@@ -363,32 +347,12 @@ struct Observed {
     presence: Presence,
 }
 
-struct Excepted {
-    line: u32,
-    expiry: Option<Day>,
-}
-
 struct Obligation {
     line: u32,
     id: Option<String>,
-    section: usize,
     block: usize,
-    exceptions: Vec<Excepted>,
+    exceptions: Vec<Note>,
     evidence: Vec<Observed>,
-}
-
-struct Pending {
-    line: u32,
-    section: usize,
-    block: usize,
-    named: Vec<String>,
-    expiry: Option<Day>,
-}
-
-struct Meta {
-    usable: bool,
-    section: usize,
-    block: usize,
 }
 
 #[derive(Clone, Copy)]
@@ -432,102 +396,27 @@ fn prepare_bounded(
     let span = generated::observed_lines(&text, &observed)?;
     let dir = doc.rsplit_once('/').map_or("", |(dir, _)| dir);
     let (markers, open): (Markers, Vec<(u32, u32)>) = statuses(&text);
-    let lines: Vec<&str> = text.lines().collect();
-    if lines.len() > MAX_LINES {
-        return None;
-    }
-
-    let mut meta: Vec<Meta> = Vec::with_capacity(lines.len());
-    let (mut section, mut block) = (0usize, 0usize);
-    let mut headings: Vec<Option<String>> = vec![None];
-    let (mut fenced, mut comment): (Option<(char, usize)>, bool) = (None, false);
-    for each in budget.iter(lines.iter()) {
-        let line = each.ok()?.trim();
-        let mut usable = false;
-        if let Some((mark, length)) = fenced {
-            if closes(line, mark, length) {
-                fenced = None;
-            }
-        } else if comment {
-            comment = !line.contains("-->");
-        } else if let Some(fence) = opens(line) {
-            fenced = Some(fence);
-            block += 1;
-        } else if line.starts_with("<!--") {
-            comment = !line.contains("-->");
-        } else if line.starts_with('>') || line.contains("{{") || line.contains("{%") || line.contains("<%") {
-        } else if let Some((_, title)) = heading(line) {
-            section += 1;
-            block += 1;
-            headings.push(identifiers(title).into_iter().next());
-        } else if line.is_empty() {
-            block += 1;
-        } else {
-            if bullet(line) {
-                block += 1;
-            }
-            usable = true;
-        }
-        meta.push(Meta { usable, section, block });
-    }
-
-    let mut found: Vec<Obligation> = Vec::new();
-    let mut pending: Vec<Pending> = Vec::new();
-    for each in budget.iter(span.iter()) {
-        let number = *each.ok()?;
-        let Some(at) = (number as usize).checked_sub(1).filter(|at| *at < lines.len()) else {
-            continue;
-        };
-        if !meta[at].usable {
-            continue;
-        }
-        let (line, sight) = (lines[at], operative(lines[at]));
-        let (section, block) = (meta[at].section, meta[at].block);
-        if obligation(&sight) {
-            if found.len() >= MAX_OBLIGATIONS {
-                return None;
-            }
-            let id = identifiers(line).into_iter().next().or_else(|| headings[section].clone());
-            found.push(Obligation { line: number, id, section, block, exceptions: Vec::new(), evidence: Vec::new() });
-            if exception(&sight) {
-                let at = found.len() - 1;
-                found[at].exceptions.push(Excepted { line: number, expiry: expiry(line) });
-            }
-        } else if exception(&sight) {
-            if pending.len() > MAX_OBLIGATIONS * MAX_EXCEPTIONS {
-                return None;
-            }
-            pending.push(Pending { line: number, section, block, named: identifiers(line), expiry: expiry(line) });
-        }
-    }
-    if found.is_empty() {
-        return None;
-    }
-    for each in budget.iter(pending.iter()) {
-        let note = each.ok()?;
-        let owners: Vec<usize> = if note.named.is_empty() {
-            let same = |select: &dyn Fn(&Obligation) -> bool| -> Vec<usize> {
-                (0..found.len()).filter(|at| select(&found[*at])).collect()
-            };
-            let paragraph = same(&|o| o.block == note.block);
-            if paragraph.is_empty() { same(&|o| o.section == note.section) } else { paragraph }
-        } else {
-            (0..found.len()).filter(|at| found[*at].id.as_ref().is_some_and(|id| note.named.contains(id))).collect()
-        };
-        // An exception that could belong to several obligations binds to none.
-        if owners.len() > 1 && note.named.is_empty() {
-            return None;
-        }
-        for at in owners {
-            if found[at].exceptions.len() >= MAX_EXCEPTIONS {
-                return None;
-            }
-            found[at].exceptions.push(Excepted { line: note.line, expiry: note.expiry });
-        }
-    }
-    for item in found.iter_mut() {
-        item.exceptions.sort_by_key(|entry| entry.line);
-    }
+    let lay = layout::layout(&text, MAX_LINES, |_| false, budget)?;
+    let lines = &lay.lines;
+    let meta = &lay.meta;
+    let rules = layout::Rules {
+        operative,
+        picks: |line, _| obligation(&operative(line)),
+        id: |text| identifiers(text).into_iter().next(),
+        named: identifiers,
+        exception,
+        expiry,
+    };
+    let mut found: Vec<Obligation> = layout::collect(&lay, &span, &rules, MAX_OBLIGATIONS, MAX_EXCEPTIONS, budget)?
+        .into_iter()
+        .map(|item| Obligation {
+            line: item.line,
+            id: item.id,
+            block: item.block,
+            exceptions: item.exceptions,
+            evidence: Vec::new(),
+        })
+        .collect();
 
     let own: BTreeSet<u32> = found.iter().map(|item| item.line).collect();
     let mut seen: BTreeMap<String, Presence> = BTreeMap::new();

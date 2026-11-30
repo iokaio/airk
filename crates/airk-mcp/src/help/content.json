@@ -7895,6 +7895,11 @@
       "title": "Which evidence and measurement hook facts can I turn on?"
     },
     {
+      "id": "settings-hook-acceptance-facts",
+      "text": "This switch defaults off and enters the settings digest.\n- hooks.facts.acceptanceCriteria. After an explicit request to review a change against a requirement, reading a Markdown requirements file lists up to eight criteria with ID, path:line and exceptions or exclusions, and where their backticked names occur in code, tests or docs, or that no reference was found. A reference is an index locator, not evidence about the change, and a missing reference is never reported as a missing feature. No prose is quoted.",
+      "title": "Which acceptance review hook fact can I turn on?"
+    },
+    {
       "id": "settings-events",
       "text": "Each event has a switch, all on by default: hooks.events.sessionStart, subagentStart, userPromptSubmit, preToolUse, postToolUse, preCompact and sessionEnd. A disabled event answers with the reason disabled.\n\nhooks.timeoutSeconds.* are the seconds Claude Code waits (5, 5, 3, 3, 10, 3, 3). They are global only and are written into Claude's settings by install or repair, so run airkctl agents hooks repair after changing one. hooks.deadlineMs.start (5,000), afterTool (3,000) and afterToolWithModel (8,000) are service-side: an addition not ready by then is dropped.",
       "title": "How do I turn a hook event off, or change hook timeouts?"

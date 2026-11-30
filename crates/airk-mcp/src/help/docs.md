@@ -741,6 +741,13 @@ words: evidence facts, measurement facts, reconcile reports, report reconciliati
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.reportReconciliation. After an explicit request to reconcile reported numbers, reading two Markdown or SVG sources in one turn pairs their percent and ratio figures with the same metric, unit and direction. A pair that agrees at the coarser precision with the same stated scope is rounding only; otherwise both values and their qualifiers are cited by path:line, with no cause.
 
+## settings-hook-acceptance-facts
+title: Which acceptance review hook fact can I turn on?
+words: acceptance criteria, review against requirement, review change, acceptance review, requirement references, hooks.facts.acceptanceCriteria
+
+This switch defaults off and enters the settings digest.
+- hooks.facts.acceptanceCriteria. After an explicit request to review a change against a requirement, reading a Markdown requirements file lists up to eight criteria with ID, path:line and exceptions or exclusions, and where their backticked names occur in code, tests or docs, or that no reference was found. A reference is an index locator, not evidence about the change, and a missing reference is never reported as a missing feature. No prose is quoted.
+
 ## settings-events
 title: How do I turn a hook event off, or change hook timeouts?
 words: disable hook event, hook events, hooks.events, hook timeout, timeoutseconds, hook deadline, turn off session start, turn off prompt hook

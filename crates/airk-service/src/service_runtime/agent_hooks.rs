@@ -21,7 +21,9 @@ mod configuration;
 mod claims;
 mod definitions;
 mod proposals;
+mod layout;
 mod obligations;
+mod acceptance;
 mod contention;
 mod expectations;
 mod prose;
@@ -634,6 +636,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::DataHandling(field.to_owned()),
                         });
                     }
+                    if s.fact_acceptance_criteria && clues.review_acceptance() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::AcceptanceReview,
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -1189,6 +1197,17 @@ async fn after_tool(
             // N34 (decision A33) claims the shared window only for an explicit requirement audit.
             if tool == ToolKind::Read && s.fact_requirement_obligations && !read_inside.is_empty()
                 && let Some(outcome) = obligations::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N3 (decision A40) claims the shared window only for an explicit acceptance review.
+            if tool == ToolKind::Read && s.fact_acceptance_criteria && !read_inside.is_empty()
+                && let Some(outcome) = acceptance::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

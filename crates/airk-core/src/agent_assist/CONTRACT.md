@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 152 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 153 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1776,6 +1776,62 @@ Recorded exceptions: CSV, JSON, time and size units and computed quantities are
 not reconciled; transformation revisions are not traced; a table cell's
 direction comes only from a returned column header; lexical subjects pair only
 same-named metrics.
+
+## Decision A40: match each acceptance criterion to where its identifiers occur (Bearing N3)
+
+`hooks.facts.acceptanceCriteria` is a repository and profile scoped switch, off
+by default, in the A14 digest. Appended to the fact switches in declaration order, it
+changes the default digest to `893144c9cb6838a2` (re-pinned when later sibling
+switches merge). The closed A14 prompt intent `review_acceptance` is an
+explicit positive opening request to review, check or verify something
+against a requirement, criteria, acceptance, ticket, spec or story; negated,
+quoted or ambiguous prompts set no intent. An older service rejects the value
+and fails open. The event and reply fields and the persisted session format are
+unchanged. The request is an `AcceptanceReview` task slot of the shared session
+store that closes at the first edit; the detector is registered in the
+RequestView registry.
+
+After the intent and a completed read of a Markdown file, the hook examines only
+the returned span, outside code fences, comments, block quotes and templates. A
+criterion is a list item under a heading that names acceptance or criteria,
+operative prose with a capitalised MUST, SHALL or REQUIRED, or a paragraph that
+opens with a bold label such as `**R1.**` or `**R1-T2.**`; a line that only
+states an exception or exclusion is never a criterion. Its ID is that label,
+else its first requirement ID, else its heading's. Its exceptions are A33's
+exception lines plus exclusion cues (out of scope, outside this, deferred, not
+in scope), bound by the shared layout of A33 and A40: an exception on a
+criterion's own line belongs to it; one that names criterion IDs (by the label
+grammar as well as requirement tokens) belongs to those criteria; any other
+belongs to the single criterion of its paragraph, else its section; one that
+could belong to several delivers nothing. A status marker counts only inside
+the criterion's own section. The backticked identifiers and quoted literals of
+its non-exception sentences, at most 4 per criterion, are searched as text, at
+most 6 searches for the whole document inside one `Resolution`, the first
+identifier of every criterion before any second. The document and every hit
+path are then reopened through `Evidence`: a hit whose file is gone, changed,
+larger than 1 MiB, shorter than the hit line or without the searched text, or a
+requirement that changed since the extraction, delivers nothing. Each hit
+outside the requirement is classed as a test (role test, `tests.rs`,
+`*_tests.rs` or a `tests/` folder), a document, or code.
+
+Delivery is mechanical and renders only through `render_token` and
+`render_citation`; admission accepts a `VerifiedFact` only. It lists each
+criterion with ID and `path:line`, its exceptions and their dates, and
+"referenced in code at", "referenced in tests at" or "referenced in docs at"
+with up to two `path:line` each, or "no reference found for its identifiers".
+It says that a reference is an index locator, not evidence about the change
+under review, and never that a feature is missing. It never quotes criterion
+prose and carries no secret-looking identifier or path. No criterion, a stale,
+unreadable or over-bound file (more than 8 criteria or 3 exceptions per
+criterion), a failed search or a closed window delivers nothing.
+
+Recorded exceptions: a requirement fulfilled indirectly, for example by a
+default, names no identifier a search can find; the line says only that no
+reference was found. The files of a review range are not in the source, so the
+hook reviews the requirement and the index, not the change. The public replay
+row keeps the verified task text and records the verified observation span
+823-831 of the requirement; the earlier span 815-835 pulled in an unrelated
+criterion (`U11`, line 833) and is not used.
 
 ## Decision A43: cite a tagged upgrade path (Bearing N13)
 

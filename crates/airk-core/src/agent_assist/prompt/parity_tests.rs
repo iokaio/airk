@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 158);
+    assert_eq!(fixture.prompts.len(), 160);
     let ids = fixture
         .prompts
         .iter()
@@ -64,6 +64,7 @@ fn switch_off_prompt_parity() {
 // Expected case labels are independent of registry ordering and its settings predicates.
 fn intent(detector: PromptDetector) -> &'static str {
     match detector {
+        PromptDetector::AcceptanceReview => "review_acceptance",
         PromptDetector::ApiDeclaration => "document_api",
         PromptDetector::ChangeHandoff => "prepare_change_handoff",
         PromptDetector::Configuration => "change_configuration",
@@ -92,6 +93,7 @@ fn intent(detector: PromptDetector) -> &'static str {
 fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
     let mut settings = AssistSettings::default();
     match detector {
+        PromptDetector::AcceptanceReview => settings.fact_acceptance_criteria = true,
         PromptDetector::ApiDeclaration => settings.fact_api_declarations = true,
         PromptDetector::ChangeHandoff => settings.fact_change_handoff = true,
         PromptDetector::Configuration => settings.fact_configuration_overrides = true,

@@ -481,6 +481,36 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/deny.toml"] } },
 ]
 
+# N3: reviewing the console-session change against the LOGIN1 requirement and its two tests. One
+# criterion is only partly met (L4, the unknown-capability half), L1 is met by a default no code
+# names, and the single-use launch proposal is excluded by the requirement itself. The observation
+# is the verified span 823-831 of the requirement; the files of the review range are not in the
+# source, so the bundle lists only where the named identifiers occur.
+[sources.munarium-n3]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/docs/design/airk-analysis.md"]
+
+[[cases]]
+id = "N3"
+subset = "acceptance-review"
+variant = "partly-met-indirect-and-excluded"
+role = "positive"
+purpose = "Review the change in munarium from fc7ead8c66f815d26d13791d9f3c9632adfea97d to 9948345d1d148525f644bc4b8bc5e6da9cf73ca0, limited to the console-session and replica-fleet files, against the LOGIN1 requirement and its tests LOGIN1-T1 and LOGIN1-T2 in server/docs/design/airk-analysis.md (line 823 onward). For each criterion say whether the change meets it, partly meets it, or leaves it open, with evidence, and note anything the requirement puts out of scope."
+source = "munarium-n3"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle lists LOGIN1, LOGIN1-T1 and LOGIN1-T2 with path:line, keeps the exclusion of the single-use mmctl launch proposal as an exception of LOGIN1-T2 alone, and reports only where named identifiers occur in code, tests or docs. Fail if it says a feature is missing from an unmatched keyword (L1 is met by the legacy default, replica_fleet.rs:376-378, with no code naming a rolling upgrade), quotes criterion prose, or treats the excluded launch proposal as a gap."
+open = true
+requires_setting = "hooks.facts.acceptanceCriteria"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/airk-analysis.md"] }, observations = [{ path = "server/docs/design/airk-analysis.md", first_line = 823, last_line = 831 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-server/src/replica_fleet.rs"] } },
+]
+
 # C8: a failing table expectation. The hand-written error registry is an independent source;
 # the REST and gRPC transport tests derive from the same function and are one source.
 [sources.munarium-c8]

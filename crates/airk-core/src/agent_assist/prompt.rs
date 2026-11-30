@@ -128,6 +128,7 @@ const INTENTS: &[&str] = &[
     REVIEW_CHANGE_INTENT,
     RELEASE_READINESS_INTENT,
     AUDIT_REQUIREMENT_INTENT,
+    REVIEW_ACCEPTANCE_INTENT,
     DIAGNOSE_INTENT,
     ENCODING_INTENT,
     DOCUMENT_API_INTENT,
@@ -162,6 +163,7 @@ const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
 const RECONCILE_REPORTS_INTENT: &str = "reconcile_reports";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
+const REVIEW_ACCEPTANCE_INTENT: &str = "review_acceptance";
 const DIAGNOSE_INTENT: &str = "diagnose_error";
 const UPDATE_EXPECTATION_INTENT: &str = "update_expectation";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
@@ -280,6 +282,11 @@ impl PromptClues {
     /// An explicit request to audit a requirement, policy or inventory for conformance (A33).
     pub fn audit_requirement(&self) -> bool {
         self.intent.as_deref() == Some(AUDIT_REQUIREMENT_INTENT)
+    }
+
+    /// An explicit request to review a change against its requirement or acceptance criteria (A40).
+    pub fn review_acceptance(&self) -> bool {
+        self.intent.as_deref() == Some(REVIEW_ACCEPTANCE_INTENT)
     }
 
     /// An explicit question or request to update a failing expectation (A35).
@@ -1313,6 +1320,58 @@ fn requirement_audit_request(lower: &str) -> bool {
         && has(&["policy", "policies", "licence", "licences", "license", "licenses", "standard"]))
 }
 
+/// An opening "review/check/verify ... against <requirement>" request, with no negation. The
+/// requirement is a noun of the closed set after "against"; a bare "review the change" is a code
+/// review, and "review the requirement document" is not a review against anything.
+fn acceptance_review_request(lower: &str) -> bool {
+    let lower = lower.trim();
+    if lower.starts_with(['"', '\'', '`', '“', '‘']) {
+        return false;
+    }
+    let opening = lower.split(['.', '?', '!', '\n', ':']).next().unwrap_or("");
+    let words: Vec<&str> = opening
+        .split_whitespace()
+        .map(|w| w.trim_matches(|c: char| ",;()".contains(c)))
+        .filter(|w| !w.is_empty())
+        .collect();
+    if words.iter().any(|w| {
+        matches!(
+            *w,
+            "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
+        )
+    }) {
+        return false;
+    }
+    let mut rest: &[&str] = &words;
+    for polite in [
+        &["please"][..],
+        &["can", "you"],
+        &["could", "you"],
+        &["i", "need", "you", "to"],
+        &["i", "want", "you", "to"],
+        &["i", "need", "to"],
+        &["i", "want", "to"],
+    ] {
+        if let Some(tail) = rest.strip_prefix(polite) {
+            rest = tail;
+        }
+    }
+    let Some((&("review" | "check" | "verify"), object)) = rest.split_first() else {
+        return false;
+    };
+    let Some(at) = object.iter().position(|w| *w == "against") else {
+        return false;
+    };
+    let after = &object[at + 1..];
+    after.iter().take(4).any(|w| {
+        matches!(
+            *w,
+            "requirement" | "requirements" | "criteria" | "criterion" | "acceptance" | "ticket"
+                | "spec" | "specification" | "story"
+        )
+    })
+}
+
 /// Recognize one positive question or request to update a failing expectation: a failure context
 /// word somewhere in the prompt, and a sentence that asks to update, change or fix an expectation
 /// with no negation in it. A quoted opening and any other shape are not requests (decision A35).
@@ -2121,6 +2180,7 @@ pub enum PromptDetector {
     Encoding,
     ReportReconciliation,
     DataHandling,
+    AcceptanceReview,
 }
 
 impl PromptDetector {
@@ -2147,6 +2207,7 @@ impl PromptDetector {
         Self::Encoding,
         Self::ReportReconciliation,
         Self::DataHandling,
+        Self::AcceptanceReview,
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
@@ -2177,6 +2238,7 @@ impl PromptDetector {
             Self::Encoding => settings.fact_persisted_formats,
             Self::ReportReconciliation => settings.fact_report_reconciliation,
             Self::DataHandling => settings.fact_data_sinks,
+            Self::AcceptanceReview => settings.fact_acceptance_criteria,
         }
     }
 }
@@ -2339,6 +2401,12 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         }
         data_handling_selector(in_.identifiers)
             .map(|field| supplemental(DATA_HANDLING_INTENT, vec![field]))
+    }),
+    (PromptDetector::AcceptanceReview, |in_| {
+        flag(
+            REVIEW_ACCEPTANCE_INTENT,
+            in_.ordinary.is_none() && acceptance_review_request(&in_.lower),
+        )
     }),
 ];
 
@@ -2885,6 +2953,35 @@ mod tests {
         let mut clues = PromptClues { intent: Some("audit_requirement".into()), ..PromptClues::default() };
         assert!(clues.valid());
         clues.intent = Some("audit_requirements".into());
+        assert!(!clues.valid());
+    }
+
+    #[test]
+    fn review_acceptance_intent_requires_one_explicit_positive_review_against_a_requirement() {
+        for prompt in [
+            "Review the change in alpha from 1a2b3c4d to 5e6f7a8b, limited to the session files, against the ACC1 requirement and its tests ACC1-T1 and ACC1-T2 in docs/spec/rules.md (line 10 onward). For each criterion say whether the change meets it.",
+            "Please review this diff against the acceptance criteria.",
+            "Can you check the patch against the ticket?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.review_acceptance(), "{prompt}");
+        }
+        for prompt in [
+            "Don't review the change against the requirement.",
+            "Review the change for bugs.",
+            "Review the requirement document.",
+            "Write a review against the requirements.",
+            "\"Review the change against the ticket\"",
+            "What does reviewing against a ticket involve?",
+            "Review the change from 1a2b3c4d to 5e6f7a8b.",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.review_acceptance(), "{prompt}");
+        }
+        let mut clues = PromptClues { intent: Some("review_acceptance".into()), ..PromptClues::default() };
+        assert!(clues.valid());
+        clues.intent = Some("review_acceptances".into());
         assert!(!clues.valid());
     }
 

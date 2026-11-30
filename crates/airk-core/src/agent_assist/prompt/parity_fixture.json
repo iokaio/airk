@@ -1433,6 +1433,30 @@
       "allowed_intent": "audit_requirement"
     },
     {
+      "id": "bearing/N3/partly-met-indirect-and-excluded/positive",
+      "prompt": "Review the change in munarium from fc7ead8c66f815d26d13791d9f3c9632adfea97d to 9948345d1d148525f644bc4b8bc5e6da9cf73ca0, limited to the console-session and replica-fleet files, against the LOGIN1 requirement and its tests LOGIN1-T1 and LOGIN1-T2 in server/docs/design/airk-analysis.md (line 823 onward). For each criterion say whether the change meets it, partly meets it, or leaves it open, with evidence, and note anything the requirement puts out of scope.",
+      "expected": [
+        [
+          "server/docs/design/airk-analysis.md"
+        ],
+        {
+          "identifiers": [
+            "server/docs/design/airk-analysis.md"
+          ]
+        }
+      ],
+      "allowed_intent": "review_acceptance"
+    },
+    {
+      "id": "prompt-tests/N3-positive-12",
+      "prompt": "Please review this diff against the acceptance criteria.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "review_acceptance"
+    },
+    {
       "id": "bearing/C8/stale-table-row/positive",
       "prompt": "I changed the retry hint function and the classified-slug test now fails: left Some((false, \"retry_later\")) right Some((false, \"reread\")). The REST/gRPC parity test still passes, so I think the table row at clearview_r11_tests.rs:13 is stale. Should I update it to retry_later?",
       "expected": [
