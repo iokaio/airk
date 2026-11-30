@@ -1136,3 +1136,22 @@ Report: `artifacts/bearing/returns/N1-fixture-claude-1.report.md` (`3BAC936F…`
   - Log: `artifacts/bearing/returns/c3-native-e2e.log`.
   - The files are byte-identical to Codex2's tree. Codex2 also reported 118 selected tests passing in `target-codex2`.
 - **Open:** installed-client proof and real-launch witnesses. `boundary_check.py` and `check-repo.ps1` fail in existing, unrelated paths.
+
+**1A part 2a integrated.** Codex's adapter and capability change, from patch `artifacts/bearing/returns/1A-adapter-codex-1.patch` (`6BB2B99C`), applied with `git apply --3way`. The worker's ledger edit was excluded.
+
+- **Hook event:** an optional `command_result` field (serde default) on the hook event, validated only on PostToolUse Other.
+- **I1 capability read:** `AgentHookCapabilities` answers `command_result: false` and is exempt from the activity timer. `request_once_before` carries the caller's deadline.
+- **Adapter:** `airkctl hook` gains `hook/command_result.rs` with its tests.
+- **Contracts:** amendments in `airk-core` (A4) and `airk-ipc` `CONTRACT.md`.
+- **Coordinator checks on the merged tree, target `target/`, incremental on:**
+  - Clippy `-D warnings` for `airk-core`, `airk-ipc`, `airkctl`, `airk-service` and `airk-https`, all targets: pass, 81 s.
+  - Focused Nextest: 176/178, 127 s. The two failures are `airkctl` `config_retained_writer_receipt_failure_keeps_both_objects_and_blocks_replay_before_source_read` and `agent_entries::exact_entry_cli_keeps_partial_action_receipts_and_refused_source`. Both reproduce alone: the config retention fence refuses the system `%TEMP%` parent ("cannot safely retain a recovery copy here"). This is the same environment class recorded in `docs/simplify/one-process-ledger.md` at the restored workspace gate. Neither test's code path is touched by 2a. Classified as pre-existing and environmental; not a 2a blocker. Deferred follow-up: rerun them under a native-private temporary parent.
+  - Native `local-inference` run: 25/25, 145 s. It includes C2's adapter end-to-end test and the replay suite.
+  - Log: `artifacts/bearing/returns/1A-2a-integration.log`.
+- **Next:** part 2b, the service receipt cache and delivery, goes to Codex.
+
+**Per-seat native targets admitted.** Copilot, Grok and the Claude worker now build natively for their implementation packets. Each has its own target: `artifacts/bearing/target-copilot`, `target-grok` and `target-claude`, with 150 GB reserved each on D:. Before admission, D: had 1,209,380,401,152 bytes free, with 200 GiB as the floor. The existing targets are `target-codex` (19.2 GB) and `target-codex2` (14.5 GB).
+
+**Dispatched, moving producers from fixtures to implementation by evidence group:**
+- the Claude worker, on the 0D real-client proof for C2: `0D-client-claude-1`, `ctx_51f0aad3496d`. It asked for the build inputs, and the coordinator granted read access to the verified model and static ORT inputs.
+- Codex3, on the history-group design: `history-design-codex3-1`, `ctx_e013035b3a5d`.

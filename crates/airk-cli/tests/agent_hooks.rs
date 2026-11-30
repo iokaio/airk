@@ -36,6 +36,7 @@ fn event(cwd: &str, kind: HookEventKind) -> ControlMethod {
             event: kind,
             profile: None,
             observations: Vec::new(),
+            command_result: None,
         },
     }
 }
@@ -72,8 +73,30 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
         "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><PackageReference Include=\"Microsoft.NET.Test.Sdk\" /></ItemGroup></Project>\n",
     )?;
     let service = common::Service::reviewed(root.path(), state.path(), "default");
-    common::call(root.path(), state.path(), "default", &["index"])?;
+    let capabilities = service.request(ControlMethod::AgentHookCapabilities {});
+    let ControlResponse::AgentHookCapabilities { instance, command_result } = capabilities else {
+        anyhow::bail!("missing hook capabilities reply");
+    };
+    assert!(!command_result, "this service does not consume receipts yet");
+    let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
+        anyhow::bail!("missing service health reply");
+    };
+    assert_eq!(instance, observation.instance);
+
+    let stale = airk_core::identity::Incarnation::from_bytes([0; 16]);
+    assert_ne!(instance, stale);
     let cwd = folder(root.path())?;
+    let refused = common::block_on(airk_cli::service_runtime::request_for_instance(
+        &service.control,
+        event(
+            &cwd,
+            HookEventKind::PostToolUse { tool: ToolKind::Other, paths: Vec::new() },
+        ),
+        stale,
+    ))?;
+    assert!(matches!(refused, ControlResponse::Failure { code } if code == "service_instance_changed"));
+
+    common::call(root.path(), state.path(), "default", &["index"])?;
     let edited = format!("{cwd}/src/App/Widget.cs");
 
     // Phase 5.1: the same facts for people through `airkctl` (tests, find, related, map).
@@ -122,6 +145,8 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
             },
         )
     };
+    let legacy = serde_json::to_value(edit())?;
+    assert!(legacy["agent_hook"]["event"].get("command_result").is_none());
     let first = reply(service.request(edit()))?;
     assert_eq!(first.reason, HookReason::Added, "{first:?}");
     assert_eq!(

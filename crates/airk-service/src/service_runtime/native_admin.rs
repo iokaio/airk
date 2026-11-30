@@ -18,6 +18,7 @@ pub(super) fn checkpoint_required(state: &State, method: &ControlMethod) -> Resu
         || matches!(
             method,
             ControlMethod::Health
+                | ControlMethod::AgentHookCapabilities {}
                 | ControlMethod::HttpEndpoint
                 | ControlMethod::Shutdown
                 | ControlMethod::PrepareUpgradeCheckpoint { .. }

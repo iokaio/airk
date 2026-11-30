@@ -203,17 +203,25 @@ enums reject unknown fields. Receivers also check semantic bounds and
 count consistency after decoding. Partial capture and overflow remain
 visible and cannot establish a zero.
 
-The adapter, I1 and service pieces are implemented in 1A part 2. A new
-adapter first asks the stateless `AgentHookCapabilities` read for
-`command_result/1` within 50 ms and the original hook budget. Only a
-positive response allows the extension on an instance-fenced `AgentHook`
-call. An unsupported or unreachable capability preserves the ordinary
-hook request. A typed pre-admission instance change permits the ordinary
-call once within the same deadline. An uncertain send is never replayed.
-The old adapter shape remains valid for a newer service. Hook exit
-behavior, reply shape and deadlines follow A4 and A14.
+Part 2a implements the optional field and the
+[stateless I1 capability read](../../../airk-ipc/CONTRACT.md#agent-hook-capabilities).
+An explicit unknown contains only the schema and a closed `reason`.
+Windows Claude Code's documented foreground Bash result shape permits
+extraction for a plain `cargo test` command. The shared parser returns
+`invalid_invocation` at the current 0E pin because process attribution,
+termination, effective argv, effective directory and completeness are
+unverified. The tool-call ID does not supply a process identity.
 
-The service verifies scope, invocation and target before attaching the
+Only an eligible adapter probes for `command_result/1`, within 50 ms
+and its original hook budget. A positive reply permits an instance-fenced
+`AgentHook`. Missing support, an unknown response or a failed probe uses
+one ordinary request. A typed pre-admission instance change permits that
+fallback once within the original budget. An uncertain send is never
+replayed. Older adapters continue to omit the field. Part 2a advertises
+`command_result/1: false` because the service does not consume receipts.
+
+Part 2b implements service receipt custody and delivery. The service
+verifies scope, invocation and target before attaching the
 completion worktree witness. It uses A15's live per-file checks, hashes
 the admitted Cargo inputs and effective build selection within the
 proposal's limits, and rechecks the same scope before delivery. Candidate

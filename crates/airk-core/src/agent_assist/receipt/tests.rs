@@ -99,10 +99,10 @@ impl Fixture {
         CommandResultInput {
             runner: Runner::Cargo,
             format: ResultFormat::CargoLibtestText,
-            versions: &self.versions,
+            versions: Some(&self.versions),
             argv: EXACT,
-            host_execution_id: "fixture-tool-call-1",
-            execution_dir: &ExecutionDirectory::HookCwd,
+            host_execution_id: Some("fixture-tool-call-1"),
+            execution_dir: Some(&ExecutionDirectory::HookCwd),
             termination: Termination::Exit { code: 0 },
             capture: CaptureState::Complete,
             stdout,
@@ -198,7 +198,7 @@ fn r4_repeat_invocations_keep_distinct_ids_for_actor_scoped_lookup() {
     let fixture = Fixture::new();
     let first = observe(fixture.input(ZERO, CARGO_ONE));
     let mut second = fixture.input(ZERO, CARGO_ONE);
-    second.host_execution_id = "other-actor-tool-call-7";
+    second.host_execution_id = Some("other-actor-tool-call-7");
     let second = observe(second);
     assert_ne!(first.invocation_id, second.invocation_id);
     assert_eq!(first.targets, second.targets);
@@ -377,5 +377,81 @@ fn serde_rejects_extra_nested_fields_and_validate_rejects_invalid_counts() {
         serde_json::from_str::<CommandResultObservation>(&serde_json::to_string(&*result).unwrap())
             .unwrap(),
         *result
+    );
+}
+
+fn hook_wire(extension: Option<&str>, tool: &str) -> String {
+    let extension = extension.map_or_else(String::new, |ext| format!(",\"command_result\":{ext}"));
+    format!(
+        r#"{{"schema":"airk.agent.hook/1","client":"claude-code","session":"s","cwd":"C:/fixture","event":{{"kind":"post_tool_use","tool":"{tool}","paths":[]}}{extension}}}"#
+    )
+}
+
+#[test]
+fn hook_command_result_omission_and_unknown_round_trip() {
+    use crate::agent_assist::hook::HookEvent;
+    let event: HookEvent = serde_json::from_str(&hook_wire(None, "other")).unwrap();
+    assert!(event.command_result.is_none());
+    assert!(
+        serde_json::to_value(event)
+            .unwrap()
+            .get("command_result")
+            .is_none()
+    );
+
+    let extension = r#"{"schema":"airk.agent.command-result/1","reason":"invalid_invocation"}"#;
+    let event: HookEvent = serde_json::from_str(&hook_wire(Some(extension), "other")).unwrap();
+    event.validate().unwrap();
+    assert!(matches!(
+        event.command_result,
+        Some(CommandResultExtension::Unknown {
+            reason: UnknownReason::InvalidInvocation,
+            ..
+        })
+    ));
+    let bad_kind: HookEvent = serde_json::from_str(&hook_wire(Some(extension), "read")).unwrap();
+    assert!(bad_kind.validate().is_err());
+
+    let request = format!(
+        r#"{{"protocol":1,"method":{{"agent_hook":{{"event":{}}}}}}}"#,
+        hook_wire(Some(extension), "other")
+    );
+    let _: crate::service::ControlRequest = serde_json::from_str(&request).unwrap();
+}
+
+#[test]
+fn hook_command_result_refuses_bad_schema_tags_duplicate_fields_and_byte_overflow() {
+    use crate::agent_assist::hook::HookEvent;
+    for extension in [
+        r#"null"#,
+        r#"{"schema":"airk.agent.command-result/2","reason":"invalid_invocation"}"#,
+        r#"{"schema":"airk.agent.command-result/1","reason":"something_new"}"#,
+        r#"{"schema":"airk.agent.command-result/1","reason":"invalid_invocation","stdout":"raw"}"#,
+        r#"{"schema":"airk.agent.command-result/1","reason":"invalid_invocation","reason":"malformed_output"}"#,
+    ] {
+        assert!(
+            serde_json::from_str::<HookEvent>(&hook_wire(Some(extension), "other")).is_err(),
+            "{extension}"
+        );
+    }
+    let extension = format!(
+        r#"{{"schema":"airk.agent.command-result/1",{}"reason":"invalid_invocation"}}"#,
+        " ".repeat(16 * 1024)
+    );
+    assert!(serde_json::from_str::<HookEvent>(&hook_wire(Some(&extension), "other")).is_err());
+}
+
+#[test]
+fn hook_command_result_refuses_an_inconsistent_observed_count() {
+    use crate::agent_assist::hook::HookEvent;
+    let fixture = Fixture::new();
+    let observation = observe(fixture.input(ZERO, CARGO_ONE));
+    let mut wire = serde_json::to_value(observation).unwrap();
+    let good = wire.to_string();
+    let event: HookEvent = serde_json::from_str(&hook_wire(Some(&good), "other")).unwrap();
+    event.validate().unwrap();
+    wire["targets"][0]["executed"] = json!(1);
+    assert!(
+        serde_json::from_str::<HookEvent>(&hook_wire(Some(&wire.to_string()), "other")).is_err()
     );
 }

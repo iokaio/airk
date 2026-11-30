@@ -4,6 +4,7 @@
 //! hook event, and what the service answers. Client field names never reach
 //! the service; each adapter translates its client's input into this form and
 //! the reply back into its client's output. Contract: `CONTRACT.md` decision A4.
+use super::receipt::CommandResultExtension;
 use serde::{Deserialize, Serialize};
 pub use super::prompt::{extract_prompt, PromptClues};
 
@@ -160,6 +161,13 @@ pub struct HookEvent {
     pub event: HookEventKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observations: Vec<Observation>,
+    /// A parsed command result, independent of the read/search observations.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "CommandResultExtension::deserialize_present"
+    )]
+    pub command_result: Option<CommandResultExtension>,
     /// The settings profile the session runs under (`AIRK_ASSIST_PROFILE`; decision A14).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub profile: Option<String>,
@@ -276,6 +284,15 @@ impl HookEvent {
                         .sum::<usize>()
                         <= MAX_OBSERVED_LINES,
                 "invalid hook observations"
+            );
+        }
+        if let Some(command_result) = &self.command_result {
+            anyhow::ensure!(
+                matches!(
+                    self.event,
+                    HookEventKind::PostToolUse { tool: ToolKind::Other, .. }
+                ) && command_result.validate().is_ok(),
+                "invalid hook command result"
             );
         }
         if let Some(profile) = &self.profile {

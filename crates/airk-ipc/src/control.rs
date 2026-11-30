@@ -40,6 +40,27 @@ pub async fn request_once(
     version: &str,
     expected_instance: Option<airk_core::identity::Incarnation>,
 ) -> Result<ControlResponse> {
+    request_once_inner(root, method, version, expected_instance, None).await
+}
+
+/// A one-shot request confined to the caller's original monotonic deadline.
+pub async fn request_once_before(
+    root: &Path,
+    method: ControlMethod,
+    version: &str,
+    expected_instance: Option<airk_core::identity::Incarnation>,
+    deadline: tokio::time::Instant,
+) -> Result<ControlResponse> {
+    request_once_inner(root, method, version, expected_instance, Some(deadline)).await
+}
+
+async fn request_once_inner(
+    root: &Path,
+    method: ControlMethod,
+    version: &str,
+    expected_instance: Option<airk_core::identity::Incarnation>,
+    caller_deadline: Option<tokio::time::Instant>,
+) -> Result<ControlResponse> {
     let response_deadline = if matches!(method, ControlMethod::ObserveUpgradeCheckpoint { .. }) {
         Duration::from_secs(30)
     } else if matches!(method, ControlMethod::UpgradeRecoveryProbe { .. }) {
@@ -148,6 +169,11 @@ pub async fn request_once(
         }
         _ => None,
     };
+    let original_deadline = original_deadline.into_iter().chain(caller_deadline).min();
+    ensure!(
+        original_deadline.is_none_or(|deadline| tokio::time::Instant::now() < deadline),
+        "Original native deadline exhausted before connect"
+    );
     let response_budget = method.response_frame_budget();
     let request_budget = method.request_frame_budget();
     let address = local_ipc::endpoint(root, "control")?;

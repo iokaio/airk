@@ -363,6 +363,7 @@ mod hook_session_locate {
                 source: StartSource::Startup,
             },
             observations: Vec::new(),
+            command_result: None,
             profile: None,
         };
         assert!(event.validate().is_ok());

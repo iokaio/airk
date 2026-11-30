@@ -586,6 +586,8 @@ pub enum ControlMethod {
     /// M10 (split step 3c.5d): the model catalog report `model-catalog`
     /// printed (the kernel's catalog inspection and the bundled manifest).
     ModelCatalog {},
+    /// Read the agent hook extensions this running service consumes.
+    AgentHookCapabilities {},
     /// `airk.agent.hook/1`: one client hook event from `airkctl hook <client> <event>`
     /// (`agent_assist/CONTRACT.md` decision A4). Answered fast and never failed: an error is
     /// an empty reply.
@@ -760,6 +762,7 @@ impl ControlMethod {
             | Self::WorkspaceScopeDefault { .. }
             | Self::WorkspaceScopeDefaults {}
             | Self::AdminScopeGrant { .. }
+            | Self::AgentHookCapabilities {}
             | Self::AgentHook { .. }
             | Self::AgentSessions { .. }
             | Self::AgentSettings { .. }
@@ -1723,6 +1726,12 @@ pub enum ControlResponse {
     /// M10: the model catalog report.
     ModelCatalog {
         document: serde_json::Value,
+    },
+    /// The answer to [`ControlMethod::AgentHookCapabilities`].
+    AgentHookCapabilities {
+        instance: Incarnation,
+        #[serde(rename = "command_result/1")]
+        command_result: bool,
     },
     /// The answer to [`ControlMethod::AgentHook`].
     AgentHook {

@@ -89,6 +89,25 @@ narrower visibility.
   message.
 - `cargo test -p airk-ipc` builds and runs without the service stack.
 
+## Agent hook capabilities
+
+`AgentHookCapabilities {}` is an owner-checked I1 read. The reply has
+`status: "agent_hook_capabilities"`, the serving `instance` and the
+boolean `command_result/1`. It uses the ordinary 64 KiB control frame
+limits. The read does not change Health, hook replies, hook state or
+the service's last-client-activity clock.
+
+The hook adapter bounds the whole probe to 50 ms within the original
+hook exchange deadline. It attaches the extension only when the reply
+advertises consumption, and uses that reply's instance for
+`expected_instance` on the same owner-checked endpoint. The service
+checks the fence before hook admission and returns
+`service_instance_changed` for a mismatch. Only that typed refusal can
+permit one ordinary retry, sharing the original deadline. An older
+service can disconnect on the unknown capability method. The adapter
+then sends one ordinary hook, as it does on any failed probe. Part 2a
+returns false. Part 2b implements receipt consumption.
+
 ## Shared I4 filesystem reader
 
 `install_reader::read_metadata` returns only the canonical Core

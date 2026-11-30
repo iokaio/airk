@@ -437,7 +437,7 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     };
     if request.protocol == PROTOCOL_VERSION
         && instance_matches
-        && !matches!(request.method, ControlMethod::Health)
+        && !matches!(request.method, ControlMethod::Health | ControlMethod::AgentHookCapabilities {})
         && let Ok(mut activity) = state.last_client_activity.lock()
     {
         *activity = Instant::now();
@@ -1276,6 +1276,10 @@ fn canonical_control(
                 )
                 .await
             }
+            ControlMethod::AgentHookCapabilities {} => ControlResponse::AgentHookCapabilities {
+                instance: state.instance,
+                command_result: false,
+            },
             // Client hook events (agent_assist decision A4): answered in the service, never failed.
             ControlMethod::AgentHook { event } => ControlResponse::AgentHook {
                 reply: agent_hooks::event(&state, event).await,

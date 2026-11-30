@@ -287,10 +287,10 @@ impl ExecutionWitness {
 pub struct CommandResultInput<'a> {
     pub runner: Runner,
     pub format: ResultFormat,
-    pub versions: &'a ToolVersions,
+    pub versions: Option<&'a ToolVersions>,
     pub argv: &'a [&'a str],
-    pub host_execution_id: &'a str,
-    pub execution_dir: &'a ExecutionDirectory,
+    pub host_execution_id: Option<&'a str>,
+    pub execution_dir: Option<&'a ExecutionDirectory>,
     pub termination: Termination,
     pub capture: CaptureState,
     pub stdout: &'a str,
@@ -298,6 +298,26 @@ pub struct CommandResultInput<'a> {
     /// Independently attributed executable roster, in Cargo's run order.
     pub expected_targets: Option<&'a [TargetIdentity]>,
     pub execution_witness: Option<&'a ExecutionWitness>,
+}
+
+impl<'a> CommandResultInput<'a> {
+    /// A correlated tool result whose underlying process and capture were not attested.
+    pub fn unattributed(stdout: &'a str, stderr: &'a str) -> Self {
+        Self {
+            runner: Runner::Unknown,
+            format: ResultFormat::Unknown,
+            versions: None,
+            argv: &[],
+            host_execution_id: None,
+            execution_dir: None,
+            termination: Termination::Unknown,
+            capture: CaptureState::Unknown,
+            stdout,
+            stderr,
+            expected_targets: None,
+            execution_witness: None,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -333,6 +353,56 @@ pub enum UnknownReason {
 pub enum CommandResult {
     Observed(Box<CommandResultObservation>),
     Unknown(UnknownReason),
+}
+
+/// The A4 extension carries either a validated observation or an explicit
+/// unknown. The unknown shape carries no invocation, scope, counts or output.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(untagged, deny_unknown_fields)]
+pub enum CommandResultExtension {
+    Observed(Box<CommandResultObservation>),
+    Unknown {
+        schema: String,
+        reason: UnknownReason,
+    },
+}
+
+impl From<CommandResult> for CommandResultExtension {
+    fn from(result: CommandResult) -> Self {
+        match result {
+            CommandResult::Observed(observation) => Self::Observed(observation),
+            CommandResult::Unknown(reason) => Self::Unknown {
+                schema: SCHEMA.into(),
+                reason,
+            },
+        }
+    }
+}
+
+impl CommandResultExtension {
+    pub(super) fn validate(&self) -> Result<(), UnknownReason> {
+        match self {
+            Self::Observed(observation) => observation.validate(),
+            Self::Unknown { schema, .. } if schema == SCHEMA => Ok(()),
+            Self::Unknown { .. } => Err(UnknownReason::InvalidObservation),
+        }
+    }
+
+    pub(super) fn deserialize_present<'de, D>(deserializer: D) -> Result<Option<Self>, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error;
+        let raw = Box::<serde_json::value::RawValue>::deserialize(deserializer)?;
+        if raw.get().len() > MAX_OBSERVATION_BYTES {
+            return Err(D::Error::custom("command result exceeds the byte limit"));
+        }
+        let result: Self = serde_json::from_str(raw.get()).map_err(D::Error::custom)?;
+        result
+            .validate()
+            .map_err(|_| D::Error::custom("invalid command result observation"))?;
+        Ok(Some(result))
+    }
 }
 
 impl CommandResultObservation {
@@ -397,15 +467,20 @@ impl CommandResultObservation {
 
 /// Read one qualified Cargo invocation without filesystem or process access.
 pub fn parse_command_result(input: CommandResultInput<'_>) -> CommandResult {
+    let (Some(host_execution_id), Some(execution_dir)) =
+        (input.host_execution_id, input.execution_dir)
+    else {
+        return CommandResult::Unknown(UnknownReason::InvalidInvocation);
+    };
+    let Some(versions) = input.versions.filter(|version| pinned_versions(version)) else {
+        return CommandResult::Unknown(UnknownReason::UnsupportedRunnerOrFormat);
+    };
     // TODO(0E): independently qualify Nextest's libtest-json-plus stream.
-    if input.runner != Runner::Cargo
-        || input.format != ResultFormat::CargoLibtestText
-        || !pinned_versions(input.versions)
-    {
+    if input.runner != Runner::Cargo || input.format != ResultFormat::CargoLibtestText {
         return CommandResult::Unknown(UnknownReason::UnsupportedRunnerOrFormat);
     }
-    if !bounded_text(input.host_execution_id, 256)
-        || !valid_dir(input.execution_dir)
+    if !bounded_text(host_execution_id, 256)
+        || !valid_dir(execution_dir)
         || !valid_termination(input.termination)
         || !input.execution_witness.is_none_or(ExecutionWitness::valid)
         || !cargo::direct_test_command(input.argv)
@@ -419,12 +494,12 @@ pub fn parse_command_result(input: CommandResultInput<'_>) -> CommandResult {
         schema: SCHEMA.into(),
         runner: input.runner,
         format: input.format,
-        versions: input.versions.clone(),
+        versions: versions.clone(),
         invocation_id: framed_digest(
             b"airk.command.invocation/1",
-            &[input.host_execution_id.as_bytes()],
+            &[host_execution_id.as_bytes()],
         ),
-        execution_dir: input.execution_dir.clone(),
+        execution_dir: execution_dir.clone(),
         selection,
         termination: input.termination,
         completion: Completion::Unknown,

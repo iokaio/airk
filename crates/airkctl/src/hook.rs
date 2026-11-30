@@ -5,7 +5,7 @@
 //!
 //! The client starts this command for one event and passes the event as JSON on
 //! standard input. The adapter translates it into the neutral
-//! `airk.agent.hook/1` event, sends one control request to the service, and
+//! `airk.agent.hook/1` event, sends it to the service, and
 //! prints what the client expects, or nothing:
 //!
 //! - Claude Code and Codex: `hookSpecificOutput` with `additionalContext`. Their inputs share
@@ -22,6 +22,7 @@ use airk_core::agent_assist::hook::{
 };
 use serde_json::{Value, json};
 
+mod command_result;
 mod observations;
 
 /// Bytes of client input read; a larger input is not an event AIRK acts on.
@@ -160,6 +161,7 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         agent: text("agent_id"),
         cwd,
         observations: observations::returned(client, &event, input),
+        command_result: command_result::extract(client, input, cfg!(windows)),
         event,
         profile: None,
     })
@@ -230,6 +232,7 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
         agent: text("agentId"),
         cwd,
         observations: observations::returned(HookClient::Copilot, &kind, input),
+        command_result: None,
         event: kind,
         profile: None,
     })
@@ -342,13 +345,8 @@ pub(crate) fn run(
     };
     neutral.profile = profile_from_env();
     let Some(control) = control else { return 0 };
-    let reply = match crate::service::request(
-        &control,
-        airk_core::service::ControlMethod::AgentHook { event: neutral },
-        version,
-    ) {
-        Ok(airk_core::service::ControlResponse::AgentHook { reply }) => reply,
-        _ => return 0,
+    let Some(reply) = command_result::request_hook(&control, neutral, version) else {
+        return 0;
     };
     if let Some(output) = render(client, event, &input, &reply) {
         let _ = writeln!(stdout, "{output}");
