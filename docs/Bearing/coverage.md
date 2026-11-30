@@ -149,7 +149,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N20 | `N20-fixture-copilot-1` (Copilot) | `keys-grok-5` (Grok) | munarium | **Reviewed: accepted with follow-ups** (migration `80defac0`, train input M16; Claude3's deep review). F1: Compose caveat from an unparsed file; F2: fact made only of caveats for a revision; F3: `None` decline; F4: precision of the default sentence. A18, `hooks.facts.profileConditionals`, default off; ready for grading |
 | N21 | `N21-fixture-grok-1` (Grok) | `N21-oracle-copilot-1` (Copilot) | munarium | Ready. The two-owner control is seeded only, because munarium's CODEOWNERS has a single owner |
 | N22 | `N22-fixture-grok-1` (Grok) | `N22-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
-| N23 | `N23-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | ServiceWire | Ready for implementation |
+| N23 | `N23-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | ServiceWire | **Accepted with follow-ups** (migration `99a21884`, train input M29; Claude3's deep review). F1 (saturation guard checks a field that does not exist) is fixed in a small Codex commit. F2–F4 recorded |
 | N24 | `N24-fixture-grok-1` (Grok) | `N24-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N25 | `N25-fixture-claude-1` (Claude worker) | `keys-grok-2` (Grok) | ServiceWire | Ready for implementation |
 | N26 | `N26-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Re-review: revise (Codex4, 9 blockers). Closing **complete with exceptions** (A39) after a narrow safety pass for #2, #7 and #9. The public row is being restored to the verbatim fixture text |
