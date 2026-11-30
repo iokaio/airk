@@ -17,10 +17,6 @@ id = "C7-B3-gate-variable-reassigned"
 reason = "Open release blocker target-claude3/reviews/C7-ca0706eb.md B3. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
 
 [[failure]]
-id = "C7-B6-operand-from-credential-prompt"
-reason = "Open release blocker target-claude3/reviews/C7-ca0706eb.md B6. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
-
-[[failure]]
 id = "C7-codex1-different-error-pair"
 reason = "Open release blocker target-codex/reviews/C7-30cc4505.md 1. feat/bearing a9387888 still carries the pre-migration C7 resolver; the A64 migration (ca0706eb) and its narrow pass are in the integration queue."
 
