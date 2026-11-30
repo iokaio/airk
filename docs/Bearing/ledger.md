@@ -2046,3 +2046,4 @@ C2 and C3 are migrated.
 - **N37 and N42 re-reviews: revise** (Codex: seven and eight blockers; the public prompts are verbatim). Codex, which sealed neither key, runs both narrow passes after the N23 and N10 fixes. Both then close complete with exceptions.
 - **N17 re-review:** code accepted with follow-ups (Claude3). The process blocker, a Copilot co-author trailer, is removed when the train applies M12. Reviewed so far: N32, N1, C9, N13, N20, C4, N12, N16, N18 and N17.
 - **N33 re-review: accept with follow-ups** (Claude3), with no blockers. Reviewed: 11 (N32, N1, C9, N13, N20, C4, N12, N16, N18, N17 and N33).
+- **N27 re-review: accept with follow-ups** (Claude3). F1 (a scoped absence sentence from an unchecked search) is fixed by Codex3 together with the C8 fix. The train restores the catalog 'as of' marker. Reviewed: 12.
