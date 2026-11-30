@@ -100,6 +100,8 @@ pub struct Working {
     prose_check: Option<String>,
     /// N34's explicit requirement-audit request and the working root it was made in, open until the first edit.
     requirement_audit: Option<String>,
+    /// C8's explicit expectation-update request and the working root it was made in, open until the first edit.
+    expectation_check: Option<String>,
     receipt_test: Option<String>,
     /// N20's bounded scope for this turn's working root, separate from ranking.
     profile_conditional_scope: Option<(String, BehaviorScope)>,
@@ -431,7 +433,23 @@ impl Sessions {
             working.proposal_check = None;
             working.requirement_audit = None;
             working.prose_check = None;
+            working.expectation_check = None;
         }
+    }
+
+    /// Retain an explicit expectation-update request for the current worktree (decision A35).
+    pub fn set_expectation_check(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.expectation_check = clues.update_expectation().then(|| root.to_owned());
+        }
+    }
+
+    pub fn expectation_check(&self, key: &SessionKey, root: &str) -> bool {
+        self.records
+            .get(key)
+            .and_then(|record| record.working.as_ref())
+            .and_then(|working| working.expectation_check.as_deref())
+            == Some(root)
     }
 
     /// Retain an explicit prose-edit request for the current worktree (decision A31).

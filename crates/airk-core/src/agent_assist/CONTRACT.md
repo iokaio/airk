@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 148 keys in 19 groups as of A34. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 149 keys in 19 groups as of A35. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1581,3 +1581,38 @@ for a different format does not change the selected format’s policy.
 The hook reports only bounded names, code and citation locations. It
 neither runs fixture tests nor emits payload bytes or policy excerpts. The
 shared after-tool deadline and atomic turn and worktree admission apply.
+
+## Decision A35: independent sources before an expectation is rewritten (Bearing C8)
+
+`hooks.facts.expectationSources` is a repository and profile scoped switch, off
+by default, in the A14 digest, added after A31's switch. The closed A14 prompt
+intent `update_expectation` is an explicit positive request to update, change,
+rewrite or fix a failing expectation, assertion, snapshot or table row; negated,
+quoted or ambiguous prompts set no intent. An older service rejects the value
+and fails open. The event and reply fields and the persisted session format are
+unchanged. The request is a transient, root-bound session slot that closes at
+the first edit.
+
+After the intent and a completed read of a Rust or C# file whose returned,
+hash-verified line range (at most 400 lines) holds an assertion (`assert_eq!`,
+`assert!`, `Assert.Equal` and similar, `expect(` with a matcher) the hook takes
+the function called in the first operand and finds its definition through the
+index. It takes the string literals of the expected operand (3 to 32 characters,
+never secret-looking, at most 4 values, at most 4 index searches) and finds
+Markdown, JSON or YAML files that contain them. A file is independent only if it
+has no generated or do-not-edit header, no maintained generator found by A16's
+recognizer names it, and it is not a test file. Other calls whose bodies derive
+from the function under test count as one source with the test.
+
+Delivery is mechanical: the expectation `path:line`, the function under test
+`path:line`, each independent source `path:line` labelled independent (at most
+3), the same-source items (at most 3), and, when no source qualifies, "No
+independent source found: the expectation cannot be justified by the
+implementation alone." It never quotes prose. A missing definition, an
+unverified or stale range, an unreadable or over-bound file, or a failed search
+delivers nothing. It uses the turn ticket taken at admission, rechecked before
+delivery, a worktree-qualified fact ID and atomic admission under the session
+lock.
+
+Recorded exception: only Rust and C# assertions are read, and same-source
+detection follows direct calls one level deep.

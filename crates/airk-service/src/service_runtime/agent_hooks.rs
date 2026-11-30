@@ -19,6 +19,7 @@ mod definitions;
 mod proposals;
 mod obligations;
 mod contention;
+mod expectations;
 mod prose;
 mod diagnostic;
 mod persisted;
@@ -563,6 +564,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_api_declaration(&key, root, clues);
                 }
+                if current_prompt && s.fact_expectation_sources
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_expectation_check(&key, root, clues);
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -1043,6 +1049,17 @@ async fn after_tool(
             // N34 (decision A33) claims the shared window only for an explicit requirement audit.
             if tool == ToolKind::Read && s.fact_requirement_obligations && !read_inside.is_empty()
                 && let Some(outcome) = obligations::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // C8 (decision A35) claims the shared window only for an explicit expectation-update request.
+            if tool == ToolKind::Read && s.fact_expectation_sources && !read_inside.is_empty()
+                && let Some(outcome) = expectations::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

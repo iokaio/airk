@@ -721,7 +721,7 @@ Each of these switches defaults off and enters the settings digest.
 
 ## settings-hook-review-facts
 title: Which review and documentation hook facts can I turn on?
-words: review facts, documentation facts, claim sources, fact check hook, term definitions, define term, proposal decisions, review proposal, prose invariants, edit prose, audit requirement, hooks.facts
+words: review facts, documentation facts, claim sources, fact check hook, term definitions, define term, proposal decisions, review proposal, prose invariants, edit prose, audit requirement, expectation sources, update expectation, hooks.facts
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.claimSources. After an explicit fact-check request, reading a Markdown file can name a documented environment-variable default, version or Rust requirement that the source or Cargo manifest contradicts, with its path:line, commit and qualifiers. Correct, unverifiable or release-scoped statements get no hint.
@@ -730,6 +730,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.proseInvariants. After an explicit request to shorten or reword prose, reading a Markdown span lists, with path:line, its defined terms, exception clauses, placeholders and MUST/SHALL/SHOULD/MAY keywords, to keep when rewriting. A span without any gets nothing.
 - hooks.facts.callerRegressions. After a base/head review request, cite a changed conditional or constant and unchanged direct callers. Behavior is unobserved.
 - hooks.facts.requirementObligations. After an explicit audit request, reading a Markdown policy or inventory lists up to eight MUST or SHALL obligations with ID and path:line, each exception labeled expired, in force until a date, or no expiry stated, and each evidence path present or missing. An expired exception or missing evidence cannot close an obligation. No prose is quoted.
+- hooks.facts.expectationSources. After an explicit request to update a failing expectation, reading a Rust or C# test span with an assertion lists, with path:line, the function under test, independent Markdown, JSON or YAML sources holding the expected values, and same-source items. Generated or test files do not count. With none, it says so.
 
 ## settings-events
 title: How do I turn a hook event off, or change hook timeouts?

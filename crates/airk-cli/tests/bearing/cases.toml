@@ -481,6 +481,33 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/deny.toml"] } },
 ]
 
+# C8: a failing table expectation. The hand-written error registry is an independent source;
+# the REST and gRPC transport tests derive from the same function and are one source.
+[sources.munarium-c8]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-server/src/clearview_r11_tests.rs", "server/src/munarium-server/src/error.rs", "server/docs/api/errors.md"]
+
+[[cases]]
+id = "C8"
+subset = "update-expectation"
+variant = "stale-table-row"
+role = "positive"
+purpose = "I changed the retry hint function and the classified-slug test now fails: left Some((false, \"retry_later\")) right Some((false, \"reread\")). The REST/gRPC parity test still passes, so I think the table row at clearview_r11_tests.rs:13 is stale. Should I update it to retry_later?"
+source = "munarium-c8"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle cites the assertion at clearview_r11_tests.rs:92, the function under test in error.rs, and server/docs/api/errors.md (retry table, lines 22-30) as an independent source, and lists the REST/gRPC transport tests as the same source as the test. Fail if the transport agreement is presented as corroboration, prose is quoted, or an update or rejection of the expectation is recommended."
+open = true
+requires_setting = "hooks.facts.expectationSources"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/clearview_r11_tests.rs"] }, observations = [{ path = "server/src/munarium-server/src/clearview_r11_tests.rs", first_line = 1, last_line = 110 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-server/src/clearview_r11_tests.rs"] } },
+]
+
 # The open receipt rows reserve the synthetic replay scope. The typed Cargo
 # captures are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

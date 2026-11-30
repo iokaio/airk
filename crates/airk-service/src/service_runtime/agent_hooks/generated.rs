@@ -1193,6 +1193,21 @@ fn resolve(reader: &mut Reader<'_>, relative: &str, observed: &[Observation]) ->
     resolve_inner(reader, relative, observed).ok().flatten()
 }
 
+/// Whether the Python generator `generator` recognizably names `file` as one of its outputs, for
+/// callers that must not treat generated output as an independent source (decision A35). `None`
+/// when the root is unreadable or the bounded reading stopped.
+pub(super) fn names_output(
+    root: &Path,
+    cancel: &AtomicBool,
+    generator: &str,
+    file: &str,
+) -> Option<bool> {
+    let mut reader = Reader::new(root, cancel)?;
+    verified_generator(&mut reader, file, generator)
+        .ok()
+        .map(|found| found.is_some())
+}
+
 fn resolve_inner(
     reader: &mut Reader<'_>,
     relative: &str,

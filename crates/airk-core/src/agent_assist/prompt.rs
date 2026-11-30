@@ -121,6 +121,7 @@ const INTENTS: &[&str] = &[
     DIAGNOSE_INTENT,
     ENCODING_INTENT,
     DOCUMENT_API_INTENT,
+    UPDATE_EXPECTATION_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -144,6 +145,7 @@ const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
 const DIAGNOSE_INTENT: &str = "diagnose_error";
+const UPDATE_EXPECTATION_INTENT: &str = "update_expectation";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
 const CONFIGURATION_LAUNCHES: [&str; 2] = ["compose.knowledge.yaml", "compose.private.yaml"];
 
@@ -233,6 +235,11 @@ impl PromptClues {
     /// An explicit request to audit a requirement, policy or inventory for conformance (A33).
     pub fn audit_requirement(&self) -> bool {
         self.intent.as_deref() == Some(AUDIT_REQUIREMENT_INTENT)
+    }
+
+    /// An explicit question or request to update a failing expectation (A35).
+    pub fn update_expectation(&self) -> bool {
+        self.intent.as_deref() == Some(UPDATE_EXPECTATION_INTENT)
     }
 
     /// A single qualified Rust test named by an explicit test request.
@@ -1075,6 +1082,77 @@ fn requirement_audit_request(lower: &str) -> bool {
         && has(&["policy", "policies", "licence", "licences", "license", "licenses", "standard"]))
 }
 
+/// Recognize one positive question or request to update a failing expectation: a failure context
+/// word somewhere in the prompt, and a sentence that asks to update, change or fix an expectation
+/// with no negation in it. A quoted opening and any other shape are not requests (decision A35).
+fn expectation_update_request(lower: &str) -> bool {
+    let lower = lower.trim();
+    if lower.starts_with(['"', '\'', '`', '“', '‘']) {
+        return false;
+    }
+    let failing = [
+        "assertion",
+        "failed",
+        "fails",
+        "failing",
+        "expected",
+        "expectation",
+        "snapshot",
+        "golden",
+    ]
+    .iter()
+    .any(|word| lower.contains(word));
+    if !failing {
+        return false;
+    }
+    lower.split(['.', '?', '!', '\n']).any(|sentence| {
+        let words: Vec<&str> = sentence
+            .split_whitespace()
+            .map(|w| w.trim_matches(|c: char| ",;()`\"'".contains(c)))
+            .filter(|w| !w.is_empty())
+            .collect();
+        if words.iter().any(|w| {
+            matches!(
+                *w,
+                "not" | "don't" | "dont" | "never" | "without" | "instead" | "shouldn't" | "no"
+            )
+        }) {
+            return false;
+        }
+        let verb = |w: &str| {
+            matches!(
+                w,
+                "update" | "change" | "rewrite" | "fix" | "edit" | "adjust" | "regenerate"
+            )
+        };
+        let target = |w: &str| {
+            matches!(
+                w,
+                "it" | "expectation"
+                    | "expectations"
+                    | "expected"
+                    | "assertion"
+                    | "snapshot"
+                    | "golden"
+                    | "test"
+                    | "row"
+                    | "table"
+                    | "value"
+            )
+        };
+        let target_named = words.iter().any(|w| target(w));
+        let asking = target_named && words.windows(3).any(|w| {
+            (matches!(w[0], "should" | "can" | "could" | "may" | "do") && w[1] == "i" && verb(w[2]))
+                || (w[0] == "to" && verb(w[1]) && target(w[2]))
+        });
+        let imperative = words
+            .iter()
+            .position(|w| *w != "please")
+            .is_some_and(|at| matches!(words[at], "update" | "change" | "rewrite") && words[at + 1..].iter().any(|w| target(w)));
+        asking || imperative
+    })
+}
+
 /// One to three plain words, with nothing that could carry a credential.
 fn definition_term(term: &str) -> bool {
     let words: Vec<&str> = term.split(' ').collect();
@@ -1809,6 +1887,9 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     if clues.intent.is_none() && requirement_audit_request(&lower) {
         clues.intent = Some(AUDIT_REQUIREMENT_INTENT.to_owned());
     }
+    if clues.intent.is_none() && expectation_update_request(&lower) {
+        clues.intent = Some(UPDATE_EXPECTATION_INTENT.to_owned());
+    }
     if let Some(selectors) = behavior_request(prompt, &lower) {
         clues.intent = Some(BEHAVIOR_INTENT.to_owned());
         clues.identifiers.extend(selectors);
@@ -2058,6 +2139,33 @@ mod tests {
         let mut clues = PromptClues { intent: Some("review_proposal".into()), ..PromptClues::default() };
         assert!(clues.valid());
         clues.intent = Some("review_proposals".into());
+        assert!(!clues.valid());
+    }
+
+    #[test]
+    fn update_expectation_intent_requires_one_explicit_positive_request() {
+        for prompt in [
+            "I changed `retry_hint` in `server/src/error.rs` and `every_slug_is_classified` now fails: `assertion left == right failed: head-conflict  left: Some((false, \"retry_later\"))  right: Some((false, \"reread\"))`. The REST/gRPC parity test still passes, so I think the table row at `tests.rs:13` is stale. Should I update it to `retry_later`?",
+            "The assertion fails. Update the expectation in `tests/parse.rs`.",
+            "The snapshot test is failing; can I change the expected value?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid(), "{prompt}");
+            assert!(clues.update_expectation(), "{prompt}");
+        }
+        for prompt in [
+            "The assertion fails. Don't update the expectation.",
+            "Should I update the README?",
+            "\"The assertion fails; should I update it?\"",
+            "Update the dependency versions.",
+            "What does an assertion do?",
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(!clues.update_expectation(), "{prompt}");
+        }
+        let mut clues = PromptClues { intent: Some("update_expectation".into()), ..PromptClues::default() };
+        assert!(clues.valid());
+        clues.intent = Some("update_expectations".into());
         assert!(!clues.valid());
     }
 
