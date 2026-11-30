@@ -186,6 +186,7 @@ pub enum TaskKind {
     /// N37 (A53): an explicit request to summarize decisions or action items.
     SpeakerAttribution,
     ApiDeclaration,
+    Tutorial,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -198,6 +199,7 @@ pub struct HeldReport {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TaskPayload {
+    Tutorial(TutorialRequest),
     ConfigurationLaunch(&'static str),
     ChangeHandoff(HandoffRequest),
     /// The prompt's identifiers, which link a field when several are returned.
@@ -235,6 +237,13 @@ pub struct HandoffRequest {
     pub receipts: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TutorialRequest {
+    pub tag: String,
+    pub script: Option<Observation>,
+    pub guide: Option<Observation>,
+}
+
 impl TaskPayload {
     pub fn change_handoff(clues: &PromptClues) -> Option<Self> {
         let (base, head, handoff, receipts) = clues.change_handoff()?;
@@ -269,6 +278,7 @@ impl TaskPayload {
             Self::ContributorOnboarding(_) => TaskKind::ContributorOnboarding,
             Self::SpeakerAttribution => TaskKind::SpeakerAttribution,
             Self::ApiDeclaration { .. } => TaskKind::ApiDeclaration,
+            Self::Tutorial(_) => TaskKind::Tutorial,
         }
     }
 }
@@ -496,6 +506,30 @@ impl Sessions {
             id: slot.id,
             payload: &slot.payload,
         })
+    }
+
+    /// Keep the latest unambiguous read of each kind in the current tutorial slot.
+    pub fn note_tutorial_reads(
+        &mut self,
+        key: &SessionKey,
+        root: &str,
+        script: Option<&Observation>,
+        guide: Option<&Observation>,
+    ) -> Option<()> {
+        let slot = self.records.get_mut(key)?.working.as_mut()?.tasks.get_mut(&TaskKind::Tutorial)?;
+        if slot.root != root {
+            return None;
+        }
+        let TaskPayload::Tutorial(request) = &mut slot.payload else {
+            return None;
+        };
+        if let Some(script) = script {
+            request.script = Some(script.clone());
+        }
+        if let Some(guide) = guide {
+            request.guide = Some(guide.clone());
+        }
+        Some(())
     }
 
     /// Note an event of this session at `now`, creating its record; expired and excess records go first.

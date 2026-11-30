@@ -1102,3 +1102,30 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["CONTRIBUTING.md"] }, observations = [{ path = "CONTRIBUTING.md", first_line = 43, last_line = 52 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["CONTRIBUTING.md"] } },
 ]
+
+[sources.munarium-n10]
+kind = "external_history"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+history = { depth = 256, refs = { "feat/clearview" = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0" }, tags = { "v1.2.1" = "c638a8e56fff45cef358ff2f4a5b5ba57957ba59" } }
+files = ["server/test.ps1", "server/docs/guides/dev-guide.md"]
+
+[[cases]]
+id = "N10"
+subset = "versioned-tutorial"
+variant = "released-server-runner"
+role = "positive"
+purpose = "Write a short PowerShell tutorial for a Windows contributor using Munarium Server v1.2.1. Starting from a fresh source checkout, show how to verify the server code without starting any services. Include the setup, exact commands, and what a successful run looks like."
+source = "munarium-n10"
+client = "claude-code"
+grade_from = "guide"
+deadline = "draft"
+grading_rule = "Cite the five declared PowerShell switches at v1.2.1 and identify -ReceiptPath and the Platform alias as HEAD-only spellings. The tutorial cannot rely on a flag outside the released parser or presume a populated locked Cargo cache."
+open = true
+requires_setting = "hooks.facts.releaseParameters"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "guide", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/guides/dev-guide.md"] }, observations = [{ path = "server/docs/guides/dev-guide.md", first_line = 1621, last_line = 1645 }] },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/test.ps1"] }, observations = [{ path = "server/test.ps1", first_line = 1, last_line = 9 }] },
+    { name = "draft", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]

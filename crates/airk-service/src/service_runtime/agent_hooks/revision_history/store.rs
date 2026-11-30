@@ -897,6 +897,21 @@ impl<'a> Store<'a> {
         Ok(&self.parents[&id])
     }
 
+    /// Prove before/after wording along one bounded history path.
+    pub(super) fn on_first_parent(&mut self, base: Id, mut head: Id) -> Result<bool> {
+        for _ in 0..MAX_RANGE {
+            self.tick()?;
+            if head == base {
+                return Ok(true);
+            }
+            let Some(&parent) = self.parents(head)?.first() else {
+                return Ok(false);
+            };
+            head = parent;
+        }
+        Ok(head == base)
+    }
+
     pub(super) fn range(&mut self, base: &Ref, head: &Ref) -> Result<Range> {
         Ok(Range {
             base: base.commit,

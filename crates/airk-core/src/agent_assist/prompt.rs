@@ -2364,7 +2364,7 @@ impl PromptDetector {
             Self::ApiDeclaration => settings.fact_api_declarations,
             Self::ReleaseNotes => settings.fact_release_notes,
             Self::UpgradeGuide => settings.fact_upgrade_path,
-            Self::Tutorial => false,
+            Self::Tutorial => settings.fact_release_parameters,
             Self::ReviewChange => settings.fact_caller_regressions,
             Self::Contention => settings.fact_contention_siblings,
             Self::ContributorOnboarding => settings.fact_contributor_pins,

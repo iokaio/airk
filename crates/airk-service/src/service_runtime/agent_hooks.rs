@@ -46,7 +46,7 @@ use airk_core::agent_assist::{
     map::{MAP_SCHEMA, MapFocus},
     session::{
         Decision, PersistedSessions, Policy, PromptFinish, PromptUpdate, SessionKey,
-        SessionSummary, Sessions, TaskBoundary, TaskInstall, TaskPayload,
+        SessionSummary, Sessions, TaskBoundary, TaskInstall, TaskPayload, TutorialRequest,
     },
     settings::{self, AssistSettings},
 };
@@ -626,6 +626,16 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                         && let Some(payload) = TaskPayload::change_handoff(clues)
                     {
                         install.push(TaskInstall { root, payload });
+                    }
+                    if s.fact_release_parameters && let Some(tag) = clues.tutorial_release() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::Tutorial(TutorialRequest {
+                                tag: tag.to_owned(),
+                                script: None,
+                                guide: None,
+                            }),
+                        });
                     }
                     if s.fact_unit_boundaries && clues.unit_fix() {
                         install.push(TaskInstall {
@@ -1290,6 +1300,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_release_notes && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(revision_history::release_notes_after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_release_parameters && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(revision_history::tutorial_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

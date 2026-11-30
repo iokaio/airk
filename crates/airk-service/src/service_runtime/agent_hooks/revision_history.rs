@@ -7,6 +7,7 @@ mod readiness;
 mod recognizers;
 mod release_notes;
 mod store;
+mod tutorial;
 mod upgrade;
 
 pub(super) use upgrade::after_read as upgrade_after_read;
@@ -27,6 +28,7 @@ use std::{
     time::Duration,
 };
 use tokio::time::Instant;
+pub(super) use tutorial::after_read as tutorial_after_read;
 
 const RESOLUTION: Duration = Duration::from_millis(500);
 const FALLBACK: Duration = Duration::from_millis(100);

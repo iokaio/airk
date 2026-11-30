@@ -116,8 +116,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
         PromptDetector::RequirementAudit => settings.fact_requirement_obligations = true,
         PromptDetector::ReviewChange => settings.fact_caller_regressions = true,
         PromptDetector::TestReceipt => settings.fact_command_receipts = true,
-        // N10 is in the corpus but its runtime switch is still held in the train.
-        PromptDetector::Tutorial => return vec![detector],
+        PromptDetector::Tutorial => settings.fact_release_parameters = true,
         PromptDetector::UnitFix => settings.fact_unit_boundaries = true,
         PromptDetector::ReportReconciliation => settings.fact_report_reconciliation = true,
         PromptDetector::DataHandling => settings.fact_data_sinks = true,

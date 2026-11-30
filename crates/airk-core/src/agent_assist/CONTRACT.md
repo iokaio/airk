@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 156 keys in 19 groups as of A53. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 157 keys in 19 groups as of A53. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1799,6 +1799,38 @@ matching the returned results. A full result page is also inconclusive.
 Recorded exception: the same-source caller list includes production callers
 of the function under test. They derive from the same implementation and
 can take space from transport-test callers in the bounded list.
+
+## Decision A36: cite release-matched tutorial parameters (Bearing N10)
+
+The repository and profile switch `hooks.facts.releaseParameters` defaults off
+and enters the A14 digest. A positive opening request to write a tutorial,
+quickstart or example with one named tag can supply the closed
+`write_tutorial` intent through the A64 request view. The prompt permit
+installs one transient worktree-bound slot. An edit, new turn, compaction or
+session closure clears it. An older service keeps ordinary hook behavior.
+
+The slot holds the latest unambiguous fingerprinted read of a parser entry and
+a Markdown guide from that turn. Delivery requires a complete witnessed shell
+fence of literal interpreter invocations naming the entry's exact relative path. The hook compares exactly
+two named blobs through A22, at the peeled A24 tag and HEAD. The tag must be
+on HEAD's bounded first-parent path. The live entry must match the HEAD blob after newline normalization.
+Each input is limited to 128 KiB. The tagged and HEAD catalogs allow up to 32
+literal spellings. One A64 work admission and scan budget cover the check.
+
+The closed parser shapes are PowerShell switches, strings and aliases,
+straight-line Python argparse options, literal shell getopts options and Rust
+clap derive fields and linked unit subcommands. Compiled Rust binary names
+do not bind a source entry under the guide grammar. A fact identifies the
+tag and observed paths and gives declaration lines at the tag, spellings
+added after it, and spellings removed after it. The Git object IDs bind
+deduplication internally. Up to eight unmatched guide flags are cited, with
+an omission notice when there are more. The fact reports observed declarations
+and commands. Execution and prerequisites require separate evidence.
+
+A64 guards every rendered field and reopens both cited files before atomic
+admission. Missing, stale, ambiguous or over-bound evidence fails open.
+The public replay stays open because the observed guide gives an inline
+relative launcher whose working directory is unbound.
 
 ## Decision A37: where a named field's data goes (Bearing N5)
 
