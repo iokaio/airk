@@ -139,7 +139,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
 | N11 | `N11-fixture-copilot-1` (Copilot) | `keys-grok-4` (Grok) | munarium | Ready for implementation |
 | N12 | `N12-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Integrated, screened only — independent review pending (A24, `hooks.facts.releaseNotes`, default off); replay needs history source |
-| N13 | `N13-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Integrated, screened only: built on A64 (`3da715b0`, A43, `hooks.facts.upgradePath`). Independent review pending; the public row is verbatim and open (untagged destination) |
+| N13 | `N13-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | **Reviewed: accepted with follow-ups.** Built on A64 (`3da715b0`, A43, `hooks.facts.upgradePath`). Claude3's deep review is `target-claude3/reviews/N13-3da715b0.md`. Follow-ups: fences matched by prefix; an odd tag or many tags silence the fact; more than 32 migrations gives silence; uppercase V selector; negated recovery mentions are cited. The public row is verbatim; the hook is silent because 1.5.0 is untagged |
 | N14 | `N14-public-v1` (Grok) | `N14-oracle-copilot-1` (Copilot) | ServiceWire | Ready for implementation |
 | N15 | `N15-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
 | N16 | `N16-fixture-copilot-1` (Copilot) | `keys-grok2-2` (Grok2) | munarium | Ready for implementation |
