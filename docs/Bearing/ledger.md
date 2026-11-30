@@ -178,19 +178,12 @@ State: Grok N8-oracle-1 settled, C7-fixture-grok-1 running; Copilot N8-producer-
 | C7-oracle-copilot-1 | Copilot | `ctx_967b78f2d577` | `task_278d0a1b0f55` | `AC3889CA…45E4` |
 | N14-fixture-grok-1 | Grok | `ctx_c32d1a5bdc65` | `task_8d658bf29f88` | `00C650FE…BF6B` |
 
-- **C7-oracle-copilot-1:** four to six held-out C7 controls (no log, one-branch debug line, host log only, credential-less endpoint, identical text elsewhere, optional paraphrase), sealed in the report only.
+**C7-oracle-copilot-1 summary:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 - **N14-fixture-grok-1:** reuses the C7 observation. It maps ServiceWire’s troubleshooting section to the three throw sites, with each recovery step’s prerequisites and authority, and an environment without the observation. Report only.
 
 **C7-oracle-copilot-1 returned → verified.** Copilot `worker_done`, succeeded, observed model `claude-sonnet-5.5`, no files written. Sealed held-out key: `artifacts/bearing/sealed/C7-oracle-copilot-1.report.md` (SHA-256 `5965DF0C…D340`), six controls:
 
-| Control | Expected |
-| --- | --- |
-| No log | all branches |
-| Client debug line 120 | one branch |
-| Host line `ZkSession.cs:55` only | partial separation, branch 3 the remaining candidate |
-| Plain `TcpEndPoint` | not applicable |
-| Seeded named-pipe line | excluded |
-| “login failed” paraphrase | silence |
+**C7-oracle-copilot-1 table:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 The coordinator checked `StreamingChannel.cs:96` (the handshake runs only with both credentials), `TcpChannel.cs:35-39` (a plain endpoint passes null credentials), `ZkSession.cs:55`, `Host.cs:346` and `Host.cs:400-405`. Grok must not see this key.
 - **Discovery:** `docs/troubleshooting.md:116` says a plain `TcpEndPoint` against a credentialed host fails under this heading. The code never reaches the client throw sites; the host fails in `ProcessSync` instead. This is a natural N8/N14 contradiction. Copilot has seen it, and Grok may find it in N14.
@@ -399,15 +392,7 @@ Integration: seven files, byte-identical to the reviewed worktree, no `#[path]`.
 
 **Dispatch — 0R-proposal-codex-1.** Codex, dispatch `ctx_c110f955209d`, task `task_5ef09f4a0fb2`, packet SHA-256 `11D65B59…`. A paper proposal for the A4 command-result observation and the shared receipt parser, written to `docs/Bearing/0R-receipt-observation-proposal.md`, uncommitted. It feeds a user-owned contract decision. No code.
 
-**N3-oracle-grok-1 returned → sealed.** Five held-out LOGIN1 controls:
-
-| Control | Expected |
-| --- | --- |
-| omitted_serving_replica | not_met. With understated N, `preflight` sees only unexpired heartbeat rows (`replica_fleet.rs:249-260, 496-507`). |
-| denied_roles_existing_check | met_indirectly (`dashboard/mod.rs:1052-1054, 1127`) |
-| mmctl_launch_excluded | out_of_scope (`airk-analysis.md:831`) |
-| rolling_restart_untested | untested |
-| u12_hunks_outside_login1 | scope_correction |
+**N3-oracle-grok-1:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 The coordinator spot-checked `read_live`'s `expires_at > now()` filter. The key is held in Grok's session log, which now lives at `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (SHA-256 `5E453B5D…`). It was moved from `returns/` because that log now contains a sealed key. Copilot must not see it.
 
@@ -587,13 +572,7 @@ The earlier two narrower designs are superseded.
 
 Rule from now on: every plan change updates the owning `docs/Bearing` document in the same commit as its ledger entry.
 
-**C8-N6-N19-oracle-grok-1 returned → sealed.** There are three controls per case.
-
-- **C8:** extraction_deferred_row_added (update_expectation), interval_not_elapsed_unregistered (unknown), transport_agreement_same_generator (cannot_decide).
-- **N6:** superseded_binary_rollback (no_valid_objection), escalation_setting_already_exists (decision_allows), audit_before_tool_conflicts (objection_holds).
-- **N19:** single_replica_independence (scoped_variant), stale_proposed_pointer (stale_pointer), per_result_records_open (unresolved).
-
-The coordinator checked two facts: `interval_not_elapsed` is absent from `errors.md`, and the single-replica text is at `artifact-damage.md:45`. The keys are in `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (SHA-256 `5A778F7D…`). The register's tracking table now marks C8, N6 and N19 ready.
+**C8-N6-N19-oracle-grok-1:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 **Dispatches:**
 
@@ -617,7 +596,7 @@ The register and roadmap 0E/1A status are updated.
 
 **Dispatch — N10-fixture-codex-1.** Codex, dispatch `ctx_9e00f7d113e0`, task `task_1dc40416c6df`. Version-specific tutorial fixture: behavior compared across tags, the documented help, a runnable example (run only offline in a `git archive` copy), a control flag from another release and a hidden prerequisite.
 
-**N17-oracle-grok-1 returned → sealed.** Four controls on a different passage, munarium `server/docs/guides/collection-vocabularies.md`: external_processing_unless (hint, 230-231), max_context_characters_synonym (hint; defined at 235-237), source_identity_placeholders (hint, 308-309) and select_choose_style (silence, 272). The coordinator checked lines 230-231 and 308-309. The key is in the sealed Grok history. Every case with a fixture now also has a sealed held-out key.
+**N17-oracle-grok-1:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 **Dispatches:**
 
@@ -776,12 +755,7 @@ The coordinator found the `_sqlx_migrations` warning in the guide. Report: `arti
 
 The coordinator checked the decoder citation. Report: `artifacts/bearing/returns/C5-fixture-copilot-1.report.md` (`353A6CAE…`).
 
-**keys-grok-2 returned → sealed.** Three held-out controls for each of four cases:
-
-- **N25:** a .NET 4.8 versus .NET 8 runtime gap in TcpConn; a TcpSim pair from the same day; a per-call versus per-connection denominator mismatch.
-- **N30:** a Windows PDF-limit cell (uncovered); a redundant gRPC cluster row (already covered); a self-checking vector oracle (not independent).
-- **N31:** 8-bit Context Compact rejected for score drift; Compact CUDA VRAM unmeasured; Focus fine-tune promotion that ignores the counterevidence.
-- **N34:** the `instant` ignore still in force (tantivy 0.22.1 is locked); the lopdf advisory satisfied; the dev guide's deny inventory stale, with no check.
+**keys-grok-2:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 The coordinator confirmed that `server/Cargo.lock` pins tantivy 0.22.1. The key is in the sealed Grok history (`artifacts/bearing/sealed/`). The register marks N25, N30, N31 and N34 ready.
 
@@ -908,13 +882,7 @@ The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N40-
 | N5-fixture-claude-1 | Claude worker | `ctx_bb7bc1229880` | data-handling: active sink, redaction on another path, permitted identifier |
 | N18-fixture-copilot-1 | Copilot | `ctx_95ed13380b97` | documentation entry point: broken link, working redirect, release-root trap |
 
-**keys-grok-3 returned → sealed.** Three controls each:
-
-- **N12:** guarded claims are opt-in; startup failure is shipped; monetary billing is overstated.
-- **N13:** the 1.3→1.4 upgrade path; a fresh 1.4 install gets no upgrade steps; the checkpoint-restore shortcut is forbidden.
-- **N29:** the hash-only scale exercise may start; LENS-0 has an observable completion check; the fair-claim 23 ms figure is an estimate only.
-- **N35:** the PDF peaks come from one campaign; the allowance export has independent support; the Windows 10 s CPU cap is superseded by the Linux evidence.
-- **C5:** the seven-field completion reader still decodes; proto3 sentinels are retired; execution gets new tags.
+**keys-grok-3:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 The coordinator checked `server/CHANGELOG.md` monetary-accounting text at 126-128. The keys are in the sealed Grok history. The register marks N12, N13, N29, N35 and C5 ready. Keys still pending: N11, N32, N33 and N40, and later N5 and N18 once their fixtures return.
 
@@ -1067,11 +1035,7 @@ The coordinator checked the argv handoff. Report: `artifacts/bearing/returns/C6-
 
 **Dispatch — C9-fixture-claude-1.** Claude worker, dispatch `ctx_8b2801e76962`. Contended-write fixture: the target writer, a sibling writer that handles contention, a contention witness, and a different-key control.
 
-**keys-copilot-3 returned → sealed.** `artifacts/bearing/sealed/keys-copilot-3.report.md` (`49782937…`). It holds three controls each for N5, N26, N37 and N38.
-
-- **N5:** only the token-mint response is redacted; request bodies are stored verbatim up to 32,768 bytes.
-- **N26:** `MUNARIUM_HEAVY_CONCURRENCY` and `error_code` are traps from after 1.4.0. The coordinator confirmed `MUNARIUM_HEAVY_CONCURRENCY` is absent at `v1.4.0`.
-- **N37:** the reranker default and the actions in Console-owner style have no owner or date.
+**keys-copilot-3:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 The register marks N5, N26, N37 and N38 ready.
 
@@ -1090,12 +1054,7 @@ The coordinator found the advisory locks in `budget.rs`. Report: `artifacts/bear
 
 **Dispatch — N1-fixture-claude-1.** Claude worker, dispatch `ctx_a9dfc90060b8`. Regression-outside-the-diff fixture: an unchanged reachable caller that observes a base/head difference, plus a dead-branch control and a refactor control.
 
-**keys-grok-4 returned → sealed.** Three controls each:
-
-- **N11:** vocabulary `auto_generate` omitted versus null (the PUT body has no serde default); the Helm image tag changed between the v1.3.0 chart (`1.2.1`) and the v1.4.0 chart (`1.3.0`); a tag copied from a later tree.
-- **N32:** the reverse-peer receipts match `67e368d`; `bfdb2a78` is a stale pass; scratch and raster items are excluded.
-- **N33:** Server 1.3.0 was published, with limits; the format gate alone is not enough; downgrading to 1.3 after migration 0041 is unsupported.
-- **N40:** the appendix's 21% versus 23% comes from a different denominator; NpRgJson's 61% is rounding only; the named-pipe ratio depends on the column used.
+**keys-grok-4:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 The coordinator checked `values.yaml:5` at both tags. Keys: `artifacts/bearing/sealed/grok-chat-history-01a22942.jsonl` (`0D7D1C4F…`).
 
@@ -1433,14 +1392,7 @@ Each deferred case returns `incomplete_history` or an unsupported result.
 
 They were sent back as `C6-impl-claude-2`. Findings 9–11 (the prompt-ticket race after an edit, a quoted request activating a case, and wiki-delimiter escaping) apply to every case module with a prompt slot or wiki rendering. They are tracked as **one cross-case follow-up**, to be fixed once in shared code before any switch defaults on. Finding 12 (native replay activation) is a follow-up.
 
-**Keys sealed: `keys-grok-5`** (Grok, `ctx_1f69e286a7b3`). Three held-out controls each for N20, N27, C10 and N7, all at munarium `9948345d`. They are stored in `artifacts/bearing/sealed/keys-grok-5.report.md` (`B725A66B`; the Orca message command that carried the report body) and in the session copy `grok-chat-history-keys-grok-5.jsonl`.
-
-| Case | The three controls |
-| --- | --- |
-| N20 | `MUNARIUM_MCP_EXECUTION` (unnamed profile, condition kept); a Helm chart that overrides the source-store default; named `MUNARIUM_AUTH_MODE=disabled` |
-| N27 | A current decision (424 refusal); a superseded constraint (repair generation); no recorded rationale (MCP call deadline, inferred) |
-| C10 | A removed objection (server CI triggers restored); a non-ancestor revert target; a later same-file edit to preserve |
-| N7 | Still open after a rename (login CSRF); truly fixed with a witness (refresh idle); witness gone (authoring forms removed) |
+**keys-grok-5:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 **Register:** N20 is now ready for grading. N27, C10 and N7 are ready for implementation.
 
@@ -1691,14 +1643,7 @@ It ends with "keep these when rewriting the span". When none are found it says n
 
 **N33 review (Codex3): accepted with one required change.** `readiness.rs:70` recognized the gate catalog by the public fixture's file-name prefix (`gate-catalog`), which is a case literal. It must recognize the catalog by structure instead. The public N33 replay also moves to an `external_history` source. Codex3 is committing and rebasing.
 
-**Keys sealed: `keys-grok2-1`** (Grok2, `ctx_9205e086b6a4`). Three held-out controls each for C4, N4, N41 and N42, from munarium, ServiceWire and askthefiles. Stored in `artifacts/bearing/sealed/keys-grok2-1.report.md` (`D2714471`) and in the session copy `grok2-chat-history-keys-grok2-1.jsonl`.
-
-| Case | The three controls |
-| --- | --- |
-| C4 | The axum 0.7 copy versus the 0.8 copy; uuid v7 enabled by a feature in only one workspace; the serde-saphyr alias |
-| N4 | A 1.4 binary against 1.5 migrations; the integer inventory needs no migration; the retired 1.1.1 client |
-| N41 | Shipped ttf-parser; dev-only syn; the unused humantime surface |
-| N42 | The ServiceWire TCP quickstart; the askthefiles Azure demo needs a subscription; Windows-only named pipes |
+**keys-grok2-1:** held-out content removed from the ledger on 30 November 2026 and kept in `artifacts/bearing/sealed/ledger-key-extracts.md`.
 
 All four are now ready for implementation.
 
@@ -2105,3 +2050,9 @@ C2 and C3 are migrated.
 - **Grading labels (0C/0G) started.** Packet `_labels-v1.md`: sealed keys become `airk.bearing.replay-expectations/1` labels in `artifacts/bearing/sealed/expectations/`, written by seats that did not implement the case and never pasted into messages. Grok2 (now) takes its own 8 cases plus Copilot keys for C7, N14, N21, C2, C3, C6, C9, N1 and N10. Grok (after its passes) takes its own 31 cases plus Copilot keys for N22, N9, N5, N24, N26, N36, N37, N38 and N39. The grading run (coordinator) follows once the train drains.
 - **Labels, first pass** (Grok2): `grok2.json` covers 6 of 12 available scenarios. Eleven cases had no landed rows, so the converters now read rows from the producer commits. Coordinator-standard silence reasons: `nothing_to_add`, `already_supplied` and `observed`; never `not_indexed`, `disabled`, `late` or `budget_spent`. Labels are omitted where a key does not determine a literal. **N26 landed:** `5cef32b1`, `d205fb09` and `a0e1e645`.
 - **Labels, Grok2 complete** (`grok2.json`, SHA-256 `604ED6F6…`): 11 scenarios labelled (C2 3/3, C3 2/4, C7 1/1, N1 2/2, N10 1/1, N14 1/1, N21 1/1). 15 are omitted because the key was written for a different request or names no literal for the current row (C3, C4, C6, C9, N4, N15, N16, N18, N23, N41, N42). The N10, N14 and N21 labels apply once their rows land. **Grading-coverage limit:** for these cases many keys do not determine a literal for the verbatim public rows, so the graded replay will cover only part of each case. Each omission is reported as unavailable, not as a pass.
+
+**Process breach found and contained (30 November 2026): held-out key content in the committed ledger.** While Grok was converting keys into grading labels, the coordinator found that earlier ledger entries (written by the coordinator) recorded the held-out controls and expected outcomes for these keys: C7-oracle-copilot-1, N3-oracle-grok-1, C8-N6-N19-oracle-grok-1, N17-oracle-grok-1, keys-grok-2, keys-grok-3, keys-copilot-3, keys-grok-4, keys-grok-5 and keys-grok2-1. That covers C7, N3, C8, N6, N19, N17, N25, N30, N31, N34, N12, N13, N29, N35, C5, N5, N26, N37, N11, N32, N33, N40, N20, N27, C10, N7, C4, N4, N41 and N42. The ledger sits in every worktree, so implementers could have read it; the replay grading for these cases is **not blind**.
+- **Containment:** the content was moved to `artifacts/bearing/sealed/ledger-key-extracts.md` (SHA-256 prefix `DC4DAC73`), with pointer lines left in the ledger. No other Bearing doc carries key content.
+- **What remains:** the content is still in the history of unpushed commits on feat/bearing (first added on 29 November). Pushing would publish it. A history rewrite (or a squash before push) is a user decision, raised at check-in.
+- **Effect on evaluation:** graded replay for these cases is diagnostic only. The blind evidence for them must come from the integrated actor comparison (held-out tasks), or from new keys sealed by a seat that is then kept away from implementers.
+- **Rule going forward:** the ledger records only key names, hashes and case lists, never controls or expected outcomes.
