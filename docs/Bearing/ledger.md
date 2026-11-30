@@ -1906,3 +1906,16 @@ C2 and C3 migrate as the reference adopters. All the queued attempt-2 reworks ar
 **Held in the train:** N27 and N31 (switch-off prompt regressions) and C10 (built on N27).
 
 **Workers idle by design until the shared foundation (A64) lands:** Copilot, Copilot2, Claude2, and Codex4 after N36.
+
+**Switch-off regressions are already on `feat/bearing`; the train is paused.** The train built a 149-prompt switch-off parity test, with expected `extract_prompt` output recorded at `3677cef6`. On the landed branch it finds **10 prompt changes outside the cases' own positives**: with every switch off, merged cases' intent detectors change parsing for other prompts. That is a real regression in default behavior, and default-off switches do not contain it.
+
+- **N21** adds 5 more changes and stopped at the gate.
+- **N10** changes clues on its own positive prompt.
+
+**Decision:**
+- Pause the train until the shared foundation (A64) lands. Every remaining case edits `prompt.rs`, which the foundation restructures around intent arbitration.
+- The parity test becomes the foundation's acceptance gate, which fixes the 10 landed regressions.
+
+**Merged so far: 18 cases plus the 1A path.** None is enabled by default, but the parsing regression affects ordinary prompts today.
+
+**No push has happened.** `feat/bearing` is local only, ahead of origin, so nothing regressed is published.
