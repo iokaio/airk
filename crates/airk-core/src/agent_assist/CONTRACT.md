@@ -206,11 +206,12 @@ visible and cannot establish a zero.
 Part 2a implements the optional field and the
 [stateless I1 capability read](../../../airk-ipc/CONTRACT.md#agent-hook-capabilities).
 An explicit unknown contains only the schema and a closed `reason`.
-Windows Claude Code's documented foreground Bash result shape permits
-extraction for a plain `cargo test` command. The shared parser returns
-`invalid_invocation` at the current 0E pin because process attribution,
-termination, effective argv, effective directory and completeness are
-unverified. The tool-call ID does not supply a process identity.
+The Windows Claude Code Bash hook can supply an invocation-only result
+for a plain `cargo test` command, within the capture limits in A21.
+Completed and failed client events both use `post_tool_use` with
+`tool = other`. The client tool-call ID correlates the invocation and
+the reported directory anchors its authorized scope. Neither supplies
+a process identity, effective arguments, or a candidate witness.
 
 Only an eligible adapter probes for `command_result/1`, within 50 ms
 and its original hook budget. A positive reply permits an instance-fenced
@@ -955,8 +956,34 @@ A14 digest. Added after A20's switch, it changes the default digest from
 `350c370b0bf5b951` to `13d38d99165e3636`; N20's A18 field, merged after it, made the default `e128137b61c7fe4f`, and N32's A22 field makes it `61b55576c66b9c8d`. I1 can advertise
 `command_result/1` only while the switch is on. The service ignores
 unfenced extensions. An old adapter supplies its ordinary event and an
-old service can handle the ordinary fallback. The live Bash capture is
-still unqualified under 0E.
+old service can handle the ordinary fallback.
+
+The Windows Claude Code 2.1.330 0E capture pins the Bash adapter shape.
+`PostToolUse` carries merged output in `tool_response.stdout` and
+empty `stderr`. The result has `interrupted`, `isImage` and
+`noOutputExpected`, with no observed exit code. Images are refused.
+`PostToolUseFailure` carries `error` and `is_interrupt` and has no
+`tool_response`. A leading `Exit code N` line reports the exit and
+the remainder is one merged stream. The adapter registers the failure
+event for Bash under the ordinary post-tool timeout and returns context
+under the original client event name.
+[Claude Code failure hook](https://code.claude.com/docs/en/hooks#posttoolusefailure-decision-control)
+
+A `persistedOutputPath` or `persistedOutputSize` reports host truncation.
+The capture retained the first 30,000 characters without an in-band
+marker. The adapter marks byte overflow and never follows the saved path.
+An interruption flag reports cancellation. `timedOutAfterMs` reports
+the host's wait limit and a `backgroundTaskId` can name a command
+still running. Neither proves an underlying process exit or pass.
+
+The capture correlates the event by session and tool-call ID. The
+adapter qualifies only plain direct command text. Actual child argv,
+toolchain versions, package identity and the effective executable
+roster remain unobserved. The merged parser admits one reconciled
+failed unit-test suite after Cargo's observed status 101 and failure
+footer. The one row carries a redacted executable label and the roster
+stays partial. A success-shaped result cannot establish a pass or an
+invocation-wide zero without further evidence.
 
 The adapter parses Cargo/libtest output once. The service revalidates
 the typed observation and pin, then binds the command selection,
@@ -964,8 +991,9 @@ completion, executable identities and counts to the actor, authorized
 index, physical worktree, effective command directory and invocation.
 Unattributed, unsupported or malformed extensions supply nothing.
 Truncation, interruption, overflow, build or discovery alone, and an
-incomplete executable roster are incomplete evidence. No such receipt
-can claim a pass or an invocation-wide zero. A completed zero or a
+incomplete executable roster are incomplete evidence. A reconciled
+failed suite may identify the exact failed test. Incomplete receipts
+cannot claim a pass or an invocation-wide zero. A completed zero or a
 similar test name cannot verify execution of the requested test. A
 completed roster is reconciled across all executables before delivery.
 

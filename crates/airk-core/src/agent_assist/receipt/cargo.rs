@@ -244,6 +244,81 @@ pub(super) fn parse(
     Ok(())
 }
 
+/// Read the one failed unit-test suite framed by the pinned merged Cargo
+/// result. It does not establish what other executables were planned.
+pub(super) fn hook_failed_suite(
+    output: &str,
+    selection: &CargoSelection,
+) -> Result<TargetRow, ParseError> {
+    let invalid = || ParseError::Unknown(UnknownReason::MalformedOutput);
+    let mut lines = records(output);
+    let profile = format!("Finished \x60{}\x60 profile [", selection.profile);
+    let finished = lines.next().ok_or_else(invalid)?;
+    if !finished.starts_with(&profile) || !finished.contains("] target(s) in ") {
+        return Err(invalid());
+    }
+    let (source, executable) = lines
+        .next()
+        .and_then(|line| line.strip_prefix("Running unittests "))
+        .and_then(|line| line.rsplit_once(" ("))
+        .ok_or_else(invalid)?;
+    if source.replace('\\', "/") != "src/lib.rs" {
+        return Err(invalid());
+    }
+    let executable = executable
+        .strip_suffix(')')
+        .ok_or_else(invalid)?
+        .replace('\\', "/");
+    let (directory, filename) = executable.rsplit_once('/').ok_or_else(invalid)?;
+    // The tool can report a target directory outside the checkout. Retain a
+    // path-free label and never resolve or open that reported executable.
+    if !directory.ends_with("/deps") || !bounded_text(&executable, MAX_RECORD_BYTES) {
+        return Err(invalid());
+    }
+    let target = hook_crate_name(filename).ok_or_else(invalid)?;
+    let digest = framed_digest(b"airk.cargo.hook-executable/1", &[executable.as_bytes()]);
+    let identity = TargetIdentity {
+        package: "unknown".into(),
+        target: target.to_owned(),
+        executable: format!("reported/{digest}/{filename}"),
+    };
+    if !identity.valid() {
+        return Err(invalid());
+    }
+    let mut remaining = 1;
+    let (row, failed) = parse_suite(&identity, &mut lines, &mut remaining)?;
+    if !failed
+        || matches!(&selection.filter, TestFilter::Exact { name } if row.named[0].name != *name)
+        || lines.next() != Some("error: test failed, to rerun pass \x60--lib\x60")
+        || lines.next().is_some()
+    {
+        return Err(invalid());
+    }
+    Ok(row)
+}
+
+fn hook_crate_name(filename: &str) -> Option<&str> {
+    let (name, hash) = filename.strip_suffix(".exe")?.rsplit_once('-')?;
+    (code_token(name, MAX_NAME)
+        && hash.len() == 16
+        && hash
+            .bytes()
+            .all(|byte| byte.is_ascii_digit() || (b'a'..=b'f').contains(&byte)))
+    .then_some(name)
+}
+
+pub(super) fn is_hook_executable(target: &TargetIdentity) -> bool {
+    let Some((digest, filename)) = target
+        .executable
+        .strip_prefix("reported/")
+        .and_then(|path| path.split_once('/'))
+    else {
+        return false;
+    };
+    digest.parse::<Sha256Digest>().is_ok()
+        && hook_crate_name(filename) == Some(target.target.as_str())
+}
+
 fn records(output: &str) -> impl Iterator<Item = &str> {
     output
         .lines()

@@ -27,7 +27,27 @@ fn install_writes_one_current_group_per_event_and_is_idempotent() {
     );
     let rows = status(HookFlavor::Claude, &once, AIRKCTL, &Wanted::compiled()).unwrap();
     assert!(rows.iter().all(|row| row.installed && row.current));
-    assert_eq!(rows.len(), 7);
+    assert_eq!(rows.len(), 8);
+}
+
+#[test]
+fn claude_bash_failure_uses_the_post_tool_command_and_timeout() {
+    let wanted = Wanted {
+        timeout_of: &|setting| (setting == "PostToolUse").then_some(37),
+        codex_context_limit: None,
+    };
+    let installed = install_with(HookFlavor::Claude, "{}", AIRKCTL, &wanted).unwrap();
+    let value: Value = serde_json::from_str(&installed).unwrap();
+    let post = &value["hooks"]["PostToolUse"][0]["hooks"][0];
+    let failure = &value["hooks"]["PostToolUseFailure"][0];
+    assert_eq!(failure["matcher"], "Bash");
+    assert_eq!(&failure["hooks"][0], post);
+    assert_eq!(failure["hooks"][0]["timeout"], 37);
+    for flavor in [HookFlavor::Codex, HookFlavor::Copilot] {
+        let installed = install_with(flavor, "{}", AIRKCTL, &wanted).unwrap();
+        let value: Value = serde_json::from_str(&installed).unwrap();
+        assert!(value["hooks"].get("PostToolUseFailure").is_none());
+    }
 }
 
 #[test]
@@ -53,6 +73,7 @@ fn a_moved_airkctl_is_repaired_and_disconnect_leaves_other_hooks() {
         serde_json::from_str(&remove(HookFlavor::Claude, &mixed).unwrap()).unwrap();
     assert_eq!(removed["hooks"]["Stop"][0]["hooks"][0]["command"], "notify");
     assert!(removed["hooks"].get("PostToolUse").is_none());
+    assert!(removed["hooks"].get("PostToolUseFailure").is_none());
     let only_ours: Value = serde_json::from_str(
         &remove(HookFlavor::Claude, &install("{\"a\": 1}", AIRKCTL).unwrap()).unwrap(),
     )

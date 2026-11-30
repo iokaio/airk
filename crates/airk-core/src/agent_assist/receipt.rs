@@ -12,6 +12,7 @@ mod tests;
 
 const SCHEMA: &str = "airk.agent.command-result/1";
 const TOOLCHAIN: &str = "1.98.0";
+const UNOBSERVED_VERSION: &str = "unknown";
 const MAX_OUTPUT_BYTES: usize = 64 * 1024;
 const MAX_RECORD_BYTES: usize = 4 * 1024;
 const MAX_RECORDS: usize = 1_024;
@@ -189,7 +190,9 @@ impl TestFilter {
             Self::Exact { name: selected } => selected == name,
             Self::Substring { digest } => {
                 let leaf = name.rsplit("::").next().unwrap_or(name);
-                [name, leaf].into_iter().any(|term| *digest == Self::substring_digest(term))
+                [name, leaf]
+                    .into_iter()
+                    .any(|term| *digest == Self::substring_digest(term))
             }
         }
     }
@@ -338,6 +341,17 @@ impl<'a> CommandResultInput<'a> {
     }
 }
 
+/// The Windows Bash hook's reported invocation and merged output. The command
+/// tokens are a bounded lexical projection, without process or binary evidence.
+pub struct CargoHookCapture<'a> {
+    pub argv: &'a [&'a str],
+    pub session_id: &'a str,
+    pub tool_use_id: &'a str,
+    pub termination: Termination,
+    pub capture: CaptureState,
+    pub merged_output: &'a str,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CommandResultObservation {
@@ -431,6 +445,43 @@ impl CommandResultObservation {
             && pinned_versions(&self.versions)
     }
 
+    /// The pinned split-stream parser or the qualified Windows hook shape.
+    pub fn is_supported_cargo_libtest(&self) -> bool {
+        self.is_pinned_cargo_libtest() || self.is_cargo_hook_capture()
+    }
+
+    fn is_cargo_hook_capture(&self) -> bool {
+        self.runner == Runner::Cargo
+            && self.format == ResultFormat::CargoLibtestText
+            && [
+                &self.versions.cargo,
+                &self.versions.rust,
+                &self.versions.harness,
+            ]
+            .into_iter()
+            .all(|version| version == UNOBSERVED_VERSION)
+    }
+
+    /// A single reconciled failed suite from a bounded merged hook result.
+    fn has_hook_failure_row(&self) -> bool {
+        self.is_cargo_hook_capture()
+            && self.termination == (Termination::Exit { code: 101 })
+            && self.capture.state == CaptureState::Unknown
+            && !self.capture.overflow.any()
+            && self.completion == Completion::FinishedTests
+            && self.target_coverage == Coverage::Partial
+            && matches!(&self.selection, Selection::Known(selection) if selection.action == CargoAction::Test)
+            && matches!(self.targets.as_slice(), [row]
+                if row.coverage == Coverage::Complete
+                    && row.identity.package == "unknown"
+                    && cargo::is_hook_executable(&row.identity)
+                    && matches!(row.named.as_slice(), [test]
+                        if test.outcome == TestOutcome::Failed
+                            && !matches!(&self.selection,
+                                Selection::Known(CargoSelection { filter: TestFilter::Exact { name }, .. })
+                                    if *name != test.name)))
+    }
+
     /// Check the semantic and byte bounds after strict JSON decoding.
     pub fn validate(&self) -> Result<(), UnknownReason> {
         let named: usize = self.targets.iter().map(|row| row.named.len()).sum();
@@ -444,6 +495,7 @@ impl CommandResultObservation {
             && self.is_pinned_cargo_libtest()
             && matches!(self.termination, Termination::Exit { .. })
             && matches!(&self.selection, Selection::Known(selection) if selection.action == CargoAction::Test);
+        let hook_failure = self.has_hook_failure_row();
         let coverage_valid = match self.target_coverage {
             Coverage::Complete => {
                 !self.targets.is_empty()
@@ -456,10 +508,11 @@ impl CommandResultObservation {
                 self.targets
                     .iter()
                     .any(|row| row.coverage == Coverage::Complete)
-                    && self
-                        .targets
-                        .iter()
-                        .any(|row| row.coverage != Coverage::Complete)
+                    && (hook_failure
+                        || self
+                            .targets
+                            .iter()
+                            .any(|row| row.coverage != Coverage::Complete))
             }
             Coverage::Unknown => self.targets.is_empty(),
         };
@@ -472,11 +525,17 @@ impl CommandResultObservation {
                 .execution_witness
                 .as_ref()
                 .is_none_or(ExecutionWitness::valid)
+            && (!self.is_cargo_hook_capture()
+                || (self.execution_witness.is_none()
+                    && self.execution_dir == ExecutionDirectory::HookCwd
+                    && self.capture.state != CaptureState::Complete
+                    && (hook_failure || self.completion != Completion::FinishedTests)))
             && self.targets.len() <= MAX_TARGETS
             && unique.len() == self.targets.len()
             && named <= MAX_NAMED
             && self.targets.iter().all(valid_row)
             && (self.targets.is_empty()
+                || hook_failure
                 || (executed_evidence && self.completion == Completion::FinishedTests))
             && coverage_valid
             && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_OBSERVATION_BYTES);
@@ -553,6 +612,73 @@ pub fn parse_command_result(input: CommandResultInput<'_>) -> CommandResult {
         result.capture.overflow.bytes = true;
         result.target_coverage = Coverage::Unknown;
         result.targets.clear();
+    }
+    match result.validate() {
+        Ok(()) => CommandResult::Observed(Box::new(result)),
+        Err(reason) => CommandResult::Unknown(reason),
+    }
+}
+
+/// Normalize the captured Windows Bash surface without inferring an exit code,
+/// a toolchain version or a complete executable roster.
+pub fn parse_cargo_hook_capture(input: CargoHookCapture<'_>) -> CommandResult {
+    if !bounded_text(input.session_id, 256)
+        || !bounded_text(input.tool_use_id, 256)
+        || !cargo::direct_test_command(input.argv)
+        || !valid_termination(input.termination)
+        || input.capture == CaptureState::Complete
+    {
+        return CommandResult::Unknown(UnknownReason::InvalidInvocation);
+    }
+
+    let mut overflow = output_overflow(input.merged_output, "");
+    overflow.bytes |= input.capture == CaptureState::Truncated;
+    let mut result = CommandResultObservation {
+        schema: SCHEMA.into(),
+        runner: Runner::Cargo,
+        format: ResultFormat::CargoLibtestText,
+        versions: ToolVersions {
+            cargo: UNOBSERVED_VERSION.into(),
+            rust: UNOBSERVED_VERSION.into(),
+            harness: UNOBSERVED_VERSION.into(),
+        },
+        invocation_id: framed_digest(
+            b"airk.claude.bash-invocation/1",
+            &[input.session_id.as_bytes(), input.tool_use_id.as_bytes()],
+        ),
+        execution_dir: ExecutionDirectory::HookCwd,
+        selection: cargo::selection(input.argv).map_or(Selection::Unknown, Selection::Known),
+        termination: input.termination,
+        completion: Completion::Unknown,
+        capture: Capture {
+            state: input.capture,
+            overflow,
+        },
+        target_coverage: Coverage::Unknown,
+        targets: Vec::new(),
+        execution_witness: None,
+    };
+
+    if matches!(
+        input.termination,
+        Termination::Signal { .. } | Termination::Cancellation | Termination::Timeout
+    ) {
+        result.completion = Completion::Interrupted;
+    } else if input.termination == (Termination::Exit { code: 101 })
+        && input.capture == CaptureState::Unknown
+        && !overflow.any()
+        && let Selection::Known(selection) = &result.selection
+        && selection.action == CargoAction::Test
+    {
+        match cargo::hook_failed_suite(input.merged_output, selection) {
+            Ok(row) => {
+                result.targets.push(row);
+                result.target_coverage = Coverage::Partial;
+                result.completion = Completion::FinishedTests;
+            }
+            Err(cargo::ParseError::Overflow(bound)) => result.capture.overflow = bound,
+            Err(cargo::ParseError::Unknown(_)) => {}
+        }
     }
     match result.validate() {
         Ok(()) => CommandResult::Observed(Box::new(result)),

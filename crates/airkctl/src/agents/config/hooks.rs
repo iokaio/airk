@@ -55,12 +55,13 @@ const fn event(
 }
 
 /// The limits of section 6.10 with room for starting the command.
-const CLAUDE_EVENTS: [HookEvent; 7] = [
+const CLAUDE_EVENTS: [HookEvent; 8] = [
     event("SessionStart", "SessionStart", None, 5, 600),
     event("SubagentStart", "SubagentStart", None, 5, 600),
     event("UserPromptSubmit", "UserPromptSubmit", None, 3, 600),
     event("PreToolUse", "PreToolUse", Some("*"), 3, 600),
     event("PostToolUse", "PostToolUse", Some("*"), 10, 600),
+    event("PostToolUseFailure", "PostToolUse", Some("Bash"), 10, 600),
     event("PreCompact", "PreCompact", None, 3, 600),
     event("SessionEnd", "SessionEnd", None, 3, 600),
 ];

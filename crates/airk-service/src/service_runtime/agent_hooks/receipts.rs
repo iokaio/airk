@@ -274,7 +274,7 @@ fn observed(extension: &CommandResultExtension) -> Option<&CommandResultObservat
     let CommandResultExtension::Observed(result) = extension else {
         return None;
     };
-    (result.is_pinned_cargo_libtest()
+    (result.is_supported_cargo_libtest()
         && matches!(result.selection, Selection::Known(_))
         && result.validate().is_ok())
     .then_some(result)
@@ -330,10 +330,24 @@ fn render(result: &CommandResultObservation, name: &str, edited: bool) -> String
         text.push_str(" An edit was observed after this receipt. The summary is historical.");
     }
     if let Some(cause) = incomplete_cause(result) {
-        let _ = write!(
-            text,
-            "\nIncomplete receipt ({cause}). Execution of {name} is unverified."
-        );
+        let _ = write!(text, "\nIncomplete receipt ({cause}).");
+        // A reconciled failed row can identify that test even with an
+        // incomplete roster. No incomplete receipt can report a pass or zero.
+        if result.completion == Completion::FinishedTests
+            && result.target_coverage == Coverage::Partial
+            && let Some(row) = result.targets.iter().find(|row| {
+                row.coverage == Coverage::Complete
+                    && exact_in(row, name) == Some(TestOutcome::Failed)
+            })
+        {
+            let _ = write!(
+                text,
+                "\n{} ({}): {name} failed in this invocation.",
+                row.identity.target, row.identity.executable
+            );
+        } else {
+            let _ = write!(text, " Execution of {name} is unverified.");
+        }
         return text;
     }
     let Some((selected, executed, ignored)) =

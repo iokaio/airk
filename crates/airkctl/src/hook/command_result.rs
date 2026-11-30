@@ -2,7 +2,10 @@
 //! Windows Claude Code's bounded Bash result and its opt-in I1 exchange.
 use airk_core::agent_assist::{
     hook::{HookClient, HookEvent, HookReply},
-    receipt::{CommandResultExtension, CommandResultInput, parse_command_result},
+    receipt::{
+        CaptureState, CargoHookCapture, CommandResultExtension, Termination,
+        parse_cargo_hook_capture,
+    },
 };
 use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION};
 use serde_json::Value;
@@ -21,47 +24,103 @@ pub(super) fn extract(
     input: &Value,
     windows: bool,
 ) -> Option<CommandResultExtension> {
-    if !windows
-        || client != HookClient::ClaudeCode
-        || input.get("hook_event_name")?.as_str()? != "PostToolUse"
-        || input.get("tool_name")?.as_str()? != "Bash"
-    {
+    if !windows || client != HookClient::ClaudeCode || input.get("tool_name")?.as_str()? != "Bash" {
         return None;
     }
-    let tool_id = input.get("tool_use_id")?.as_str()?;
+    let session_id = input.get("session_id")?.as_str()?;
+    let tool_use_id = input.get("tool_use_id")?.as_str()?;
     let args = input.get("tool_input")?;
-    if tool_id.is_empty()
-        || tool_id.len() > 256
-        || tool_id.chars().any(char::is_control)
-        || args
-            .get("run_in_background")
-            .is_some_and(|value| value.as_bool() != Some(false))
-        || !plain_cargo_test(args.get("command")?.as_str()?)
-    {
-        return None;
-    }
-    let response = input.get("tool_response")?;
-    let stdout = response.get("stdout")?.as_str()?;
-    let stderr = response.get("stderr")?.as_str()?;
-    let _tool_interrupted = response.get("interrupted")?.as_bool()?;
-    if response.get("isImage")?.as_bool()? {
-        return None;
-    }
-    // The tool-call ID, session cwd and command string do not attest a process,
-    // effective argv or directory. Exit and capture completeness are unverified.
-    Some(parse_command_result(CommandResultInput::unattributed(stdout, stderr)).into())
+    let argv = plain_cargo_test(args.get("command")?.as_str()?)?;
+    let background_requested = match args.get("run_in_background") {
+        Some(value) => value.as_bool()?,
+        None => false,
+    };
+    let (merged_output, termination, capture) = match input.get("hook_event_name")?.as_str()? {
+        "PostToolUse" => bash_result(input.get("tool_response")?)?,
+        "PostToolUseFailure" => failure_result(input)?,
+        _ => return None,
+    };
+
+    // A background launch can report a tool result while the process is live.
+    let termination = if background_requested && matches!(termination, Termination::Exit { .. }) {
+        Termination::Unknown
+    } else {
+        termination
+    };
+    Some(
+        parse_cargo_hook_capture(CargoHookCapture {
+            argv: &argv,
+            session_id,
+            tool_use_id,
+            termination,
+            capture,
+            merged_output,
+        })
+        .into(),
+    )
 }
 
-fn plain_cargo_test(command: &str) -> bool {
+fn bash_result(response: &Value) -> Option<(&str, Termination, CaptureState)> {
+    let stdout = response.get("stdout")?.as_str()?;
+    if !response.get("stderr")?.as_str()?.is_empty() || response.get("isImage")?.as_bool()? {
+        return None;
+    }
+    let termination = if response.get("interrupted")?.as_bool()? {
+        Termination::Cancellation
+    } else if response.get("timedOutAfterMs").is_some() {
+        Termination::Timeout
+    } else {
+        // No exit field. A backgroundTaskId is also a live invocation.
+        Termination::Unknown
+    };
+    let capture = if response.get("persistedOutputSize").is_some()
+        || response.get("persistedOutputPath").is_some()
+    {
+        CaptureState::Truncated
+    } else if stdout.is_empty()
+        || response.get("noOutputExpected").and_then(Value::as_bool) == Some(true)
+    {
+        CaptureState::Missing
+    } else {
+        CaptureState::Unknown
+    };
+    Some((stdout, termination, capture))
+}
+
+fn failure_result(input: &Value) -> Option<(&str, Termination, CaptureState)> {
+    let error = input.get("error")?.as_str()?;
+    let (line, body) = error.split_once('\n').unwrap_or((error, ""));
+    let exit = line
+        .trim_end_matches('\r')
+        .strip_prefix("Exit code ")
+        .and_then(|text| {
+            text.parse::<i32>()
+                .ok()
+                .filter(|code| *code != 0 && code.to_string() == text)
+        });
+    let termination = if input.get("is_interrupt")?.as_bool()? {
+        Termination::Cancellation
+    } else {
+        exit.map_or(Termination::Unknown, |code| Termination::Exit { code })
+    };
+    let capture = if body.is_empty() {
+        CaptureState::Missing
+    } else {
+        CaptureState::Unknown
+    };
+    Some((body, termination, capture))
+}
+
+fn plain_cargo_test(command: &str) -> Option<Vec<&str>> {
     if command.len() > MAX_COMMAND_BYTES
         || !command
             .bytes()
             .all(|byte| byte.is_ascii_alphanumeric() || b" \t-_.:,".contains(&byte))
     {
-        return false;
+        return None;
     }
-    let mut words = command.split_ascii_whitespace();
-    matches!(words.next(), Some("cargo" | "cargo.exe")) && words.next() == Some("test")
+    let argv: Vec<_> = command.split_ascii_whitespace().collect();
+    matches!(argv.as_slice(), ["cargo" | "cargo.exe", "test", ..]).then_some(argv)
 }
 
 pub(super) fn request_hook(control: &Path, event: HookEvent, version: &str) -> Option<HookReply> {

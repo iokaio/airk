@@ -213,6 +213,34 @@ fn receipt_keeps_ignored_and_incomplete_results_out_of_pass_claims() {
 }
 
 #[test]
+fn receipt_reports_the_named_hook_failure_with_an_incomplete_roster() {
+    use airk_core::agent_assist::receipt::{CargoHookCapture, parse_cargo_hook_capture};
+
+    let output = concat!(
+        "    Finished \x60test\x60 profile [unoptimized + debuginfo] target(s) in 0.01s\n",
+        "     Running unittests src\\lib.rs (D:/fake-output\\debug\\deps\\fixture-56494abcd1234a20.exe)\n",
+        "\nrunning 1 test\ntest tests::reopens ... FAILED\n",
+        "\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n",
+        "\nerror: test failed, to rerun pass \x60--lib\x60",
+    );
+    let extension = parse_cargo_hook_capture(CargoHookCapture {
+        argv: &["cargo", "test", "reopens"],
+        session_id: "synthetic-hook-session",
+        tool_use_id: "synthetic-tool-call",
+        termination: Termination::Exit { code: 101 },
+        capture: CaptureState::Unknown,
+        merged_output: output,
+    })
+    .into();
+    let result = observed(&extension).unwrap();
+    let text = render(result, NAME, false);
+    assert!(text.contains("Incomplete receipt (incomplete executable roster)."));
+    assert!(text.contains("tests::reopens failed in this invocation."));
+    assert!(text.contains("Candidate revision unverified."));
+    assert!(!text.contains("passed") && !text.contains("fake-output"));
+}
+
+#[test]
 fn receipt_scope_refuses_a_redirected_root_or_an_outside_execution_directory() {
     let temporary = tempfile::tempdir().unwrap();
     let root = temporary.path().join("root");

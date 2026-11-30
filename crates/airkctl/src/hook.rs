@@ -128,6 +128,7 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
     let session = text("session_id")?;
     let cwd = text("cwd")?;
     let tool = || text("tool_name").map(|name| tool_kind(client, &name));
+    let command_result = command_result::extract(client, input, cfg!(windows));
     let event = match input.get("hook_event_name").and_then(Value::as_str)? {
         "SessionStart" => HookEventKind::SessionStart {
             source: start_source(input.get("source").and_then(Value::as_str)),
@@ -150,6 +151,10 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
                 paths: tool_paths(tool, input.get("tool_input")),
             }
         }
+        "PostToolUseFailure" if command_result.is_some() => HookEventKind::PostToolUse {
+            tool: ToolKind::Other,
+            paths: Vec::new(),
+        },
         "PreCompact" => HookEventKind::PreCompact,
         "SessionEnd" => HookEventKind::SessionEnd,
         _ => return None,
@@ -161,7 +166,7 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         agent: text("agent_id"),
         cwd,
         observations: observations::returned(client, &event, input),
-        command_result: command_result::extract(client, input, cfg!(windows)),
+        command_result,
         event,
         profile: None,
     })
@@ -267,10 +272,15 @@ pub(crate) fn render_claude(input: &Value, reply: &HookReply) -> Option<String> 
     let added = reply.add.as_ref().filter(|text| !text.is_empty())?;
     let name = input.get("hook_event_name")?.as_str()?;
     // Claude Code takes additional context from these events only (section 5.8, step 0.1); Codex
-    // from the same five (section 5.10).
+    // that accepts it, including Claude Code's failed post-tool event.
     if !matches!(
         name,
-        "SessionStart" | "SubagentStart" | "UserPromptSubmit" | "PreToolUse" | "PostToolUse"
+        "SessionStart"
+            | "SubagentStart"
+            | "UserPromptSubmit"
+            | "PreToolUse"
+            | "PostToolUse"
+            | "PostToolUseFailure"
     ) {
         return None;
     }

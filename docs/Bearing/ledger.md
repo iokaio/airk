@@ -1402,3 +1402,33 @@ Each deferred case returns `incomplete_history` or an unsupported result.
   - The CLI writer, `AIRK_WRITE_UI_PILOT_CLI=1`, was **rejected** for `native_reads.json`, because it dropped the `i3` entries owned by another test (1,103 lines). The topic list was patched in place at its four escaping levels instead.
 - **Result:** both tests pass, 2/2.
 - **Integration selectors from now on:** `test(ui_pilot)` for `airk-mcp` and `airkctl` is added whenever help topics change.
+
+**1A part 2c integrated.** Adapter conformance to the 0E live capture (Codex). Codex rebased the commit onto `baf5b87a` itself, as `aecdadf3`, and checked the default digest `61b55576c66b9c8d`. It was cherry-picked onto `19d0ed05` with no conflicts.
+
+**Coordinator review: accepted.**
+- **Failure event:** `PostToolUseFailure` is registered for Claude Code with the `Bash` matcher (`agents/config/hooks.rs`) and maps to PostToolUse for `cargo test` only. A leading `Exit code N` line is parsed into an exit status.
+- **Never a clean exit:** `persistedOutput*` means truncated, and the persisted file is never read. `timedOutAfterMs` means timeout. `interrupted` or `is_interrupt` means cancellation. A background launch's termination is unknown.
+- **Unverified success:** a passing result has no exit field, so its termination stays `Unknown`, and success remains unverified.
+- **Streams:** a non-empty `stderr` disqualifies the payload, because the observed client merges the streams.
+- **Contract:** A21 is amended with the observed surface.
+- **Open item:** it is not yet verified that Claude Code surfaces `additionalContext` returned from a `PostToolUseFailure` hook. A live check by the Claude worker is pending.
+
+**Coordinator checks, target `target/`:**
+- Clippy `-D warnings` for `airk-core`, `airkctl` and `airk-service`: pass, 88 s.
+- Nextest (`command_result | receipt | agents::config::hooks | agent_assist | agent_hooks | ui_pilot | help::`): 236/238, 134 s. The two failures are the known environmental `airkctl` config-retention `%TEMP%` refusals.
+- Native `local-inference`: 26/26, 156 s.
+- Log: `artifacts/bearing/returns/1A-2c-integration.log`.
+
+**Integration process change.** Producers now rebase their own reviewed commits onto the current `feat/bearing`, resolve the shared-list unions and re-pin digests. The coordinator re-reviews and checks, then cherry-picks. In flight: N12 (Codex3), C9 (Codex2), N19 (Copilot), C6 attempt 2 (Claude worker) and C7 (Grok, after its key batch).
+
+**C6 attempt 1: revise.** Codex's independent review, `artifacts/bearing/target-codex/c6-review-attempt1.md`, found 11 release blockers. The coordinator kept findings 1–8 as C6 blockers:
+- field identity;
+- conversions inside a `Duration` argument;
+- the double-conversion proof;
+- inactive comment and string text;
+- the known-value chain;
+- rooted reads, via C3's `Files`;
+- the aggregate byte budget;
+- cancellation inside the scans.
+
+They were sent back as `C6-impl-claude-2`. Findings 9–11 (the prompt-ticket race after an edit, a quoted request activating a case, and wiki-delimiter escaping) apply to every case module with a prompt slot or wiki rendering. They are tracked as **one cross-case follow-up**, to be fixed once in shared code before any switch defaults on. Finding 12 (native replay activation) is a follow-up.
