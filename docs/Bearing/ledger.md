@@ -2102,3 +2102,4 @@ The integration queue continues in parallel.
 - **N26 confirmation** (Grok): the safety targets #2 (internal audience refusal) and #7 (cancellation) are resolved, and #9 too. #1 is resolved on feat/bearing: the row is verbatim, restored by the train at M18 after the reviewed producer commit. #3, #4, #5, #6 and #8 remain recorded A39 exceptions. N26 stays complete with exceptions. **N24 landed:** `6e7a98e4` and `39a39d9c`.
 - **N38 confirmation** (Grok): 9 of 9 blockers resolved, 0 new. N38 moves from complete with exceptions to reviewed.
 - **N39 confirmation** (Grok): 7 of 7 blockers resolved, 0 new. N39 moves to reviewed.
+- **N42 confirmation** (Grok): 8 of 8 blockers resolved, 0 new. N42 moves to reviewed.
