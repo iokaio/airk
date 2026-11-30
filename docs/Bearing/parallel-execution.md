@@ -126,3 +126,6 @@ The user approved this plan on 29 November 2026. The working configuration has c
 | Sealed material | Keys are kept in `artifacts/bearing/sealed/` and must be copied outside the checkout for grading, because the runner refuses expectation files inside it. Session logs that contain keys are kept there too. | The runner design forbids in-checkout expectation files. |
 | Post-completion study | The Haiku benchmark runs after the Sonnet release study. The coordinator runs it, using SN, HN and HB arms with screening for gap tasks. | User addition. Design in the [roadmap](product-roadmap.md#post-completion-benchmark-can-airk-let-a-smaller-model-do-the-work). |
 | Authorizations | The coordinator may install Bearing builds on this machine for 0D, 0E and the installed journey; push `feat/bearing` and open a PR (no merge); and run the paid studies within the $300, each frozen and recorded first. | User, 29 November 2026. |
+
+
+**Grok2 seat stopped (30 November 2026).** It repeatedly did not act on follow-up instructions sent to its dispatch, and twice took reassigned cases. Its open 6C work moved to Codex4. Grok (seat 1) remains in use.
