@@ -45,6 +45,8 @@ use airk_core::agent_assist::{
     secret_marker,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
+    tools::{FIND_SCHEMA, FindKind, FindReply, Outcome},
+    FileRole,
 };
 use airk_core::identity::framed_digest;
 use serde_json::Value;
@@ -67,9 +69,6 @@ const HIT_READS: ReadLimits = ReadLimits {
     file_bytes: 1024 * 1024,
     total_bytes: 6 * 1024 * 1024,
 };
-const EXCLUSION_CUES: [&str; 7] = [
-    "out of scope", "out-of-scope", "outside this", "is outside", "are outside", "deferred", "not in scope",
-];
 
 struct Criterion {
     line: u32,
@@ -109,13 +108,52 @@ struct Style {
     max_bytes: usize,
 }
 
-fn exclusion(operative: &str) -> bool {
-    let lower = operative.to_ascii_lowercase();
-    EXCLUSION_CUES.iter().any(|cue| lower.contains(cue))
+fn exclusion(clause: &str) -> bool {
+    if obligations::obligation(clause) {
+        return false;
+    }
+    let lower = clause.to_ascii_lowercase();
+    let prose = lower.trim_start_matches([' ', '\t', '-', '*', '+']);
+    let words: Vec<_> = prose
+        .split_whitespace()
+        .map(|word| word.trim_matches([',', '.', ';', ':', '*', '(', ')']))
+        .filter(|word| !word.is_empty())
+        .collect();
+    if words.iter().any(|word| matches!(
+        *word, "if" | "unless" | "whether" | "when" | "while" | "but" | "that" | "which"
+    )) {
+        return false;
+    }
+    if let Some((label, text)) = prose.split_once(':')
+        && matches!(label.trim_end_matches([' ', '*']), "deferred" | "out of scope" | "out-of-scope" | "not in scope")
+        && !text.trim().is_empty()
+    {
+        return true;
+    }
+
+    let Some(verb) = words.iter().position(|word| matches!(*word, "is" | "are")) else {
+        return false;
+    };
+    if verb == 0 {
+        return false;
+    }
+    let tail = &words[verb + 1..];
+    let end = tail.iter().position(|word| matches!(
+        *word, "until" | "till" | "through" | "expires" | "expiry" | "expiration"
+    )).unwrap_or(tail.len());
+    let scope_noun = |word| matches!(word, "requirement" | "scope" | "feature" | "proposal");
+    match &tail[..end] {
+        ["out", "of", "scope"] | ["out-of-scope"] | ["not", "in", "scope"] => true,
+        ["deferred"] => words[verb] == "is",
+        ["deferred", "to", _, ..] => true,
+        ["outside", "this", noun] => scope_noun(noun),
+        ["outside", "this", modifier, noun] => modifier.bytes().all(|byte| byte.is_ascii_alphabetic()) && scope_noun(noun),
+        _ => false,
+    }
 }
 
 fn exception_line(operative: &str) -> bool {
-    obligations::exception(operative) || exclusion(operative)
+    obligations::exception(operative) || operative.split(". ").any(exclusion)
 }
 
 /// A paragraph's opening bold label such as `**R1.**` or `**R1-T2.**`, after any anchor.
@@ -307,36 +345,51 @@ fn test_path(path: &str) -> bool {
     path.split('/').any(|part| part == "tests") || name == "tests.rs" || name.ends_with("_tests.rs")
 }
 
-fn class_of(path: &str, role: Option<&str>) -> Class {
-    if role == Some("test") || test_path(path) {
+fn class_of(path: &str, role: FileRole) -> Class {
+    if role == FileRole::Test || test_path(path) {
         Class::Test
-    } else if role == Some("document") || is_prose(path) {
+    } else if role == FileRole::Document || is_prose(path) {
         Class::Doc
     } else {
         Class::Code
     }
 }
 
-/// The classed hits of one search reply, without the requirement document itself.
-fn hits_of(reply: &Value, doc: &str) -> Vec<Hit> {
-    let mut found: Vec<Hit> = Vec::new();
-    for item in reply.get("results").and_then(Value::as_array).into_iter().flatten().take(SEARCH_LIMIT) {
-        let (Some(path), Some(line)) = (
-            item.get("path").and_then(Value::as_str),
-            item.get("line").and_then(Value::as_u64).and_then(|n| u32::try_from(n).ok()),
-        ) else {
-            continue;
-        };
-        if path == doc || !safe_path(path) {
+/// Only a complete, indexed reply can support an absence statement.
+fn hits_of(reply: Value, query: &str, doc: &str) -> Option<Vec<Hit>> {
+    let reply: FindReply = serde_json::from_value(reply).ok()?;
+    let indexed = match reply.outcome {
+        Outcome::Found => !reply.results.is_empty(),
+        Outcome::NothingFound => reply.results.is_empty(),
+        Outcome::NotIndexed => false,
+    };
+    if !indexed
+        || reply.schema != FIND_SCHEMA
+        || reply.query != query
+        || reply.kind != Some(FindKind::Text)
+        || reply.dropped != 0
+        || reply.limit_reached.is_some()
+        || reply.total != reply.results.len()
+        || reply.results.len() >= SEARCH_LIMIT
+    {
+        return None;
+    }
+    let mut found = Vec::new();
+    for item in reply.results {
+        if item.path == doc {
             continue;
         }
-        let class = class_of(path, item.get("role").and_then(Value::as_str));
-        let hit = Hit { path: path.to_owned(), line, class };
+        if !safe_path(&item.path) {
+            return None;
+        }
+        let line = u32::try_from(item.line).ok()?;
+        let class = class_of(&item.path, item.role);
+        let hit = Hit { path: item.path, line, class };
         if !found.contains(&hit) {
             found.push(hit);
         }
     }
-    found
+    Some(found)
 }
 
 /// Reopen the document and every hit after the searches, then render and verify what is cited.
@@ -450,21 +503,16 @@ fn finish_bounded(
                 out.push(&at(&hit.path, hit.line)?)?;
             }
         }
-        if !seen.is_empty() && !seen.iter().any(|h| h.class != Class::Doc) {
+        let complete = searched == criterion.tokens.len() && !criterion.omitted;
+        if !complete {
+            out.literal("\n  search incomplete for its identifiers (search limit)")?;
+        } else if seen.is_empty() {
+            out.literal("\n  no reference found for its identifiers")?;
+        } else if seen.iter().all(|hit| hit.class == Class::Doc) {
             out.literal("\n  no reference found in code or tests")?;
         }
-        let complete = searched == criterion.tokens.len() && !criterion.omitted;
-        if seen.is_empty() {
-            out.literal(if complete {
-                "\n  no reference found for its identifiers"
-            } else {
-                "\n  no reference found for its searched identifiers; others were not searched (search limit)"
-            })?;
-        } else if !complete {
-            out.literal("\n  some identifiers were not searched (search limit)")?;
-        }
     }
-    out.literal("\nNo reference found is not a missing feature: a requirement can be met indirectly.")?;
+    out.literal("\nA requirement can be met indirectly.")?;
     out.literal("\nA reference is an index locator for a named identifier, not evidence about the change under review.")?;
     out.finish(reader.verify_cited(root)?)
 }
@@ -541,7 +589,10 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         else {
             return nothing();
         };
-        hits.insert(query, hits_of(&reply, &plan.doc));
+        let Some(found) = hits_of(reply, &query, &plan.doc) else {
+            return nothing();
+        };
+        hits.insert(query, found);
     }
     let style = Style { wiki: cx.wording.wiki, prefix: cx.wording.prefix, max_bytes: cx.wording.max_bytes };
     let today = obligations::day_of(cx.now);

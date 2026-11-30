@@ -45,7 +45,21 @@ fn plan_of(root: &Path, text: &str) -> Option<Plan> {
 }
 
 fn hit(path: &str, line: u32, role: &str) -> Value {
-    json!({"path": path, "line": line, "kind": "text", "role": role})
+    json!({"path": path, "line": line, "kind": "text", "role": role, "live": "current"})
+}
+
+fn index_reply(query: &str, results: Vec<Value>) -> Value {
+    let total = results.len();
+    json!({
+        "schema": "airk.agent.find/1",
+        "query": query,
+        "kind": "text",
+        "revision": "synthetic-index",
+        "outcome": if total == 0 { "nothing_found" } else { "found" },
+        "total": total,
+        "dropped": 0,
+        "results": results,
+    })
 }
 
 fn searched(plan: &Plan, replies: &[(&str, Vec<Value>)]) -> BTreeMap<String, Vec<Hit>> {
@@ -53,7 +67,7 @@ fn searched(plan: &Plan, replies: &[(&str, Vec<Value>)]) -> BTreeMap<String, Vec
         .iter()
         .map(|query| {
             let results = replies.iter().find(|(name, _)| name == query).map(|(_, r)| r.clone()).unwrap_or_default();
-            (query.clone(), hits_of(&json!({ "results": results }), &plan.doc))
+            (query.clone(), hits_of(index_reply(query, results), query, &plan.doc).unwrap())
         })
         .collect()
 }
@@ -179,7 +193,7 @@ fn searches_are_capped_and_take_the_first_token_of_every_criterion_first() {
     assert_eq!(plan.queries.len(), MAX_SEARCHES);
     assert_eq!(plan.queries[..6], ["first_0", "first_1", "first_2", "first_3", "first_4", "first_5"]);
     let got = deliver(tree.path(), &plan, &searched(&plan, &[])).unwrap();
-    assert!(got.contains("no reference found for its searched identifiers; others were not searched"), "{got}");
+    assert!(got.contains("search incomplete for its identifiers"), "{got}");
     let too_many: String = (0..=MAX_CRITERIA).map(|n| format!("**C{n}.** Needs `name_{n}`.\n\n")).collect();
     assert!(plan_of(worktree(&too_many).path(), &too_many).is_none());
 }
@@ -194,8 +208,9 @@ fn a_stale_or_unreadable_hit_delivers_nothing() {
     assert!(deliver(tree.path(), &plan, &ok("src/gone.rs", 2)).is_none());
     assert!(deliver(tree.path(), &plan, &ok("src/fleet.rs", 99)).is_none());
     assert!(deliver(tree.path(), &plan, &ok("src/rollout.rs", 1)).is_none());
-    // A path outside the working folder is dropped and one that is a credential is never rendered.
-    assert!(searched(&plan, &[("fleet_preflight", vec![hit("../x.rs", 1, "source")])]).values().all(Vec::is_empty));
+    // An out-of-scope path cannot turn a hit into a negative result.
+    let unsafe_reply = index_reply("fleet_preflight", vec![hit("../x.rs", 1, "source")]);
+    assert!(hits_of(unsafe_reply, "fleet_preflight", &plan.doc).is_none());
     put(tree.path(), "keys/sk-live-CANARY0123456789.rs", "fleet_preflight\n");
     assert!(deliver(tree.path(), &plan, &ok("keys/sk-live-CANARY0123456789.rs", 1)).is_none());
     // The requirement changed between the extraction and the delivery.
@@ -257,4 +272,71 @@ fn module_source_has_no_evaluation_repository_literals_and_no_legacy_admission()
         assert!(!source.contains(word), "{word}");
     }
     assert!(!source.contains(concat!("admit_", "legacy_after_read")));
+}
+
+#[test]
+fn an_unindexed_capped_or_incomplete_reply_cannot_supply_absence() {
+    let query = "fleet_preflight";
+    let docs_hit = hit("docs/design.md", 1, "document");
+    let empty = index_reply(query, vec![]);
+    let one_doc = index_reply(query, vec![docs_hit.clone()]);
+    let mut not_indexed = empty.clone();
+    not_indexed["outcome"] = json!("not_indexed");
+    let mut dropped = one_doc.clone();
+    dropped["dropped"] = json!(1);
+    let mut missing_rows = one_doc.clone();
+    missing_rows["total"] = json!(2);
+    let mut time_limited = empty.clone();
+    time_limited["limit_reached"] = json!("time");
+    let mut size_limited = one_doc.clone();
+    size_limited["limit_reached"] = json!("size");
+    let capped = index_reply(query, vec![docs_hit; 8]);
+    for reply in [not_indexed, dropped, missing_rows, time_limited, size_limited, capped] {
+        assert!(hits_of(reply, query, DOC).is_none());
+    }
+
+    let spec = "# Spec\n\n**R1.** Keep `fleet_preflight` available.\n";
+    let tree = worktree(spec);
+    let plan = plan_of(tree.path(), spec).unwrap();
+    let hits = |reply| BTreeMap::from([(query.to_owned(), hits_of(reply, query, DOC).unwrap())]);
+    let no_hits = deliver(tree.path(), &plan, &hits(empty)).unwrap();
+    assert!(no_hits.contains("no reference found for its identifiers"), "{no_hits}");
+    let docs_only = deliver(tree.path(), &plan, &hits(one_doc)).unwrap();
+    assert!(docs_only.contains("no reference found in code or tests"), "{docs_only}");
+}
+
+#[test]
+fn a_partial_criterion_with_a_document_hit_does_not_assert_code_absence() {
+    let spec = "# Spec\n\n**R1.** Check `fleet_preflight`, `latency`, `traffic`, `boot` and `health`.\n";
+    let tree = worktree(spec);
+    let plan = plan_of(tree.path(), spec).unwrap();
+    let hits = searched(&plan, &[("fleet_preflight", vec![hit("docs/design.md", 1, "document")])]);
+    let got = deliver(tree.path(), &plan, &hits).unwrap();
+    assert!(got.contains("referenced in docs") && got.contains("search incomplete"), "{got}");
+    assert!(!got.contains("no reference found"), "{got}");
+}
+
+#[test]
+fn ordinary_uses_of_deferred_outside_and_exceptions_keep_criteria_searchable() {
+    let spec = "# Spec\n\n**R4.** `DeferredQueue` MUST drain deferred jobs on shutdown.\n\n**R5.** A request that is outside the allowed origin MUST be rejected by `OriginCheck`.\n\n**R6.** Unhandled exceptions MUST be logged by `Recorder`.\n\n**R7.** `ExportWriter` MUST flush. If a plug-in is out of scope, use `Fallback`.\n";
+    let tree = worktree(spec);
+    let plan = plan_of(tree.path(), spec).unwrap();
+    assert!(plan.criteria.iter().all(|criterion| criterion.exceptions.is_empty()));
+    assert_eq!(plan.queries, ["DeferredQueue", "OriginCheck", "Recorder", "ExportWriter", "Fallback"]);
+    let got = deliver(tree.path(), &plan, &searched(&plan, &[])).unwrap();
+    assert!(!got.contains("exception or exclusion"), "{got}");
+    assert!(!got.contains("no identifiers named to search"), "{got}");
+    assert!(!exclusion("The mode is out-of-scope-check."));
+    assert!(!exclusion("The toggle is deferred_execution."));
+    assert!(exclusion("Deferred: revisit the sunset deadline."));
+}
+
+#[test]
+fn the_shared_expiry_keeps_a_dated_waiver_after_an_ordinary_preposition() {
+    let spec = "# Spec\n\n**R7.** Keep `ExportWriter` available.\n\nWaiver for R7, routed through the mirror, expires 2026-01-15.\n";
+    let expired = review(spec).unwrap();
+    assert!(expired.contains("exception or exclusion") && expired.contains("expired (2026-01-15)"), "{expired}");
+    let mixed = spec.replace("routed through the mirror", "until further notice");
+    let mixed = review(&mixed).unwrap();
+    assert!(mixed.contains("expiry unclear") && !mixed.contains("in force"), "{mixed}");
 }

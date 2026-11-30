@@ -2130,8 +2130,11 @@ operative prose with a capitalised MUST, SHALL or REQUIRED, or a paragraph that
 opens with a bold label such as `**R1.**` or `**R1-T2.**`; a line that only
 states an exception or exclusion is never a criterion. Its ID is that label,
 else its first requirement ID, else its heading's. Its exceptions are A33's
-exception lines plus exclusion cues (out of scope, outside this, deferred, not
-in scope), bound by the shared layout of A33 and A40: an exception on a
+exception lines and their expiry rules, plus explicit exclusion labels
+and whole-word scope predicates such as `is out of scope`, `is outside
+this requirement` and `is deferred`. A scoped noun can have one modifier.
+Ambiguous scope phrases and operative MUST, SHALL or REQUIRED sentences
+stay eligible for search. The shared layout binds an exception on a
 criterion's own line belongs to it; one that names criterion IDs (by the label
 grammar as well as requirement tokens) belongs to those criteria; any other
 belongs to the single criterion of its paragraph, else its section; one that
@@ -2150,7 +2153,12 @@ Delivery is mechanical and renders only through `render_token` and
 `render_citation`; admission accepts a `VerifiedFact` only. It lists each
 criterion with ID and `path:line`, its exceptions and their dates, and
 "referenced in code at", "referenced in tests at" or "referenced in docs at"
-with up to two `path:line` each, or "no reference found for its identifiers".
+with up to two `path:line` each. Absence statements require all of a
+criterion's identifiers to have complete indexed replies. Each typed reply
+must have zero drops, no `limit_reached` value, a total equal to its returned
+row count and fewer than eight rows. An incomplete index reply leaves the
+ordinary hook path available. Local identifier or search caps produce a
+search-incomplete line for the affected criterion.
 It says that a reference is an index locator, not evidence about the change
 under review, and never that a feature is missing. It never quotes criterion
 prose and carries no secret-looking identifier or path. No criterion, a stale,
@@ -2164,6 +2172,13 @@ hook reviews the requirement and the index, not the change. The public replay
 row keeps the verified task text and records the verified observation span
 823-831 of the requirement; the earlier span 815-835 pulled in an unrelated
 criterion (`U11`, line 833) and is not used.
+
+Known exceptions from the N3 review.
+
+- F1. A hit can retain a stale line number when the identifier moves within the same file.
+- F2. Headings that contain the word `criteria` can include unrelated list items.
+- F3. Whole-file hit verification can exhaust the aggregate read budget and silence the review.
+- F4. The plan and finish jobs each use a separate scan budget within the shared resolution.
 
 ## Decision A43: cite a tagged upgrade path (Bearing N13)
 
