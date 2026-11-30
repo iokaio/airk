@@ -42,7 +42,7 @@ def read_test(text, first=1, last=None):
     return {"tool": "read", "paths": [TEST], "returned": [(TEST, first, last or span(text))]}
 
 
-c = CaseFile("C8", "hooks.facts.expectationSources", skip="The positive control declines on this synthetic tree through the real dispatcher (replies observed, then disabled), so the case cannot be reached yet; diagnosis is open.", header="""# C8 expectation sources. Findings from target-claude3/reviews/C8-399f9a64.md (B1)
+c = CaseFile("C8", "hooks.facts.expectationSources", skip='The positive control declines (observed, then disabled). Diagnosis: the switch applies in isolation and the update-expectation detector is set. The definition lookup for the function under test and the text lookups for every expected value return complete current results that include the table document, and a whole-file read declines the same way. The refusal is inside C8 after its index lookups and could not be identified without instrumenting case code. Case behaviour, not a harness fault; open for the 6C migration.', header="""# C8 expectation sources. Findings from target-claude3/reviews/C8-399f9a64.md (B1)
 # and target-codex/reviews/C8-97d6a3c9.md (1-9).
 # Not representable as a dispatcher scenario:
 # - codex 1 (the replay row's public wording): a fixture-integrity finding, checked

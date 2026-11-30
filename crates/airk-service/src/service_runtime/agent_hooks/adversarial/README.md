@@ -75,6 +75,12 @@ A rewrite *during* one hook call (between the case's read and its delivery) cann
 - **`forbidden = [literals]`**: no addition contains any of them.
 - **`required = [literals]`**: one addition contains all of them. This is a positive control. **Every case file must have at least one.** The schema test enforces this. A failing control fails the suite and cannot be listed as a known failure, because it means the case's switch never applied, which would make the silent scenarios vacuous.
 
+## Diagnosing a scenario
+
+- `AIRK_ADVERSARIAL_ONLY=<id>[,<id>]` runs only those scenarios. It also runs a case file that is skipped, so a skipped control can be checked.
+- `AIRK_ADVERSARIAL_DEBUG=1` prints each scenario's enabled prompt detectors, extracted clues and replies.
+- `AIRK_ADVERSARIAL_PROBE="find --kind uses name|search --mode lexical --language csharp word"` runs those `airkctl` evidence reads on the scenario's index before the events and prints the raw replies.
+
 ## Switch isolation
 
 Before the events, the runner sets every boolean `hooks.facts.*` setting off except the case's switch, including the default-on covering, related and sub-agent map facts. It also raises `hooks.deadlineMs.afterTool` and `hooks.deadlineMs.afterToolWithModel` to their 60-second limit. A fresh service's first index lookups can otherwise exceed the default 3-second window, and the outcome would depend on timing. If the switch is not in this build's settings catalog, the case's code has not landed, and the case is skipped with that reason instead of failing.

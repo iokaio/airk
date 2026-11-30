@@ -402,12 +402,26 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
     }
     isolate(&service, switch)?;
     let cwd = folder(root.path())?;
+    // `AIRK_ADVERSARIAL_PROBE="find --kind uses name|search --mode lexical words"` runs those
+    // evidence reads on the scenario's index and prints the raw replies.
+    if let Ok(probes) = std::env::var("AIRK_ADVERSARIAL_PROBE") {
+        for probe in probes.split('|').map(str::trim).filter(|probe| !probe.is_empty()) {
+            let args: Vec<&str> = probe.split_whitespace().collect();
+            let reply = common::call(root.path(), state.path(), COLLECTION, &args);
+            println!("probe {probe}: {}", reply.map_or_else(|error| format!("{error:#}"), |value| value.to_string()));
+        }
+    }
     let ControlResponse::AgentHookPromptContext { detectors, .. } =
         service.request(ControlMethod::AgentHookPromptContext { cwd: cwd.clone(), profile: None, budget_ms: 50 })
     else {
         bail!("missing prompt context");
     };
     let (names, clues) = extract_prompt_with_detectors(&scenario.prompt, &detectors);
+    if debug() {
+        println!("debug {}: detectors {detectors:?}
+  names {names:?}
+  clues {}", scenario.id, serde_json::to_string(&clues)?);
+    }
     let session = scenario.id.as_str();
     let mut replies = vec![send(&service, &cwd, session, HookEventKind::UserPromptSubmit { names, clues }, Vec::new())?];
     for step in &scenario.events {
@@ -456,7 +470,20 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
         };
         replies.push(send(&service, &cwd, session, kind, observations)?);
     }
+    if debug() {
+        println!("  replies {:?}", replies.iter().map(|reply| (reply.reason, reply.add.as_deref())).collect::<Vec<_>>());
+    }
     Ok(verdict(&scenario.expect, &replies))
+}
+
+/// `AIRK_ADVERSARIAL_DEBUG=1` prints each scenario's enabled detectors, prompt clues and
+/// replies. `AIRK_ADVERSARIAL_ONLY=<id>[,<id>]` runs only those scenarios of the case.
+fn debug() -> bool {
+    std::env::var_os("AIRK_ADVERSARIAL_DEBUG").is_some_and(|value| value == "1")
+}
+
+fn only(id: &str) -> bool {
+    std::env::var("AIRK_ADVERSARIAL_ONLY").map_or(true, |list| list.split(',').any(|item| item.trim() == id))
 }
 
 fn verdict(expect: &Expect, replies: &[HookReply]) -> Option<String> {
@@ -495,7 +522,8 @@ pub(crate) fn case(case: &str) -> Result<()> {
     let ids: BTreeSet<_> = file.scenarios.iter().map(|s| s.id.as_str()).collect();
     ensure!(ids.len() == file.scenarios.len(), "duplicate scenario IDs in {case}");
     let landed = settings::specs().iter().any(|spec| spec.key == file.switch);
-    if let Some(reason) = file.skip.as_deref().or((!landed).then_some("switch not on this branch")) {
+    let forced = std::env::var_os("AIRK_ADVERSARIAL_ONLY").is_some();
+    if let Some(reason) = file.skip.as_deref().filter(|_| !forced).or((!landed).then_some("switch not on this branch")) {
         println!("adversarial {case}: {} scenarios skipped ({reason})", file.scenarios.len());
         return Ok(());
     }
@@ -503,7 +531,7 @@ pub(crate) fn case(case: &str) -> Result<()> {
     let controls = file.scenarios.iter().filter(|s| !s.expect.required.is_empty()).count();
     ensure!(controls > 0, "{case} has no positive control (a scenario with `required`)");
     let mut problems = Vec::new();
-    for scenario in &file.scenarios {
+    for scenario in file.scenarios.iter().filter(|scenario| only(&scenario.id)) {
         ensure!(scenario.id.starts_with(&format!("{case}-")), "{} does not start with {case}-", scenario.id);
         ensure!(
             scenario.expect.silent.is_some()

@@ -59,7 +59,7 @@ def tree(policy_files):
     return files
 
 
-c = CaseFile("C5", "hooks.facts.persistedFormats", skip="The positive control declines on this synthetic tree through the real dispatcher (replies observed, then disabled), so the case cannot be reached yet; diagnosis is open.", header="""# C5 persisted formats. Findings from target-claude3/reviews/C5-dafb64de.md (B1, B2).
+c = CaseFile("C5", "hooks.facts.persistedFormats", skip='The positive control declines (observed, then disabled). Diagnosis: the switch applies in isolation, the encoding detector and its WallTime clue are set, and the read holds the decoder arm. The fixture search reply is marked truncated whenever any hit excerpt is cut (here the codec, 585 of 967 bytes), and C5 refuses its encode-only conclusion on a truncated reply (its narrow pass), so it cannot report its main fact when the codec exceeds the excerpt window. A 530-byte codec still declines, so a second refusal inside C5 remains unidentified. Case behaviour, not a harness fault; open for the 6C migration.', header="""# C5 persisted formats. Findings from target-claude3/reviews/C5-dafb64de.md (B1, B2).
 # A truncated search reply cannot be forced; the file-cap form of B1 is used.""")
 event = {"tool": "read", "paths": [CODEC], "returned": [DECODER]}
 c.add("C5-control-old-decoder-fixture-and-policy", R + " control", PROMPT, tree({"docs/layout.md": DOC}), [event],

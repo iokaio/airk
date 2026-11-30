@@ -4,7 +4,7 @@
 # uncharged backward scan), which is a work-bound and cancellation finding.
 case = "N5"
 switch = "hooks.facts.dataSinks"
-skip = "The positive control declines on this synthetic tree through the real dispatcher (replies observed, then disabled), so the case cannot be reached yet; diagnosis is open."
+skip = "The positive control declines (observed, then disabled). Diagnosis: the switch applies in isolation and the data-handling detector selects the field. The uses lookup returns complete current results, with two uses more than the unit fixture lists (a JSON key literal and a same-named field of another struct), but a minimal tree without them declines the same way. The refusal is inside N5 after its uses lookup and could not be identified without instrumenting case code. Case behaviour, not a harness fault; open for the 6C migration."
 
 [[scenario]]
 id = "N5-control-audit-insert-without-redaction"
