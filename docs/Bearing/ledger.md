@@ -798,3 +798,5 @@ The coordinator confirmed that `server/Cargo.lock` pins tantivy 0.22.1. The key 
 - **Control:** the `-Enterprise` docs mismatch is already fixed at this commit by an alias.
 
 The coordinator checked `rust-toolchain.toml`. Report: `artifacts/bearing/returns/N16-fixture-copilot-1.report.md` (`87C50E9F…`).
+
+**Dispatch — N4-fixture-copilot-1.** Copilot, dispatch `ctx_c39b12ecd505`. Rollout-compatibility fixture: the support window, a real mixed-version exposure, an exposure that no longer exists, and the rollout order. Answered the user's question: bearing-codex2 needs nothing; its last packet (C3 resolver) settled and the process exited.
