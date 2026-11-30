@@ -1943,3 +1943,32 @@ C2 and C3 migrate as the reference adopters. All the queued attempt-2 reworks ar
 - **Parity in two modes:** with all switches off, all 149 rows equal `3677cef6`; with one case's switch on, only that case's own positives change.
 
 **Why the coordinator decided rather than waiting.** It adds a control message, which is a wire change, so the repository rules require a recorded decision. The user is away. It blocks the critical path. It is local and reversible on an unpushed branch. And the user's standing direction is to take the recommended route and document it. The user can reverse it at check-in.
+
+**Shared foundation A64 integrated** as `3dbf25c9`. Codex3 authored it (`3c39a8aa`). Claude3 deep-reviewed it: revise with two blockers, then accept with follow-ups on re-review.
+
+**What it provides:**
+- `render.rs`: guarded tokens with shape and length, `render_citation` refusing unsafe paths, `FactText` producing a `VerifiedFact`;
+- `evidence.rs`: rooted `Evidence` with `verify_cited`, returning `VerifiedEvidence`;
+- `budget.rs`: `Resolution` and `ScanBudget`;
+- the session prompt permit and task slots;
+- the RequestView detector registry;
+- A64-W, `AgentHookPromptContext`.
+
+C2 and C3 are migrated.
+
+**Parity:** both modes pass against `3677cef6`. All ten landed switch-off regressions are fixed.
+
+**Coordinator checks, target `target/`:**
+- Clippy for core, service, MCP, airkctl, https and process: pass, 87 s. The CLI targets: pass, 30 s.
+- Nextest: 388/388, 126 s, including parity, directory, `prompt_context` and `command_result`.
+- UI Node tests: 10/10.
+- Native: 31/31, 151 s.
+- Log: `artifacts/bearing/returns/foundation-integration.log`.
+
+**Follow-ups**, in a small Codex3 commit:
+- the adapter must fall back to the ordinary send on a runtime-build failure (bug);
+- a caller allowlist for `admit_legacy_after_read`;
+- the probe must respect silenced folders;
+- `Value` entropy and `Prose` phrase-set limits.
+
+**Migration dispatched to every owner** (packet `_migrate-v1.md`). Every case migrates, the accepted ones included, so the legacy admission path can be removed. Each case gets one local commit, stays in both parity modes, and keeps its verified public text. The train discarded its old queue and takes migrated inputs only. After the train, each case gets a cross-vendor re-review. A case still failing after this attempt closes complete with exceptions.
