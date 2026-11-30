@@ -3142,7 +3142,9 @@ release line such as 7.9 for 7.0) refuses the document. It finds:
   move in lockstep" or "order does not matter" say no order is required;
   "upgrade the hosts (clients, servers) first", "must be upgraded first",
   "before upgrading the clients" or a "flag day" other than "no flag day" say
-  one is. An order line with a negation (beyond "no flag day") or naming any
+  one is. An order line with a negation outside the closed free-order phrases
+  above (two of which, "no flag day" and "order does not matter", carry their
+  own negation word) or naming any
   version other than the requested ones refuses the document;
 - a version pairing table, only when verified: a header, a separator whose
   cells are all dash runs, and at least two body rows, all returned and

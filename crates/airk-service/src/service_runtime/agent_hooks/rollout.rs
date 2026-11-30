@@ -376,10 +376,12 @@ fn scan(lines: &[(u32, String)], seen: &BTreeSet<u32>, requested: &[Vec<&str>; 2
         let required = ORDER_REQUIRED.iter().any(|phrase| lower.contains(phrase))
             || lower.contains("flag day") && !lower.contains("no flag day");
         if free || required {
-            // An order line must be unnegated (beyond the phrase "no flag day") and name no
-            // version other than the requested ones.
+            // An order line must be unnegated outside A67's closed free-order phrases ("no flag
+            // day" and "order does not matter" carry their own negation) and name no version other
+            // than the requested ones.
             let other = tokens.iter().any(|t| !requested.iter().any(|wanted| names(t, wanted)));
-            if negated(&lower.replace("no flag day", " ")) || other {
+            let rest = ORDER_FREE.iter().fold(lower.clone(), |rest, phrase| rest.replace(phrase, " "));
+            if negated(&rest) || other {
                 return None;
             }
             if free {

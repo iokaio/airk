@@ -237,10 +237,30 @@ fn negated_order_statements_refuse() {
         "You cannot upgrade 3.x and 4.0 peers in any order.",
         "No need to upgrade the servers first.",
         "You can’t upgrade in whatever order you like.",
+        "It is not true that the order does not matter.",
+        "There is no flag day, but you cannot upgrade in any order.",
     ] {
         let text = GUIDE.replace("You can upgrade in any order. There is no flag day.", line);
         let root = tree(&text);
         assert!(run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).is_none(), "{line}");
+    }
+}
+
+// Confirmation blocker 1: each of A67's closed free-order phrases delivers "no order required",
+// including the two that carry their own negation word.
+#[test]
+fn each_free_order_phrase_says_no_order_is_required() {
+    for line in [
+        "You can upgrade in any order.",
+        "Upgrade hosts and clients in whatever order suits you.",
+        "There is no flag day.",
+        "Nothing has to move in lockstep.",
+        "The order does not matter.",
+    ] {
+        let text = GUIDE.replace("You can upgrade in any order. There is no flag day.", line);
+        let root = tree(&text);
+        let got = run(root.path(), &versions(), &[whole(DOC, &text)], WORDING).unwrap_or_else(|| panic!("{line}"));
+        assert!(got.contains("no rollout order is required at `docs/upgrading-to-v4.md:5`."), "{line}: {got}");
     }
 }
 
