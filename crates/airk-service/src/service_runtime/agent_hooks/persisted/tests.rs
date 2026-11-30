@@ -422,3 +422,28 @@ fn qualified_or_bare_removal_does_not_waive_old_fixtures() {
         [1]
     );
 }
+
+#[test]
+fn c5_keeps_its_hook_future_out_of_the_shared_stack_frame() {
+    fn inline_bytes<F: std::future::Future>(
+        _: impl FnOnce(&'static Context<'static>) -> F,
+    ) -> usize {
+        std::mem::size_of::<F>()
+    }
+    assert_eq!(
+        inline_bytes(|cx| after_read(cx, "", "", &[], Instant::now())),
+        std::mem::size_of::<usize>()
+    );
+}
+
+#[test]
+fn nested_groups_stop_at_a_fixed_depth() {
+    let cancel = AtomicBool::new(false);
+    let scan = budget(&cancel);
+    for lang in [syntax::Language::CSharp, syntax::Language::Rust] {
+        let within = format!("{}{}", "{".repeat(64), "}".repeat(64));
+        assert!(syntax::Source::parse(lang, &within, &scan).is_some());
+        let beyond = format!("{}{}", "{".repeat(65), "}".repeat(65));
+        assert!(syntax::Source::parse(lang, &beyond, &scan).is_none());
+    }
+}

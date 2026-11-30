@@ -385,6 +385,25 @@ async fn search(
     )
 }
 
+/// The joined searches are their own frame. A large search future left inside
+/// the case still overflowed Windows after the dispatcher call was boxed.
+#[inline(never)]
+fn both_searches<'a>(
+    cx: &'a Context<'_>,
+    index: &'a str,
+    query: &'a str,
+    policy_query: &'a str,
+    language: &'a str,
+    cutoff: Instant,
+) -> impl std::future::Future<Output = (Option<SearchResponse>, Option<SearchResponse>)> + 'a {
+    Box::pin(async move {
+        tokio::join!(
+            search(cx, index, query, language, cutoff),
+            search(cx, index, policy_query, "markdown", cutoff),
+        )
+    })
+}
+
 fn fixture_path(path: &str, lang: Language) -> bool {
     if Language::of(path) != Some(lang) {
         return false;
@@ -633,7 +652,21 @@ fn finish(
     Some(fact)
 }
 
-pub(super) async fn after_read(
+/// Keep C5's resolution future off the shared hook dispatcher's Windows
+/// debug stack. Construct it on a separate frame even when the caller has
+/// other expensive hook branches.
+#[inline(never)]
+pub(super) fn after_read<'a>(
+    cx: &'a Context<'_>,
+    index: &'a str,
+    root: &'a str,
+    returned: &'a [Observation],
+    deadline: Instant,
+) -> impl std::future::Future<Output = Option<anyhow::Result<HookReply>>> + 'a {
+    Box::pin(resolve_after_read(cx, index, root, returned, deadline))
+}
+
+async fn resolve_after_read(
     cx: &Context<'_>,
     index: &str,
     root: &str,
@@ -683,12 +716,14 @@ pub(super) async fn after_read(
             candidate.format
         );
         let (fixture_reply, policy_reply) = job
-            .search(Box::pin(async {
-                tokio::join!(
-                    search(cx, index, &query, candidate.lang.index_name(), cutoff),
-                    search(cx, index, &policy_query, "markdown", cutoff),
-                )
-            }))
+            .search(Box::pin(both_searches(
+                cx,
+                index,
+                &query,
+                &policy_query,
+                candidate.lang.index_name(),
+                cutoff,
+            )))
             .await
             .ok()?;
         let (fixtures, policies) = (fixture_reply?, policy_reply?);
