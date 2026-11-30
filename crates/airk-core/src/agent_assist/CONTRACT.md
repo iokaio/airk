@@ -2264,9 +2264,20 @@ difference does not establish a regression or an improvement. Pairs that do not
 fit the addition bound are counted. Only guarded values and verified citations
 are rendered, and the work is charged to one A64 scan budget.
 
-Recorded exception: conditions stated outside those lines, in another document,
-or in prose the closed patterns miss are not seen, and a harness change that
-leaves a benchmark name unchanged cannot be detected.
+The narrow reader accepts unique `Benchmark` or `Method` label columns and
+`Mean` or explicit `.NET <runtime> <library revision>` measurement columns.
+It refuses comments, front matter, competing cache declarations and an
+overlong caption scope. A fenced table is accepted only in an explicit text
+dump with a BenchmarkDotNet header. A relative `same day` claim is bound to the
+verified file and line. A BenchmarkDotNet Mean supplies no denominator on its
+own.
+
+Known exceptions: conditions outside bounded scope, unsupported numeric
+formats and unrecognized hardware families remain undetermined. The Markdown
+reader cannot establish a changed harness or an unrecorded runtime patch.
+The open public row remains unchanged. Its appendix supplies a Mean and
+units without an explicit per-call denominator, so that side's denominator
+remains undetermined in the fact.
 
 ## Decision A53: who said what, before a commitment is assigned (Bearing N37)
 

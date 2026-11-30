@@ -1552,6 +1552,7 @@ fn measure_pair(item: &str) -> Option<MeasurePair> {
 /// directs (`explain`, `compare`, `check`, `assess`, `review`, `quantify`) about a regression, a
 /// speed change or a benchmark.
 fn benchmark_question(lower: &str) -> bool {
+    let lower = lower.replace('’', "'");
     if lower.contains("don't") || lower.contains("do not") || lower.contains("never") {
         return false;
     }
@@ -1569,6 +1570,10 @@ fn benchmark_question(lower: &str) -> bool {
             .filter(|w| !w.is_empty())
             .collect();
         let rest = words.strip_prefix(&["please"]).unwrap_or(&words);
+        if rest.iter().any(|word| matches!(*word, "not" | "no" | "without" | "instead" | "dont")) {
+            sentence.clear();
+            continue;
+        }
         let question = ch == '?'
             && rest.first().is_some_and(|w| {
                 matches!(*w, "did" | "does" | "is" | "has" | "how" | "why" | "what")
@@ -1612,17 +1617,19 @@ fn benchmark_request(selectors: &str, lower: &str) -> Option<Vec<String>> {
         let number = token
             .trim_start_matches(['(', '~'])
             .trim_end_matches([',', ';', ')', '?', '!', ':'])
-            .trim_end_matches('.')
-            .replace(',', "");
+            .trim_end_matches('.');
         let unit = tokens
             .get(i + 1)
             .and_then(|next| measure_unit(&next.to_lowercase()));
-        if measure_number(&number)
-            && let Some(unit) = unit
+        if let Some(unit) = unit
+            && number.starts_with(|c: char| c.is_ascii_digit())
         {
-            pending.push((row?.to_owned(), number, unit.to_owned()));
-        } else if measure_term(&number) && !terms.contains(&number) {
-            terms.push(number);
+            if !measure_number(number) {
+                return None;
+            }
+            pending.push((row?.to_owned(), number.to_owned(), unit.to_owned()));
+        } else if measure_term(number) && !terms.iter().any(|term| term == number) {
+            terms.push(number.to_owned());
         }
     }
     if pending.is_empty() || !pending.len().is_multiple_of(2) || pending.len() > 2 * MAX_MEASURE_PAIRS {
@@ -3355,6 +3362,8 @@ mod tests {
         }]);
         for prompt in [
             "Don't compare the `GammaOpen` 210 ms and 260 ms benchmark results.",
+            "Compare the `GammaOpen` 210 ms and 260 ms results, but not the benchmark.",
+            "Compare the `GammaOpen` 2,10 ms and 260 ms benchmark results.",
             "\"Did `GammaOpen` regress from 210 ms to 260 ms?\"",
             "The benchmark went from 210 ms to 260 ms for `GammaOpen`.",
             "Did the benchmark regress from 210 ms to 260 ms?",

@@ -41,8 +41,8 @@ const MAX_TOTAL_BYTES: u64 = 512 * 1024;
 const MAX_LINES: usize = 8_000;
 /// Table rows and matched cells charged to one resolution.
 const MAX_WORK: usize = 16_384;
-/// Words of a hardware label.
-const MAX_HARDWARE_WORDS: usize = 6;
+/// Nearby context lines considered when a measurement's own label is incomplete.
+const MAX_CONTEXT_LINES: usize = 64;
 const MONTHS: [&str; 12] = [
     "january",
     "february",
@@ -102,7 +102,7 @@ impl Denominator {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Cache {
     Steady,
     Warm,
@@ -163,14 +163,17 @@ fn unit_code(word: &str) -> Option<&'static str> {
 fn cell_number(cell: &str) -> Option<(String, Option<&'static str>)> {
     let cell = cell.trim().trim_matches('*').trim();
     let end = cell
-        .find(|c: char| !(c.is_ascii_digit() || c == '.' || c == ','))
+        .find(|c: char| !(c.is_ascii_digit() || c == '.'))
         .unwrap_or(cell.len());
     let (number, rest) = cell.split_at(end);
     if number.is_empty() || !number.starts_with(|c: char| c.is_ascii_digit()) {
         return None;
     }
-    let number = number.replace(',', "");
+    let number = number.to_owned();
     let rest = rest.trim();
+    if rest.starts_with(',') {
+        return None;
+    }
     if rest.is_empty() {
         return Some((number, None));
     }
@@ -195,9 +198,14 @@ fn separator(line: &str) -> bool {
             .all(|c| !c.is_empty() && c.bytes().all(|b| b"-: ".contains(&b)) && c.contains('-'))
 }
 
-fn fence(line: &str) -> bool {
+fn fence(line: &str) -> Option<(u8, usize, &str)> {
     let line = line.trim_start();
-    line.starts_with("```") || line.starts_with("~~~")
+    let marker = *line.as_bytes().first()?;
+    if !matches!(marker, b'`' | b'~') {
+        return None;
+    }
+    let length = line.bytes().take_while(|&b| b == marker).count();
+    (length >= 3).then(|| (marker, length, line[length..].trim()))
 }
 
 /// A Markdown table: its header line and row lines.
@@ -212,17 +220,35 @@ type Outline = (Vec<(u32, usize)>, Vec<Table>);
 
 fn outline(lines: &[&str], budget: &ScanBudget<'_>) -> Option<Outline> {
     let (mut headings, mut tables) = (Vec::new(), Vec::new());
-    let mut fenced = false;
+    let mut fenced = None;
     let mut i = 0;
     while i < lines.len() {
         budget.charge_matches(1).ok()?;
         let line = lines[i];
-        if fence(line) {
-            fenced = !fenced;
+        if let Some((marker, length, language)) = fence(line) {
+            match fenced {
+                Some((open, minimum, _))
+                    if marker == open && length >= minimum && language.is_empty() =>
+                {
+                    fenced = None;
+                }
+                None => {
+                    let benchmark = language == "text"
+                        && lines
+                            .get(i + 1)
+                            .is_some_and(|line| line.starts_with("BenchmarkDotNet "));
+                    fenced = Some((marker, length, benchmark));
+                }
+                _ => {}
+            }
             i += 1;
             continue;
         }
-        if !fenced && line.starts_with('#') {
+        if fenced.is_some_and(|(_, _, benchmark)| !benchmark) {
+            i += 1;
+            continue;
+        }
+        if fenced.is_none() && line.starts_with('#') {
             let level = line.bytes().take_while(|&b| b == b'#').count();
             if line.as_bytes().get(level) == Some(&b' ') {
                 headings.push((i as u32 + 1, level));
@@ -245,7 +271,7 @@ fn outline(lines: &[&str], budget: &ScanBudget<'_>) -> Option<Outline> {
         }
         i += 1;
     }
-    Some((headings, tables))
+    fenced.is_none().then_some((headings, tables))
 }
 
 /// Numbers and dotted versions inside a label, such as `8` and `6.0.1` in `.NET 8 6.0.1`.
@@ -333,6 +359,25 @@ fn period(line: &str) -> Option<String> {
         .then(|| "same day".to_owned())
 }
 
+/// A run column explicitly names its runtime and separately names its library revision.
+fn run_column(header: &str) -> Option<(&str, &str)> {
+    let mut fields = header.split_whitespace();
+    if fields.next()? != ".NET" {
+        return None;
+    }
+    let runtime = fields.next()?;
+    let revision = fields.next()?;
+    (measure_decimal(runtime) && version(revision) && fields.next().is_none())
+        .then_some((runtime, revision))
+}
+
+fn measure_decimal(text: &str) -> bool {
+    !text.is_empty()
+        && text
+            .split('.')
+            .all(|piece| !piece.is_empty() && piece.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// The version after `.NET` (not `.NET SDK`), exactly as written.
 fn runtime(text: &str) -> Option<String> {
     let words = words(text);
@@ -368,30 +413,42 @@ fn toolchain(line: &str) -> Vec<(&'static str, String)> {
 
 fn hardware(line: &str) -> Option<String> {
     let words = words(line);
-    let start = words.iter().position(|w| {
-        matches!(
-            w.as_str(),
-            "AMD" | "Intel" | "Apple" | "Ampere" | "Qualcomm"
-        )
-    })?;
-    let mut taken = Vec::new();
-    for word in words.iter().skip(start).take(MAX_HARDWARE_WORDS) {
-        let word = word.trim_end_matches('.');
-        taken.push(word);
-        if word.bytes().any(|b| b.is_ascii_digit()) {
-            let text = taken.join(" ");
-            return text
-                .split(' ')
-                .all(|word| render_token(TokenKind::Value, word).is_some())
-                .then_some(text);
+    const FAMILIES: &[&[&str]] = &[&["AMD", "Ryzen"], &["AMD", "EPYC"], &["Intel", "Xeon"]];
+    for (start, _) in words.iter().enumerate() {
+        for family in FAMILIES {
+            let suffix = &words[start..];
+            if !suffix
+                .iter()
+                .map(String::as_str)
+                .zip(*family)
+                .all(|(word, part)| word == *part)
+            {
+                continue;
+            }
+            let Some(model) = suffix
+                .get(family.len())
+                .map(|word| word.trim_end_matches('.'))
+            else {
+                continue;
+            };
+            if model.len() <= 24
+                && model.bytes().any(|b| b.is_ascii_digit())
+                && model
+                    .bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+                && render_token(TokenKind::Value, model).is_some()
+            {
+                return Some(format!("{} {model}", family.join(" ")));
+            }
         }
     }
     None
 }
 
-fn cache(line: &str) -> Option<Cache> {
+fn cache(line: &str) -> impl Iterator<Item = Cache> {
     let lower = line.to_ascii_lowercase().replace('-', " ");
-    let lower = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    let words = words(&lower);
+    let lower = format!(" {} ", words.join(" "));
     [
         ("steady state", Cache::Steady),
         ("cold start", Cache::Cold),
@@ -401,9 +458,8 @@ fn cache(line: &str) -> Option<Cache> {
         ("warm", Cache::Warm),
         ("cached", Cache::Warm),
     ]
-    .iter()
-    .find(|(cue, _)| lower.contains(cue))
-    .map(|(_, class)| *class)
+    .into_iter()
+    .filter_map(move |(cue, class)| lower.contains(&format!(" {cue} ")).then_some(class))
 }
 
 /// The table's own heading, the lines between it and the table, and the enclosing section's
@@ -414,12 +470,15 @@ struct Scope {
     parent: Vec<u32>,
 }
 
-fn scope_of(headings: &[(u32, usize)], table: &Table) -> Scope {
-    let own = headings
-        .iter()
-        .rev()
-        .find(|(line, _)| *line < table.header)
-        .copied();
+fn scope_of(headings: &[(u32, usize)], table: &Table) -> Option<Scope> {
+    let before = headings.partition_point(|(line, _)| *line < table.header);
+    let own = headings[..before]
+        .last()
+        .copied()
+        .filter(|(_, level)| *level > 1);
+    if own.is_some_and(|(line, _)| (table.header - line) as usize > MAX_CONTEXT_LINES) {
+        return None;
+    }
     let mut scope = Scope {
         heading: own.map(|(line, _)| line),
         own: own.map_or_else(Vec::new, |(line, _)| {
@@ -428,29 +487,41 @@ fn scope_of(headings: &[(u32, usize)], table: &Table) -> Scope {
         parent: Vec::new(),
     };
     if let Some((own_line, own_level)) = own
-        && let Some(&(parent, level)) = headings
+        && let Some(&(parent, level)) = headings[..before]
             .iter()
             .rev()
             .find(|(line, level)| *line < own_line && *level < own_level)
         && level >= 2
     {
         let next = headings
-            .iter()
-            .find(|(line, _)| *line > parent)
+            .get(headings.partition_point(|(line, _)| *line <= parent))
             .map_or(own_line, |(line, _)| *line);
+        if (next - parent) as usize > MAX_CONTEXT_LINES {
+            return None;
+        }
         scope.parent = (parent..next).rev().collect();
     }
-    scope
+    Some(scope)
 }
 
 /// The table's unit when a cell carries none: the column header, the table's heading or own
 /// lines, then a `<unit> per X` phrase in the enclosing section's opening lines.
-fn table_unit(lines: &[&str], scope: &Scope, header: &str) -> Option<&'static str> {
-    let at = |line: u32| lines[(line - 1) as usize];
-    phrase_unit(header)
-        .or_else(|| scope.heading.and_then(|h| phrase_unit(at(h))))
-        .or_else(|| scope.own.iter().find_map(|&l| phrase_unit(at(l))))
-        .or_else(|| scope.parent.iter().find_map(|&l| phrase_unit(at(l))))
+fn inherited_unit(
+    lines: &[&str],
+    scope: &Scope,
+    budget: &ScanBudget<'_>,
+) -> Option<Option<&'static str>> {
+    let context = scope
+        .heading
+        .into_iter()
+        .chain(scope.own.iter().copied())
+        .chain(scope.parent.iter().copied());
+    for item in budget.iter(context) {
+        if let Some(unit) = phrase_unit(lines[(item.ok()? - 1) as usize]) {
+            return Some(Some(unit));
+        }
+    }
+    Some(None)
 }
 
 fn conditions(
@@ -459,7 +530,8 @@ fn conditions(
     table: &Table,
     row_line: u32,
     header: &str,
-) -> Conditions {
+    budget: &ScanBudget<'_>,
+) -> Option<Conditions> {
     let at = |line: u32| lines[(line - 1) as usize];
     let prose = |line: u32| !at(line).trim_start().starts_with('|');
     let own: Vec<u32> = scope
@@ -477,10 +549,6 @@ fn conditions(
                 .find_map(|&l| denominator(at(l), false).map(|d| (d, l)))
         })
         .or_else(|| {
-            (header == "Mean" && own.iter().any(|&l| at(l).contains("BenchmarkDotNet")))
-                .then_some((Denominator::Call, table.header))
-        })
-        .or_else(|| {
             parent
                 .iter()
                 .find_map(|&l| denominator(at(l), true).map(|d| (d, l)))
@@ -495,22 +563,34 @@ fn conditions(
             .find_map(|&l| find(at(l)).map(|text| Token { text, line: l }))
     };
     found.period = first(&|text| period(text));
-    found.revision = numbers(header)
-        .into_iter()
-        .find(|n| version(n))
+    found.revision = run_column(header)
+        .map(|(_, revision)| revision)
         .map(|v| Token {
             text: v.to_owned(),
             line: table.header,
         })
         .or_else(|| {
             scope.heading.and_then(|h| {
-                words(at(h))
-                    .into_iter()
-                    .find(|w| version(w))
-                    .map(|v| Token {
-                        text: v.trim_end_matches('.').to_owned(),
-                        line: h,
+                let heading = words(at(h));
+                let witnessed = heading
+                    .windows(2)
+                    .filter_map(|pair| {
+                        if matches!(pair[0].as_str(), "revision" | "release") && version(&pair[1]) {
+                            Some(&pair[1])
+                        } else if pair[1] == "run"
+                            && version(&pair[0])
+                            && !heading.iter().any(|word| word == ".NET")
+                        {
+                            Some(&pair[0])
+                        } else {
+                            None
+                        }
                     })
+                    .collect::<BTreeSet<_>>();
+                (witnessed.len() == 1).then(|| Token {
+                    text: witnessed.first().unwrap().trim_end_matches('.').to_owned(),
+                    line: h,
+                })
             })
         });
     found.runtime = runtime(header)
@@ -524,7 +604,17 @@ fn conditions(
                 line: row_line,
             })
         });
-    for &l in own.iter().chain(parent.iter()) {
+    let mut cache_states = BTreeMap::new();
+    for (line, text) in [(table.header, header), (row_line, at(row_line))] {
+        for state in cache(text) {
+            cache_states.entry(state).or_insert(line);
+        }
+    }
+    for item in budget.iter(own.iter().chain(parent.iter())) {
+        let &l = item.ok()?;
+        for state in cache(at(l)) {
+            cache_states.entry(state).or_insert(l);
+        }
         for (tool, ver) in toolchain(at(l)) {
             found
                 .toolchain
@@ -533,11 +623,11 @@ fn conditions(
         }
     }
     found.hardware = first(&|text| hardware(text));
-    found.cache = own
-        .iter()
-        .chain(parent.iter())
-        .find_map(|&l| cache(at(l)).map(|c| (c, l)));
-    found
+    if cache_states.len() > 1 {
+        return None;
+    }
+    found.cache = cache_states.into_iter().next();
+    Some(found)
 }
 
 struct Document {
@@ -563,23 +653,43 @@ fn locate(
         let (headings, tables) = &outlines[d];
         for (t, table) in tables.iter().enumerate() {
             let header_cells = split_row(lines[(table.header - 1) as usize]);
-            let scope = scope_of(headings, table);
+            let mut label_columns = header_cells
+                .iter()
+                .enumerate()
+                .filter_map(|(column, name)| {
+                    matches!(*name, "Benchmark" | "Method").then_some(column)
+                });
+            let Some(label_column) = label_columns.next() else {
+                continue;
+            };
+            if label_columns.next().is_some() {
+                continue;
+            }
+            let scope = scope_of(headings, table)?;
+            let inherited = inherited_unit(&lines, &scope, budget)?;
             for entry in budget.iter(&table.rows) {
                 let row_line = *entry.ok()?;
-                let cells = split_row(lines[(row_line - 1) as usize]);
-                if !cells.contains(&row) {
+                if !document.observed.contains(&row_line) {
                     continue;
                 }
-                for (c, cell) in cells.iter().enumerate() {
+                let cells = split_row(lines[(row_line - 1) as usize]);
+                if cells.len() != header_cells.len()
+                    || cells.get(label_column).copied() != Some(row)
+                {
+                    continue;
+                }
+                for item in budget.iter(cells.iter().zip(&header_cells).enumerate()) {
+                    let (c, (cell, header)) = item.ok()?;
+                    if *header != "Mean" && run_column(header).is_none() {
+                        continue;
+                    }
                     let Some((value, cell_unit)) = cell_number(cell) else {
                         continue;
                     };
                     if !same_number(&value, number) {
                         continue;
                     }
-                    budget.charge_matches(1).ok()?;
-                    let header = header_cells.get(c).copied().unwrap_or("");
-                    let stated = cell_unit.or_else(|| table_unit(&lines, &scope, header));
+                    let stated = cell_unit.or_else(|| phrase_unit(header)).or(inherited);
                     if stated != Some(unit) {
                         continue;
                     }
@@ -598,15 +708,19 @@ fn locate(
         return None;
     };
     let document = &documents[d];
-    if !document.observed.contains(&row_line) {
-        return None;
-    }
     let lines: Vec<&str> = document.text.split('\n').collect();
     let (headings, tables) = &outlines[d];
     let table = &tables[t];
     let header_cells = split_row(lines[(table.header - 1) as usize]);
     let header = header_cells.get(column).copied().unwrap_or("");
-    let conditions = conditions(&lines, &scope_of(headings, table), table, row_line, header);
+    let conditions = conditions(
+        &lines,
+        &scope_of(headings, table)?,
+        table,
+        row_line,
+        header,
+        budget,
+    )?;
     Some(Located {
         path: document.path.clone(),
         line: row_line,
@@ -645,7 +759,15 @@ fn resolve(
         let (path, observed) = entry.ok()?;
         let text = evidence.load(path).ok()??;
         budget.charge_bytes(text.len()).ok()?;
-        if text.split('\n').count() > MAX_LINES {
+        if text.split('\n').count() > MAX_LINES
+            || text.contains("<!--")
+            || text.contains("-->")
+            || text
+                .trim_start_matches('\u{feff}')
+                .lines()
+                .next()
+                .is_some_and(|line| line.trim() == "---")
+        {
             return None;
         }
         let observed = generated::observed_lines(&text, &observed)?;
@@ -774,7 +896,9 @@ fn decimal(value: f64) -> String {
 /// One condition's verdict and its rendering into `out`.
 type Piece = Box<dyn Fn(&mut Renderer) -> Option<()>>;
 
-fn condition_rows(x: &Conditions, y: &Conditions) -> Vec<(Verdict, Piece)> {
+fn condition_rows(a: &Located, b: &Located) -> Vec<(Verdict, Piece)> {
+    let (x, y) = (&a.conditions, &b.conditions);
+    let same_document = a.path == b.path;
     let mut rows: Vec<(Verdict, Piece)> = Vec::new();
     // Denominator.
     match (x.denominator, y.denominator) {
@@ -802,7 +926,9 @@ fn condition_rows(x: &Conditions, y: &Conditions) -> Vec<(Verdict, Piece)> {
     }
     // Period: "same day" matches only its own line.
     match (x.period.clone(), y.period.clone()) {
-        (Some(a), Some(b)) if a.text == b.text && (a.text != "same day" || a.line == b.line) => {
+        (Some(a), Some(b))
+            if a.text == b.text && (a.text != "same day" || same_document && a.line == b.line) =>
+        {
             rows.push((
                 Verdict::Same,
                 Box::new(move |r| {
@@ -1001,7 +1127,7 @@ fn render_pair(
     }
     r.literal(".\n  Same: unit ")?;
     r.literal(unit_text(ua))?;
-    let rows = condition_rows(&a.conditions, &b.conditions);
+    let rows = condition_rows(a, b);
     for (verdict, title) in [
         (Verdict::Same, ""),
         (Verdict::Differs, "\n  Differs: "),

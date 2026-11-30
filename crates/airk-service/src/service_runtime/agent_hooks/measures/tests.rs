@@ -40,7 +40,7 @@ Measured with BenchmarkDotNet 0.20.1 on the same day: Intel Xeon W-3375, .NET SD
 BenchmarkDotNet v0.19.0, Linux
 Intel Xeon W-3375 56-Cores
 .NET SDK 10.0.300
-Host SECRET_N25_CANARY sk_live_0000
+Host SECRET_N25_CANARY sk_live_0000. Means are microseconds per call.
 
 | Type | Method | Runtime | Mean |
 |----- |------- |-------- |-----:|
@@ -204,6 +204,108 @@ fn measures_cells_need_the_named_row_and_the_prompt_unit() {
     // Mixed units in one pair are not compared.
     let mixed = scope("Compare the `GammaOpen` 210 us and 260 ms connection benchmark results.");
     assert_eq!(compare(root.path(), &mixed, &whole(), 1_600), None);
+}
+
+#[test]
+fn measures_require_the_identity_and_value_columns() {
+    let root = tree();
+    let request = scope("Compare the `Probe` 10 ms and 20 ms benchmark results.");
+    for table in [
+        "| Benchmark | Compared with | Mean | Mean |\n|---|---|---|---|\n| Other | Probe | 10 ms | 20 ms |",
+        "| Benchmark | Mean | Error | StdDev |\n|---|---|---|---|\n| Probe | 15 ms | 10 ms | 20 ms |",
+        "| Benchmark | .NET 8.0.11 | .NET 8.0.12 |\n|---|---|---|\n| Probe | 10 ms | 20 ms |",
+        "| Benchmark | Mean |\n|---|---|\n| Probe | 1,0 ms |\n| Probe | 20 ms |",
+    ] {
+        let view = format!("# Timings\n\n{table}\n");
+        put(root.path(), DOC, &view);
+        let read = observed(DOC, &view, 1, view.lines().count() as u32);
+        assert!(
+            compare(root.path(), &request, &[read], 1_600).is_none(),
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn measures_refuse_inert_tables_and_uncertain_front_matter() {
+    let root = tree();
+    let request = scope("Compare the `Probe` 10 ms and 20 ms benchmark results.");
+    let table = "| Benchmark | Mean |\n|---|---|\n| Probe | 10 ms |\n| Probe | 20 ms |";
+    for view in [
+        format!("# Timings\n\n<!--\n{table}\n-->\n"),
+        format!("# Timings\n\n```md\n{table}\n```\n"),
+        format!("---\naudience: \"internal\"\n---\n\n{table}\n"),
+    ] {
+        put(root.path(), DOC, &view);
+        let read = observed(DOC, &view, 1, view.lines().count() as u32);
+        assert!(
+            compare(root.path(), &request, &[read], 1_600).is_none(),
+            "{view}"
+        );
+    }
+}
+
+#[test]
+fn measures_do_not_infer_a_denominator_or_quote_unrecognized_hardware() {
+    let root = tree();
+    let view = "# Notes\n\n## Results\n\n```text\nBenchmarkDotNet v0.19.0\nAMD internal run code 42\n| Method | Mean |\n|---|---|\n| Probe | 10 ms |\n| Probe | 20 ms |\n```\n";
+    put(root.path(), DOC, view);
+    let read = observed(DOC, view, 1, 12);
+    let request = scope("Compare the `Probe` 10 ms and 20 ms benchmark results.");
+    let result = compare(root.path(), &request, &[read], 1_600).unwrap();
+    assert!(
+        result.contains("Not stated on both sides: denominator"),
+        "{result}"
+    );
+    assert!(!result.contains("internal run code"), "{result}");
+}
+
+#[test]
+fn measures_do_not_use_a_shared_scope_to_hide_conflicting_cache_states() {
+    let root = tree();
+    let view = PERF
+        .replace(
+            "| GammaOpen | 210 | 260 |",
+            "| GammaOpen | 210 | 260 |\n| GammaOpen | 225 | 275 |",
+        )
+        .replace(
+            "| Benchmark | .NET 9 3.1.4 | .NET 9 3.2.0 |",
+            "| Benchmark | .NET 9 3.1.4 cold | .NET 9 3.2.0 warm |",
+        );
+    put(root.path(), DOC, &view);
+    let read = observed(DOC, &view, 1, view.lines().count() as u32);
+    let request = scope("Compare the `GammaOpen` 210 us and 260 us benchmark results.");
+    assert!(compare(root.path(), &request, &[read], 1_600).is_none());
+}
+
+#[test]
+fn same_day_conditions_are_scoped_to_the_verified_file() {
+    let root = tree();
+    let left = "# Notes\n\n## Benchmarks\n\nBoth variants ran the same day. Means are milliseconds per call.\n\n### Warm\n\n| Benchmark | .NET 8 1.0.0 |\n|---|---|\n| Probe | 10 |\n";
+    let right = left.replace("1.0.0", "2.0.0").replace("| 10 |", "| 20 |");
+    put(root.path(), DOC, left);
+    put(root.path(), OTHER, &right);
+    let read = [observed(DOC, left, 1, 11), observed(OTHER, &right, 1, 11)];
+    let request = scope("Compare the `Probe` 10 ms and 20 ms benchmark results.");
+    let result = compare(root.path(), &request, &read, 1_600).unwrap();
+    assert!(
+        result.contains("period same day (line 5) / same day (line 5)"),
+        "{result}"
+    );
+    assert!(!result.contains("period same day;"), "{result}");
+}
+
+#[test]
+fn measures_refuse_inherited_context_past_the_scan_limit() {
+    let root = tree();
+    let view = format!(
+        "## Benchmarks\n{}| Benchmark | .NET 8 1.0.0 | .NET 8 2.0.0 |\n|---|---|---|\n| Probe | 10 | 20 |\n",
+        "Means are milliseconds per call.\n".repeat(MAX_CONTEXT_LINES + 1),
+    );
+    put(root.path(), DOC, &view);
+    let read = observed(DOC, &view, 1, view.lines().count() as u32);
+    let request = scope("Compare the `Probe` 10 ms and 20 ms benchmark results.");
+    assert!(compare(root.path(), &request, &[read], 1_600).is_none());
 }
 
 #[test]
