@@ -765,3 +765,13 @@ The coordinator checked the `platform_api.rs` default. Report: `artifacts/bearin
 The coordinator found the `_sqlx_migrations` warning in the guide. Report: `artifacts/bearing/returns/N13-fixture-copilot-1.report.md` (`ED762696…`).
 
 **Dispatch — C5-fixture-copilot-1.** Copilot, dispatch `ctx_64a7a7445fd1`. Persisted-data fixture: decoder, supported old fixture with its test and policy, a planned field change done naively and safely, and a retired-format control.
+
+**C5-fixture-copilot-1 returned → verified.** ServiceWire v1 DateTime text frame (`0x14`, `ReceiveParameters`/`ReadDateTimeText` in `ParameterTransferHelper.cs:406-450`).
+
+- **Golden pin:** `WireFormatGoldenTests.cs:74-89`.
+- **Policy:** the 6.x byte-identical rule in `docs/wire-protocol.md:90`.
+- **Change:** the naive version moves to `ToBinary`; the safe version is a v2-only path.
+- **Retired control:** the BinaryFormatter-era payload (`README.md:180-185`).
+- **Gap for the implementer:** the goldens check only the encoder's bytes, and no test decodes old DateTime text.
+
+The coordinator checked the decoder citation. Report: `artifacts/bearing/returns/C5-fixture-copilot-1.report.md` (`353A6CAE…`).
