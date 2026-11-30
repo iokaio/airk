@@ -671,7 +671,7 @@ The coordinator checked the exception lines. Report: `artifacts/bearing/returns/
 - **Comparable pair:** NpConn on .NET 8, 328 us at 6.0.1 against 451 us at 7.0.0. Same suite, machine and day, so it is a real setup regression.
 - **Other repositories:** munarium and askthefiles have no committed paired results.
 
-The coordinator checked `performance.md:37` (NpConn row) and `:129` (15.86 us). Report: `artifacts/bearing/returns/N25-fixture-claude-1.report.md` (`E3B0C442…`). Grok seals the key; the Claude seats cannot.
+The coordinator checked `performance.md:37` (NpConn row) and `:129` (15.86 us). Report: `artifacts/bearing/returns/N25-fixture-claude-1.report.md` (`720841EF…`). Grok seals the key; the Claude seats cannot.
 
 **Returns verified:**
 
@@ -954,6 +954,6 @@ The coordinator checked the match and confirmed the setting is absent at v1.4.0.
 
 A careless review would rely on these redactions, but none applies to this path: response-only token redaction, envelope-only gRPC rows, content-free MCP rows, and the over-cap hash summary.
 
-The coordinator checked `interactions.rs:15-23`, runbook line 86 and the dev-guide claim. Report: `artifacts/bearing/returns/N5-fixture-claude-1.report.md` (`E3B0C442…`).
+The coordinator checked `interactions.rs:15-23`, runbook line 86 and the dev-guide claim. Report: `artifacts/bearing/returns/N5-fixture-claude-1.report.md` (`720841EF…`).
 
 **Munarium defect reported to the user; not fixed here.** munarium is outside Bearing's edit scope. The finding is reported to the user and is unconfirmed by execution.
