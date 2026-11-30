@@ -1798,3 +1798,42 @@ All of these passed coordinator review: generic recognizers with no fixture lite
 | `N35-impl-copilot-1` | Copilot | A50 |
 | `N16-impl-codex4-1` | Codex4 | A51 |
 | `N25-impl-claude2-1` | Claude2 | A52 |
+
+**Coordinator resume point** (user away for about 8 hours from this entry; the instruction was "Keep going").
+
+**State:**
+- `feat/bearing` has 11 cases merged. The integration train (Codex5, `ctx_08ef4035cba2`) holds 14 reviewed inputs:
+  - merged on its branch: N1, N33, N34;
+  - pending: C7, C5, N11, C8, N10, N27, N3, N30, N13, N23, C4.
+- Claude-worker code awaiting Codex review:
+
+  | Case | Commit | Reviewer |
+  | --- | --- | --- |
+  | N26 | `78bb50f2` | Codex3 |
+  | N5 | `6377f6f0` | Codex2 |
+  | N40 | Claude3's commit | Codex |
+  | N38 | `30ac1f7d` | Codex4, after N16 |
+
+- In progress:
+
+  | Case | Seat |
+  | --- | --- |
+  | N16 | Codex4 |
+  | N21 | Grok |
+  | N22 | Grok2 |
+  | N25 | Claude2 |
+  | N29 | Copilot2 |
+  | N35 | Copilot |
+  | N37 | Claude3 |
+  | N39 | Claude worker |
+
+- Not started: C1, C10, N2, N4, N7, N9, N14, N15, N18, N24, N28, N31, N36, N41, N42. (N37 and N39 are now in progress.)
+
+**Next actions, in order:**
+1. Review each train report, then cherry-pick its commits onto `feat/bearing` after a coordinator native check.
+2. Send Codex-reviewed Claude commits to the train.
+3. Assign the remaining cases to free seats, respecting the sealing rule. The history-group cases C10 and N7 go to Codex3.
+4. When the in-flight queue drains, dispatch the cross-case hardening change (design: `artifacts/bearing/returns/crosscase-design-codex3-1.report.md`) as one change.
+5. Then plan replay grading against the sealed keys.
+
+Push, PR and paid studies stay unstarted until the code wave and grading are done.
