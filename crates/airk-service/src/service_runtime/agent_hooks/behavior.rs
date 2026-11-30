@@ -256,7 +256,8 @@ fn unbound_compose(
         let (path, observed) = item.ok()?;
         let content = files.load(path).ok()??;
         scan.charge_bytes(content.len()).ok()?;
-        let possible = configuration::environment_locations(path, &content, setting).ok();
+        let possible = configuration::environment_locations(path, &content, setting, scan).ok();
+        scan.checkpoint().ok()?;
         for line in scan.iter(content.split('\n').enumerate()) {
             let (i, text) = line.ok()?;
             let number = u32::try_from(i + 1).ok()?;

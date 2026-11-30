@@ -535,3 +535,29 @@ fn rendered_results_contain_only_allowed_values_and_locations() {
         assert!(!rendered.contains("/run/example/config"), "{rendered}");
     }
 }
+
+#[test]
+fn environment_locations_stops_with_the_callers_scan() {
+    use crate::service_runtime::agent_hooks::budget::{ScanBudget, ScanLimits, StopToken};
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let content = "services:\n  web:\n    environment:\n      QUEUE_MODE: buffered\n";
+    let cancelled = AtomicBool::new(false);
+    let scan = ScanBudget::new(
+        StopToken::new(&cancelled, None),
+        ScanLimits {
+            matches: 4096,
+            bytes: 4096,
+        },
+    );
+
+    assert_eq!(
+        environment_locations("compose.yaml", content, "QUEUE_MODE", &scan),
+        Ok(vec![4])
+    );
+    cancelled.store(true, Ordering::Relaxed);
+    assert_eq!(
+        environment_locations("compose.yaml", content, "QUEUE_MODE", &scan),
+        Err(Blocker::TotalLimit.name())
+    );
+}

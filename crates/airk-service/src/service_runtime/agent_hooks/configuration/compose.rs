@@ -3,11 +3,8 @@ use super::{
     Blocker, Document, Evidence, KEY, Launch, Layer, Location, Presence, Provider, SELECTOR,
     unknown_layer,
 };
-use crate::service_runtime::agent_hooks::budget::{ScanBudget, ScanLimits, StopToken};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    sync::atomic::AtomicBool,
-};
+use crate::service_runtime::agent_hooks::budget::ScanBudget;
+use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Clone, Copy)]
 struct Row<'a> {
@@ -372,15 +369,8 @@ pub(in crate::service_runtime::agent_hooks) fn environment_locations(
     path: &str,
     text: &str,
     setting: &str,
+    scan: &ScanBudget<'_>,
 ) -> Result<Vec<u32>, &'static str> {
-    let cancel = AtomicBool::new(false);
-    let scan = ScanBudget::new(
-        StopToken::new(&cancel, None),
-        ScanLimits {
-            matches: 16 * 1024,
-            bytes: 128 * 1024,
-        },
-    );
     fn inspect(
         path: &str,
         text: &str,
@@ -389,27 +379,30 @@ pub(in crate::service_runtime::agent_hooks) fn environment_locations(
     ) -> Result<Vec<u32>, Blocker> {
         let root = rows(text, scan)?;
         let mut locations = Vec::new();
-        for field in mapping(&root, scan)? {
+        for field in scan.iter(mapping(&root, scan)?) {
+            let field = field.map_err(|_| Blocker::TotalLimit)?;
             if matches!(field.name.as_str(), "include" | "extends") {
                 return Err(Blocker::ExternalCompose);
             }
             if field.name != "services" {
                 continue;
             }
-            for service in mapping(block(&field, scan)?, scan)? {
-                for field in mapping(block(&service, scan)?, scan)? {
+            for service in scan.iter(mapping(block(&field, scan)?, scan)?) {
+                let service = service.map_err(|_| Blocker::TotalLimit)?;
+                for field in scan.iter(mapping(block(&service, scan)?, scan)?) {
+                    let field = field.map_err(|_| Blocker::TotalLimit)?;
                     match field.name.as_str() {
                         "extends" | "include" => return Err(Blocker::ExternalCompose),
                         "env_file" => return Err(Blocker::EnvFile),
                         "environment" => {
-                            for variable in environment(
+                            let variables = environment(
                                 path,
                                 &field,
                                 |key| key.eq_ignore_ascii_case(setting),
                                 scan,
-                            )?
-                            .values()
-                            {
+                            )?;
+                            for variable in scan.iter(variables.values()) {
+                                let variable = variable.map_err(|_| Blocker::TotalLimit)?;
                                 locations.push(
                                     u32::try_from(variable.at.line)
                                         .map_err(|_| Blocker::SourceLocation)?,
@@ -423,7 +416,7 @@ pub(in crate::service_runtime::agent_hooks) fn environment_locations(
         }
         Ok(locations)
     }
-    inspect(path, text, setting, &scan).map_err(Blocker::name)
+    inspect(path, text, setting, scan).map_err(Blocker::name)
 }
 
 #[derive(Default)]
