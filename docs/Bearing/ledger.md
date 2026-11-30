@@ -1921,3 +1921,11 @@ C2 and C3 migrate as the reference adopters. All the queued attempt-2 reworks ar
 **No push has happened.** `feat/bearing` is local only, ahead of origin, so nothing regressed is published.
 
 **Public fixtures regenerated (Codex4)** for N21, N22, N24 and N36, from the pinned source. They are stored as a standalone public file: `artifacts/bearing/returns/N21-N22-N24-N36-public-v2.md` (`E2FAD940`). N22 now records the exact WARN records emitted. N24 maps attempts to generations. N36 states the limits of native grouping. These replace the implementer-composed replay rows during each case's rework. The grading prerequisite in the fidelity-gap entry is met.
+
+**Keys sealed: `keys-grok-6`** (Grok). Three held-out controls each for C1, N28, N2-receipt and N2-mock-boundary, from munarium `9948345d` and `afb0c8d5`, with offline `cargo test` receipts taken in removed archive copies. The first worker_done carried only a summary, so the full arrays were requested again. They are stored in `artifacts/bearing/sealed/keys-grok-6.report.md` (`58AAC6D1`) and in the session copy `grok-chat-history-keys-grok-6.jsonl`.
+
+**Public fixtures** for C1, N28 and the N2 receipt and mock-boundary subsets were written by the Claude worker: `artifacts/bearing/returns/C1-N28-N2-fixture-claude-1.report.md` (`7DFEF233`).
+
+**Finding (real hazard, independently reproduced by the fixture author and the key sealer):** when a shared `CARGO_TARGET_DIR` is used across two candidates, the older candidate's `cargo test` reuses the newer candidate's test binary in about 0.35–0.38 s, with no compile and a normal "4 passed" summary. A receipt must bind to the executable's identity, not just its filename. This feeds the N28 design and the 1A receipt follow-ups.
+
+**Fixture and key coverage:** every one of the 52 cases now has a public fixture and a sealed key. The exceptions are the four Grok-fixture cases, whose public text was regenerated as `N21-N22-N24-N36-public-v2`.

@@ -156,6 +156,8 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N27 | `N27-fixture-copilot-1` (Copilot) | `keys-grok-5` (Grok) | munarium | Ready for implementation |
 | C10 | `C10-N7-fixture-copilot-1` (Copilot) | `keys-grok-5` (Grok) | munarium | Ready for implementation |
 | N7 | `C10-N7-fixture-copilot-1` (Copilot) | `keys-grok-5` (Grok) | munarium | Ready for implementation |
+| C1 | `C1-N28-N2-fixture-claude-1` (Claude worker) | `keys-grok-6` (Grok) | munarium | Ready (the receipt path is integrated; replay wiring is pending) |
+| N28 | `C1-N28-N2-fixture-claude-1` (Claude worker) | `keys-grok-6` (Grok) | munarium | Ready (the receipt path is integrated; replay wiring is pending) |
 | N29 | `N29-fixture-copilot-1` (Copilot) | `keys-grok-3` (Grok) | munarium | Ready for implementation |
 | N30 | `N30-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
 | N31 | `N31-fixture-copilot-1` (Copilot) | `keys-grok-2` (Grok) | munarium | Ready for implementation |
