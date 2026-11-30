@@ -357,13 +357,6 @@ impl<'a> Store<'a> {
             .transpose()
     }
 
-    pub(super) fn source(&mut self, path: &str) -> Result<Option<Vec<u8>>> {
-        self.tick()?;
-        file(&self.root, path, false)?
-            .map(|f| self.read(f, MAX_METADATA))
-            .transpose()
-    }
-
     fn commit_tree(&mut self, commit: Id) -> Result<Id> {
         let commit = self.object(commit, &mut Vec::new())?;
         if commit.kind != Kind::Commit {

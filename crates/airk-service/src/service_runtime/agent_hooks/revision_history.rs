@@ -18,10 +18,7 @@ pub(super) use handoff::after_read as handoff_after_read;
 pub(super) use readiness::after_read as readiness_after_read;
 pub(super) use release_notes::after_read as release_notes_after_read;
 pub(super) use store::VerifiedCommitId;
-use std::{
-    path::{Path, PathBuf},
-    time::Duration,
-};
+use std::{path::Path, time::Duration};
 use tokio::time::Instant;
 pub(super) use tutorial::after_read as tutorial_after_read;
 
