@@ -851,3 +851,16 @@ The native target is back with the coordinator.
 The coordinator confirmed the field is absent at `v1.4.0` and present at the pin. Report: `artifacts/bearing/returns/N11-fixture-copilot-1.report.md` (`E21BD6AF…`).
 
 **Authorizations (user).** The coordinator asked whether it needed anything and listed three upcoming items: installing a Bearing build on this machine for 0D/0E, pushing and opening a PR, and the paid studies. The user replied: "You are certainly authorized to do all three when you're ready." Recorded in the current assignment, the parallel guide's changes table and the register's study table. Merging remains unauthorized. The patch version bump is reminded before the PR.
+
+**Dispatches after C2 landed.** The hook-path work is split so the two packets never edit the same files:
+
+- **Codex2, C3 wiring:** `prompt.rs` intent, the `settings.rs` switch (default off, included in the digest), the `agent_hooks.rs` call, and contract A17.
+- **Codex, receipt part 2a:** the `hook.rs` `command_result` field, the I1 capability read and `airkctl` adapter extraction, with no service delivery.
+- **Receipt part 2b (service cache and delivery):** follows C3.
+
+| Packet | Dispatch | Packet SHA-256 |
+| --- | --- | --- |
+| C3-wire-codex2-1 | `ctx_f6bb318d6c78` | `85B7D758…` |
+| 1A-adapter-codex-1 | `ctx_8ce60939b92d` | `A046EE68…` |
+| N33-fixture-copilot-1 | `ctx_b87e8da9daed` | `4D0599E9…` |
+| N40-fixture-claude-1 | `ctx_86c653af09b4` | `6624C4E5…` |
