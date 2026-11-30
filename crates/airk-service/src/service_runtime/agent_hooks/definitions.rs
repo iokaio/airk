@@ -232,7 +232,8 @@ fn sentence_site(body: &str, term: &str) -> bool {
     content("is ") || content("means ") || (content("are ") && rest.contains(" only when"))
 }
 
-fn is_site(body: &str, term: &str) -> bool {
+/// Match one caller-validated definition line using the A27 forms.
+pub(super) fn is_site(body: &str, term: &str) -> bool {
     if body.starts_with('|') {
         return table_site(body, term);
     }
@@ -690,9 +691,9 @@ pub(super) fn statuses_within(
     Some((markers, found.open))
 }
 
-/// The definition-site lines of a lowercase `term` in a document, outside code fences. Sibling
-/// fact readers (decision A31) reuse this reader instead of keeping their own.
-pub(super) fn sites(text: &str, term: &str) -> Vec<u32> {
+/// The definition-site lines of a lowercase `term` in a checked fixture.
+#[cfg(test)]
+fn sites(text: &str, term: &str) -> Vec<u32> {
     scan(text, term).sites
 }
 

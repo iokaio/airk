@@ -3,39 +3,40 @@
 //!
 //! After an explicit `edit_prose` request that names exactly one Markdown file, and a completed
 //! read of a contiguous, verified range of that file, the lines the read returned are the span about
-//! to be edited. Four kinds of item are found inside it, mechanically, outside code fences, inline
-//! code spans and HTML comments: defined terms (a backticked name with exactly one definition site
+//! to be edited. The shared Markdown reader separates live prose from inert markup and code.
+//! Four kinds of item are found mechanically: defined terms (a backticked name with exactly one definition site
 //! of the shared N19 reader, or a table row that lists it as a value, in the same document or, when
 //! it has none there, in the one of at most four index-returned Markdown documents that defines it),
-//! exception clauses (a closed list of cue phrases), placeholders (a closed set of token shapes) and
-//! capitalized normative keywords.
+//! exception clauses, placeholders and capitalized normative keywords. Only term names and
+//! placeholder operands are read from same-line inline code.
 //!
 //! Output is built only from validated tokens and citations; it names the kind, `path:line` and the
 //! term, token or cue itself, then asks that these are kept. It never quotes clause text. The method
-//! is narrow and refuses: a term with several definition sites, a truncated or failed search, a span
-//! that is not one verified, bounded range, an over-bound line or item count, or any unreadable,
-//! stale or over-bound file delivers nothing.
+//! is narrow: an incomplete search or competing sites supply no definition. An unverified range,
+//! an unavailable candidate file or a scan past the configured bounds delivers nothing.
 
 use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
-use super::definitions::{has_term, sites};
+use super::definitions::{block_text, has_term, heading, is_site};
 use super::evidence::{Evidence, ReadLimits};
 use super::proposals::find;
 use super::render::{
     CitationStyle, FactText, Guarded, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
 };
+use super::search::{SearchCompleteness, classify, decode_reply};
+use super::text::{OperandKind, TextFormat, span_range, structural_spans};
 use super::{Context, HookReason, HookReply, admit_after_read, generated};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
 use airk_core::agent_assist::{hook::Observation, secret_marker, settings::AssistSettings};
 use airk_core::identity::framed_digest;
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Range;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::time::Instant;
 
 const MAX_SPAN_LINES: usize = 400;
-const MAX_LINE_BYTES: usize = 4096;
 const LINE_CAP: usize = 8;
 const ITEM_CAP: usize = 48;
 const MAX_ITEMS: usize = 12;
@@ -89,105 +90,6 @@ struct Item {
     kind: Kind,
 }
 
-/// The pieces of a line, each with whether it lies inside an inline code span. A span opens with a
-/// run of backticks and closes at the next run of exactly that length; an unmatched run is text.
-fn pieces(line: &str) -> Vec<(&str, bool)> {
-    let bytes = line.as_bytes();
-    let mut out = Vec::new();
-    let (mut at, mut start) = (0, 0);
-    while at < bytes.len() {
-        if bytes[at] != b'`' {
-            at += 1;
-            continue;
-        }
-        let open = at;
-        while at < bytes.len() && bytes[at] == b'`' {
-            at += 1;
-        }
-        let run = at - open;
-        let mut scan = at;
-        let mut close = None;
-        while scan < bytes.len() {
-            if bytes[scan] != b'`' {
-                scan += 1;
-                continue;
-            }
-            let from = scan;
-            while scan < bytes.len() && bytes[scan] == b'`' {
-                scan += 1;
-            }
-            if scan - from == run {
-                close = Some((from, scan));
-                break;
-            }
-        }
-        if let Some((from, after)) = close {
-            out.push((&line[start..open], false));
-            out.push((&line[open + run..from], true));
-            start = after;
-            at = after;
-        }
-    }
-    out.push((&line[start..], false));
-    out
-}
-
-fn outside(line: &str) -> String {
-    pieces(line)
-        .into_iter()
-        .filter(|(_, inside)| !inside)
-        .map(|(text, _)| text)
-        .collect::<Vec<_>>()
-        .join(" ")
-}
-
-fn inside(line: &str) -> Vec<&str> {
-    pieces(line)
-        .into_iter()
-        .filter(|(_, inside)| *inside)
-        .map(|(text, _)| text.trim())
-        .collect()
-}
-
-/// Lines that are inert: fenced code blocks (by fence character and length) and HTML comments.
-fn inert_lines(text: &str, budget: &ScanBudget<'_>) -> Option<Vec<bool>> {
-    let mut out = Vec::new();
-    let mut fence: Option<(u8, usize)> = None;
-    let mut comment = false;
-    for item in budget.iter(text.lines()) {
-        let line = item.ok()?;
-        let trimmed = line.trim_start();
-        let wide = line.starts_with('\t') || line.len() - trimmed.len() >= 4;
-        if let Some((mark, length)) = fence {
-            let run = trimmed.bytes().take_while(|b| *b == mark).count();
-            out.push(true);
-            if !wide && run >= length && trimmed[run..].trim().is_empty() {
-                fence = None;
-            }
-            continue;
-        }
-        if comment {
-            out.push(true);
-            comment = !line.contains("-->");
-            continue;
-        }
-        let ticks = trimmed.bytes().take_while(|b| *b == b'`').count();
-        let tildes = trimmed.bytes().take_while(|b| *b == b'~').count();
-        if !wide && ((ticks >= 3 && !trimmed[ticks..].contains('`')) || tildes >= 3) {
-            fence = Some(if ticks >= 3 { (b'`', ticks) } else { (b'~', tildes) });
-            out.push(true);
-            continue;
-        }
-        if trimmed.starts_with("<!--") {
-            out.push(true);
-            comment = !trimmed.contains("-->");
-            continue;
-        }
-        out.push(false);
-    }
-    Some(out)
-}
-
 fn token_chars(name: &str) -> bool {
     (1..=32).contains(&name.len())
         && !secret_marker(name)
@@ -211,9 +113,11 @@ fn delimited(
     close: &str,
     make: fn(String) -> Placeholder,
     found: &mut Vec<Placeholder>,
+    budget: &ScanBudget<'_>,
 ) -> Option<()> {
     let mut rest = line;
     while let Some(start) = rest.find(open) {
+        budget.charge_matches(1).ok()?;
         let after = &rest[start + open.len()..];
         let Some(end) = after.find(close) else { break };
         let name = after[..end].trim();
@@ -227,10 +131,16 @@ fn delimited(
 
 /// Angle placeholders: `<NAME>` in capitals anywhere, and a lowercase `<name>` only inside code
 /// and not as a generic argument or an HTML tag.
-fn angled(segment: &str, code: bool, found: &mut Vec<Placeholder>) -> Option<()> {
+fn angled(
+    segment: &str,
+    code: bool,
+    found: &mut Vec<Placeholder>,
+    budget: &ScanBudget<'_>,
+) -> Option<()> {
     let bytes = segment.as_bytes();
     let mut at = 0;
     while let Some(open) = segment[at..].find('<') {
+        budget.charge_matches(1).ok()?;
         let start = at + open;
         at = start + 1;
         let Some(len) = segment[start + 1..].find('>') else { break };
@@ -251,53 +161,54 @@ fn angled(segment: &str, code: bool, found: &mut Vec<Placeholder>) -> Option<()>
     Some(())
 }
 
-/// The placeholders of one line. A line with more than `LINE_CAP` of them is refused.
-fn placeholders(line: &str) -> Option<Vec<Placeholder>> {
-    let mut found = Vec::new();
-    let parts = pieces(line);
-    let plain = parts
-        .iter()
-        .filter(|(_, inside)| !inside)
-        .map(|(text, _)| *text)
-        .collect::<Vec<_>>()
-        .join(" ");
-    delimited(&plain, "{{", "}}", Placeholder::Braces, &mut found)?;
-    delimited(&plain, "${", "}", Placeholder::Shell, &mut found)?;
-    for (text, in_code) in &parts {
-        if *in_code {
-            delimited(text, "{{", "}}", Placeholder::Braces, &mut found)?;
-            delimited(text, "${", "}", Placeholder::Shell, &mut found)?;
-        }
-        angled(text, *in_code, &mut found)?;
+/// The placeholders of one visible prose or code segment. A single cap covers the physical line.
+fn placeholders(
+    segment: &str,
+    code: bool,
+    found: &mut Vec<Placeholder>,
+    budget: &ScanBudget<'_>,
+) -> Option<()> {
+    delimited(segment, "{{", "}}", Placeholder::Braces, found, budget)?;
+    delimited(segment, "${", "}", Placeholder::Shell, found, budget)?;
+    angled(segment, code, found, budget)?;
+    if code {
+        return Some(());
     }
-    for flag in FLAGS {
+    for item in budget.iter(FLAGS) {
+        let flag = item.ok()?;
         let mut from = 0;
-        while let Some(at) = plain[from..].find(flag) {
+        while let Some(at) = segment[from..].find(flag) {
+            budget.charge_matches(1).ok()?;
             let (start, end) = (from + at, from + at + flag.len());
             let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_';
             let edge = flag.starts_with('[')
-                || ((start == 0 || !word(plain.as_bytes()[start - 1]))
-                    && (end == plain.len() || !word(plain.as_bytes()[end])));
+                || ((start == 0 || !word(segment.as_bytes()[start - 1]))
+                    && (end == segment.len() || !word(segment.as_bytes()[end])));
             if edge {
-                add(&mut found, Placeholder::Flag(flag))?;
+                add(found, Placeholder::Flag(flag))?;
             }
             from = end;
         }
     }
-    Some(found)
+    Some(())
 }
 
-/// Capitalized requirement keywords outside code, with `NOT` attached when it follows.
-fn normative(line: &str) -> Vec<&'static str> {
-    let plain = outside(line);
-    let words: Vec<&str> = plain
+/// Attach NOT only when both words are live and separated by whitespace or emphasis.
+fn normative(plain: &str, budget: &ScanBudget<'_>) -> Option<Vec<&'static str>> {
+    let mut words = plain
         .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
-        .collect();
-    let mut found: Vec<&'static str> = Vec::new();
-    for (n, word) in words.iter().enumerate() {
-        let negated = words.get(n + 1) == Some(&"NOT");
-        let token = match (*word, negated) {
+        .map(|word| word.trim_matches(|c: char| !c.is_ascii_alphanumeric()))
+        .filter(|word| !word.is_empty())
+        .peekable();
+    let mut found = Vec::new();
+    while let Some(word) = words.next() {
+        budget.charge_matches(1).ok()?;
+        let negated = words.peek().is_some_and(|&next| {
+            let start = word.as_ptr().addr() - plain.as_ptr().addr() + word.len();
+            let end = next.as_ptr().addr() - plain.as_ptr().addr();
+            next == "NOT" && plain[start..end].bytes().all(|b| b.is_ascii_whitespace() || matches!(b, b'*' | b'_'))
+        });
+        let token = match (word, negated) {
             ("MUST", false) => "MUST",
             ("MUST", true) => "MUST NOT",
             ("SHALL", false) => "SHALL",
@@ -311,12 +222,17 @@ fn normative(line: &str) -> Vec<&'static str> {
             found.push(token);
         }
     }
-    found
+    Some(found)
 }
 
-fn cue(line: &str) -> Option<&'static str> {
-    let plain = outside(line);
-    EXCEPTION_CUES.iter().copied().find(|cue| has_term(&plain, cue))
+fn cue(plain: &str, budget: &ScanBudget<'_>) -> Option<Option<&'static str>> {
+    for item in budget.iter(EXCEPTION_CUES) {
+        let candidate = item.ok()?;
+        if has_term(plain, candidate) {
+            return Some(Some(candidate));
+        }
+    }
+    Some(None)
 }
 
 /// A backticked name that can be a defined term and cannot carry a credential.
@@ -337,55 +253,159 @@ fn separator(line: &str) -> bool {
     line.starts_with('|') && line.contains('-') && line.bytes().all(|b| matches!(b, b'|' | b'-' | b':' | b' '))
 }
 
-/// Table rows that list `term` (lowercase) as a value cell with a description after it. The
-/// header row of a table and the first cell, which the shared reader covers, are not counted.
-fn value_sites(text: &str, inert: &[bool], term: &str) -> Vec<u32> {
-    let lines: Vec<&str> = text.lines().collect();
-    let mut found = Vec::new();
-    for (index, raw) in lines.iter().enumerate() {
-        let line = raw.trim();
-        if inert.get(index).copied().unwrap_or(true)
-            || !line.starts_with('|')
-            || lines.get(index + 1).is_some_and(|next| separator(next))
-        {
-            continue;
-        }
-        let inner = line.replace("\\|", "\u{1}");
-        let cells: Vec<&str> = inner.trim_matches('|').split('|').collect();
-        let hit = cells.iter().enumerate().skip(1).any(|(at, cell)| {
-            at + 1 < cells.len()
-                && cell.trim().trim_matches('`').eq_ignore_ascii_case(term)
-                && !cells[at + 1..].iter().all(|rest| rest.trim().is_empty())
-        });
-        if hit {
-            found.push(index as u32 + 1);
-        }
-    }
-    found
+#[derive(Default)]
+struct DocLine {
+    prose: Vec<Range<usize>>,
+    code: Vec<Inline>,
+    complete: Option<String>,
 }
 
 struct Doc {
     text: String,
-    inert: Vec<bool>,
+    lines: Vec<DocLine>,
+}
+
+struct Inline {
+    envelope: Range<usize>,
+    body: Range<usize>,
+}
+
+/// Inspect only the adjacent delimiter bytes of an already typed operand.
+fn inline_span(source: &str, body: Range<usize>, budget: &ScanBudget<'_>) -> Option<Inline> {
+    let bytes = source.as_bytes();
+    let mut width = 0;
+    for item in budget.iter(bytes.get(..body.start)?.iter().rev()) {
+        if *item.ok()? != b'`' {
+            break;
+        }
+        width += 1;
+    }
+    let end = body.end.checked_add(width)?;
+    if width == 0 {
+        return None;
+    }
+    for item in budget.iter(bytes.get(body.end..end)?) {
+        if *item.ok()? != b'`' {
+            return None;
+        }
+    }
+    Some(Inline { envelope: body.start - width..end, body })
+}
+
+/// Recognize a definition only on a structurally complete line. An inline term
+/// can be an operand, but a tag, comment or arbitrary sample cannot fill a gap.
+fn complete_line(
+    text: &str,
+    layout: Range<usize>,
+    line: &DocLine,
+    budget: &ScanBudget<'_>,
+) -> Option<Option<String>> {
+    if line.prose.is_empty() {
+        return Some(None);
+    }
+    let mut prose = line.prose.iter().peekable();
+    let mut code = line.code.iter().peekable();
+    let mut at = layout.start;
+    let mut complete = String::with_capacity(layout.len());
+    while at < layout.end {
+        budget.charge_matches(1).ok()?;
+        let inline = match (prose.peek(), code.peek()) {
+            (None, None) => return Some(None),
+            (Some(left), Some(right)) => right.envelope.start < left.start,
+            (None, Some(_)) => true,
+            (Some(_), None) => false,
+        };
+        let part = if inline {
+            let code = code.next()?;
+            let body = text.get(code.body.clone())?.trim();
+            if !token_chars(body) {
+                return Some(None);
+            }
+            complete.push('`');
+            complete.push_str(body);
+            complete.push('`');
+            &code.envelope
+        } else {
+            let prose = prose.next()?;
+            complete.push_str(text.get(prose.clone())?);
+            prose
+        };
+        if part.start != at {
+            return Some(None);
+        }
+        at = part.end;
+    }
+    Some((at == layout.end).then_some(complete))
 }
 
 impl Doc {
     fn new(text: String, budget: &ScanBudget<'_>) -> Option<Self> {
-        budget.charge_bytes(text.len()).ok()?;
-        let inert = inert_lines(&text, budget)?;
-        Some(Self { text, inert })
+        let mut lines = Vec::new();
+        for item in budget.iter(text.lines()) {
+            item.ok()?;
+            lines.push(DocLine::default());
+        }
+        let parts = structural_spans(text.as_bytes(), TextFormat::Markdown, budget).ok()?;
+        for item in budget.iter(parts.live) {
+            let span = item.ok()?;
+            let line = lines.get_mut(span.line.checked_sub(1)?)?;
+            line.prose.push(span_range(&text, span.text)?);
+        }
+        for item in budget.iter(parts.operands) {
+            let span = item.ok()?;
+            if span.kind != OperandKind::InlineCode {
+                continue;
+            }
+            budget.charge_bytes(span.text.len()).ok()?;
+            if !span.text.contains('\n') {
+                let body = span_range(&text, span.text)?;
+                let line = lines.get_mut(span.line.checked_sub(1)?)?;
+                line.code.push(inline_span(&text, body, budget)?);
+            }
+        }
+        for item in budget.iter(text.lines().zip(&mut lines)) {
+            let (raw, line) = item.ok()?;
+            let at = raw.as_ptr().addr() - text.as_ptr().addr();
+            line.complete = complete_line(&text, at..at + raw.len(), line, budget)?;
+        }
+        Some(Self { text, lines })
+    }
+
+    fn complete(&self, index: usize) -> Option<&str> {
+        self.lines.get(index)?.complete.as_deref()
     }
 }
 
-/// Every definition-site line of a term in one document. More than one is a conflict.
+/// A complete header or definition line is required, and two sites refute uniqueness.
 fn doc_sites(doc: &Doc, term: &str, budget: &ScanBudget<'_>) -> Option<Vec<u32>> {
-    budget.charge_bytes(doc.text.len()).ok()?;
-    let lower = term.to_ascii_lowercase();
-    let mut lines = sites(&doc.text, &lower);
-    lines.extend(value_sites(&doc.text, &doc.inert, &lower));
-    lines.sort_unstable();
-    lines.dedup();
-    Some(lines)
+    let term = term.to_ascii_lowercase();
+    let mut found = Vec::new();
+    for item in budget.iter(0..doc.lines.len()) {
+        let index = item.ok()?;
+        let Some(raw) = doc.complete(index) else { continue };
+        let line = raw.trim();
+        let header = doc.complete(index + 1).is_some_and(separator);
+        let mut table_value = false;
+        if line.starts_with('|') && !header {
+            let inner = line.replace("\\|", "\u{1}");
+            let mut seen_value = false;
+            for item in budget.iter(inner.trim_matches('|').split('|').skip(1)) {
+                let cell = item.ok()?.trim();
+                if seen_value && !cell.is_empty() {
+                    table_value = true;
+                    break;
+                }
+                seen_value |= cell.trim_matches('`').eq_ignore_ascii_case(&term);
+            }
+        }
+        if (!header && heading(line).is_none() && is_site(block_text(line), &term)) || table_value {
+            found.push(u32::try_from(index + 1).ok()?);
+            if found.len() == 2 {
+                break;
+            }
+        }
+    }
+    Some(found)
 }
 
 struct Scanned {
@@ -404,35 +424,52 @@ fn push(items: &mut Vec<Item>, budget: &ScanBudget<'_>, line: u32, kind: Kind) -
 }
 
 fn scan(doc: &Doc, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option<Scanned> {
-    let lines: Vec<&str> = doc.text.lines().collect();
-    let live = |number: u32| -> Option<&str> {
-        let index = (number as usize).checked_sub(1)?;
-        (!doc.inert.get(index).copied()?).then(|| lines.get(index).copied()).flatten()
-    };
     let mut items = Vec::new();
     let mut terms: Vec<(String, u32)> = Vec::new();
+    let mut seen_terms = BTreeSet::new();
     for number in budget.iter(numbers.iter().copied()) {
         let number = number.ok()?;
-        let Some(line) = live(number) else { continue };
-        if line.len() > MAX_LINE_BYTES {
-            return None;
+        let index = usize::try_from(number.checked_sub(1)?).ok()?;
+        let line = doc.lines.get(index)?;
+        let mut line_cue = None;
+        let mut found = Vec::new();
+        for item in budget.iter(&line.prose) {
+            let prose = &doc.text[item.ok()?.clone()];
+            if line_cue.is_none() {
+                line_cue = cue(prose, budget)?;
+            }
+            placeholders(prose, false, &mut found, budget)?;
+            for word in normative(prose, budget)? {
+                push(&mut items, budget, number, Kind::Normative(word))?;
+            }
         }
-        let next = live(number + 1).filter(|_| numbers.contains(&(number + 1)));
-        let joined = next.map_or_else(|| line.to_owned(), |next| format!("{line} {next}"));
-        let across = cue(&joined).filter(|_| next.and_then(cue).is_none());
-        if let Some(found) = cue(line).or(across) {
-            push(&mut items, budget, number, Kind::Exception(found))?;
+        if line_cue.is_none()
+            && numbers.contains(&number.checked_add(1)?)
+            && line.code.is_empty()
+            && doc.lines.get(index + 1).is_some_and(|next| next.code.is_empty())
+            && let Some(current) = doc.complete(index)
+            && !current.trim_end().ends_with(['.', '!', '?', ':', ';'])
+            && let Some(next) = doc.complete(index + 1)
+            && cue(next, budget)?.is_none()
+        {
+            line_cue = cue(&format!("{current} {next}"), budget)?;
         }
-        for token in placeholders(line)? {
-            push(&mut items, budget, number, Kind::Placeholder(token))?;
+        if let Some(cue) = line_cue {
+            push(&mut items, budget, number, Kind::Exception(cue))?;
         }
-        for word in normative(line) {
-            push(&mut items, budget, number, Kind::Normative(word))?;
-        }
-        for token in inside(line) {
-            if term_token(token) && !terms.iter().any(|(known, _)| known == token) && terms.len() < MAX_TERMS {
+        for item in budget.iter(&line.code) {
+            let token = doc.text.get(item.ok()?.body.clone())?.trim();
+            placeholders(token, true, &mut found, budget)?;
+            if term_token(token) && !seen_terms.contains(token) {
+                if terms.len() == MAX_TERMS {
+                    return None;
+                }
+                seen_terms.insert(token);
                 terms.push((token.to_owned(), number));
             }
+        }
+        for token in found {
+            push(&mut items, budget, number, Kind::Placeholder(token))?;
         }
     }
     Some(Scanned { items, terms })
@@ -454,25 +491,20 @@ struct Resolved {
     fact: Option<VerifiedFact>,
 }
 
-/// Reads and scans a candidate document once. An absent file is skipped; an unreadable one refuses.
+/// Load candidate evidence once. An unavailable result could hide a competing definition.
 fn ensure(
     files: &mut Evidence<'_>,
     budget: &ScanBudget<'_>,
-    docs: &mut BTreeMap<String, Option<Doc>>,
+    docs: &mut BTreeMap<String, Doc>,
     path: &str,
 ) -> Option<()> {
-    if docs.contains_key(path) {
-        return Some(());
-    }
-    let doc = if safe_path(path) && is_prose(path) {
-        match files.load(path).ok()? {
-            Some(text) => Some(Doc::new(text, budget)?),
-            None => None,
+    if !docs.contains_key(path) {
+        if !safe_path(path) || !is_prose(path) {
+            return None;
         }
-    } else {
-        None
-    };
-    docs.insert(path.to_owned(), doc);
+        let text = files.load(path).ok()??;
+        docs.insert(path.to_owned(), Doc::new(text, budget)?);
+    }
     Some(())
 }
 
@@ -548,16 +580,23 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
     )
     .ok()?;
     let doc = Doc::new(files.load(&shared.doc).ok()??, budget)?;
-    let spanned: Vec<Observation> = shared.returned.iter().filter(|o| o.path == shared.doc).cloned().collect();
+    let mut spanned = Vec::new();
+    for item in budget.iter(&shared.returned) {
+        let item = item.ok()?;
+        if item.path == shared.doc {
+            spanned.push(item.clone());
+        }
+    }
     let numbers = generated::observed_lines(&doc.text, &spanned)?;
     let (first, last) = (*numbers.first()?, *numbers.last()?);
     if numbers.len() > MAX_SPAN_LINES || (last - first) as usize + 1 != numbers.len() {
         return None;
     }
     let Scanned { mut items, terms } = scan(&doc, &numbers, budget)?;
-    let mut docs: BTreeMap<String, Option<Doc>> = BTreeMap::new();
+    let mut docs: BTreeMap<String, Doc> = BTreeMap::new();
     let mut needs: Vec<String> = Vec::new();
-    for (term, line) in &terms {
+    for item in budget.iter(&terms) {
+        let (term, line) = item.ok()?;
         let own = doc_sites(&doc, term, budget)?;
         let site = match own.as_slice() {
             [one] => Some((shared.doc.clone(), *one)),
@@ -566,11 +605,19 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
                     continue;
                 }
                 needs.push(term.clone());
-                let paths = found.iter().find(|(known, _)| known == term).map(|(_, paths)| paths.as_slice());
+                let mut paths = None;
+                for item in budget.iter(found) {
+                    let (known, candidates) = item.ok()?;
+                    if known == term {
+                        paths = Some(candidates.as_slice());
+                        break;
+                    }
+                }
                 let mut all: Vec<(String, u32)> = Vec::new();
-                for path in paths.unwrap_or_default().iter().take(MAX_DOCS) {
+                for item in budget.iter(paths.unwrap_or_default()) {
+                    let path = item.ok()?;
                     ensure(&mut files, budget, &mut docs, path)?;
-                    if let Some(Some(other)) = docs.get(path.as_str()) {
+                    if let Some(other) = docs.get(path.as_str()) {
                         for site in doc_sites(other, term, budget)? {
                             all.push((path.clone(), site));
                         }
@@ -589,10 +636,13 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
     }
     items.sort();
     items.dedup();
-    let kept: Vec<&Item> = items
-        .iter()
-        .filter(|item| write_item(&mut FactText::new(shared.limit), shared, item).is_some())
-        .collect();
+    let mut kept = Vec::with_capacity(items.len());
+    for item in budget.iter(&items) {
+        let item = item.ok()?;
+        if write_item(&mut FactText::new(shared.limit), shared, item).is_some() {
+            kept.push(item);
+        }
+    }
     if kept.is_empty() {
         return Some(Resolved { needs, fact: None });
     }
@@ -604,8 +654,8 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
         out.literal(" (AIRK, read from the working folder)")?;
     }
     out.literal(":")?;
-    for item in kept.iter().take(MAX_ITEMS) {
-        write_item(&mut out, shared, item)?;
+    for item in budget.iter(kept.iter().take(MAX_ITEMS)) {
+        write_item(&mut out, shared, item.ok()?)?;
     }
     let more = kept.len().saturating_sub(MAX_ITEMS);
     if more > 0 {
@@ -620,19 +670,32 @@ fn resolve(shared: &Shared, found: &[(String, Vec<String>)], budget: &ScanBudget
 
 /// The other Markdown documents a text search returned. A full page or more than `MAX_DOCS`
 /// documents may hide a competing definition, so the term is left unresolved.
-fn markdown_hits(reply: &Value, doc: &str) -> Option<Vec<String>> {
-    let results = reply.get("results")?.as_array()?;
-    if results.len() >= SEARCH_LIMIT {
+fn markdown_hits(reply: Value, doc: &str, budget: &ScanBudget<'_>) -> Option<Vec<String>> {
+    let reply = decode_reply(reply)?;
+    let SearchCompleteness::Complete(complete) = classify(&reply, SEARCH_LIMIT) else {
+        return None;
+    };
+    let reply = complete.reply();
+    if !reply.changed.is_empty() {
         return None;
     }
-    let mut found: Vec<String> = Vec::new();
-    for item in results {
-        let path = item.get("path")?.as_str()?;
-        if path != doc && is_prose(path) && safe_path(path) && !found.iter().any(|known| known == path) {
-            found.push(path.to_owned());
+    let mut found = Vec::new();
+    for item in budget.iter(&reply.results) {
+        let hit = item.ok()?;
+        let path = &hit.path;
+        if path != doc && is_prose(path) {
+            if !safe_path(path) {
+                return None;
+            }
+            if !found.contains(path) {
+                if found.len() == MAX_DOCS {
+                    return None;
+                }
+                found.push(path.clone());
+            }
         }
     }
-    (found.len() <= MAX_DOCS).then_some(found)
+    Some(found)
 }
 
 /// Whether this event may start a prose check: the switch and a ranged read of the named file.
@@ -648,10 +711,24 @@ fn admitted(settings: &AssistSettings, doc: &str, returned: &[Observation]) -> b
         })
 }
 
-async fn pass(job: &mut Resolution, shared: &Shared, found: Vec<(String, Vec<String>)>) -> Option<Resolved> {
+async fn pass(
+    job: &mut Resolution,
+    shared: &Shared,
+    replies: Vec<(String, Value)>,
+    limits: ScanLimits,
+) -> Option<(Resolved, ScanLimits)> {
     let shared = shared.clone();
-    job.blocking(ScanLimits { matches: SCAN_MATCHES, bytes: SCAN_BYTES }, move |budget| {
-        resolve(&shared, &found, budget)
+    job.blocking(limits, move |budget| {
+        let mut found = Vec::new();
+        for item in budget.iter(replies) {
+            let (term, reply) = item.ok()?;
+            if let Some(paths) = markdown_hits(reply, &shared.doc, budget) {
+                found.push((term, paths));
+            }
+            budget.checkpoint().ok()?;
+        }
+        let resolved = resolve(&shared, &found, budget)?;
+        Some((resolved, budget.remaining()))
     })
     .await
     .ok()
@@ -689,7 +766,10 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         limit: cx.wording.max_bytes,
         returned: returned.to_vec(),
     };
-    let Some(first) = pass(&mut job, &shared, Vec::new()).await else { return nothing() };
+    let limits = ScanLimits { matches: SCAN_MATCHES, bytes: SCAN_BYTES };
+    let Some((first, remaining)) = pass(&mut job, &shared, Vec::new(), limits).await else {
+        return nothing();
+    };
     let prepared = if first.needs.is_empty() {
         first.fact
     } else {
@@ -700,11 +780,9 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
             else {
                 return nothing();
             };
-            if let Some(paths) = markdown_hits(&reply, &shared.doc) {
-                found.push((term.clone(), paths));
-            }
+            found.push((term.clone(), reply));
         }
-        pass(&mut job, &shared, found).await.and_then(|second| second.fact)
+        pass(&mut job, &shared, found, remaining).await.and_then(|(second, _)| second.fact)
     };
     let Some(prepared) = prepared else { return nothing() };
     let digest = framed_digest(

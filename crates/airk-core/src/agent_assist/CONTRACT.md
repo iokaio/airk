@@ -1635,11 +1635,12 @@ contiguous range of at most 400 lines. The prompt's own line range is not
 available to the hook and is not bound. One `Resolution` covers the searches and
 both blocking passes; reads go through `Evidence` and end in `verify_cited`, and
 the reply is built only from render tokens and citations, so credential-shaped
-placeholders or paths drop the item. Inline code spans (by backtick run length),
-fences (by character and length) and HTML comments are inert; indented code
-blocks are not. A term with several definition sites, a truncated or failed
-search, or an unreadable candidate is omitted or refuses. Line, item and byte
-bounds refuse. The header no longer names the Git commit and reads "Meaning
+placeholders or paths drop the item. The shared Markdown reader excludes fences,
+indented examples, comments and hidden markup. Same-line inline code supplies
+only placeholder operands and term names. Bare angle forms treated as markup
+supply no operand. A searched definition is cited only from a complete FindReply
+and readable candidate files. A definition with several sites is omitted. Line,
+item and byte bounds refuse. The header no longer names the Git commit and reads "Meaning
 inside the span `path:a-b` (AIRK, read from the working folder):".
 
 ## Decision A32: cite a versioned API declaration (Bearing N11)

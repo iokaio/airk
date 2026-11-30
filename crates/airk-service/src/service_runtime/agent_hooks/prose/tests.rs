@@ -106,21 +106,28 @@ fn a_conflicting_or_truncated_definition_is_omitted() {
     put(tree.path(), "docs/third.md", "# More\n\n| `coverage_check` | also defined here |\n");
     let got = run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &[OTHER, "docs/third.md"])]).unwrap();
     assert!(!got.fact.unwrap().into_text().contains("coverage_check"));
-    let reply = serde_json::json!({"results": (0..SEARCH_LIMIT).map(|n| serde_json::json!({"path": format!("docs/d{n}.md")})).collect::<Vec<_>>()});
-    assert!(markdown_hits(&reply, DOC).is_none());
+    let mut full = definition_page();
+    full["results"] = serde_json::json!((0..SEARCH_LIMIT).map(|n| {
+        let mut result = definition_page()["results"][0].clone();
+        result["path"] = format!("docs/d{n}.md").into();
+        result
+    }).collect::<Vec<_>>());
+    full["total"] = SEARCH_LIMIT.into();
+    let cancel = AtomicBool::new(false);
+    assert!(markdown_hits(full, DOC, &budget(&cancel)).is_none());
 }
 
 #[test]
-fn an_unreadable_candidate_refuses_and_an_absent_one_is_skipped() {
+fn an_unavailable_candidate_refuses_uniqueness() {
     let tree = worktree(GUIDE);
-    assert!(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &["docs/missing.md", OTHER])]).unwrap().fact.is_some());
+    assert!(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &["docs/missing.md", OTHER])]).is_none());
     put(tree.path(), "docs/dir.md/x", "x");
     assert!(run(tree.path(), GUIDE, 15, 16, &[("coverage_check", &["docs/dir.md"])]).is_none());
 }
 
 #[test]
 fn credential_shaped_placeholders_are_never_emitted() {
-    let doc = "# T\n\nSet `${ghp_SYNTHETIC123}` and {{api_key_canary}} and <TOKEN> now.\n";
+    let doc = "# T\n\nSet `${ghp_SYNTHETIC123}` and {{api_key_canary}} and \x60<TOKEN>\x60 now.\n";
     let tree = worktree(doc);
     let t = text(run(tree.path(), doc, 1, 3, &[]));
     assert!(t.contains("<TOKEN>"), "{t}");
@@ -137,17 +144,68 @@ fn a_document_that_changes_after_the_read_is_refused() {
 #[test]
 fn over_cap_lines_and_items_are_refused() {
     let many: String = (0..=LINE_CAP).map(|n| format!("{{{{n{n}}}}} ")).collect();
-    assert!(placeholders(&many).is_none());
-    let long = format!("# T\n\n{}\n", "x".repeat(MAX_LINE_BYTES + 1));
+    let stop = AtomicBool::new(false);
+    assert!(placeholders(&many, false, &mut Vec::new(), &budget(&stop)).is_none());
+    let long = format!("# T\n\n{}\n", "x".repeat(1025));
     let tree = worktree(&long);
     assert!(run(tree.path(), &long, 3, 3, &[]).is_none());
 }
 
+fn definition_page() -> Value {
+    serde_json::json!({
+        "schema": airk_core::agent_assist::tools::FIND_SCHEMA,
+        "query": "widget",
+        "kind": "text",
+        "revision": "revision-one",
+        "outcome": "found",
+        "results": [{
+            "path": OTHER,
+            "line": 3,
+            "kind": "text",
+            "role": "document",
+            "live": "current"
+        }],
+        "total": 1,
+        "dropped": 0
+    })
+}
+
 #[test]
-fn the_module_names_no_evaluation_corpus() {
-    let source = include_str!("../prose.rs");
-    let source = source.split("#[cfg(test)]").next().unwrap();
-    for word in ["munarium", "MUNARIUM", "askthefiles", "ServiceWire", "ClearView", "COMPAT", "retry_later", "docs_coverage"] {
-        assert!(!source.contains(word), "{word}");
+fn a_definition_candidate_requires_a_complete_find_page() {
+    let full = definition_page();
+    let cancel = AtomicBool::new(false);
+    let scan = budget(&cancel);
+    assert_eq!(
+        markdown_hits(full.clone(), DOC, &scan),
+        Some(vec![OTHER.to_owned()])
+    );
+    for (field, incomplete) in [
+        ("limit_reached", serde_json::json!("time")),
+        ("dropped", serde_json::json!(1)),
+        ("total", serde_json::json!(2)),
+        ("outcome", serde_json::json!("not_indexed")),
+        ("changed", serde_json::json!([OTHER])),
+    ] {
+        let mut reply = full.clone();
+        reply[field] = incomplete;
+        assert!(markdown_hits(reply, DOC, &scan).is_none(), "{field}");
     }
+}
+
+#[test]
+fn a_comment_cannot_supply_a_missing_definition() {
+    let doc = "# Notes\n\nUse `widget` unless the lease ended.\n\n| `widget` | <!-- undecided entry --> |\n";
+    let tree = worktree(doc);
+    let text = text(run(tree.path(), doc, 3, 3, &[]));
+    assert!(text.contains("unless"), "{text}");
+    assert!(!text.contains("defined term") && !text.contains("undecided"), "{text}");
+}
+
+#[test]
+fn live_words_are_not_joined_across_a_comment_or_html_tag() {
+    let doc = "# Notes\n\nThe client MUST NOT retry. A retry is allowed only <!-- aside --> after reset.\n<p hidden>The client SHALL retry, unless expired.</p>\n";
+    let tree = worktree(doc);
+    let text = text(run(tree.path(), doc, 3, 4, &[]));
+    assert!(text.contains("normative keyword `MUST NOT` at"), "{text}");
+    assert!(!text.contains("only after") && !text.contains("SHALL") && !text.contains("unless"), "{text}");
 }

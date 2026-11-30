@@ -37,9 +37,6 @@ crates/airk-service/src/service_runtime/agent_hooks/onboarding/tests.rs|server/t
 crates/airk-service/src/service_runtime/agent_hooks/proposals/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/proposals/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/proposals/tests.rs|servicewire|1
-crates/airk-service/src/service_runtime/agent_hooks/prose/tests.rs|askthefiles|1
-crates/airk-service/src/service_runtime/agent_hooks/prose/tests.rs|munarium|2
-crates/airk-service/src/service_runtime/agent_hooks/prose/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/receipts/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/receipts/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/receipts/tests.rs|servicewire|1

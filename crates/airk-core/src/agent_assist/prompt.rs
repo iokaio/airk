@@ -1893,70 +1893,20 @@ fn timeline_request(lower: &str) -> bool {
     })
 }
 
-fn prose_edit_request(lower: &str) -> bool {
-    let lower = lower.trim();
-    if lower.starts_with(['"', '\'', '`', '“', '‘']) {
-        return false;
-    }
-    let opening = lower
-        .split(['?', '!', '\n'])
-        .next()
-        .unwrap_or("")
-        .split(". ")
-        .next()
-        .unwrap_or("");
-    let words: Vec<&str> = opening
-        .split_whitespace()
-        .map(|w| w.trim_matches(|c: char| ",;()".contains(c)))
-        .filter(|w| !w.is_empty())
-        .collect();
-    if words.iter().any(|w| {
-        matches!(
-            *w,
-            "not" | "don't" | "dont" | "never" | "without" | "no" | "avoid" | "skip" | "instead"
-        )
-    }) {
-        return false;
-    }
-    let mut rest: &[&str] = &words;
-    for polite in [
-        &["please"][..],
-        &["can", "you"],
-        &["could", "you"],
-        &["i", "need", "you", "to"],
-        &["i", "want", "you", "to"],
-        &["i", "need", "to"],
-        &["i", "want", "to"],
-    ] {
-        if let Some(tail) = rest.strip_prefix(polite) {
-            rest = tail;
-        }
-    }
-    let Some((verb, object)) = rest.split_first() else {
-        return false;
-    };
-    let editing = match *verb {
-        "tighten" | "shorten" | "condense" | "simplify" | "reword" | "rephrase"
-        | "trim" | "streamline" => true,
-        "rewrite" => object.iter().any(|word| {
-            matches!(*word, "wording" | "shorter" | "clearer" | "simpler" | "concise")
-        }),
-        "make" => object
-            .iter()
-            .any(|w| matches!(*w, "shorter" | "simpler" | "tighter" | "concise")),
-        _ => false,
-    };
-    editing
-        && object.iter().any(|w| {
-            let w = w.trim_matches(|c: char| "`'\"".contains(c));
-            [".md", ".mdx", ".markdown"].iter().any(|ext| w.ends_with(ext))
-                || matches!(
-                    w,
-                    "wording" | "paragraph" | "paragraphs" | "section" | "clause" | "sentence"
-                        | "sentences" | "prose" | "text" | "passage" | "docs" | "documentation"
-                        | "readme" | "it"
-                )
-        })
+fn prose_edit_request(opening: &str) -> bool {
+    const OBJECTS: &[&str] = &[
+        "wording", "paragraph", "paragraphs", "section", "clause", "sentence",
+        "sentences", "prose", "text", "passage", "docs", "documentation", "readme", "it",
+    ];
+    let clause = opening.split(';').next().unwrap_or("");
+    let has = |verbs, objects| cue::has_request_cue(clause, verbs, objects);
+    has(
+        &["tighten", "shorten", "condense", "simplify", "reword", "rephrase", "trim", "streamline"],
+        OBJECTS,
+    ) || has(&["rewrite"], OBJECTS)
+        && has(&["rewrite"], &["wording", "shorter", "clearer", "simpler", "concise"])
+        || has(&["make"], OBJECTS)
+            && has(&["make"], &["shorter", "simpler", "tighter", "concise"])
 }
 
 /// An opening "audit ..." request for a requirement, policy or inventory, with no negation. A
@@ -3420,7 +3370,7 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
     (PromptDetector::Prose, |in_| {
         flag(
             EDIT_PROSE_INTENT,
-            in_.ordinary.is_none() && prose_edit_request(&in_.selector_lower),
+            in_.ordinary.is_none() && prose_edit_request(in_.view.leading_clause()),
         )
     }),
     (PromptDetector::RequirementAudit, |in_| {
@@ -4158,6 +4108,7 @@ mod tests {
             "\"Tighten the wording of docs\"",
             "What does it mean to tighten a section?",
             "Fix the section parser.",
+            "Shorten the build and keep the wording of `docs/guide.md` accurate.",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.edit_prose(), "{prompt}");
