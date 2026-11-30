@@ -1980,8 +1980,6 @@ fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
                     | "works"
                     | "mode"
                     | "profile"
-                    | "process"
-                    | "limits"
             )
         })
     {
@@ -3150,6 +3148,7 @@ mod tests {
         }
         for prompt in [
             "Do not explain how it works.",
+            "Is the process working?",
             "\"Explain how it works.\"",
             "Explain how the engine works with profile=wide or profile=quiet.",
         ] {

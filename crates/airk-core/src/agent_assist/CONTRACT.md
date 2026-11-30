@@ -877,27 +877,29 @@ branch and error locations. The owner is
   revision using the reserved `mode_value.` and `mode_revision.` prefixes.
   The request scope is transient and worktree-bound. Older services reject the
   new intent and the adapter fails open without retrying.
-- **Source.** A bounded Rust tokenizer recognizes a literal environment or
-  configuration read feeding a literal `match` or an equality `if` chain,
-  including a simple immutable local binding. A returned selector-header
-  line must still match its fingerprint. Ambiguous selectors, unsupported
-  patterns, missing or changed reads, and exhausted bounds give no fact.
-- **Resolution.** A named value binds to its accepted branch. With no value
-  named, the fact retains each accepted branch and the condition on the
-  effective launch, environment and deployment. A literal default applies
-  when the selector reads no value. A revalidated Compose assignment supplies
-  an override location and carries no environment value into the result.
-  The completed read provides the default source revision. A requested
-  revision that the index cannot establish yields only the revision condition.
-- **Citations.** A branch cites its call or constructor site. Up to four
-  additional files may supply verified declarations of indexed branch
-  targets or evidence from previously observed Compose inputs. The hook
-  reads within the worktree and the shared after-tool deadline and budget.
-  It derives all site locations from the read and emits no excerpts,
-  application behavior summaries, runtime values or secrets.
-- **Admission.** The hook shares the C2 and C3 background gate and atomic
-  ticket admission. A changed turn or scope, duplicate fact or spent budget
-  leaves the ordinary path available. Fact identities include the worktree.
+- **Source.** A bounded Rust tokenizer recognizes a literal standard-library
+  environment read feeding a literal `match` or equality `if` chain. It can
+  follow an immutable local binding or an injected lookup with a unique
+  same-file wrapper passing through its argument to the standard environment
+  reader. Unverified helpers and conditionally available Rust items supply
+  nothing. A single completed Rust read must include a matching selector-header
+  fingerprint. Ambiguous selectors, changed evidence and exhausted bounds
+  give no fact.
+- **Resolution.** A named value binds to its accepted branch. An unnamed
+  value retains the branch alternatives. A source default applies if the
+  selector receives no value. A Compose setting in an unbound service
+  can corroborate uncertainty about deployment. It does not supply an override
+  citation or value. A requested revision yields a condition until the source
+  selector itself can be pinned to that revision.
+- **Citations.** Branch and error sites cite the live read. Up to four
+  additional files can supply observed Compose evidence or revalidated,
+  unique indexed function declarations for simple call targets. The hook
+  emits no excerpts, application behavior summaries, runtime values or secrets.
+- **Admission.** A64's prompt permit stores a typed worktree-bound task
+  slot. One bounded resolution includes the index lookup and both blocking
+  stages. The guarded fact uses a rooted evidence receipt and admission checks
+  its slot ID and ticket. The worktree qualifies the fact ID. Declined results
+  leave the ordinary path available within the remaining window.
 - **Settings.** `hooks.facts.profileConditionals` defaults off and enters
   the A14 digest normally. The event, reply and persisted session shapes
   are unchanged.

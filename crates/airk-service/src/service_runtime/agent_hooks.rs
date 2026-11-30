@@ -644,6 +644,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::Contention,
                         });
                     }
+                    if s.fact_profile_conditionals
+                        && let Some(scope) = clues.profile_conditional_scope()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ProfileConditionals(scope),
+                        });
+                    }
                     if s.fact_caller_regressions
                         && let Some((base, head)) = clues.review_change()
                     {
@@ -691,11 +699,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
                 let current_prompt = finish == PromptFinish::Tasks;
-                if current_prompt && s.fact_profile_conditionals
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_profile_conditional_scope(&key, root, clues);
-                }
                 if current_prompt && s.fact_release_notes
                     && let Some((_, root)) = &prompt_folder
                 {

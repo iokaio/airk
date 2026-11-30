@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A bounded reader for literal Rust selector expressions and their branch sites.
 
+use super::super::budget::ScanBudget;
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -35,7 +36,8 @@ fn raw_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
         .or_else(|| bytes.strip_prefix(b"br"))
         .or_else(|| bytes.strip_prefix(b"cr"))?;
     let hashes = rest.iter().take_while(|&&byte| byte == b'#').count();
-    (rest.get(hashes) == Some(&b'"')).then_some((bytes.len() - rest.len() + hashes + 1, hashes))
+    (hashes <= 255 && rest.get(hashes) == Some(&b'"'))
+        .then_some((bytes.len() - rest.len() + hashes + 1, hashes))
 }
 
 /// Shared with C6 (decision A25), which reads Rust through the same bounded token pass.
@@ -43,11 +45,22 @@ pub(in crate::service_runtime::agent_hooks) fn lex<'a>(
     source: &'a str,
     cancel: &AtomicBool,
 ) -> Option<Vec<Token<'a>>> {
+    lex_checked(source, cancel, None)
+}
+
+fn lex_checked<'a>(
+    source: &'a str,
+    cancel: &AtomicBool,
+    scan: Option<&ScanBudget<'_>>,
+) -> Option<Vec<Token<'a>>> {
     let bytes = source.as_bytes();
     let mut tokens: Vec<Token<'_>> = Vec::new();
     let mut nesting: Vec<usize> = Vec::new();
     let (mut i, mut line) = (0, 1);
     while i < bytes.len() {
+        if let Some(scan) = scan {
+            scan.charge_matches(1).ok()?;
+        }
         if cancel.load(Ordering::Relaxed) || tokens.len() == MAX_TOKENS {
             return None;
         }
@@ -70,6 +83,9 @@ pub(in crate::service_runtime::agent_hooks) fn lex<'a>(
             i += 2;
             let mut depth = 1;
             while depth != 0 {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
                 match bytes.get(i..i + 2)? {
                     b"/*" => {
                         depth += 1;
@@ -93,6 +109,9 @@ pub(in crate::service_runtime::agent_hooks) fn lex<'a>(
         let (kind, text) = if let Some((prefix, hashes)) = raw_prefix(rest) {
             i += prefix;
             loop {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
                 let byte = *bytes.get(i)?;
                 line += u32::from(byte == b'\n');
                 i += 1;
@@ -112,6 +131,9 @@ pub(in crate::service_runtime::agent_hooks) fn lex<'a>(
             let begin = i;
             let mut unescaped = plain;
             while *bytes.get(i)? != b'"' {
+                if cancel.load(Ordering::Relaxed) {
+                    return None;
+                }
                 if bytes[i] == b'\\' {
                     unescaped = false;
                     i += 1;
@@ -245,6 +267,7 @@ fn label(text: &str, limit: usize) -> bool {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Target {
     pub name: String,
+    pub lookup: bool,
     pub line: u32,
 }
 
@@ -272,11 +295,13 @@ struct Read<'a> {
     default: Option<(&'a str, u32)>,
 }
 
-struct Rust<'a> {
+struct Rust<'a, 'b, 't> {
     tokens: Vec<Token<'a>>,
+    scan: &'b ScanBudget<'t>,
+    std_shadowed: bool,
 }
 
-impl<'a> Rust<'a> {
+impl<'a> Rust<'a, '_, '_> {
     fn is(&self, i: usize, text: &str) -> bool {
         self.tokens
             .get(i)
@@ -305,35 +330,162 @@ impl<'a> Rust<'a> {
         self.word(i)?;
         i += 1;
         while self.is(i, "::") && self.word(i + 1).is_some() {
+            self.scan.charge_matches(1).ok()?;
             i += 2;
         }
         Some(i)
     }
 
-    fn read(&self, start: usize) -> Option<(Read<'a>, usize)> {
-        let call = self.path(start)?;
-        let name = self.word(call - 1)?;
-        if !matches!(name, "var" | "env_or" | "config_or") || !self.is(call, "(") {
+    fn matches(&self, at: usize, expected: &[&str]) -> bool {
+        expected
+            .iter()
+            .enumerate()
+            .all(|(offset, word)| self.is(at + offset, word))
+    }
+
+    fn header_start(&self, at: usize) -> Option<usize> {
+        let mut i = at;
+        while let Some(prev) = i.checked_sub(1) {
+            self.scan.charge_matches(1).ok()?;
+            if self.tokens[prev].kind == Kind::Punct
+                && matches!(self.tokens[prev].text, "{" | "}" | ";")
+            {
+                break;
+            }
+            i = if self.is(prev, "]") || self.is(prev, ")") {
+                self.tokens[prev].close
+            } else {
+                prev
+            };
+        }
+        Some(i)
+    }
+
+    fn guarded_header(&self, start: usize, end: usize) -> Option<bool> {
+        for item in self.scan.iter(start..end) {
+            let at = item.ok()?;
+            if self.matches(at, &["#", "["]) {
+                let head = at + 2;
+                if matches!(self.word(head), Some("cfg" | "cfg_attr" | "test"))
+                    || self.matches(head, &["tokio", "::", "test"])
+                {
+                    return Some(true);
+                }
+            }
+        }
+        Some(false)
+    }
+
+    fn active(&self, mut at: usize) -> Option<()> {
+        if self.tokens.get(at)?.opaque {
             return None;
         }
+        loop {
+            if self.guarded_header(self.header_start(at)?, at)? {
+                return None;
+            }
+            match self.tokens[at].parent {
+                Some(parent) => at = parent,
+                None => return Some(()),
+            }
+        }
+    }
+
+    fn direct_var(&self, at: usize) -> Option<usize> {
+        if self.matches(at, &["::", "std", "::", "env", "::", "var", "("]) {
+            return Some(at + 6);
+        }
+        (!self.std_shadowed && self.matches(at, &["std", "::", "env", "::", "var", "("]))
+            .then_some(at + 5)
+    }
+
+    /// An injected lookup counts only with a witnessed direct, parameter-
+    /// preserving standard-environment wrapper in this file.
+    fn injected_var(&self, control: usize, at: usize) -> Option<usize> {
+        let lookup = self.word(at)?;
+        if !self.is(at + 1, "(") {
+            return None;
+        }
+        let body = self.tokens[control].parent?;
+        if self.tokens[body].parent.is_some() {
+            return None;
+        }
+        let mut function = None;
+        for item in self.scan.iter(self.header_start(body)?..body) {
+            let i = item.ok()?;
+            if self.tokens[i].parent.is_none() && self.is(i, "fn") {
+                function = Some(i);
+                break;
+            }
+        }
+        let function = function?;
+        let worker = self.word(function + 1)?;
+        let params = [
+            "(", lookup, ":", "impl", "Fn", "(", "&", "str", ")", "->", "Option", "<", "String",
+            ">",
+        ];
+        let tail = function + 2 + params.len();
+        if !self.matches(function + 2, &params)
+            || !self.is(tail + usize::from(self.is(tail, ",")), ")")
+        {
+            return None;
+        }
+        // Before the selected expression there can be calls through the lookup,
+        // but no redefinition, pattern binding or other use of its name.
+        for item in self.scan.iter(body + 1..at) {
+            let i = item.ok()?;
+            if self.is(i, lookup) && !self.is(i + 1, "(") {
+                return None;
+            }
+        }
+        let mut wrappers = 0;
+        for item in self.scan.iter(self.tokens.iter().enumerate()) {
+            let (i, token) = item.ok()?;
+            if token.parent.is_some() || !self.is(i, "fn") || !self.matches(i + 2, &["(", ")"]) {
+                continue;
+            }
+            let open = self.top(i + 4, self.tokens.len(), "{")?;
+            if !self.matches(open, &["{", worker, "(", "|"]) || self.active(i).is_none() {
+                continue;
+            }
+            let key = self.word(open + 4)?;
+            let var = if self.is(open + 5, "|") {
+                self.direct_var(open + 6)
+            } else {
+                None
+            };
+            if let Some(call) = var
+                && self.matches(call, &["(", key, ")", ".", "ok", "(", ")", ")", "}"])
+                && self.tokens[open].close == call + 8
+            {
+                wrappers += 1;
+                if wrappers > 1 {
+                    return None;
+                }
+            }
+        }
+        (wrappers == 1).then_some(at + 1)
+    }
+
+    fn read(&self, control: usize, start: usize) -> Option<(Read<'a>, usize)> {
+        let call = self.direct_var(start).or_else(|| {
+            self.literal(start + 2)?;
+            self.injected_var(control, start)
+        })?;
         let setting = self.literal(call + 1)?;
         if !label(setting, 64)
             || !setting.starts_with(|ch: char| ch.is_ascii_alphabetic() || ch == '_')
+            || self.next(call) != call + 3
         {
             return None;
         }
         let mut end = self.next(call);
-        let mut default = if name == "var" && end == call + 3 {
-            None
-        } else if name != "var" && end == call + 5 && self.is(call + 2, ",") {
-            Some((self.literal(call + 3)?, self.tokens[call + 3].line))
-        } else {
-            return None;
-        };
-        if self.is(end, "?") && name == "var" {
+        let mut default = None;
+        if self.is(end, "?") {
             end += 1;
         }
         while self.is(end, ".") {
+            self.scan.charge_matches(1).ok()?;
             let method = self.word(end + 1)?;
             let open = end + 2;
             if !self.is(open, "(") {
@@ -363,7 +515,7 @@ impl<'a> Rust<'a> {
     }
 
     fn operand(&self, control: usize, start: usize) -> Option<(Read<'a>, usize)> {
-        if let Some(direct) = self.read(start) {
+        if let Some(direct) = self.read(control, start) {
             return Some(direct);
         }
         let variable = self.word(start)?;
@@ -377,23 +529,29 @@ impl<'a> Rust<'a> {
         }
         let parent = self.tokens[control].parent?;
         // Reject reuse, shadowing or assignment, including inside a nested expression.
-        let last = self.tokens[parent + 1..control]
-            .iter()
-            .rposition(|tok| tok.kind == Kind::Word && tok.text == variable)?
-            + parent
-            + 1;
+        let mut binding = None;
+        for item in self.scan.iter((parent + 1..control).rev()) {
+            let i = item.ok()?;
+            if self.word(i) == Some(variable) {
+                binding = Some(i);
+                break;
+            }
+        }
+        let last = binding?;
         if self.tokens[last].parent != Some(parent)
             || !self.is(last - 1, "let")
             || !self.is(last + 1, "=")
         {
             return None;
         }
-        let (read, after) = self.read(last + 2)?;
+        self.active(last)?;
+        let (read, after) = self.read(control, last + 2)?;
         self.is(after, ";").then_some((read, end))
     }
 
     fn top(&self, mut i: usize, end: usize, needle: &str) -> Option<usize> {
         while i < end {
+            self.scan.charge_matches(1).ok()?;
             if self.is(i, needle) {
                 return Some(i);
             }
@@ -437,6 +595,7 @@ impl<'a> Rust<'a> {
             || matches!(self.tokens.get(path_end)?.text, "(" | "{") && self.next(path_end) == end;
         complete.then(|| Target {
             name: name.to_owned(),
+            lookup: path_end == start + 1 && self.is(path_end, "("),
             line: self.tokens[path_end - 1].line,
         })
     }
@@ -472,6 +631,7 @@ impl<'a> Rust<'a> {
         let mut branches = Vec::new();
         let mut known = BTreeSet::new();
         while at < end {
+            self.scan.charge_matches(1).ok()?;
             let arrow = self.top(at, end, "=>")?;
             let body = arrow + 1;
             let after = if self.is(body, "{") {
@@ -517,6 +677,7 @@ impl<'a> Rust<'a> {
         let mut branches = Vec::new();
         let mut known = BTreeSet::new();
         loop {
+            self.scan.charge_matches(1).ok()?;
             if !self.is(comparator, "==") || !self.is(comparator + 2, "{") {
                 return None;
             }
@@ -547,6 +708,7 @@ impl<'a> Rust<'a> {
     }
 
     fn selector(&self, i: usize) -> Option<Selector> {
+        self.active(i)?;
         let (read, end) = self.operand(i, i + 1)?;
         let is_match = self.is(i, "match");
         let (branches, unknown_line) = if is_match && self.is(end, "{") {
@@ -574,15 +736,35 @@ impl<'a> Rust<'a> {
     }
 }
 
-pub(super) fn selectors(text: &str, cancel: &AtomicBool) -> Option<Vec<Selector>> {
-    let rust = Rust {
-        tokens: lex(text, cancel)?,
+fn parsed<'a, 'b, 't>(text: &'a str, scan: &'b ScanBudget<'t>) -> Option<Rust<'a, 'b, 't>> {
+    let tokens = lex_checked(text, scan.token().flag(), Some(scan))?;
+    let mut rust = Rust {
+        tokens,
+        scan,
+        std_shadowed: false,
     };
-    let mut found = Vec::new();
-    for (i, token) in rust.tokens.iter().enumerate() {
-        if cancel.load(Ordering::Relaxed) {
+    for item in scan.iter(0..rust.tokens.len()) {
+        let i = item.ok()?;
+        if rust.matches(i, &["#", "!", "[", "cfg"]) || rust.matches(i, &["#", "!", "[", "cfg_attr"])
+        {
             return None;
         }
+        if rust.is(i, "std")
+            && i > 0
+            && (matches!(rust.word(i - 1), Some("mod" | "as"))
+                || rust.is(i - 1, "::") && rust.is(i + 1, ";"))
+        {
+            rust.std_shadowed = true;
+        }
+    }
+    Some(rust)
+}
+
+pub(super) fn selectors(text: &str, scan: &ScanBudget<'_>) -> Option<Vec<Selector>> {
+    let rust = parsed(text, scan)?;
+    let mut found = Vec::new();
+    for item in scan.iter(rust.tokens.iter().enumerate()) {
+        let (i, token) = item.ok()?;
         if !token.opaque
             && token.kind == Kind::Word
             && matches!(token.text, "match" | "if")
@@ -594,19 +776,24 @@ pub(super) fn selectors(text: &str, cancel: &AtomicBool) -> Option<Vec<Selector>
             found.push(selector);
         }
     }
+    scan.charge_matches(0).ok()?;
     Some(found)
 }
 
-// The index nominates a definition, but the worktree must still contain its declaration.
-pub(super) fn definition(text: &str, name: &str, line: u32, cancel: &AtomicBool) -> bool {
-    lex(text, cancel).is_some_and(|tokens| {
-        tokens.windows(2).any(|pair| {
-            !pair[0].opaque
-                && pair[0].kind == Kind::Word
-                && pair[1].kind == Kind::Word
-                && matches!(pair[0].text, "fn" | "struct" | "enum")
-                && pair[1].text == name
-                && (pair[0].line == line || pair[1].line == line)
-        })
-    })
+// Only an active function declaration at the nominated line can be cited.
+pub(super) fn definition(text: &str, name: &str, line: u32, scan: &ScanBudget<'_>) -> Option<bool> {
+    let Some(rust) = parsed(text, scan) else {
+        scan.charge_matches(0).ok()?;
+        return Some(false);
+    };
+    let mut matches = 0;
+    let mut cited = false;
+    for item in scan.iter(rust.tokens.windows(2).enumerate()) {
+        let (i, pair) = item.ok()?;
+        if rust.is(i, "fn") && rust.word(i + 1) == Some(name) && rust.active(i).is_some() {
+            matches += 1;
+            cited |= pair[0].line == line || pair[1].line == line;
+        }
+    }
+    Some(matches == 1 && cited)
 }

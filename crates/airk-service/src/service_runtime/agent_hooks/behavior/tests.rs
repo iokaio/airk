@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::budget::StopToken;
 use super::*;
 use airk_core::agent_assist::hook::{PromptDetector, extract_prompt_with_detectors};
+use std::sync::atomic::AtomicBool;
+
+const REVISION: &str = concat!(
+    "airk-r1:00000000000000000000000000000000:3:",
+    "0101010101010101010101010101010101010101010101010101010101010101",
+);
 
 const SOURCE: &str = "src/modes.rs";
 const COMPOSE: &str = "deploy/compose.production.yaml";
@@ -15,7 +22,7 @@ fn display() -> Result<Display, Error> {
 "#;
 const SECOND: &str = r#"
 fn storage() -> Result<Storage, Error> {
-    let style = config_or("STORAGE_STYLE", "sorted");
+    let style = std::env::var("STORAGE_STYLE")?;
     if style == "sorted" {
         Ok(make_sorted())
     } else if style == "flat" {
@@ -81,6 +88,19 @@ fn observation(text: &str, first: u32, last: u32) -> Observation {
     }
 }
 
+fn scan(cancel: &AtomicBool) -> ScanBudget<'_> {
+    ScanBudget::new(StopToken::new(cancel, None), SCAN_LIMITS)
+}
+
+fn wording() -> Wording {
+    Wording {
+        full: false,
+        prefix: false,
+        wiki: false,
+        max_bytes: 4096,
+    }
+}
+
 fn explain(
     root: &Path,
     text: &str,
@@ -91,8 +111,18 @@ fn explain(
 ) -> Option<String> {
     put(root, SOURCE, text);
     let cancel = AtomicBool::new(false);
-    let candidate = prepare(root, request, &[observation(text, span.0, span.1)], &cancel)?;
-    finish(root, request, &candidate, evidence, compose, &cancel).map(|reply| reply.text)
+    let scan = scan(&cancel);
+    let candidate = prepare(root, request, &[observation(text, span.0, span.1)], &scan)?;
+    finish(
+        root,
+        request,
+        &candidate,
+        evidence,
+        compose,
+        &scan,
+        wording(),
+    )
+    .map(VerifiedFact::into_text)
 }
 
 #[test]
@@ -150,7 +180,7 @@ fn behavior_two_selectors_require_the_read_or_name_to_disambiguate() {
     )
     .unwrap();
     assert!(reply.contains("Setting: STORAGE_STYLE"));
-    assert!(reply.contains("Source default: \"sorted\""));
+    assert!(reply.contains("Source default: no literal default"));
     assert!(reply.contains("\"flat\" =>"));
     assert!(!reply.contains("DISPLAY_MODE"));
     let unrelated = scope("How does REMOTE_MODE work?");
@@ -173,21 +203,22 @@ fn behavior_named_profile_binds_to_source_value_and_verified_definition() {
     put(
         tree.path(),
         "src/presentation.rs",
-        "pub enum Expanded { Full }\n",
+        "pub fn expanded_display() -> Display { Display::Expanded }\n",
     );
     let request = scope("How does the display work with the expanded profile?");
     let mut evidence = IndexEvidence::empty();
-    evidence.revision = Some("index:834a21".to_owned());
+    evidence.revision = Some(REVISION.to_owned());
     evidence.definitions.insert(
-        "Expanded".to_owned(),
+        "expanded_display".to_owned(),
         Location {
             path: "src/presentation.rs".to_owned(),
             line: 1,
         },
     );
+    let calls = MATCH.replace("Display::Expanded", "expanded_display()");
     let reply = explain(
         tree.path(),
-        MATCH,
+        &calls,
         &request,
         (3, 4),
         evidence,
@@ -195,8 +226,11 @@ fn behavior_named_profile_binds_to_source_value_and_verified_definition() {
     )
     .unwrap();
     assert!(reply.contains("Requested value: \"expanded\"."));
-    assert!(reply.contains("\"expanded\" => src/modes.rs:5 (definition src/presentation.rs:1)."));
-    assert!(reply.contains("Indexed revision: index:834a21."));
+    assert!(
+        reply.contains(
+            "\"expanded\" => src/modes.rs:5 (indexed declaration src/presentation.rs:1)."
+        )
+    );
     assert!(!reply.contains("no value was named"));
 }
 
@@ -218,7 +252,7 @@ fn behavior_mode_without_default_keeps_the_source_conditional() {
 }
 
 #[test]
-fn behavior_observed_compose_assignment_blocks_default_selection_and_redacts_values() {
+fn behavior_observed_compose_setting_does_not_authorize_an_unbound_service() {
     let tree = tempfile::tempdir().unwrap();
     put(tree.path(), COMPOSE, YAML);
     let compose = [(
@@ -235,11 +269,9 @@ fn behavior_observed_compose_assignment_blocks_default_selection_and_redacts_val
         &compose,
     )
     .unwrap();
-    assert!(
-        reply.contains(
-            "Possible override: Compose environment at deploy/compose.production.yaml:4."
-        )
-    );
+    assert!(reply.contains("Compose service for this process is unverified"));
+    assert!(!reply.contains(COMPOSE));
+    assert!(!reply.contains("Possible override"));
     assert!(reply.contains("default applies when the selector reads no value"));
     assert!(!reply.contains("PRIVATE_YAML_CANARY"));
     assert!(!reply.contains("PRIVATE_ENV_CANARY"));
@@ -257,14 +289,14 @@ fn behavior_observed_compose_assignment_blocks_default_selection_and_redacts_val
         &detached,
     )
     .unwrap();
-    assert!(!stale.contains("Possible override"));
+    assert!(!stale.contains("Compose service"));
 }
 
 #[test]
 fn behavior_requested_revision_cannot_use_a_different_indexed_revision() {
     let tree = tempfile::tempdir().unwrap();
     let mut evidence = IndexEvidence::empty();
-    evidence.revision = Some("index:834a21".to_owned());
+    evidence.revision = Some(REVISION.to_owned());
     let reply = explain(
         tree.path(),
         MATCH,
@@ -276,7 +308,9 @@ fn behavior_requested_revision_cannot_use_a_different_indexed_revision() {
     .unwrap();
     assert_eq!(
         reply,
-        "Condition: requested revision v2.3.1 is unverified against indexed revision index:834a21."
+        format!(
+            "Condition: requested revision v2.3.1 is unverified for the selector against indexed revision {REVISION}."
+        )
     );
 }
 
@@ -309,9 +343,10 @@ fn behavior_lookalike_match_macros_and_stale_reads_fall_open() {
     );
     put(tree.path(), SOURCE, MATCH);
     let cancel = AtomicBool::new(false);
+    let scan = scan(&cancel);
     let stale = [observation(&MATCH.replace("compact", "collapsed"), 3, 3)];
-    assert!(prepare(tree.path(), &req, &stale, &cancel).is_none());
-    let candidate = prepare(tree.path(), &req, &[observation(MATCH, 3, 3)], &cancel).unwrap();
+    assert!(prepare(tree.path(), &req, &stale, &scan).is_none());
+    let candidate = prepare(tree.path(), &req, &[observation(MATCH, 3, 3)], &scan).unwrap();
     put(tree.path(), SOURCE, &MATCH.replace("Expanded", "Large"));
     assert!(
         finish(
@@ -320,7 +355,8 @@ fn behavior_lookalike_match_macros_and_stale_reads_fall_open() {
             &candidate,
             IndexEvidence::empty(),
             &ReadLines::new(),
-            &cancel
+            &scan,
+            wording(),
         )
         .is_none()
     );
@@ -362,5 +398,209 @@ fn behavior_module_has_no_evaluation_repository_literals() {
         for name in forbidden {
             assert!(!source.contains(name), "{name}");
         }
+    }
+}
+
+#[test]
+fn behavior_only_proven_environment_lookups_count() {
+    let tree = tempfile::tempdir().unwrap();
+    let request = scope("How does the display process run?");
+    let injected = MATCH
+        .replace(
+            "fn display()",
+            "fn display(lookup: impl Fn(&str) -> Option<String>)",
+        )
+        .replace("std::env::var(", "lookup(");
+    let entry = "pub fn display_from_env() -> Result<Display, Error> { display(|key| std::env::var(key).ok()) }\n";
+    assert!(
+        explain(
+            tree.path(),
+            &format!("{entry}{injected}"),
+            &request,
+            (4, 4),
+            IndexEvidence::empty(),
+            &ReadLines::new()
+        )
+        .unwrap()
+        .contains("Setting: DISPLAY_MODE")
+    );
+    for (fixture, line) in [
+        (injected.clone(), 3),
+        (
+            format!(
+                "{}{injected}",
+                entry.replace("std::env::var", "fixtures::var")
+            ),
+            4,
+        ),
+        (MATCH.replace("std::env::var", "fixtures::var"), 3),
+        (format!("mod std {{}}\n{MATCH}"), 4),
+        (MATCH.replace("std::env::var", "config_or"), 3),
+    ] {
+        assert!(
+            explain(
+                tree.path(),
+                &fixture,
+                &request,
+                (line, line),
+                IndexEvidence::empty(),
+                &ReadLines::new()
+            )
+            .is_none()
+        );
+    }
+}
+
+#[test]
+fn behavior_cfg_and_test_only_selectors_cannot_supply_a_fact() {
+    let tree = tempfile::tempdir().unwrap();
+    let request = scope("How does the display process run?");
+    assert!(
+        explain(
+            tree.path(),
+            MATCH,
+            &request,
+            (3, 3),
+            IndexEvidence::empty(),
+            &ReadLines::new()
+        )
+        .is_some()
+    );
+    for fixture in [
+        format!("#[cfg(test)] mod tests {{{MATCH}}}"),
+        format!("#[cfg(feature = \"alternate\")]{MATCH}"),
+        format!("#[tokio::test]{MATCH}"),
+        format!("#![cfg(test)]{MATCH}"),
+    ] {
+        assert!(
+            explain(
+                tree.path(),
+                &fixture,
+                &request,
+                (3, 3),
+                IndexEvidence::empty(),
+                &ReadLines::new()
+            )
+            .is_none(),
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn behavior_nominated_definition_must_be_current_unique_and_guarded() {
+    let tree = tempfile::tempdir().unwrap();
+    let request = scope("How does the display work with the expanded profile?");
+    let branch = MATCH.replace("Display::Expanded", "expanded_display()");
+    let path = "src/presentation.rs";
+    let function = "fn expanded_display() -> Display { Display::Expanded }";
+    let nominate = |file: &str| {
+        let mut index = IndexEvidence::empty();
+        index.definitions.insert(
+            "expanded_display".into(),
+            Location {
+                path: file.into(),
+                line: 1,
+            },
+        );
+        index
+    };
+    put(tree.path(), path, function);
+    let has_citation = |fixture| {
+        explain(
+            tree.path(),
+            &branch,
+            &request,
+            (3, 3),
+            fixture,
+            &ReadLines::new(),
+        )
+        .is_some_and(|text| text.contains("indexed declaration"))
+    };
+    assert!(has_citation(nominate(path)));
+    put(
+        tree.path(),
+        path,
+        &format!("{function}\nmod alternate {{ {function} }}"),
+    );
+    assert!(!has_citation(nominate(path)));
+    let secret_path = "src/sk_live_demo.rs";
+    put(tree.path(), secret_path, function);
+    assert!(
+        explain(
+            tree.path(),
+            &branch,
+            &request,
+            (3, 3),
+            nominate(secret_path),
+            &ReadLines::new()
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn behavior_scan_refuses_a_cancelled_or_exhausted_lookup() {
+    let stopped = AtomicBool::new(true);
+    assert!(syntax::selectors(MATCH, &scan(&stopped)).is_none());
+    let running = AtomicBool::new(false);
+    let checked = ScanBudget::new(
+        StopToken::new(&running, None),
+        ScanLimits {
+            matches: 18,
+            bytes: 4096,
+        },
+    );
+    assert!(syntax::selectors(MATCH, &checked).is_none());
+}
+
+#[test]
+fn behavior_index_hints_require_the_named_unique_current_definition() {
+    use airk_core::agent_assist::tools::{FindResult, LimitReached};
+    let name = "expanded_display";
+    let reply = FindReply {
+        schema: FIND_SCHEMA.into(),
+        query: name.into(),
+        kind: Some(FindKind::Definition),
+        revision: REVISION.into(),
+        outcome: Outcome::Found,
+        results: vec![FindResult {
+            path: "src/presentation.rs".into(),
+            line: 1,
+            kind: FindKind::Definition,
+            role: FileRole::Source,
+            name: Some(name.into()),
+            range: None,
+            live: Live::Current,
+            uses: None,
+            first_uses: Vec::new(),
+            tests: Vec::new(),
+            syntax_kind: None,
+            signature: None,
+        }],
+        total: 1,
+        dropped: 0,
+        changed: Vec::new(),
+        limit_reached: None,
+        settings: None,
+    };
+    let mut evidence = IndexEvidence::empty();
+    evidence.add(name, reply.clone()).unwrap();
+    assert_eq!(evidence.definitions.len(), 1);
+    assert!(
+        IndexEvidence::empty()
+            .add("unrelated", reply.clone())
+            .is_none()
+    );
+    let mut capped = reply.clone();
+    capped.limit_reached = Some(LimitReached::Time);
+    let mut ambiguous = reply.clone();
+    ambiguous.total = 2;
+    let mut stale = reply;
+    stale.results[0].live = Live::Moved;
+    for incomplete in [capped, ambiguous, stale] {
+        let mut evidence = IndexEvidence::empty();
+        evidence.add(name, incomplete).unwrap();
+        assert!(evidence.definitions.is_empty());
     }
 }

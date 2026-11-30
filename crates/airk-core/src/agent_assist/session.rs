@@ -95,8 +95,6 @@ pub struct Working {
     /// C8's explicit expectation-update request and the working root it was made in, open until the first edit.
     expectation_check: Option<String>,
     receipt_test: Option<String>,
-    /// N20's bounded scope for this turn's working root, separate from ranking.
-    profile_conditional_scope: Option<(String, BehaviorScope)>,
     /// N32's ordered selectors and authorized working root for the current prompt.
     /// N12 tag selectors for the authorized root and current prompt.
     release_notes: Option<(String, PromptClues)>,
@@ -173,6 +171,7 @@ pub enum TaskKind {
     UnitFix,
     RequirementAudit,
     Contention,
+    ProfileConditionals,
     /// N13 (A43): an explicit upgrade-guide request.
     UpgradeGuide,
     ReviewChange,
@@ -202,6 +201,7 @@ pub enum TaskPayload {
     /// N34's explicit requirement-audit request.
     RequirementAudit,
     Contention,
+    ProfileConditionals(BehaviorScope),
     ClaimCheck,
     Definition(String),
     ProposalCheck,
@@ -242,6 +242,7 @@ impl TaskPayload {
             Self::UnitFix(_) => TaskKind::UnitFix,
             Self::RequirementAudit => TaskKind::RequirementAudit,
             Self::Contention => TaskKind::Contention,
+            Self::ProfileConditionals(_) => TaskKind::ProfileConditionals,
             Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,
             Self::ReviewChange { .. } => TaskKind::ReviewChange,
             Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
@@ -677,7 +678,6 @@ impl Sessions {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.observations.clear();
             working.observation_lines = 0;
-            working.profile_conditional_scope = None;
             working.api_declaration = None;
         }
     }
@@ -746,34 +746,6 @@ impl Sessions {
 
     pub fn receipt_test(&self, key: &SessionKey) -> Option<&str> {
         self.records.get(key)?.working.as_ref()?.receipt_test.as_deref()
-    }
-
-    pub fn set_profile_conditional_scope(
-        &mut self,
-        key: &SessionKey,
-        root: &str,
-        clues: &PromptClues,
-    ) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.profile_conditional_scope = clues
-                .profile_conditional_scope()
-                .map(|scope| (root.to_owned(), scope));
-        }
-    }
-
-    pub fn profile_conditional_scope(
-        &self,
-        key: &SessionKey,
-        root: &str,
-    ) -> Option<&BehaviorScope> {
-        let (worktree, scope) = self
-            .records
-            .get(key)?
-            .working
-            .as_ref()?
-            .profile_conditional_scope
-            .as_ref()?;
-        (worktree == root).then_some(scope)
     }
 
     pub fn set_release_notes(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
@@ -940,7 +912,6 @@ impl Sessions {
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = &mut record.working {
                 working.receipt_test = None;
-                working.profile_conditional_scope = None;
                 working.persisted_scope = None;
             }
         }

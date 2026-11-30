@@ -1522,6 +1522,18 @@
       "allowed_intent": "explain_behavior"
     },
     {
+      "id": "prompt-tests/N20-positive-named-setting",
+      "prompt": "How does `DISPLAY_MODE` work with profile=wide?",
+      "expected": [
+        ["DISPLAY_MODE"],
+        {
+          "identifiers": ["DISPLAY_MODE"]
+        }
+      ],
+      "allowed_intent": "explain_behavior",
+      "enabled_identifiers": ["mode_value.wide", "DISPLAY_MODE"]
+    },
+    {
       "id": "bearing/N32/munarium-handoff-128/positive",
       "prompt": "I'm moving this munarium ClearView work to another machine tomorrow. Write the handoff note for the current state of feat/clearview: what the change covers, what's been verified, and what the next person should do first.",
       "expected": [

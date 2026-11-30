@@ -7,27 +7,43 @@ pub(super) mod syntax;
 #[cfg(test)]
 mod tests;
 
-use super::{Context, HookReason, HookReply, admit_legacy_after_read, configuration, generated};
+use super::{
+    Context, HookReason, HookReply, Wording, admit_after_read,
+    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits},
+    configuration,
+    evidence::{Evidence, ReadLimits},
+    generated,
+    render::{
+        CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+    },
+};
 use airk_core::agent_assist::{
+    FileRole,
     hook::{Observation, line_sha256},
-    session::BehaviorScope,
+    session::{BehaviorScope, TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FIND_SCHEMA, FindKind, FindReply, Live},
+    tools::{FIND_SCHEMA, FindKind, FindReply, Live, Outcome},
 };
 use airk_core::identity::{RevisionToken, framed_digest};
 use serde_json::{Map, json};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
-    fmt::Write,
-    path::{Path, PathBuf},
-    sync::atomic::AtomicBool,
+    path::Path,
 };
 use tokio::time::Instant;
 
-const MAX_READ_PATHS: usize = 4;
 const MAX_FOLLOWUP_FILES: usize = 4;
 const MAX_COMPOSE_LINES: usize = 512;
+const READ_LIMITS: ReadLimits = ReadLimits {
+    files: 1 + MAX_FOLLOWUP_FILES,
+    file_bytes: 128 * 1024,
+    total_bytes: 512 * 1024,
+};
+const SCAN_LIMITS: ScanLimits = ScanLimits {
+    matches: 325_000,
+    bytes: READ_LIMITS.total_bytes as usize,
+};
 type ReadLines = BTreeMap<String, BTreeMap<u32, String>>;
 
 struct Candidate {
@@ -56,7 +72,7 @@ impl IndexEvidence {
     }
 
     fn add(&mut self, name: &str, reply: FindReply) -> Option<()> {
-        if reply.revision.parse::<RevisionToken>().is_err() {
+        if reply.query != name || reply.revision.parse::<RevisionToken>().is_err() {
             return None;
         }
         if let Some(revision) = &self.revision {
@@ -66,15 +82,18 @@ impl IndexEvidence {
         } else {
             self.revision = Some(reply.revision);
         }
-        if reply.query == name
+        if reply.outcome == Outcome::Found
+            && reply.kind == Some(FindKind::Definition)
             && reply.total == 1
             && reply.results.len() == 1
             && reply.limit_reached.is_none()
             && reply.dropped == 0
+            && reply.changed.is_empty()
         {
             let found = &reply.results[0];
             if found.live == Live::Current
                 && found.kind == FindKind::Definition
+                && found.role == FileRole::Source
                 && found.name.as_deref() == Some(name)
                 && rust_path(&found.path)
             {
@@ -119,40 +138,34 @@ fn prepare(
     root: &Path,
     scope: &BehaviorScope,
     returned: &[Observation],
-    cancel: &AtomicBool,
+    scan: &ScanBudget<'_>,
 ) -> Option<Candidate> {
-    let mut observations: BTreeMap<&str, Vec<Observation>> = BTreeMap::new();
-    for item in returned.iter().filter(|item| rust_path(&item.path)) {
-        observations
-            .entry(&item.path)
-            .or_default()
-            .push(item.clone());
-        if observations.len() > MAX_READ_PATHS {
-            return None;
-        }
+    let mut paths = returned.iter().filter(|item| rust_path(&item.path));
+    let path = &paths.next()?.path;
+    if paths.any(|observation| observation.path != *path) {
+        return None;
     }
-
-    let mut files = configuration::Files::open(root, cancel).ok()?;
+    let observations: Vec<_> = returned
+        .iter()
+        .filter(|item| item.path == *path)
+        .cloned()
+        .collect();
+    let mut files = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
+    let content = files.load(path).ok()??;
+    scan.charge_bytes(content.len()).ok()?;
+    let lines = generated::observed_lines(&content, &observations)?;
     let mut candidates = Vec::new();
-    for (path, observed) in observations {
-        let content = files.load(path).ok()??;
-        let lines = generated::observed_lines(&content, &observed)?;
-        for selector in syntax::selectors(&content, cancel)? {
-            if lines
-                .range(selector.first..=selector.last_header)
-                .next()
-                .is_none()
-            {
-                continue;
-            }
-            candidates.push(Candidate {
-                path: path.to_owned(),
-                content: Sha256::digest(content.as_bytes()).into(),
-                selector,
-            });
+    for selector in scan.iter(syntax::selectors(&content, scan)?) {
+        let selector = selector.ok()?;
+        if lines
+            .range(selector.first..=selector.last_header)
+            .next()
+            .is_some()
+        {
+            candidates.push(selector);
         }
     }
-    let named = |candidate: &Candidate| scope.identifiers.contains(&candidate.selector.setting);
+    let named = |selector: &syntax::Selector| scope.identifiers.contains(&selector.setting);
     if candidates.iter().any(named) {
         candidates.retain(named);
     } else if scope.identifiers.iter().any(|name| {
@@ -161,34 +174,16 @@ fn prepare(
                 .bytes()
                 .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
     }) {
-        // The prompt names a setting that this read did not establish.
-        return None;
-    } else if let Some(value) = &scope.value {
-        // A named value can distinguish two otherwise unrelated selectors.
-        let count = candidates
-            .iter()
-            .filter(|candidate| {
-                candidate
-                    .selector
-                    .branches
-                    .iter()
-                    .any(|branch| branch.value == *value)
-            })
-            .count();
-        if count == 1 {
-            candidates.retain(|candidate| {
-                candidate
-                    .selector
-                    .branches
-                    .iter()
-                    .any(|branch| branch.value == *value)
-            });
-        }
-    }
-    if candidates.len() != 1 || files.verified_worktree(root).is_none() {
         return None;
     }
-    candidates.pop()
+    if candidates.len() != 1 {
+        return None;
+    }
+    Some(Candidate {
+        path: path.clone(),
+        content: Sha256::digest(content.as_bytes()).into(),
+        selector: candidates.pop()?,
+    })
 }
 
 async fn index_evidence(
@@ -207,6 +202,7 @@ async fn index_evidence(
         .is_some_and(|value| branches.iter().any(|branch| branch.value == *value));
     for branch in branches
         .iter()
+        .filter(|branch| scope.revision.is_some() || branch.target.lookup)
         .filter(|branch| !named || scope.value.as_ref() == Some(&branch.value))
     {
         let name = &branch.target.name;
@@ -247,15 +243,35 @@ async fn index_evidence(
     evidence
 }
 
-#[derive(Default)]
-struct Sources {
-    assignments: Vec<Location>,
-    blockers: BTreeSet<&'static str>,
-}
-
-struct Prepared {
-    worktree: PathBuf,
-    text: String,
+/// A Compose input can only corroborate uncertainty here. This case does not
+/// bind the selected Rust process to a service in the observed Compose file.
+fn unbound_compose(
+    files: &mut Evidence<'_>,
+    compose: &ReadLines,
+    setting: &str,
+    scan: &ScanBudget<'_>,
+) -> Option<bool> {
+    let mut unbound = false;
+    for item in scan.iter(compose) {
+        let (path, observed) = item.ok()?;
+        let content = files.load(path).ok()??;
+        scan.charge_bytes(content.len()).ok()?;
+        let possible = configuration::environment_locations(path, &content, setting).ok();
+        for line in scan.iter(content.split('\n').enumerate()) {
+            let (i, text) = line.ok()?;
+            let number = u32::try_from(i + 1).ok()?;
+            if let Some(digest) = observed.get(&number)
+                && possible
+                    .as_ref()
+                    .is_none_or(|lines| lines.contains(&number))
+                && line_sha256(text) == *digest
+            {
+                unbound = true;
+                break;
+            }
+        }
+    }
+    Some(unbound)
 }
 
 fn finish(
@@ -264,188 +280,177 @@ fn finish(
     candidate: &Candidate,
     mut index: IndexEvidence,
     compose: &ReadLines,
-    cancel: &AtomicBool,
-) -> Option<Prepared> {
-    let mut files = configuration::Files::open(root, cancel).ok()?;
-    let text = files.load(&candidate.path).ok()??;
-    let digest: [u8; 32] = Sha256::digest(text.as_bytes()).into();
+    scan: &ScanBudget<'_>,
+    wording: Wording,
+) -> Option<VerifiedFact> {
+    let mut files = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
+    let content = files.load(&candidate.path).ok()??;
+    scan.charge_bytes(content.len()).ok()?;
+    let digest: [u8; 32] = Sha256::digest(content.as_bytes()).into();
     if digest != candidate.content {
         return None;
     }
-    if let Some(revision) = &scope.revision
-        && index.revision.as_ref() != Some(revision)
-    {
-        let text = match index.revision {
-            Some(indexed) => format!(
-                "Condition: requested revision {revision} is unverified against indexed revision {indexed}."
-            ),
-            None => format!(
-                "Condition: requested revision {revision} could not be verified against the index."
-            ),
-        };
-        return Some(Prepared {
-            worktree: files.verified_worktree(root)?,
-            text,
-        });
-    }
-
-    let mut sources = Sources::default();
-    let mut followups = 0;
-    for (path, observed) in compose {
-        if followups == MAX_FOLLOWUP_FILES {
-            break;
-        }
-        followups += 1;
-        let Ok(Some(content)) = files.load(path) else {
-            continue;
-        };
-        match configuration::environment_locations(path, &content, &candidate.selector.setting) {
-            Ok(lines) => {
-                for line in lines {
-                    if let Some(digest) = observed.get(&line)
-                        && content
-                            .split('\n')
-                            .nth((line - 1) as usize)
-                            .is_some_and(|value| line_sha256(value) == *digest)
-                    {
-                        sources.assignments.push(Location {
-                            path: path.clone(),
-                            line,
-                        });
-                        if sources.assignments.len() == MAX_FOLLOWUP_FILES {
-                            break;
-                        }
-                    }
-                }
-            }
-            Err(blocker) => {
-                // A parser refusal adds a blocker if at least one line is from the completed read.
-                if content.split('\n').enumerate().any(|(i, text)| {
-                    observed
-                        .get(&(i as u32 + 1))
-                        .is_some_and(|digest| line_sha256(text) == *digest)
-                }) {
-                    sources.blockers.insert(blocker);
-                }
-            }
-        }
-    }
-    let mut opened = BTreeMap::new();
-    index.definitions.retain(|name, definition| {
-        let content = if definition.path == candidate.path {
-            Some(&text)
-        } else if let Some(content) = opened.get(&definition.path) {
-            Some(content)
-        } else if followups < MAX_FOLLOWUP_FILES {
-            followups += 1;
-            files
-                .load(&definition.path)
-                .ok()
-                .flatten()
-                .map(|content| &*opened.entry(definition.path.clone()).or_insert(content))
+    let mut text = FactText::new(wording.max_bytes);
+    let style = if wording.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Plain
+    };
+    if let Some(requested) = scope.revision.as_deref() {
+        // An index revision on a definition result does not prove the revision
+        // of a live selector. Until the selector itself can be pinned, state
+        // only the requested revision and the limits of the available proof.
+        text.literal("Condition: requested revision ")?;
+        revision(&mut text, requested)?;
+        if let Some(indexed) = index.revision.as_deref() {
+            text.literal(" is unverified for the selector against indexed revision ")?;
+            revision(&mut text, indexed)?;
         } else {
-            None
+            text.literal(" could not be verified for the selector")?;
+        }
+        text.literal(".")?;
+        return text.finish(files.verify_cited(root)?);
+    }
+    if compose.len() > MAX_FOLLOWUP_FILES
+        || compose
+            .values()
+            .any(|lines| lines.len() > MAX_COMPOSE_LINES)
+    {
+        return None;
+    }
+    let unbound = unbound_compose(&mut files, compose, &candidate.selector.setting, scan)?;
+    let mut remaining = MAX_FOLLOWUP_FILES - compose.len();
+    let mut opened = BTreeMap::new();
+    let mut verified = BTreeMap::new();
+    for item in scan.iter(std::mem::take(&mut index.definitions)) {
+        let (name, definition) = item.ok()?;
+        let source = if definition.path == candidate.path {
+            &content
+        } else if let Some(source) = opened.get(&definition.path) {
+            source
+        } else {
+            if remaining == 0 {
+                return None;
+            }
+            remaining -= 1;
+            let source = files.load(&definition.path).ok()??;
+            scan.charge_bytes(source.len()).ok()?;
+            opened.entry(definition.path.clone()).or_insert(source)
         };
-        content.is_some_and(|content| syntax::definition(content, name, definition.line, cancel))
-    });
-    let text = render(scope, candidate, &index, &sources)?;
-    Some(Prepared {
-        worktree: files.verified_worktree(root)?,
-        text,
-    })
+        if syntax::definition(source, &name, definition.line, scan)? {
+            verified.insert(name, definition);
+        }
+    }
+    index.definitions = verified;
+    render(&mut text, scope, candidate, &index, unbound, style, scan)?;
+    scan.charge_matches(0).ok()?;
+    text.finish(files.verify_cited(root)?)
+}
+
+fn revision(text: &mut FactText, value: &str) -> Option<()> {
+    if value.parse::<RevisionToken>().is_ok() {
+        for (i, token) in value.split(':').enumerate() {
+            if i > 0 {
+                text.literal(":")?;
+            }
+            text.push(&render_token(TokenKind::Value, token)?)?;
+        }
+        Some(())
+    } else {
+        text.push(&render_token(TokenKind::Value, value)?)
+    }
+}
+
+fn mode(text: &mut FactText, value: &str) -> Option<()> {
+    text.literal("\"")?;
+    if !value.is_empty() {
+        text.push(&render_token(TokenKind::Value, value)?)?;
+    }
+    text.literal("\"")
+}
+
+fn cite(text: &mut FactText, path: &str, line: u32, style: CitationStyle) -> Option<()> {
+    text.push(&render_citation(
+        path,
+        Some(LineAnchor {
+            first: line.into(),
+            through: None,
+            outside: false,
+        }),
+        style,
+    )?)
 }
 
 fn render(
+    text: &mut FactText,
     scope: &BehaviorScope,
     candidate: &Candidate,
     index: &IndexEvidence,
-    sources: &Sources,
-) -> Option<String> {
+    unbound_compose: bool,
+    style: CitationStyle,
+    scan: &ScanBudget<'_>,
+) -> Option<()> {
     let selector = &candidate.selector;
     let path = &candidate.path;
-    let mut text = format!(
-        "Rust mode selector (completed read)\nSetting: {} ({}:{}).\n",
-        selector.setting, path, selector.setting_line
-    );
-    if let Some(revision) = &index.revision {
-        writeln!(text, "Indexed revision: {revision}.").ok()?;
-    }
-    if let Some((value, line)) = &selector.default {
-        writeln!(text, "Source default: {value:?} ({path}:{line}).").ok()?;
+    text.literal("Rust mode selector (completed read)\nSetting: ")?;
+    text.push(&render_token(TokenKind::Identifier, &selector.setting)?)?;
+    text.literal(" (")?;
+    cite(text, path, selector.setting_line, style)?;
+    text.literal(").\n")?;
+    text.literal("Source default: ")?;
+    let line = if let Some((value, line)) = &selector.default {
+        mode(text, value)?;
+        *line
     } else {
-        writeln!(
-            text,
-            "Source default: no literal default ({path}:{}).",
-            selector.setting_line
-        )
-        .ok()?;
-    }
+        text.literal("no literal default")?;
+        selector.setting_line
+    };
+    text.literal(" (")?;
+    cite(text, path, line, style)?;
+    text.literal(").\n")?;
 
-    let bound = scope.value.as_ref().is_some_and(|requested| {
+    let bound = scope.value.as_deref().filter(|value| {
         selector
             .branches
             .iter()
-            .any(|branch| branch.value == *requested)
+            .any(|branch| branch.value == *value)
     });
-    if bound {
-        writeln!(text, "Requested value: {:?}.", scope.value.as_ref()?).ok()?;
+    if let Some(value) = bound {
+        text.literal("Requested value: ")?;
+        mode(text, value)?;
+        text.literal(".\n")?;
     }
-    for branch in &selector.branches {
-        if bound && scope.value.as_ref() != Some(&branch.value) {
-            writeln!(text, "{:?} => {path}:{}.", branch.value, branch.target.line).ok()?;
-            continue;
+    for branch in scan.iter(&selector.branches) {
+        let branch = branch.ok()?;
+        mode(text, &branch.value)?;
+        text.literal(" => ")?;
+        cite(text, path, branch.target.line, style)?;
+        if branch.target.lookup
+            && (bound.is_none() || bound == Some(branch.value.as_str()))
+            && let Some(definition) = index.definitions.get(&branch.target.name)
+        {
+            text.literal(" (indexed declaration ")?;
+            cite(text, &definition.path, definition.line, style)?;
+            text.literal(")")?;
         }
-        write!(text, "{:?} => {path}:{}", branch.value, branch.target.line).ok()?;
-        if let Some(definition) = index.definitions.get(&branch.target.name) {
-            write!(
-                text,
-                " (definition {}:{})",
-                definition.path, definition.line
-            )
-            .ok()?;
-        }
-        writeln!(text, ".").ok()?;
+        text.literal(".\n")?;
     }
-    writeln!(
-        text,
-        "Unknown value => error at {path}:{}.",
-        selector.unknown_line
-    )
-    .ok()?;
-
-    if scope.value.is_some() && !bound {
-        writeln!(
-            text,
-            "Condition: requested value has no accepted branch in the completed read."
-        )
-        .ok()?;
-    } else if !bound {
-        writeln!(
-            text,
-            "Condition: no value was named; select a branch only when the effective value is known."
-        )
-        .ok()?;
+    text.literal("Unknown value => error at ")?;
+    cite(text, path, selector.unknown_line, style)?;
+    text.literal(".\n")?;
+    if scope.value.is_some() && bound.is_none() {
+        text.literal("Condition: requested value has no accepted branch in the completed read.\n")?;
+    } else if bound.is_none() {
+        text.literal("Condition: no value was named; select a branch only when the effective value is known.\n")?;
     }
-    for assignment in sources.assignments.iter().take(MAX_FOLLOWUP_FILES) {
-        writeln!(
-            text,
-            "Possible override: Compose environment at {}:{}.",
-            assignment.path, assignment.line
-        )
-        .ok()?;
+    if unbound_compose {
+        text.literal("Unresolved source: Compose service for this process is unverified.\n")?;
     }
-    for blocker in &sources.blockers {
-        writeln!(text, "Unresolved source: {blocker}.").ok()?;
-    }
-    write!(text, "Condition: the effective launch, process environment and deployment overrides are unverified.").ok()?;
+    text.literal("Condition: the effective launch, process environment and deployment overrides are unverified.")?;
     if selector.default.is_some() {
-        write!(
-            text,
-            " The source default applies when the selector reads no value."
-        )
-        .ok()?;
+        text.literal(" The source default applies when the selector reads no value.")?;
     }
-    Some(text)
+    Some(())
 }
 
 pub(super) async fn after_read(
@@ -459,77 +464,84 @@ pub(super) async fn after_read(
         return None;
     }
     let ticket = cx.ticket.as_ref()?;
-    let (scope, compose) = {
+    let (scope, slot_id, compose) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
         if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) {
             return None;
         }
-        let scope = hooks
+        let slot = hooks
             .sessions
-            .profile_conditional_scope(cx.key, root)?
-            .clone();
+            .task_slot(cx.key, TaskKind::ProfileConditionals, root)?;
+        let TaskPayload::ProfileConditionals(scope) = slot.payload else {
+            return None;
+        };
         let compose = hooks.sessions.matching_observations(
             cx.key,
             root,
             compose_path,
-            MAX_FOLLOWUP_FILES,
-            MAX_COMPOSE_LINES,
+            MAX_FOLLOWUP_FILES + 1,
+            MAX_COMPOSE_LINES + 1,
         );
-        (scope, compose)
+        (scope.clone(), slot.id, compose)
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    if Instant::now() >= deadline {
-        return Some(Ok(HookReply::nothing(HookReason::Late)));
-    }
-    let session = format!("{:?}", cx.key);
+    let mut job =
+        Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE).ok()?;
+    let cutoff = job.deadline();
     let worktree = Path::new(root).to_owned();
     let read_root = worktree.clone();
     let read_scope = scope.clone();
     let returned = returned.to_vec();
-    let candidate = match generated::run(&gate, session.clone(), deadline, move |cancel| {
-        prepare(&read_root, &read_scope, &returned, cancel)
-    })
-    .await
-    {
-        generated::Run::Done(Some(candidate)) => candidate,
-        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
-        _ => return Some(Ok(HookReply::nothing(HookReason::NothingToAdd))),
-    };
-    // Optional definition lookups may spend half of the remaining after-tool
-    // window. Keep the other half for source revalidation and admission.
+    let candidate = job
+        .blocking(SCAN_LIMITS, move |scan| {
+            prepare(&read_root, &read_scope, &returned, scan)
+        })
+        .await
+        .ok()??;
+
     let now = Instant::now();
-    let index_deadline = now + deadline.saturating_duration_since(now) / 2;
-    let evidence = index_evidence(cx, index, &candidate, &scope, index_deadline).await;
-    let finish_scope = scope.clone();
-    let prepared = match generated::run(&gate, session, deadline, move |cancel| {
-        finish(
-            &worktree,
-            &finish_scope,
+    let index_deadline = now + cutoff.saturating_duration_since(now) / 2;
+    let evidence = job
+        .search(index_evidence(
+            cx,
+            index,
             &candidate,
-            evidence,
-            &compose,
-            cancel,
-        )
-    })
-    .await
-    {
-        generated::Run::Done(Some(prepared)) => prepared,
-        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
-        _ => return Some(Ok(HookReply::nothing(HookReason::NothingToAdd))),
-    };
+            &scope,
+            index_deadline,
+        ))
+        .await
+        .ok()?;
+    let wording = cx.wording;
+    let fact = job
+        .blocking(SCAN_LIMITS, move |scan| {
+            finish(
+                &worktree, &scope, &candidate, evidence, &compose, scan, wording,
+            )
+        })
+        .await
+        .ok()??;
     let digest = framed_digest(
         b"mode-conditional/1",
         &[
             index.as_bytes(),
-            prepared.worktree.as_os_str().as_encoded_bytes(),
-            prepared.text.as_bytes(),
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
         ],
     );
-    Some(Ok(admit_legacy_after_read(
+    let reply = admit_after_read(
         cx,
         &format!("behavior:{digest}"),
-        prepared.text,
-        deadline,
-        |sessions| sessions.profile_conditional_scope(cx.key, root) == Some(&scope),
-    )))
+        fact,
+        cutoff,
+        |sessions| {
+            sessions
+                .task_slot(cx.key, TaskKind::ProfileConditionals, root)
+                .is_some_and(|slot| slot.id == slot_id)
+        },
+    );
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
