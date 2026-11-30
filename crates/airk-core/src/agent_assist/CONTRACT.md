@@ -2564,33 +2564,34 @@ negated request is not one. The intent installs an A64 typed task slot
 stamped with the current session turn. Older receivers reject the intent
 and follow ordinary hook handling.
 
-After a completed read, the resolver considers only files the session
-returned in that turn or later, so an earlier incident in the same session
-cannot join. It verifies each returned line against the live file. Two to
-four non-code files whose lines start with a full RFC 3339 timestamp and a
-zone are sources. A source is labeled by its single `host=` value, or by its
-file stem when no line names a host. A malformed timestamp, mixed hosts, an
-overlong line or any bound refuses the whole fact.
+After a completed read, the resolver considers only lines stamped with the
+request's turn or later. It verifies each line against the live file. A
+saturated session observation budget, malformed or zoneless timestamp, mixed
+or duplicate source labels, overlong line or excess group refuses. Two to four
+plain `.log` timestamped sources qualify. Front matter and markup refuse. A source is labeled by its one explicit
+`host=` value or its file stem.
 
-A clock offset counts only from a returned non-source line that names a
-source label as a whole word, a clock, an offset or skew, and exactly one
-signed value in seconds or minutes. When every source has one, events closer
-than twice the largest offset cannot be ordered by timestamp across sources.
+An operator offset is a complete `<source> clock offset <signed value> <unit>`
+line in a returned plain `.txt` note. The reader also accepts `skew` and
+minutes. Ambiguous lines, duplicate offsets and magnitudes greater than one day
+refuse. For a shared explicit zone with an offset for every source, timestamps
+can establish cross-source order only when separated by more than twice the
+largest absolute offset. Otherwise only time windows or within-source timestamp
+order are available. The conclusion is conditional on the stated offsets.
 
-Events in different sources that share one `id` or `*_id` value form a
-group. The value itself is never rendered. Within a group, a counter field
-(`attempts`, `attempt`, `generation`, `seq`, `sequence`) orders events only
-when a returned code line increments that field by one, or a unique
-`let F = recv.G;` alias maps it to a field with such an increment. The
-increment or alias must sit within ten lines of the group's ID field. When the
-printed timestamps disagree with the counter order, the fact says so.
-Without that authority, differing counter values are reported as unused.
+A shared `job_id` groups events only in the same explicit tenant scope, or when
+neither event states a tenant. Incidental identifiers do not form groups.
+Conflicting duplicate fields refuse. Differing counter values are reported as
+unresolved. The output omits ID values and causes, and cites grouped events,
+zones and offset lines. A64 supplies one gated resolution with charged scans,
+guarded rendering, rooted revalidation and slot-checked admission.
 
-Delivery lists the sources and zones, cited offsets, groups by path:line,
-the counter order with its mapping and increment sites, and the
-within-source order. It never states a cause. A64 provides one resolution
-with work charges, guarded rendering, live-file verification of every cited
-line and verified admission; admission also rechecks the task slot.
+Known exceptions: returned naming and increment snippets cannot prove that both
+deployed writers advance one monotonic counter for the same job. The resolver
+therefore withholds counter order, including the generation order expected by
+the unchanged open N24 v2 positive row. Timestamps alone cannot supply it. The
+replay runner bounds composed sidecars separately from its pinned blob cap, so
+its combined fixture can exceed the pinned 8 MiB by the bounded sidecar amount.
 
 ## Decision A61: what a demo document needs and shows (Bearing N42)
 

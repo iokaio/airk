@@ -95,15 +95,21 @@ pub struct BehaviorScope {
     pub identifiers: Vec<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ObservedLine {
+    digest: String,
+    turn: u64,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Working {
     pub read: BTreeSet<String>,
     pub edited: BTreeSet<String>,
     /// Returned filenames and ranges qualified by working tree. Never serialized.
-    observations: BTreeMap<(String, String), BTreeMap<u32, String>>,
+    observations: BTreeMap<(String, String), BTreeMap<u32, ObservedLine>>,
     observation_lines: usize,
-    /// The latest session turn in which each observed file was returned (A58).
-    observed_turns: BTreeMap<(String, String), u64>,
+    /// Last turn in which the observation cap prevented recording a path or line.
+    observation_limit_turn: Option<u64>,
     /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
     pub names: BTreeSet<String>,
     /// Bounded clues from the current prompt, kept in working memory only.
@@ -722,18 +728,21 @@ impl Sessions {
         let id = (root.to_owned(), new.path);
         if working.observations.len() >= policy.max_paths && !working.observations.contains_key(&id)
         {
+            working.observation_limit_turn = Some(turn);
             return;
         }
-        working.observed_turns.insert(id.clone(), turn);
         let lines = working.observations.entry(id).or_default();
         if let Some(first) = new.first_line {
             for (offset, digest) in new.line_sha256.into_iter().enumerate() {
                 let line = first + offset as u32;
+                let observed = ObservedLine { digest, turn };
                 if let Some(old) = lines.get_mut(&line) {
-                    *old = digest;
+                    *old = observed;
                 } else if working.observation_lines < policy.max_paths {
-                    lines.insert(line, digest);
+                    lines.insert(line, observed);
                     working.observation_lines += 1;
+                } else {
+                    working.observation_limit_turn = Some(turn);
                 }
             }
         }
@@ -768,7 +777,7 @@ impl Sessions {
             lines.get(&line).is_some_and(|digest| {
                 source
                     .next()
-                    .is_some_and(|text| *digest == super::hook::line_sha256(text))
+                    .is_some_and(|text| digest.digest == super::hook::line_sha256(text))
             })
         })
     }
@@ -805,14 +814,15 @@ impl Sessions {
                     lines
                         .iter()
                         .take(max_lines)
-                        .map(|(line, digest)| (*line, digest.clone()))
+                        .map(|(line, item)| (*line, item.digest.clone()))
                         .collect(),
                 )
             })
             .collect()
     }
 
-    /// Like `matching_observations`, but only files returned in turn `since` or later (A58).
+    /// A bounded snapshot of lines returned in turn `since` or later (A58).
+    /// A session observation cap reached in those turns leaves the evidence incomplete.
     pub fn observations_since(
         &self,
         key: &SessionKey,
@@ -821,36 +831,37 @@ impl Sessions {
         matches: impl Fn(&str) -> bool,
         max_paths: usize,
         max_lines: usize,
-    ) -> BTreeMap<String, BTreeMap<u32, String>> {
-        self.records
-            .get(key)
-            .and_then(|record| record.working.as_ref())
-            .into_iter()
-            .flat_map(|working| {
-                working.observations.iter().filter(move |(id, _)| {
-                    working.observed_turns.get(*id).is_some_and(|turn| *turn >= since)
+    ) -> Option<BTreeMap<String, BTreeMap<u32, String>>> {
+        let working = self.records.get(key)?.working.as_ref()?;
+        if working.observation_limit_turn.is_some_and(|turn| turn >= since) {
+            return None;
+        }
+        Some(
+            working
+                .observations
+                .iter()
+                .filter(|((folder, path), _)| folder == root && matches(path))
+                .filter_map(|((_, path), lines)| {
+                    let mut current = lines.iter().filter(|(_, item)| item.turn >= since).peekable();
+                    current.peek()?;
+                    Some((
+                        path.clone(),
+                        current
+                            .take(max_lines)
+                            .map(|(line, item)| (*line, item.digest.clone()))
+                            .collect(),
+                    ))
                 })
-            })
-            .filter(|((folder, path), _)| folder == root && matches(path))
-            .take(max_paths)
-            .map(|((_, path), lines)| {
-                (
-                    path.clone(),
-                    lines
-                        .iter()
-                        .take(max_lines)
-                        .map(|(line, digest)| (*line, digest.clone()))
-                        .collect(),
-                )
-            })
-            .collect()
+                .take(max_paths)
+                .collect(),
+        )
     }
 
     pub fn forget_observations(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.observations.clear();
             working.observation_lines = 0;
-            working.observed_turns.clear();
+            working.observation_limit_turn = None;
         }
     }
 

@@ -1,13 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bearing N24 (decision A58). After an explicit request to reconstruct an incident timeline, use
-//! only files returned in that request's turn. Timestamped log lines from two to four single-host
-//! sources are events; each needs a fully valid leading timestamp. The hook groups events that share
-//! an ID field value across sources (the value itself is never shown), reports zones and the clock
-//! offsets stated for named sources, and gives an order only within one source, by a counter whose
-//! increment site (directly or through a read alias line) is bound to the same ID field, or across
-//! sources whose printed times differ by more than the stated offsets. Anything ambiguous delivers
-//! nothing, and no cause is attributed. Output is built only from guarded tokens and verified
-//! citations.
+//! only lines returned in that request's turn. Timestamped events must name a zone. The hook reports
+//! groups for a shared job, strictly stated offsets for distinct clocks and conservative timestamp
+//! order. Differing counters are reported as unresolved because read snippets cannot establish
+//! that the deployed writers share a monotonic counter for the same job. Output uses guarded tokens
+//! and verified citations.
 
 #[cfg(test)]
 mod tests;
@@ -50,8 +47,8 @@ const MAX_GROUPS: usize = 4;
 const MAX_GROUP_LINES: usize = 6;
 const MAX_SOURCE_ORDER: usize = 8;
 const MAX_CROSS_PAIRS: usize = 3;
-/// Lines around an increment that must name the grouped ID field.
-const BINDING_WINDOW: u32 = 10;
+/// Larger offsets leave the time evidence unresolved.
+const MAX_OFFSET_SECONDS: i64 = 86_400;
 const COUNTERS: [&str; 5] = ["attempts", "attempt", "generation", "seq", "sequence"];
 
 fn safe_path(path: &str) -> bool {
@@ -63,12 +60,12 @@ fn safe_path(path: &str) -> bool {
         && !secret_marker(path)
 }
 
-fn code_path(path: &str) -> bool {
-    path.ends_with(".rs") || path.ends_with(".sql")
+fn incident_path(path: &str) -> bool {
+    safe_path(path) && (path.ends_with(".log") || path.ends_with(".txt"))
 }
 
 fn eligible(settings: &AssistSettings, returned: &[Observation]) -> bool {
-    settings.fact_incident_timeline && returned.iter().any(|item| safe_path(&item.path))
+    settings.fact_incident_timeline && returned.iter().any(|item| incident_path(&item.path))
 }
 
 fn days_in_month(year: i64, month: i64) -> i64 {
@@ -207,43 +204,47 @@ struct Event {
     micros: i64,
     zone: Option<i64>,
     host: Option<String>,
-    /// ID field name and value; a field given two different values is dropped.
-    ids: BTreeMap<String, String>,
+    job: Option<String>,
+    tenant: Option<String>,
     counters: BTreeMap<&'static str, u64>,
 }
 
 fn event(line: u32, text: &str, micros: i64, zone: Option<i64>) -> Option<Event> {
     let fields = unquoted(text)?;
     let mut host = None;
-    let mut ids: BTreeMap<String, Option<String>> = BTreeMap::new();
+    let mut job = None;
+    let mut tenant = None;
     let mut counters = BTreeMap::new();
     for word in fields.split_whitespace() {
         let Some((key, value)) = word.split_once('=') else {
             continue;
         };
         let value = value.trim_end_matches([',', ';']);
-        if key.is_empty()
-            || !key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
-            || value.is_empty()
-        {
-            continue;
-        }
-        if key == "host" {
-            if host.as_deref().is_some_and(|old: &str| old != value) {
+        let field = match key {
+            "host" => Some(&mut host),
+            "job_id" => Some(&mut job),
+            "tenant_id" => Some(&mut tenant),
+            _ => None,
+        };
+        if let Some(field) = field {
+            if value.is_empty()
+                || value.len() > 160
+                || !value
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+                || field.as_deref().is_some_and(|old| old != value)
+            {
                 return None;
             }
-            host = Some(value.to_owned());
-        } else if key == "id" || key.ends_with("_id") {
-            let entry = ids
-                .entry(key.to_owned())
-                .or_insert_with(|| Some(value.to_owned()));
-            if entry.as_deref() != Some(value) {
-                *entry = None;
+            *field = Some(value.to_owned());
+        } else if let Some(counter) = COUNTERS.iter().find(|counter| **counter == key) {
+            let count = value.parse::<u64>().ok()?;
+            if counters
+                .insert(*counter, count)
+                .is_some_and(|prior| prior != count)
+            {
+                return None;
             }
-        } else if let Some(counter) = COUNTERS.iter().find(|c| **c == key)
-            && let Ok(count) = value.parse::<u64>()
-        {
-            counters.insert(*counter, count);
         }
     }
     Some(Event {
@@ -251,10 +252,8 @@ fn event(line: u32, text: &str, micros: i64, zone: Option<i64>) -> Option<Event>
         micros,
         zone,
         host,
-        ids: ids
-            .into_iter()
-            .filter_map(|(key, value)| Some((key, value?)))
-            .collect(),
+        job,
+        tenant,
         counters,
     })
 }
@@ -294,7 +293,7 @@ type Observed = BTreeMap<String, BTreeMap<u32, String>>;
 
 fn stem(path: &str) -> &str {
     let leaf = path.rsplit('/').next().unwrap_or(path);
-    leaf.split('.').next().unwrap_or(leaf)
+    leaf.rsplit_once('.').map_or(leaf, |(stem, _)| stem)
 }
 
 fn gather(
@@ -311,9 +310,25 @@ fn gather(
         if !safe_path(path) || lines.len() > MAX_LINES {
             return None;
         }
+        if !incident_path(path) {
+            continue;
+        }
         let text = evidence.load(path).ok()??;
         budget.charge_bytes(text.len()).ok()?;
         let all: Vec<&str> = text.split('\n').collect();
+        if text.contains("<!--")
+            || all.iter().any(|line| {
+                ["```", "~~~"]
+                    .iter()
+                    .any(|&prefix| line.trim_start().starts_with(prefix))
+            })
+            || all
+                .first()
+                .is_some_and(|line| line.trim_start_matches('\u{feff}').trim() == "---")
+        {
+            return None;
+        }
+        let is_log = path.ends_with(".log");
         let mut events = Vec::new();
         for item in budget.iter(lines) {
             let (&number, digest) = item.ok()?;
@@ -321,21 +336,23 @@ fn gather(
             if line_sha256(line) != *digest || line.len() > MAX_LINE_BYTES {
                 return None;
             }
-            match timestamp(line) {
+            match if is_log { timestamp(line) } else { Stamp::None } {
                 Stamp::Malformed => return None,
-                Stamp::Valid(micros, zone) if !code_path(path) => {
-                    events.push(event(number, line, micros, zone)?);
+                Stamp::Valid(micros, zone) => {
+                    events.push(event(number, line, micros, Some(zone?))?);
                     if events.len() > MAX_EVENTS {
                         return None;
                     }
                 }
-                _ => (),
+                Stamp::None => (),
             }
-            out.lines.push(Line {
-                path: path.clone(),
-                number,
-                text: line.to_owned(),
-            });
+            if !is_log {
+                out.lines.push(Line {
+                    path: path.clone(),
+                    number,
+                    text: line.to_owned(),
+                });
+            }
         }
         if !events.is_empty() {
             let hosts: BTreeSet<&str> = events.iter().filter_map(|e| e.host.as_deref()).collect();
@@ -345,6 +362,9 @@ fn gather(
                 // Two hosts in one file, or some lines without the host: not one clock.
                 _ => return None,
             };
+            if out.sources.iter().any(|source| source.label == label) {
+                return None;
+            }
             out.sources.push(Source {
                 path: path.clone(),
                 label,
@@ -366,114 +386,30 @@ fn word_at(text: &str, word: &str) -> bool {
     })
 }
 
-/// The signed seconds of the one `±N s` offset stated on a clock line for `label`.
+/// One complete operator-note line for a single named clock.
 fn stated_offset(text: &str, label: &str) -> Option<i64> {
-    let lower = text.to_ascii_lowercase();
-    if !word_at(text, label)
-        || !word_at(&lower, "clock")
-        || !(word_at(&lower, "offset") || word_at(&lower, "skew"))
+    let mut fields = text.split_whitespace();
+    if fields.next()? != label
+        || fields.next()? != "clock"
+        || !matches!(fields.next()?, "offset" | "skew")
     {
         return None;
     }
-    let words: Vec<&str> = lower.split_whitespace().collect();
-    let mut found = None;
-    for (i, word) in words.iter().enumerate() {
-        if !word.starts_with(['+', '-']) {
-            continue;
-        }
-        let Ok(value) = word[1..].parse::<i64>() else {
-            continue;
-        };
-        let unit = words.get(i + 1).copied().unwrap_or("");
-        let scale = match unit.trim_end_matches(['.', ',', ';']) {
-            "s" | "sec" | "secs" | "second" | "seconds" => 1,
-            "min" | "mins" | "minute" | "minutes" => 60,
-            _ => continue,
-        };
-        if found.is_some() {
-            return None;
-        }
-        found = Some(if word.starts_with('-') { -value } else { value } * scale);
-    }
-    found
-}
-
-/// `name = name + 1` with word boundaries (not `+ 10`, not `retry_name`).
-fn increments(text: &str, name: &str) -> bool {
-    let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    let pattern = format!("{name} = {name} + 1");
-    compact.match_indices(&pattern).any(|(at, _)| {
-        let before = compact[..at].chars().next_back();
-        let after = compact[at + pattern.len()..].chars().next();
-        before.is_none_or(|c| !(c.is_ascii_alphanumeric() || c == '_'))
-            && after.is_none_or(|c| !c.is_ascii_digit())
-    })
-}
-
-fn comment(text: &str) -> bool {
-    let trimmed = text.trim_start();
-    trimmed.starts_with("//") || trimmed.starts_with("--") || trimmed.starts_with('#')
-}
-
-/// Where a counter's order comes from: its alias line (if any) and its increment line.
-struct Authority {
-    alias: Option<(String, u32)>,
-    increment: (String, u32),
-}
-
-/// An increment of `counter` in returned code whose nearby lines name the ID field `key`.
-fn increment_site(lines: &[Line], counter: &str, key: &str) -> Option<(String, u32)> {
-    let mut sites = lines
-        .iter()
-        .filter(|l| code_path(&l.path) && !comment(&l.text) && increments(&l.text, counter));
-    let site = sites.next()?;
-    if sites.next().is_some() {
+    let signed = fields.next()?;
+    let (sign, magnitude) = signed.split_at_checked(1)?;
+    if !matches!(sign, "+" | "-") || !magnitude.bytes().all(|byte| byte.is_ascii_digit()) {
         return None;
     }
-    let bound = lines.iter().any(|l| {
-        l.path == site.path
-            && l.number.abs_diff(site.number) <= BINDING_WINDOW
-            && !comment(&l.text)
-            && word_at(&l.text, key)
-    });
-    bound.then(|| (site.path.clone(), site.number))
-}
-
-/// The authority for ordering a group's `counter` values bound to the ID field `key`: a direct
-/// increment, or one returned `let counter = <value>.other;` line whose next lines log `counter`
-/// with `key`, where `other` has a direct increment.
-fn authority(lines: &[Line], counter: &str, key: &str) -> Option<Authority> {
-    if let Some(increment) = increment_site(lines, counter, key) {
-        return Some(Authority {
-            alias: None,
-            increment,
-        });
-    }
-    let prefix = format!("let {counter} = ");
-    let mut aliases = lines.iter().filter_map(|l| {
-        if !code_path(&l.path) || comment(&l.text) {
-            return None;
-        }
-        let rest = l.text.trim().strip_prefix(&prefix)?.strip_suffix(';')?;
-        let (receiver, other) = rest.split_once('.')?;
-        let plain =
-            |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
-        (plain(receiver) && plain(other)).then_some((l, other))
-    });
-    let (line, other) = aliases.next()?;
-    if aliases.next().is_some() || !COUNTERS.contains(&other) {
-        return None;
-    }
-    let logged = lines.iter().any(|l| {
-        l.path == line.path
-            && (line.number + 1..=line.number + 3).contains(&l.number)
-            && word_at(&l.text, counter)
-            && word_at(&l.text, key)
-    });
-    let increment = increment_site(lines, other, key)?;
-    logged.then(|| Authority {
-        alias: Some((line.path.clone(), line.number)),
-        increment,
+    let scale = match fields.next()? {
+        "s" | "sec" | "secs" | "second" | "seconds" => 1,
+        "min" | "mins" | "minute" | "minutes" => 60,
+        _ => return None,
+    };
+    let seconds = magnitude.parse::<i64>().ok()?.checked_mul(scale)?;
+    (fields.next().is_none() && seconds <= MAX_OFFSET_SECONDS).then_some(if sign == "-" {
+        -seconds
+    } else {
+        seconds
     })
 }
 
@@ -489,10 +425,6 @@ impl Writer {
 
     fn value(&mut self, value: &str) -> Option<()> {
         self.text.push(&render_token(TokenKind::Value, value)?)
-    }
-
-    fn identifier(&mut self, value: &str) -> Option<()> {
-        self.text.push(&render_token(TokenKind::Identifier, value)?)
     }
 
     fn cite(&mut self, path: &str, line: Option<u32>) -> Option<()> {
@@ -557,15 +489,22 @@ fn render(e: &Evidence24, budget: &ScanBudget<'_>, limit: usize, wiki: bool) -> 
     // Stated offsets bound to named sources.
     let mut offsets: BTreeMap<&str, (i64, &Line)> = BTreeMap::new();
     for source in &e.sources {
-        let mut stated = e
-            .lines
-            .iter()
-            .filter(|l| !e.sources.iter().any(|s| s.path == l.path))
-            .filter_map(|l| stated_offset(&l.text, &source.label).map(|o| (o, l)));
-        if let Some(first) = stated.next()
-            && stated.next().is_none()
-        {
-            offsets.insert(source.path.as_str(), first);
+        for item in budget.iter(&e.lines) {
+            let line = item.ok()?;
+            if e.sources.iter().any(|s| s.path == line.path) {
+                continue;
+            }
+            let lower = line.text.to_ascii_lowercase();
+            if !word_at(&line.text, &source.label)
+                || !word_at(&lower, "clock")
+                || !(word_at(&lower, "offset") || word_at(&lower, "skew"))
+            {
+                continue;
+            }
+            let offset = stated_offset(&line.text, &source.label)?;
+            if offsets.insert(&source.path, (offset, line)).is_some() {
+                return None;
+            }
         }
     }
     let bound = (offsets.len() == e.sources.len())
@@ -592,32 +531,36 @@ fn render(e: &Evidence24, budget: &ScanBudget<'_>, limit: usize, wiki: bool) -> 
         }
         None => w.literal("No clock offset is stated for every source: across sources, compare events as windows.\n")?,
     }
-    // Groups by an ID field value shared across sources; the value is not shown.
-    let mut groups: BTreeMap<(&str, &str), Vec<(&Source, &Event)>> = BTreeMap::new();
+    // Only job IDs can join events. An explicit tenant is part of that identity.
+    let mut groups = BTreeMap::new();
     for source in &e.sources {
-        for event in &source.events {
-            budget.charge_matches(1).ok()?;
-            for (key, value) in &event.ids {
+        for item in budget.iter(&source.events) {
+            let event = item.ok()?;
+            if let Some(job) = event.job.as_deref() {
                 groups
-                    .entry((key, value))
-                    .or_default()
+                    .entry((event.tenant.as_deref(), job))
+                    .or_insert_with(Vec::new)
                     .push((source, event));
             }
         }
     }
-    groups.retain(|_, members| {
-        members
-            .iter()
-            .map(|(s, _)| s.path.as_str())
-            .collect::<BTreeSet<_>>()
-            .len()
-            > 1
-    });
-    for ((key, _), members) in groups.iter().take(MAX_GROUPS) {
-        w.literal("Events sharing one ")?;
-        w.identifier(key)?;
-        w.literal(" value (not shown): ")?;
-        for (index, (source, event)) in members.iter().take(MAX_GROUP_LINES).enumerate() {
+    let groups: Vec<_> = groups
+        .into_values()
+        .filter(|members| {
+            members
+                .iter()
+                .map(|(source, _)| &source.path)
+                .collect::<BTreeSet<_>>()
+                .len()
+                > 1
+        })
+        .collect();
+    if groups.len() > MAX_GROUPS || groups.iter().any(|group| group.len() > MAX_GROUP_LINES) {
+        return None;
+    }
+    for group in groups {
+        w.literal("Events sharing one job_id value (not shown): ")?;
+        for (index, (source, event)) in group.iter().enumerate() {
             if index > 0 {
                 w.literal(", ")?;
             }
@@ -625,57 +568,14 @@ fn render(e: &Evidence24, budget: &ScanBudget<'_>, limit: usize, wiki: bool) -> 
         }
         w.literal(".\n")?;
         for counter in COUNTERS {
-            let mut counted: Vec<(&Source, &Event, u64)> = members
+            let values: BTreeSet<_> = group
                 .iter()
-                .filter_map(|(s, ev)| ev.counters.get(counter).map(|c| (*s, *ev, *c)))
+                .filter_map(|(_, event)| event.counters.get(counter))
                 .collect();
-            let values: BTreeSet<u64> = counted.iter().map(|(_, _, c)| *c).collect();
-            if values.len() < 2 {
-                continue;
-            }
-            counted.sort_by_key(|(s, ev, c)| (*c, s.path.clone(), ev.line));
-            let Some(found) = authority(&e.lines, counter, key) else {
+            if values.len() > 1 {
                 w.literal("  ")?;
                 w.literal(counter_literal(counter))?;
-                w.literal(" values differ, but no increment bound to this ID field was read, so they are not used to order.\n")?;
-                continue;
-            };
-            w.literal("  Ordered by ")?;
-            w.literal(counter_literal(counter))?;
-            w.literal(", not by timestamps: ")?;
-            for (index, value) in values.iter().enumerate() {
-                if index > 0 {
-                    w.literal(" before ")?;
-                }
-                w.literal(counter_literal(counter))?;
-                w.literal("=")?;
-                w.value(&value.to_string())?;
-                w.literal(" at ")?;
-                let sites: Vec<&(&Source, &Event, u64)> =
-                    counted.iter().filter(|(_, _, c)| c == value).collect();
-                for (i, (source, event, _)) in sites.iter().take(MAX_GROUP_LINES).enumerate() {
-                    if i > 0 {
-                        w.literal(" and ")?;
-                    }
-                    w.cite(&source.path, Some(event.line))?;
-                }
-            }
-            w.literal(".")?;
-            if let Some((path, line)) = &found.alias {
-                w.literal(" Mapped at ")?;
-                w.cite(path, Some(*line))?;
-                w.literal(";")?;
-            }
-            w.literal(" increment at ")?;
-            w.cite(&found.increment.0, Some(found.increment.1))?;
-            w.literal(".\n")?;
-            let reversed = counted.windows(2).any(|pair| {
-                pair[0].2 < pair[1].2
-                    && pair[0].0.path != pair[1].0.path
-                    && pair[0].1.micros > pair[1].1.micros
-            });
-            if reversed {
-                w.literal("  The printed timestamps run against this order.\n")?;
+                w.literal(" values differ. Their same-job ordering authority is unverified.\n")?;
             }
         }
     }
@@ -759,7 +659,7 @@ fn render(e: &Evidence24, budget: &ScanBudget<'_>, limit: usize, wiki: bool) -> 
         }
         _ => w.literal("No cross-source order is given by timestamps.\n")?,
     }
-    w.literal("Condition: an order is given only within one source, by a counter whose increment bound to the ID field was read, or across sources separated by more than their stated clock offsets; causes are not attributed.")?;
+    w.literal("Condition: timestamp order uses one source or clock separation beyond the stated offsets. Counter order and causes remain unverified.")?;
     Some(w.text)
 }
 
@@ -795,10 +695,10 @@ pub(super) async fn after_read(
             cx.key,
             root,
             slot.turn,
-            safe_path,
+            incident_path,
             MAX_FILES + 1,
             MAX_LINES + 1,
-        );
+        )?;
         (observed, slot.id)
     };
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));

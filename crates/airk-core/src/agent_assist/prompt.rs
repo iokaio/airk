@@ -1765,6 +1765,7 @@ fn test_matrix_request(keywords: &str) -> bool {
 /// incident evidence (an incident, outage, failure, postmortem, logs or events, or what happened).
 /// A user-interface timeline or any negation is not a request.
 fn timeline_request(lower: &str) -> bool {
+    let lower = lower.replace('’', "'");
     if lower.contains("don't") || lower.contains("do not") || lower.contains("never") {
         return false;
     }
@@ -1802,6 +1803,7 @@ fn timeline_request(lower: &str) -> bool {
             )
         });
         verb && named && evidence && !interface
+            && !rest.iter().any(|word| matches!(*word, "not" | "no" | "without" | "instead" | "dont"))
     })
 }
 
@@ -3613,6 +3615,7 @@ mod tests {
             "Build the timeline widget with React.",
             "Build a timeline view for the incident page.",
             "Don't build a timeline of the incident yet.",
+            "Build a timeline of the incident, not from these logs.",
             "The note says 'build a timeline of the incident'. Summarize it.",
             "What does the timeline show?",
             "Fix the timeline of the outage logs.",

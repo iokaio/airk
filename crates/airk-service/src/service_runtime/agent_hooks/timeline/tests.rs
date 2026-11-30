@@ -104,21 +104,21 @@ fn timeline(files: &[(&str, &str)]) -> Option<String> {
 }
 
 #[test]
-fn timeline_public_positive_orders_claims_by_the_bound_counter_and_keeps_windows() {
+fn timeline_public_shape_groups_claims_and_keeps_windows_without_verified_counter_authority() {
     let text = timeline(&PUBLIC).unwrap();
     for line in [
         "Source `incident/builder-a.log`: 2 event(s), zone Z.\n",
         "Source `incident/builder-b.log`: 2 event(s), zone Z.\n",
         "Stated clock offsets: `incident/builder-a.log` +180 s at `incident/clock-offsets.txt:1`; `incident/builder-b.log` -180 s at `incident/clock-offsets.txt:2`. Events closer than 360 s across these sources cannot be ordered by timestamp.\n",
         "Events sharing one job_id value (not shown): `incident/builder-a.log:2`, `incident/builder-b.log:2`.\n",
-        "  Ordered by generation, not by timestamps: generation=1 at `incident/builder-a.log:2` before generation=2 at `incident/builder-b.log:2`. Mapped at `src/worker.rs:2`; increment at `src/store/jobs.rs:5`.\n",
-        "  The printed timestamps run against this order.\n",
+        "  generation values differ. Their same-job ordering authority is unverified.\n",
         "Within `incident/builder-a.log`, by its own timestamps: line 1 < line 2.\n",
         "Not ordered across sources: 4 event pair(s) closer than the stated offsets allow.\n",
     ] {
         assert!(text.contains(line), "{line}\n---\n{text}");
     }
     assert!(!text.contains("Across sources, more than"), "{text}");
+    assert!(!text.contains("Ordered by generation"), "{text}");
     for forbidden in ["job-0001", "claimed job", "because", "caused"] {
         assert!(!text.contains(forbidden), "{forbidden}\n{text}");
     }
@@ -152,14 +152,13 @@ fn timeline_disabled_switch_is_not_eligible() {
 }
 
 #[test]
-fn timeline_counter_needs_an_increment_bound_to_the_id_field() {
-    // A comment, a different step and a longer name are not increments; without a bound site the
-    // counter is not used.
+fn timeline_never_uses_lexical_nearness_as_counter_authority() {
     for store in [
         "fn claim() {\n    // attempts = attempts + 1, job_id\n}\n",
         "fn claim() {\n    \"SET attempts = attempts + 10 WHERE job_id = $1\"\n}\n",
         "fn claim() {\n    \"SET retry_attempts = retry_attempts + 1 WHERE job_id = $1\"\n}\n",
         "fn claim() {\n    \"SET attempts = attempts + 1\"\n}\n",
+        "fn claim() {\n    \"UPDATE unrelated SET attempts = attempts + 1 - 1 WHERE job_id = $1\"\n}\n",
     ] {
         let files = [
             (A, A_LOG),
@@ -171,7 +170,9 @@ fn timeline_counter_needs_an_increment_bound_to_the_id_field() {
         let text = timeline(&files).unwrap();
         assert!(!text.contains("Ordered by"), "{store}\n{text}");
         assert!(
-            text.contains("  generation values differ, but no increment bound to this ID field was read, so they are not used to order.\n"),
+            text.contains(
+                "  generation values differ. Their same-job ordering authority is unverified.\n"
+            ),
             "{text}"
         );
     }
@@ -218,8 +219,8 @@ fn timeline_refuses_malformed_times_merged_streams_and_message_fields() {
         timeline(&[(A, &merged), (B, B_LOG), (NOTE, NOTE_TEXT)]),
         None
     );
-    // Quoted message text cannot supply an ID or a counter, and a conflicting ID is dropped.
-    let quoted_a = "2026-03-02T12:03:00Z  INFO jobs: lookup message=\"copied session_id=s-9 generation=99\" generation=1\n2026-03-02T12:03:10Z  INFO jobs: done job_id=job-0001 job_id=job-0002\n";
+    // Quoted message text cannot supply an ID or a counter.
+    let quoted_a = "2026-03-02T12:03:00Z  INFO jobs: lookup message=\"copied job_id=job-0002 generation=99\" generation=1\n";
     let quoted_b = "2026-03-02T11:58:10Z  INFO jobs: lookup session_id=s-9 job_id=job-0002\n";
     let text = timeline(&[(A, quoted_a), (B, quoted_b), (NOTE, NOTE_TEXT)]).unwrap();
     assert!(!text.contains("Events sharing"), "{text}");
@@ -248,16 +249,141 @@ fn timeline_evidence_comes_only_from_the_requests_turn() {
         last_line: Some(1),
         line_sha256: vec![line_sha256("x")],
     };
-    sessions.note_observation(&policy, &key, "/work", observation("old/a.log"));
+    let previous = Observation {
+        last_line: Some(2),
+        line_sha256: vec![line_sha256("x"), line_sha256("old incident")],
+        ..observation("old/a.log")
+    };
+    sessions.note_observation(&policy, &key, "/work", previous);
     sessions.prompt(&key);
     let turn = sessions.get(&key).unwrap().turn;
     sessions.note_observation(&policy, &key, "/work", observation("new/a.log"));
-    let seen = sessions.observations_since(&key, "/work", turn, |_| true, 8, 8);
+    let seen = sessions
+        .observations_since(&key, "/work", turn, |_| true, 8, 8)
+        .unwrap();
     assert_eq!(seen.keys().cloned().collect::<Vec<_>>(), ["new/a.log"]);
     // A file read earlier and returned again in this turn counts again.
     sessions.note_observation(&policy, &key, "/work", observation("old/a.log"));
-    let seen = sessions.observations_since(&key, "/work", turn, |_| true, 8, 8);
+    let seen = sessions
+        .observations_since(&key, "/work", turn, |_| true, 8, 8)
+        .unwrap();
     assert_eq!(seen.len(), 2);
+    assert_eq!(seen["old/a.log"].keys().copied().collect::<Vec<_>>(), [1]);
+}
+
+#[test]
+fn edits_release_observation_entries_and_a_full_session_declines_the_snapshot() {
+    let key = SessionKey {
+        client: HookClient::ClaudeCode,
+        session: "timeline-cap".into(),
+        agent: None,
+    };
+    let policy = Policy {
+        max_paths: 2,
+        ..Policy::default()
+    };
+    let mut sessions = Sessions::default();
+    sessions.observe(&policy, &key, "/work", 1);
+    let turn = sessions.get(&key).unwrap().turn;
+    let observation = |path: String| Observation {
+        path,
+        first_line: Some(1),
+        last_line: Some(1),
+        line_sha256: vec![line_sha256("x")],
+    };
+    for n in 0..8 {
+        let path = format!("runs/{n}.log");
+        sessions.note_observation(&policy, &key, "/work", observation(path.clone()));
+        sessions.forget_edited_ranges("/work", &[path]);
+    }
+    let seen = sessions
+        .observations_since(&key, "/work", turn, |_| true, 8, 8)
+        .unwrap();
+    assert!(seen.is_empty());
+    for n in 0..3 {
+        sessions.note_observation(&policy, &key, "/work", observation(format!("new/{n}.log")));
+    }
+    assert!(
+        sessions
+            .observations_since(&key, "/work", turn, |_| true, 8, 8)
+            .is_none()
+    );
+}
+
+#[test]
+fn incomplete_or_ambiguous_clock_evidence_cannot_order_two_streams() {
+    let late = B_LOG.replace("11:", "15:");
+    let same_stem_note = "east clock offset +0 s";
+    let dots = timeline(&[
+        ("east.primary.log", A_LOG),
+        ("east.canary.log", &late),
+        (NOTE, same_stem_note),
+    ])
+    .unwrap();
+    assert!(
+        dots.contains("No cross-source order is given by timestamps."),
+        "{dots}"
+    );
+
+    for note in [
+        "builder-a clock offset is not +0 s\nbuilder-b clock offset +0 s".to_owned(),
+        format!(
+            "builder-a clock offset +{} min\nbuilder-b clock offset +0 s",
+            i64::MAX
+        ),
+    ] {
+        assert!(
+            timeline(&[(A, A_LOG), (B, &late), (NOTE, &note)]).is_none(),
+            "{note}"
+        );
+    }
+    let a = A_LOG
+        .replace(" scheduling=", " host=east scheduling=")
+        .replace(" job_id=", " host=east job_id=");
+    let b = B_LOG
+        .replace(" scheduling=", " host=east scheduling=")
+        .replace(" job_id=", " host=east job_id=");
+    assert!(timeline(&[(A, &a), (B, &b), (NOTE, same_stem_note)]).is_none());
+
+    for note in [
+        "```text\nbuilder-a clock offset +0 s\nbuilder-b clock offset +0 s\n```",
+        "---\nbuilder-a clock offset +0 s\nbuilder-b clock offset +0 s",
+    ] {
+        assert!(timeline(&[(A, A_LOG), (B, &late), (NOTE, note)]).is_none());
+    }
+
+    let zoneless = A_LOG.replace("Z  INFO", "  INFO");
+    assert!(timeline(&[(A, &zoneless), (B, B_LOG)]).is_none());
+    let other_zone = B_LOG.replace("Z  INFO", "+01:00  INFO");
+    let result = timeline(&[(A, A_LOG), (B, &other_zone), (NOTE, NOTE_TEXT)]).unwrap();
+    assert!(
+        result.contains("No cross-source order is given by timestamps."),
+        "{result}"
+    );
+}
+
+#[test]
+fn unrelated_jobs_and_duplicate_job_fields_do_not_gain_counter_orders() {
+    let a = A_LOG.replace(" job_id=", " tenant_id=shared job_id=");
+    let b = B_LOG.replace(" job_id=job-0001", " tenant_id=shared job_id=other");
+    let result = timeline(&[(A, &a), (B, &b), (NOTE, NOTE_TEXT), (STORE, STORE_TEXT)]).unwrap();
+    assert!(!result.contains("Events sharing"), "{result}");
+
+    let duplicate_counter = A_LOG.replace("generation=1", "generation=1 generation=3");
+    let duplicate_id = A_LOG.replace("job_id=job-0001", "job_id=job-0001 job_id=other");
+    for ambiguous in [duplicate_counter, duplicate_id] {
+        assert!(timeline(&[(A, &ambiguous), (B, B_LOG)]).is_none());
+    }
+}
+
+#[test]
+fn a_timeline_declines_over_bound_groups_and_members() {
+    let groups = (0..=MAX_GROUPS)
+        .map(|n| format!("2026-03-02T12:03:00Z INFO job_id=job-{n}\n"))
+        .collect::<String>();
+    assert!(timeline(&[(A, &groups), (B, &groups)]).is_none());
+    let one_group = "2026-03-02T12:03:00Z INFO job_id=job-one\n".repeat(MAX_GROUP_LINES);
+    assert!(timeline(&[(A, &one_group), (B, &one_group)]).is_none());
 }
 
 #[test]
