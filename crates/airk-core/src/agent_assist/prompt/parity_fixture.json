@@ -1853,6 +1853,32 @@
         "2.0.0",
         "2.2.0"
       ]
+    },
+    {
+      "id": "bearing/N40/tcp-range-versus-chart/positive",
+      "prompt": "The ServiceWire README says 7.0.0 steady-state calls are 13–47% faster than 6.0.1 on TCP, but the chart at the top of `docs/performance.md` shows TCP at 14%, 44% and 41% faster. Where do 13% and 47% come from? Which figure should we quote in our release announcement?",
+      "expected": [
+        [
+          "ServiceWire",
+          "docs/performance.md"
+        ],
+        {
+          "identifiers": [
+            "ServiceWire",
+            "docs/performance.md"
+          ]
+        }
+      ],
+      "allowed_intent": "reconcile_reports"
+    },
+    {
+      "id": "prompt-tests/reconcile-positive-01",
+      "prompt": "Reconcile the throughput numbers in the README with the benchmark chart.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "reconcile_reports"
     }
   ]
 }

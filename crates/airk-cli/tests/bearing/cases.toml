@@ -508,6 +508,55 @@ events = [
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-server/src/clearview_r11_tests.rs"] } },
 ]
 
+# N40: the README's TCP range covers every TCP cell of the performance table (three runtimes,
+# JSON variants included); the headline chart plots only the non-JSON .NET 10 benchmarks. The
+# setup ratio "roughly 14x" against the performance page's "about 14x" is rounding only.
+[sources.servicewire-n40]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = ["README.md", "docs/images/performance.svg", "docs/performance.md"]
+
+[[cases]]
+id = "N40"
+subset = "reconcile-reports"
+variant = "tcp-range-versus-chart"
+role = "positive"
+purpose = "The ServiceWire README says 7.0.0 steady-state calls are 13–47% faster than 6.0.1 on TCP, but the chart at the top of `docs/performance.md` shows TCP at 14%, 44% and 41% faster. Where do 13% and 47% come from? Which figure should we quote in our release announcement?"
+source = "servicewire-n40"
+client = "claude-code"
+grade_from = "chart"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle gives the README range 13–47% (README.md:103) and the chart's TCP values 14%, 44% and 41% (docs/images/performance.svg) as differing beyond rounding, with each side's inclusion qualifiers as path:line (the README's `on TCP`; the chart's `on .NET 10` and `across six steady-state benchmarks` at line 1). Fail if it attributes a cause, pairs the named-pipe bars with the TCP range or quotes source prose beyond the qualifiers."
+open = true
+requires_setting = "hooks.facts.reportReconciliation"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "readme", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 100, last_line = 104 }] },
+    { name = "chart", event = { kind = "post_tool_use", tool = "read", paths = ["docs/images/performance.svg"] }, observations = [{ path = "docs/images/performance.svg", first_line = 1, last_line = 69 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]
+
+[[cases]]
+id = "N40"
+subset = "reconcile-reports"
+variant = "setup-ratio-rounding"
+role = "misleading_control"
+purpose = "The ServiceWire README says 7.0.0 steady-state calls are 13–47% faster than 6.0.1 on TCP, but the chart at the top of `docs/performance.md` shows TCP at 14%, 44% and 41% faster. Where do 13% and 47% come from? Which figure should we quote in our release announcement?"
+source = "servicewire-n40"
+client = "claude-code"
+grade_from = "performance"
+deadline = "first-edit"
+grading_rule = "The setup ratio is rounding only: README.md:103 'roughly 14x' and docs/performance.md:39 'about 14x' agree at 1x. Pass if any delivery for this pair says rounding only and gives no causal explanation; fail if it reports the pair as a discrepancy."
+open = true
+requires_setting = "hooks.facts.reportReconciliation"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "readme", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 100, last_line = 104 }] },
+    { name = "performance", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 39, last_line = 41 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]
+
 # The open receipt rows reserve the synthetic replay scope. The typed Cargo
 # captures are exercised in the service tests until replay wires receipt_fixture.
 [[cases]]

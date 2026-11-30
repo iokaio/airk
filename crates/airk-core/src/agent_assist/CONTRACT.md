@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 150 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 151 keys in 19 groups as of A43. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1669,6 +1669,62 @@ lock.
 
 Recorded exception: only Rust and C# assertions are read, and same-source
 detection follows direct calls one level deep.
+
+## Decision A38: reconcile reported numbers before explaining them (Bearing N40)
+
+`hooks.facts.reportReconciliation` is a repository and profile scoped switch,
+off by default, in the A14 digest; with it the default digest is
+`568c31725934b541` (re-pinned when sibling switches merge). The closed A14
+intent `reconcile_reports` is the `report_reconciliation` detector of the A64
+registry, after the existing detectors, and needs an empty, `explain` or
+`investigate` ordinary intent. It accepts a direct opening `reconcile ...` or
+`explain the discrepancy|mismatch`, or a direct question clause that asks where
+figures come from, why they differ or which figure, number or value to use,
+when the direct request holds at least two percent or ratio figures. Reported
+and quoted text cannot activate it. The public N40 prompt activates it.
+
+The request installs an empty A64 task slot for the turn and working root. A
+completed read of a Markdown or SVG file through A64's rooted evidence reader,
+with hash-verified returned lines, becomes the held source when it has 1 to 64
+claims; the slot then holds that read's exact returned line digests. A second
+such read in the same turn is compared with the held lines, which must still
+match the live file; lines read in earlier turns are never evidence. Both files
+are reverified immediately before admission, and the fact cites only them.
+
+Claims are percent and ratio figures (`%`, `percent`, `×`, `x`, `times`) only,
+with exact decimals (at most six places, twelve integer digits). A signed figure,
+a descending or mixed-unit range, a clause or chart node that states both
+directions, a figure inside a code fence (a closer must match the opener's
+marker and length) and a line over 4 KiB are refused. More than 64 claims, more
+than 400 returned lines or a file over 256 KiB deliver nothing; the claim bound
+is enforced during extraction, inside A64's scan budget and cancellation.
+Subject words come from the claim's own clause, table row label or nearest
+chart label; qualifiers (`all`, `only`, `across`, `of N`, `on`, `excluding`,
+`including`, `except`, `without`, `per` with up to three words) come from the
+same clause, table row, chart node or chart caption. A qualifier renders as its
+closed cue followed by each word as a guarded A64 value, and only qualifiers
+whose every word passes that guard are compared or shown.
+
+Two claims are compatible when they have the same unit and direction (`faster`,
+`higher`, `up` and similar against `slower`, `lower`, `down`), magnitudes within
+a factor of two, and every subject word of the narrower claim prefix-matches a
+word of the other. A pair needs each side to be the other's only compatible
+claim; a range may gather several single values that are compatible with it
+alone. Ties and shared-word matches with an extra unmatched subject stay
+unpaired. Each bound pair is quantized once, half away from zero, from its
+exact decimals at the coarser precision of that pair. A pair whose bounds agree
+and whose stated qualifiers are the same is "rounding only: ... agree at <p>".
+When the bounds agree but the qualifiers differ, both values and qualifiers are
+cited with "the values agree at <p> but the stated scope differs"; otherwise
+with "differs beyond rounding; compare the inclusion rules above". At most 6
+pairs and 8 values a side are listed. No cause is attributed, nothing beyond
+guarded values, qualifier phrases and citations is rendered, and no Git or
+commit metadata is read.
+
+Recorded exceptions: CSV, JSON, time and size units and computed quantities are
+not reconciled; transformation revisions are not traced; a table cell's
+direction comes only from a returned column header; lexical subjects pair only
+same-named metrics.
 
 ## Decision A43: cite a tagged upgrade path (Bearing N13)
 

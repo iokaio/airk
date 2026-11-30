@@ -28,7 +28,7 @@ fn fixture() -> Fixture {
     let fixture: Fixture =
         serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
     assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
-    assert_eq!(fixture.prompts.len(), 154);
+    assert_eq!(fixture.prompts.len(), 156);
     let ids = fixture
         .prompts
         .iter()
@@ -84,6 +84,7 @@ fn intent(detector: PromptDetector) -> &'static str {
         PromptDetector::TestReceipt => "test",
         PromptDetector::Tutorial => "write_tutorial",
         PromptDetector::UnitFix => "fix_unit_mismatch",
+        PromptDetector::ReportReconciliation => "reconcile_reports",
     }
 }
 
@@ -111,6 +112,7 @@ fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
         // N10 is in the corpus but its runtime switch is still held in the train.
         PromptDetector::Tutorial => return vec![detector],
         PromptDetector::UnitFix => settings.fact_unit_boundaries = true,
+        PromptDetector::ReportReconciliation => settings.fact_report_reconciliation = true,
     }
     let enabled = PromptDetector::configured(&settings);
     assert_eq!(enabled, [detector]);

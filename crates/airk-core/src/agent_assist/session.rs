@@ -184,6 +184,15 @@ pub enum TaskKind {
     /// N13 (A43): an explicit upgrade-guide request.
     UpgradeGuide,
     ReviewChange,
+    ReportReconciliation,
+}
+
+/// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HeldReport {
+    pub path: String,
+    /// Line numbers and their SHA-256 digests, as returned by that read.
+    pub lines: Vec<(u32, String)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -197,6 +206,7 @@ pub enum TaskPayload {
     Contention,
     UpgradeGuide { from: String, to: String },
     ReviewChange { base: String, head: String },
+    ReportReconciliation(Option<HeldReport>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,6 +237,7 @@ impl TaskPayload {
             Self::Contention => TaskKind::Contention,
             Self::UpgradeGuide { .. } => TaskKind::UpgradeGuide,
             Self::ReviewChange { .. } => TaskKind::ReviewChange,
+            Self::ReportReconciliation(_) => TaskKind::ReportReconciliation,
         }
     }
 }
@@ -418,6 +429,29 @@ impl Sessions {
                 }
             }
         }
+    }
+
+    /// Replace the payload of a task slot of the same kind, root and identity (A38).
+    pub fn replace_task_payload(
+        &mut self,
+        key: &SessionKey,
+        root: &str,
+        id: TaskId,
+        payload: TaskPayload,
+    ) -> bool {
+        let Some(slot) = self
+            .records
+            .get_mut(key)
+            .and_then(|record| record.working.as_mut())
+            .and_then(|working| working.tasks.get_mut(&payload.kind()))
+        else {
+            return false;
+        };
+        if slot.root != root || slot.id != id {
+            return false;
+        }
+        slot.payload = payload;
+        true
     }
 
     pub fn task_slot(

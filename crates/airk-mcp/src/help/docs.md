@@ -733,6 +733,13 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.requirementObligations. After an explicit audit request, reading a Markdown policy or inventory lists up to eight MUST or SHALL obligations with ID and path:line, each exception labeled expired, in force until a date, or no expiry stated, and each evidence path present or missing. An expired exception or missing evidence cannot close an obligation. No prose is quoted.
 - hooks.facts.expectationSources. After an explicit request to update a failing expectation, reading a Rust or C# test span with an assertion lists, with path:line, the function under test, independent Markdown, JSON or YAML sources holding the expected values, and same-source items. Generated or test files do not count. With none, it says so.
 
+## settings-hook-evidence-facts
+title: Which evidence and measurement hook facts can I turn on?
+words: evidence facts, measurement facts, reconcile reports, report reconciliation, discrepancy, rounding, hooks.facts
+
+Each of these switches defaults off and enters the settings digest.
+- hooks.facts.reportReconciliation. After an explicit request to reconcile reported numbers, reading two Markdown or SVG sources in one turn pairs their percent and ratio figures with the same metric, unit and direction. A pair that agrees at the coarser precision with the same stated scope is rounding only; otherwise both values and their qualifiers are cited by path:line, with no cause.
+
 ## settings-events
 title: How do I turn a hook event off, or change hook timeouts?
 words: disable hook event, hook events, hooks.events, hook timeout, timeoutseconds, hook deadline, turn off session start, turn off prompt hook

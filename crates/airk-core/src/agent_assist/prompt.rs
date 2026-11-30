@@ -134,6 +134,7 @@ const INTENTS: &[&str] = &[
     UPDATE_EXPECTATION_INTENT,
     WRITE_TUTORIAL_INTENT,
     UPGRADE_GUIDE_INTENT,
+    RECONCILE_REPORTS_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -157,6 +158,7 @@ const UNIT_FIX_INTENT: &str = "fix_unit_mismatch";
 const DEFINE_TERM_INTENT: &str = "define_term";
 const REVIEW_PROPOSAL_INTENT: &str = "review_proposal";
 const EDIT_PROSE_INTENT: &str = "edit_prose";
+const RECONCILE_REPORTS_INTENT: &str = "reconcile_reports";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
 const DIAGNOSE_INTENT: &str = "diagnose_error";
 const UPDATE_EXPECTATION_INTENT: &str = "update_expectation";
@@ -252,6 +254,11 @@ impl PromptClues {
     }
 
     /// An explicit request to shorten or reword named prose (A31).
+    /// An explicit request to reconcile reported numbers (A38).
+    pub fn reconcile_reports(&self) -> bool {
+        self.intent.as_deref() == Some(RECONCILE_REPORTS_INTENT)
+    }
+
     pub fn edit_prose(&self) -> bool {
         self.intent.as_deref() == Some(EDIT_PROSE_INTENT)
     }
@@ -1026,6 +1033,70 @@ fn proposal_review_request(lower: &str) -> bool {
 /// Recognize one leading, positive request to shorten or reword named prose: an editing verb, then
 /// a Markdown file or a prose noun in the same opening sentence. Negations, a quoted opening and
 /// any other shape are not requests (decision A31).
+/// Direct figures with a percent or ratio unit, such as `13–47%` or `14×`.
+fn unit_figures(lower: &str) -> usize {
+    let chars: Vec<char> = lower.chars().collect();
+    chars
+        .iter()
+        .enumerate()
+        .filter(|(at, c)| {
+            c.is_ascii_digit()
+                && match chars.get(at + 1) {
+                    Some('%' | '\u{d7}') => true,
+                    Some('x') => !chars.get(at + 2).is_some_and(|n| n.is_alphanumeric()),
+                    _ => false,
+                }
+        })
+        .count()
+}
+
+/// A38: an opening `reconcile ...` or `explain the discrepancy`, or a direct question that asks
+/// where reported figures come from, why they differ or which one to use, with at least two
+/// percent or ratio figures in the direct request. Reported and quoted text is opaque here.
+fn reconcile_request(keywords: &str, leading: &str) -> bool {
+    let lead = leading.to_ascii_lowercase();
+    let words: Vec<&str> = lead
+        .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+        .filter(|w| !w.is_empty())
+        .collect();
+    let mut rest: &[&str] = &words;
+    for polite in [&["please"][..], &["can", "you"], &["could", "you"]] {
+        if let Some(tail) = rest.strip_prefix(polite) {
+            rest = tail;
+        }
+    }
+    match rest {
+        ["reconcile", _, ..] => return true,
+        ["explain", tail @ ..]
+            if tail.iter().take(3).any(|w| matches!(*w, "discrepancy" | "mismatch")) =>
+        {
+            return true;
+        }
+        _ => {}
+    }
+    let lower = keywords.to_ascii_lowercase();
+    if unit_figures(&lower) < 2 {
+        return false;
+    }
+    let mut start = 0;
+    for (at, c) in lower.char_indices() {
+        if !matches!(c, '.' | '?' | '!' | ';' | '\n') {
+            continue;
+        }
+        let clause = &lower[start..at];
+        start = at + c.len_utf8();
+        if c == '?'
+            && !clause.contains("airk-opaque-request-text")
+            && ["come from", "comes from", "differ", "disagree", "which figure", "which number", "which value"]
+                .iter()
+                .any(|ask| clause.contains(ask))
+        {
+            return true;
+        }
+    }
+    false
+}
+
 fn prose_edit_request(lower: &str) -> bool {
     let lower = lower.trim();
     if lower.starts_with(['"', '\'', '`', '“', '‘']) {
@@ -1944,6 +2015,7 @@ pub enum PromptDetector {
     RequirementAudit,
     Expectation,
     Encoding,
+    ReportReconciliation,
 }
 
 impl PromptDetector {
@@ -1968,6 +2040,7 @@ impl PromptDetector {
         Self::RequirementAudit,
         Self::Expectation,
         Self::Encoding,
+        Self::ReportReconciliation,
     ];
 
     pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
@@ -1996,6 +2069,7 @@ impl PromptDetector {
             Self::RequirementAudit => settings.fact_requirement_obligations,
             Self::Expectation => settings.fact_expectation_sources,
             Self::Encoding => settings.fact_persisted_formats,
+            Self::ReportReconciliation => settings.fact_report_reconciliation,
         }
     }
 }
@@ -2137,6 +2211,13 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         flag(
             UPDATE_EXPECTATION_INTENT,
             in_.ordinary.is_none() && expectation_update_request(&in_.lower),
+        )
+    }),
+    (PromptDetector::ReportReconciliation, |in_| {
+        flag(
+            RECONCILE_REPORTS_INTENT,
+            matches!(in_.ordinary, None | Some("explain" | "investigate"))
+                && reconcile_request(in_.view.keywords(), in_.view.leading_clause()),
         )
     }),
     (PromptDetector::Encoding, |in_| {

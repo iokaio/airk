@@ -29,6 +29,7 @@ mod diagnostic;
 mod persisted;
 mod generated;
 mod receipts;
+mod reconcile;
 mod regression;
 mod revision_history;
 mod units;
@@ -616,6 +617,13 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                                 base: base.to_owned(),
                                 head: head.to_owned(),
                             },
+                        });
+                    }
+                    // N40 (decision A38): the request opens an empty held-source slot for the turn.
+                    if s.fact_report_reconciliation && clues.reconcile_reports() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::ReportReconciliation(None),
                         });
                     }
                 }
@@ -1270,6 +1278,17 @@ async fn after_tool(
                 && let Some(outcome) =
                     persisted::after_read(cx, &folder.index, &folder.root, &read_inside, deadline)
                         .await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N40 (decision A38) claims the shared window only for an explicit reconciliation request.
+            if tool == ToolKind::Read && s.fact_report_reconciliation && !read_inside.is_empty()
+                && let Some(outcome) = reconcile::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
