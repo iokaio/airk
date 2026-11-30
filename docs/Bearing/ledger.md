@@ -1972,3 +1972,5 @@ C2 and C3 are migrated.
 - `Value` entropy and `Prose` phrase-set limits.
 
 **Migration dispatched to every owner** (packet `_migrate-v1.md`). Every case migrates, the accepted ones included, so the legacy admission path can be removed. Each case gets one local commit, stays in both parity modes, and keeps its verified public text. The train discarded its old queue and takes migrated inputs only. After the train, each case gets a cross-vendor re-review. A case still failing after this attempt closes complete with exceptions.
+
+**Migration batch 1 on feat/bearing:** the A64 follow-ups (`35a15166`) and C6 (`e464c5c5`). The coordinator's check passed: Clippy, 367/367, native 31/31. Cross-vendor re-reviews of the migrated cases are queued in batches as seats free up. A case counts as reviewed only after its re-review.
