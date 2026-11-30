@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Refuse ambiguous audience metadata before a case exposes a document.
-#![cfg_attr(not(test), expect(dead_code, reason = "Phase 6C adopts this parser"))]
 
 use std::collections::BTreeSet;
 

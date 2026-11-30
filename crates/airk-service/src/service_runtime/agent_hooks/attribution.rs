@@ -17,13 +17,16 @@
 
 use super::{
     Context, HookReason, HookReply, admit_after_read,
-    budget::{Resolution, ScanBudget, ScanLimits},
+    budget::{Resolution, ScanBudget, ScanLimits, checked_u64},
     evidence::{Evidence, ReadLimits},
+    frontmatter::{Audience, audience},
     generated,
     proposals::secret,
     render::{
-        CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+        CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation,
+        render_token,
     },
+    text::{TextFormat, live_spans},
 };
 use airk_core::agent_assist::{
     hook::Observation,
@@ -36,8 +39,11 @@ use tokio::time::Instant;
 
 const MAX_SPAN_LINES: usize = 400;
 const MAX_TURNS: usize = 64;
-const MAX_LINE_BYTES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
+const SCAN_LIMITS: ScanLimits = ScanLimits {
+    matches: 2 * MAX_SPAN_LINES + MAX_TURNS * (MAX_TURNS - 1) / 2,
+    bytes: MAX_FILE_BYTES as usize,
+};
 const MAX_LABEL_CHARS: usize = 40;
 const MAX_LABEL_WORDS: usize = 4;
 const MAX_SIMILAR: usize = 2;
@@ -306,6 +312,10 @@ fn speaker_line(raw: &str) -> Option<(String, Form, &str)> {
     Some((label(&t[..at])?, Form::Field, t[at + 2..].trim_start()))
 }
 
+fn decimal_u32(text: &str) -> Option<u32> {
+    u32::try_from(checked_u64(text)?).ok()
+}
+
 fn leap(year: u32) -> bool {
     (year.is_multiple_of(4) && !year.is_multiple_of(100)) || year.is_multiple_of(400)
 }
@@ -330,8 +340,11 @@ fn date_at(words: &[String]) -> Option<Result<Date, ()>> {
     let first = words.first()?;
     let b = first.as_bytes();
     if b.len() == 10 && b[4] == b'-' && b[7] == b'-' {
-        let num = |s: &str| s.parse::<u32>().ok();
-        let (y, m, d) = (num(&first[..4])?, num(&first[5..7])?, num(&first[8..])?);
+        let (y, m, d) = (
+            decimal_u32(&first[..4])?,
+            decimal_u32(&first[5..7])?,
+            decimal_u32(&first[8..])?,
+        );
         return Some(
             ((1..=12).contains(&m) && (1..=days_in(m, Some(y))).contains(&d))
                 .then_some(Date::Iso {
@@ -354,13 +367,11 @@ fn date_at(words: &[String]) -> Option<Result<Date, ()>> {
             .iter()
             .find_map(|s| w.strip_suffix(s))
             .unwrap_or(w);
-        (digits.len() <= 2)
-            .then(|| digits.parse::<u32>().ok())
-            .flatten()
+        (digits.len() <= 2).then(|| decimal_u32(digits)).flatten()
     };
     let year = |w: Option<&String>| {
         w.filter(|y| y.len() == 4 && y.bytes().all(|c| c.is_ascii_digit()))
-            .and_then(|y| y.parse().ok())
+            .and_then(|y| decimal_u32(y))
     };
     let make = |d: u32, m: usize, y: Option<u32>| {
         Some(
@@ -435,10 +446,10 @@ fn named_line(text: &str) -> Option<u32> {
         }
         let raw = words.next()?;
         let number = raw.strip_suffix(['.', ',', ':', ';']).unwrap_or(raw);
-        if !number.bytes().all(|b| b.is_ascii_digit()) || found.is_some() {
+        if found.is_some() {
             return None;
         }
-        let line = number.parse::<u32>().ok()?;
+        let line = decimal_u32(number)?;
         if line == 0 {
             return None;
         }
@@ -472,9 +483,17 @@ fn classify(utterance: &str) -> Kind {
     {
         return Kind::Question;
     }
-    if RETRACTIONS.contains(&first) || AMENDMENTS.contains(&first) {
+    let retract = RETRACTIONS.contains(&first)
+        || ["i withdraw line ", "i retract line "]
+            .iter()
+            .any(|prefix| {
+                lower.strip_prefix(prefix).is_some_and(|target| {
+                    decimal_u32(target.strip_suffix('.').unwrap_or(target)).is_some()
+                })
+            });
+    if retract || AMENDMENTS.contains(&first) {
         return Kind::Correction {
-            retract: RETRACTIONS.contains(&first),
+            retract,
             names: named_line(&lower),
         };
     }
@@ -489,10 +508,10 @@ fn classify(utterance: &str) -> Kind {
         let words: Vec<_> = tail
             .split(|c: char| !c.is_alphanumeric() && c != '\'')
             .filter(|w| !w.is_empty())
-            .take(5)
             .collect();
-        let negated = words.iter().take(3).enumerate().any(|(at, word)| {
-            NEGATIONS.contains(word) && !words[at..].starts_with(&["no", "later", "than"])
+        let negated = words.iter().enumerate().any(|(at, word)| {
+            (NEGATIONS.contains(word) || word.ends_with("n't"))
+                && !words[at..].starts_with(&["no", "later", "than"])
         });
         if !negated {
             return Kind::Commitment(due(utterance));
@@ -501,20 +520,21 @@ fn classify(utterance: &str) -> Kind {
     Kind::Statement
 }
 
-fn similar(a: &str, b: &str) -> bool {
+fn similar(a: &str, b: &str, budget: &ScanBudget<'_>) -> Option<bool> {
     let (a, b) = (a.to_lowercase(), b.to_lowercase());
     if a == b {
-        return false;
+        return Some(false);
     }
     if a.starts_with(&b) || b.starts_with(&a) {
-        return true;
+        return Some(true);
     }
     let (x, y): (Vec<char>, Vec<char>) = (a.chars().collect(), b.chars().collect());
     if x.len() < 4 || y.len() < 4 || x.len().abs_diff(y.len()) > 2 {
-        return false;
+        return Some(false);
     }
     let mut row: Vec<usize> = (0..=y.len()).collect();
     for (i, cx) in x.iter().enumerate() {
+        budget.checkpoint().ok()?;
         let mut previous = row[0];
         row[0] = i + 1;
         for (j, cy) in y.iter().enumerate() {
@@ -525,18 +545,7 @@ fn similar(a: &str, b: &str) -> bool {
             previous = here;
         }
     }
-    row[y.len()] <= 2
-}
-
-/// A fence opener or closer: its marker character, length and whether it carries no info string.
-fn fence_marker(line: &str) -> Option<(char, usize, bool)> {
-    if line.starts_with("    ") || line.starts_with('\t') {
-        return None;
-    }
-    let line = line.trim_start();
-    let marker = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let length = line.chars().take_while(|c| *c == marker).count();
-    (length >= 3).then(|| (marker, length, line[length..].trim().is_empty()))
+    Some(row[y.len()] <= 2)
 }
 
 #[derive(Debug, PartialEq)]
@@ -551,47 +560,34 @@ fn scan(path: &str, text: &str, numbers: &[u32], budget: &ScanBudget<'_>) -> Opt
     if numbers.len() > MAX_SPAN_LINES {
         return Some(Scanned::Over);
     }
-    if first == 0 || last.checked_sub(first)? as usize + 1 != numbers.len() {
+    if first == 0 || last.checked_sub(first)?.checked_add(1)? as usize != numbers.len() {
         return None;
     }
-    let mut open: Option<(char, usize)> = None;
+    if audience(text) != Audience::Public {
+        return None;
+    }
+    let spans = live_spans(
+        text.as_bytes(),
+        first as usize..=last as usize,
+        TextFormat::Markdown,
+        budget,
+    )
+    .ok()?;
+    let bytes = text.as_bytes();
     let mut candidates: Vec<(u32, String, Form, Kind)> = Vec::new();
-    for (index, raw) in text.split('\n').take(last as usize).enumerate() {
-        let number = index as u32 + 1;
-        budget.charge_bytes(raw.len()).ok()?;
-        let raw = raw.trim_end_matches('\r');
-        let trimmed = raw.trim_start_matches('\u{feff}').trim_start();
-        if (index == 0 && matches!(trimmed.trim_end(), "---" | "+++"))
-            || raw.contains("<!--")
-            || raw.contains("-->")
-            || trimmed.starts_with('<')
+    for item in budget.iter(spans) {
+        let span = item.ok()?;
+        let number = u32::try_from(span.line).ok()?;
+        // A turn is a complete visible line. A clipped utterance might hide a correction
+        // or negation and cannot establish a reliable sequence of turns.
+        let start = span.text.as_ptr().addr() - text.as_ptr().addr();
+        let end = start + span.text.len();
+        if (start != 0 && bytes[start - 1] != b'\n')
+            || !matches!(&bytes[end..], [] | [b'\n', ..] | [b'\r', b'\n', ..])
         {
             return None;
         }
-        let outside = match (open, fence_marker(raw)) {
-            (None, Some((marker, length, _))) => {
-                open = Some((marker, length));
-                false
-            }
-            (Some((marker, length)), Some((m, l, bare))) if m == marker && l >= length && bare => {
-                open = None;
-                false
-            }
-            (Some(_), _) => false,
-            (None, None) => true,
-        };
-        if number < first {
-            continue;
-        }
-        budget.charge_matches(1).ok()?;
-        if raw.len() > MAX_LINE_BYTES {
-            return Some(Scanned::Over);
-        }
-        if !outside || raw.starts_with("    ") || raw.starts_with('\t') || trimmed.starts_with('>')
-        {
-            continue;
-        }
-        if let Some((speaker, form, rest)) = speaker_line(raw) {
+        if let Some((speaker, form, rest)) = speaker_line(span.text) {
             candidates.push((number, speaker, form, classify(rest)));
             if candidates.len() > MAX_TURNS {
                 return Some(Scanned::Over);
@@ -650,7 +646,7 @@ fn scan(path: &str, text: &str, numbers: &[u32], budget: &ScanBudget<'_>) -> Opt
     'pairs: for (at, a) in speakers.iter().enumerate() {
         for b in budget.iter(&speakers[at + 1..]) {
             let b = b.ok()?;
-            if similar(a, b) {
+            if similar(a, b, budget)? {
                 pairs.push(((*a).to_owned(), (*b).to_owned()));
                 if pairs.len() == MAX_SIMILAR {
                     break 'pairs;
@@ -676,7 +672,7 @@ struct Style {
     max_bytes: usize,
 }
 
-fn push_date(text: &mut FactText, date: Date) -> Option<()> {
+fn push_date(text: &mut ClaimText, date: Date) -> Option<()> {
     match date {
         Date::Iso { year, month, day } => text.push(&render_token(
             TokenKind::Value,
@@ -696,7 +692,7 @@ fn push_date(text: &mut FactText, date: Date) -> Option<()> {
     }
 }
 
-fn render(found: &Found, style: Style) -> Option<FactText> {
+fn render(found: &Found, style: Style) -> Option<ClaimText> {
     let material = found
         .turns
         .iter()
@@ -717,8 +713,8 @@ fn render(found: &Found, style: Style) -> Option<FactText> {
             outside: false,
         })
     };
-    let mut text = FactText::new(style.max_bytes);
-    let who = |text: &mut FactText, name: &str| -> Option<()> {
+    let mut text = ClaimText::new(style.max_bytes);
+    let who = |text: &mut ClaimText, name: &str| -> Option<()> {
         text.literal("`")?;
         // A label is dynamic text: each of its words is a guarded value.
         for (n, word) in name.split(' ').enumerate() {
@@ -729,7 +725,7 @@ fn render(found: &Found, style: Style) -> Option<FactText> {
         }
         text.literal("`")
     };
-    let cite = |text: &mut FactText, line: u32| -> Option<()> {
+    let cite = |text: &mut ClaimText, line: u32| -> Option<()> {
         text.push(&render_citation(&found.path, at(line), cite_style)?)
     };
     text.literal("Who said what in ")?;
@@ -936,13 +932,9 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let (root_path, observed) = (Path::new(root).to_owned(), returned.to_vec());
     let Ok(Some(Some(fact))) = job
-        .blocking(
-            ScanLimits {
-                matches: MAX_SPAN_LINES + MAX_TURNS * (MAX_TURNS - 1) / 2,
-                bytes: MAX_FILE_BYTES as usize,
-            },
-            move |budget| prepare(&root_path, &doc, &observed, style, budget),
-        )
+        .blocking(SCAN_LIMITS, move |budget| {
+            prepare(&root_path, &doc, &observed, style, budget)
+        })
         .await
     else {
         return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));

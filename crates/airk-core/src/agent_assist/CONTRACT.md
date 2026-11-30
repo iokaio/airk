@@ -2530,8 +2530,8 @@ registry, after the existing detectors, and needs an empty ordinary intent. It
 accepts a direct clause that opens with a request verb (`summarize`, `list`,
 `draft`, `compile`, `record`, `capture`, `prepare`, `extract`, `write up`, `pull
 out`, `sum up`, after `please`, `can you` and similar) and names decisions,
-action items, minutes or follow-ups; a number or quantity before `minutes` is a
-duration. Reported and quoted clauses cannot activate it. The verbatim N37
+action items, minutes or follow-ups. A number or quantity before `minutes`
+indicates a duration. A68 excludes negated, reported and quoted clauses. The verbatim N37
 request includes all twelve numbered transcript lines and does not activate
 the detector. Its pasted transcript contains a credential-marker word,
 so A14's shared secret guard gives that prompt no clues, and the guard is not
@@ -2539,11 +2539,12 @@ weakened.
 
 The request installs an A64 task slot for the turn and working root. After a
 completed read of a Markdown or text file with hash-verified returned lines (at
-most 400 lines of at most 4 KiB, a file of at most 256 KiB, read through A64's
-rooted evidence reader and reverified before admission), the hook scans one contiguous returned span
-outside code fences (a closer must match the opener's marker and length) for
-turns. Front matter and HTML markup that can hide text decline the fact. Task
-markers and quoted or indented blocks do not establish speaker turns. The
+most 400 lines, physical lines of at most 1 KiB, and a file of at most 256 KiB),
+the hook scans one contiguous returned span. A64 rechecks the rooted read before
+admission. A68 masks fences, comments and front matter. Only whole visible
+lines establish turns, and a clipped line declines the fact. Audience metadata,
+when present, must be public. Task markers and quoted or indented blocks do
+not establish speaker turns. The
 recognized forms are `[Label] ...`, and `**Label**: ...` or `Label: ...` only when
 that label recurs in the lines read. A label is one to four words outside a
 closed list of field words, each word a guarded A64 value, and never
@@ -2556,18 +2557,20 @@ Turns are classed from closed cues, and nothing is inferred from adjacency:
 - a decision needs an explicit opening `Decision:`, `Decided:`, `Agreed:` or
   `Approved:` from the named speaker;
 - a commitment needs a first-person singular opening (`I'll`, `I will`, `I'm
-  going to`) with no negation in the next three words; its owner is that
-  speaker, and its due date is reported only when exactly one calendar-valid
-  date (ISO, day and month, month and day, or a weekday) follows `by`, `before`,
-  `due` or `no later than` and no other date appears; otherwise "no due date
-  stated" or "no single valid due date stated". Group and third-person
+  going to`) with no negation in the utterance apart from `no later than`. Its
+  owner is that speaker. Its due date is reported only when exactly one
+  calendar-valid date (ISO, day and month, month and day, or a weekday)
+  follows `by`, `before`, `due` or `no later than` and no other date appears.
+  Otherwise it reports "no due date stated" or "no single valid due date stated".
+  Group and third-person
   commitments and one-off field labels are statements;
 - a correction (`correction`, `amended`, `update`, `clarified` and similar) or a
-  retraction (`withdrawn`, `retracted`) applies only when it names exactly one
-  earlier `line N` that is a turn of the same speaker; a retracted turn is
-  reported as withdrawn and loses its decision or assignment, an amended turn
-  keeps its kind without owner or date, competing corrections of one line
-  decline the fact, and an unlinked correction is listed as not applied.
+  retraction (`withdrawn`, `retracted`, `I withdraw line N`, `I retract line N`)
+  applies only when it names exactly one earlier `line N` from the same
+  speaker. A retracted turn is reported as withdrawn and loses its decision
+  or assignment. An amended turn keeps its kind and drops the owner and date.
+  Competing corrections of one line decline the fact. An unlinked correction
+  is listed as not applied.
   Signed targets and ranges do not bind a line.
 
 Delivery names only speaker labels (word by word), dates and `path:line`,

@@ -18,9 +18,6 @@ crates/airk-core/src/agent_assist/prompt.rs|munarium|1
 crates/airk-service/src/service_runtime/agent_hooks/acceptance/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/acceptance/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/acceptance/tests.rs|servicewire|1
-crates/airk-service/src/service_runtime/agent_hooks/attribution/tests.rs|askthefiles|1
-crates/airk-service/src/service_runtime/agent_hooks/attribution/tests.rs|munarium|2
-crates/airk-service/src/service_runtime/agent_hooks/attribution/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|server/cargo.toml|1

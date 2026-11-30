@@ -72,9 +72,6 @@ reason = "Open: claude3 N34-15580856 B1. A33 takes every backticked path on an o
 id = "N34-c3-B2-programming-exception"
 reason = "Open: claude3 N34-15580856 B2. The plain noun 'exceptions' on an obligation line is recorded as a waiver with no expiry."
 
-[[failure]]
-id = "N37-4-correct-and-withdraw-same-line"
-reason = "Open: codex N37-5d56c0f3 #4. When one speaker both corrects and withdraws a line, A53 marks the original as changed by a later correction."
 
 [[failure]]
 id = "N34-c3-B3-through-preposition-hides-expiry"

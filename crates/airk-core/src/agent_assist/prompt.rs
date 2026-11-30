@@ -1419,51 +1419,29 @@ fn field_word(name: &str) -> bool {
 
 /// A53: a direct clause that opens with a request verb (after `please`, `can you` and similar)
 /// and names decisions, action items, minutes or follow-ups as what to produce. `10 minutes` is a
-/// duration, not minutes. Reported and quoted clauses are opaque here.
+/// duration, not minutes. A68 excludes negated, reported and quoted clauses.
 fn decision_summary_request(keywords: &str) -> bool {
-    let lower = keywords.to_ascii_lowercase();
-    lower
-        .split(['.', '?', '!', ';', '\n'])
-        .filter(|clause| !clause.contains("airk-opaque-request-text"))
-        .any(|clause| {
-            let words: Vec<&str> = clause
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'' && c != '-')
-                .filter(|w| !w.is_empty())
-                .collect();
-            let mut rest: &[&str] = &words;
-            for polite in [
-                &["please"][..],
-                &["can", "you"],
-                &["could", "you"],
-                &["would", "you"],
-                &["i", "need", "you", "to"],
-                &["i", "want", "you", "to"],
-                &["please"],
-            ] {
-                if let Some(tail) = rest.strip_prefix(polite) {
-                    rest = tail;
-                }
-            }
-            let object = match rest {
-                ["write" | "pull" | "sum", "up" | "out", object @ ..] => object,
-                [
-                    "summarize" | "summarise" | "list" | "draft" | "compile" | "record" | "capture"
-                    | "prepare" | "extract",
-                    object @ ..,
-                ] => object,
-                _ => return false,
-            };
-            object.iter().enumerate().any(|(at, word)| {
-                let duration = at.checked_sub(1).map(|b| object[b]).is_some_and(|w| {
-                    w.parse::<u32>().is_ok()
-                        || matches!(w, "few" | "several" | "many" | "some" | "ten" | "five" | "twenty" | "thirty")
-                });
-                matches!(*word, "decisions" | "follow-ups" | "followups")
-                    || (*word == "minutes" && !duration)
-                    || (matches!(*word, "action" | "actions")
-                        && matches!(object.get(at + 1), Some(&"items" | &"item")))
-            })
+    const VERBS: &[&str] = &[
+        "summarize", "summarise", "list", "draft", "compile", "record", "capture",
+        "prepare", "extract", "write", "pull", "sum",
+    ];
+    cue::has_request_cue_matching(keywords, VERBS, |verb, words| {
+        let object = match (verb, words) {
+            ("write" | "sum", ["up", object @ ..]) | ("pull", ["out", object @ ..]) => object,
+            ("write" | "pull" | "sum", _) => return false,
+            _ => words,
+        };
+        object.iter().enumerate().any(|(at, word)| {
+            let duration = at.checked_sub(1).map(|before| object[before]).is_some_and(|w| {
+                w.bytes().all(|byte| byte.is_ascii_digit())
+                    || matches!(w, "few" | "several" | "many" | "some" | "ten" | "five" | "twenty" | "thirty")
+            });
+            matches!(*word, "decisions" | "follow-ups" | "followups")
+                || (*word == "minutes" && !duration)
+                || (matches!(*word, "action" | "actions")
+                    && matches!(object.get(at + 1), Some(&"items" | &"item")))
         })
+    })
 }
 
 fn audience_code(code: &str) -> bool {

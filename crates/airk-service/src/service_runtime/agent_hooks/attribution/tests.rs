@@ -53,13 +53,7 @@ fn count(text: &str) -> u32 {
 fn run_with(text: &str, observed: &[Observation], cancel: &AtomicBool) -> Option<Option<String>> {
     let root = tempfile::tempdir().unwrap();
     put(root.path(), DOC, text);
-    let budget = ScanBudget::new(
-        StopToken::new(cancel, None),
-        ScanLimits {
-            matches: MAX_SPAN_LINES,
-            bytes: MAX_FILE_BYTES as usize,
-        },
-    );
+    let budget = ScanBudget::new(StopToken::new(cancel, None), SCAN_LIMITS);
     prepare(root.path(), DOC, observed, STYLE, &budget)
         .map(|fact| fact.map(|f| f.text().to_owned()))
 }
@@ -287,13 +281,7 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
     assert!(run_with(SYNC, &[stale], &cancel).is_none());
     assert!(run_with(SYNC, &[lines(SYNC, 1, 10)], &AtomicBool::new(true)).is_none());
     let root = tempfile::tempdir().unwrap();
-    let budget = ScanBudget::new(
-        StopToken::new(&cancel, None),
-        ScanLimits {
-            matches: MAX_SPAN_LINES,
-            bytes: MAX_FILE_BYTES as usize,
-        },
-    );
+    let budget = ScanBudget::new(StopToken::new(&cancel, None), SCAN_LIMITS);
     assert!(prepare(root.path(), DOC, &[lines(SYNC, 1, 10)], STYLE, &budget).is_none());
 }
 
@@ -317,6 +305,21 @@ fn over_bound_turns_spans_lines_and_files_deliver_nothing() {
 fn nested_fences_hide_their_examples() {
     let notes = "````text\n```\n[A] I'll do it by Friday.\n```\n[B] Decision: ship.\n````\n";
     assert_eq!(delivered(notes), None);
+}
+
+#[test]
+fn public_front_matter_and_comments_do_not_establish_turns() {
+    let notes = concat!(
+        "+++\naudience = 'public'\n+++\n",
+        "<!--\n[Ada] Decision: hide this.\n-->\n",
+        "[Bo] Decision: keep this.\n",
+    );
+    let text = delivered(notes).unwrap();
+    assert!(
+        text.contains(&format!("decision stated by `Bo` at {}", at(7))),
+        "{text}"
+    );
+    assert!(!text.contains("Ada"), "{text}");
 }
 
 #[test]
@@ -347,6 +350,9 @@ fn lower_bounds_and_repeated_dates_leave_the_deadline_unclear() {
 fn negated_commitments_and_task_markers_do_not_establish_assignments() {
     for note in [
         "[Ada] I will definitely   not deploy by Friday.",
+        "[Ada] I will definitely, despite the request, not deploy by Friday.",
+        "+++\naudience = 'internal'\n+++\n[Ada] I will deploy by Friday.",
+        "[Ada] I will `not` deploy by Friday.",
         "[Ada] I will deploy, but not by Friday.",
         "- [x] Decision: move the cache.",
         "- [X] Decision: move the cache.",
@@ -377,7 +383,7 @@ fn competing_corrections_and_unobserved_gaps_decline_the_fact() {
     let notes = concat!(
         "[Ada] I will deploy by Friday.\n",
         "[Ada] Correction: line 1 moves the deadline.\n",
-        "[Ada] Withdrawn: the commitment at line 1.\n",
+        "[Ada] I withdraw line 1.\n",
     );
     assert!(delivered(notes).is_none());
     let notes = concat!(
@@ -412,28 +418,23 @@ fn context_and_pair_scans_consume_the_shared_budget() {
         "An unobserved fence prelude longer than the remaining byte budget.\n[Ada] Decision: go.";
     assert!(scan(DOC, doc, &[2], &budget).is_none());
 
-    let budget = ScanBudget::new(
-        token,
-        ScanLimits {
-            matches: 2,
-            bytes: 1024,
-        },
-    );
     let doc = "[Ada Lane] Decision: go.\n[Ada Lanez] I will deploy.";
-    assert!(scan(DOC, doc, &[1, 2], &budget).is_none());
-}
-
-#[test]
-fn module_source_has_no_evaluation_repository_literals() {
-    let source = include_str!("../attribution.rs");
-    for word in [
-        "munarium",
-        "Munarium",
-        "askthefiles",
-        "ServiceWire",
-        "ClearView",
-        "LOGIN1",
-    ] {
-        assert!(!source.contains(word), "{word}");
-    }
+    let with_matches = |matches| {
+        ScanBudget::new(
+            token,
+            ScanLimits {
+                matches,
+                bytes: 1024,
+            },
+        )
+    };
+    // Two live spans and two turn inspections fit, but the comparison needs another match.
+    assert!(scan(DOC, doc, &[1, 2], &with_matches(4)).is_none());
+    let Some(Scanned::Turns(found)) = scan(DOC, doc, &[1, 2], &with_matches(5)) else {
+        panic!("the comparison should fit with one more match");
+    };
+    assert_eq!(
+        found.similar,
+        vec![("Ada Lane".to_owned(), "Ada Lanez".to_owned())]
+    );
 }
