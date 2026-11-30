@@ -2104,3 +2104,4 @@ The integration queue continues in parallel.
 - **N39 confirmation** (Grok): 7 of 7 blockers resolved, 0 new. N39 moves to reviewed.
 - **N42 confirmation** (Grok): 8 of 8 blockers resolved, 0 new. N42 moves to reviewed.
 - **6A part A** (Claude3, `abc88422` on harness `a655f135`): 110 scenarios across 17 cases, with mandatory controls; a separate `bearing_adversarial` target (61 tests pass, 871 s). Results: 50 ran (34 pass, 16 known failures in C7 and N6, whose narrow fixes are not on that base), 21 skipped as not landed, 26 skipped because the control does not fire (C5, C8, N5; Claude3 is diagnosing), and N8 quarantined (flaky; owner Claude3, expiry at the 6C N8 migration; no retries). Train inputs P6A-1/P6A-2. Claude2 stacks part B on `abc88422`.
+- **N37 confirmation** (Grok): 7 of 7 blockers resolved, 0 new. N37 moves to reviewed.
