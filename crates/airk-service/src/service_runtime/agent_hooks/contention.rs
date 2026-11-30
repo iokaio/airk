@@ -348,7 +348,7 @@ pub(super) async fn after_read(
     let now = Instant::now();
     let index_deadline = now + cutoff.saturating_duration_since(now) / 2;
     let paths = job
-        .search(discover(cx, index, &candidate, index_deadline))
+        .search(Box::pin(discover(cx, index, &candidate, index_deadline)))
         .await
         .ok()?;
     let style = if cx.wording.wiki {

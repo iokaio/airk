@@ -616,7 +616,10 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     }
     arguments.insert("assist_hook".into(), json!(false));
     let remaining = cutoff.saturating_duration_since(Instant::now());
-    let Ok(Some(response)) = job.search(read_within(cx, index, "airk_find_code", arguments, remaining)).await else {
+    let Ok(Some(response)) = job
+        .search(Box::pin(read_within(cx, index, "airk_find_code", arguments, remaining)))
+        .await
+    else {
         return nothing();
     };
     let Some(reply) = tool_reply(&response, FIND_SCHEMA) else {

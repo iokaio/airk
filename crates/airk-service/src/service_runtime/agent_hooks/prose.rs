@@ -696,7 +696,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         // A search that fails or runs out of time is not the same as one that finds nothing.
         let mut found = Vec::new();
         for term in &first.needs {
-            let Ok(Some(Some(reply))) = job.search(find(cx, index, term, "text", SEARCH_LIMIT, cutoff)).await
+            let Ok(Some(Some(reply))) = job.search(Box::pin(find(cx, index, term, "text", SEARCH_LIMIT, cutoff))).await
             else {
                 return nothing();
             };

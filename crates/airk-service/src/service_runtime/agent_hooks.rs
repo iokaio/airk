@@ -1696,11 +1696,7 @@ mod tests {
         ] {
             let (_, rest) = source.split_once(start).expect("missing hook dispatcher");
             let (dispatcher, _) = rest.split_once(end).expect("missing dispatcher boundary");
-            let compact: String = dispatcher
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("//"))
-                .flat_map(str::split_whitespace)
-                .collect();
+            let compact = compact_source(dispatcher);
             let mut calls = 0;
             for suffix in ["after_read(", "after_event("] {
                 for (offset, _) in compact.match_indices(suffix) {
@@ -1719,6 +1715,59 @@ mod tests {
             }
             assert!(calls > 0, "no hook future calls found in {}", start.trim());
         }
+    }
+
+    fn compact_source(source: &str) -> String {
+        source
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(str::split_whitespace)
+            .collect()
+    }
+
+    #[test]
+    fn bearing_case_searches_box_inner_futures() {
+        use std::fs;
+        use std::path::Path;
+
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/service_runtime/agent_hooks");
+        let mut directories = vec![root];
+        let mut searches = 0;
+        while let Some(directory) = directories.pop() {
+            for entry in fs::read_dir(&directory).expect("read hook module directory") {
+                let entry = entry.expect("read hook module entry");
+                let kind = entry.file_type().expect("read hook module type");
+                let name = entry.file_name();
+                if kind.is_dir() && name != "tests" && name != "budget" {
+                    directories.push(entry.path());
+                }
+                if !kind.is_file() || name == "budget.rs" || name == "tests.rs" {
+                    continue;
+                }
+                let path = entry.path();
+                if path.extension().is_none_or(|extension| extension != "rs") {
+                    continue;
+                }
+                let source = fs::read_to_string(&path).expect("read hook module source");
+                let compact = compact_source(&source);
+                for (offset, call) in compact.match_indices(".search(") {
+                    assert!(
+                        compact[offset + call.len()..].starts_with("Box::pin("),
+                        "case search in {} must box its input future",
+                        path.display()
+                    );
+                    searches += 1;
+                }
+                for (offset, _) in compact.match_indices("proposals::find(") {
+                    assert!(
+                        compact[..offset].ends_with("Box::pin("),
+                        "proposal find in {} must be boxed",
+                        path.display()
+                    );
+                }
+            }
+        }
+        assert!(searches > 0, "no case searches found");
     }
 
     #[test]

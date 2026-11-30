@@ -881,7 +881,10 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     // A search that fails or runs out of time is not the same as one that finds nothing.
     let mut candidates = Vec::new();
     for id in &cited.ids {
-        let Ok(Some(Some(reply))) = job.search(find(cx, index, id, "text", SEARCH_LIMIT, cutoff)).await else {
+        let Ok(Some(Some(reply))) = job
+            .search(Box::pin(find(cx, index, id, "text", SEARCH_LIMIT, cutoff)))
+            .await
+        else {
             return nothing();
         };
         candidates.push((id.clone(), indexed_markdown(&reply)));
@@ -902,7 +905,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         let mut lookups = Vec::new();
         for name in &first.identifiers {
             let Ok(Some(Some(reply))) =
-                job.search(find(cx, index, name, "definition", DEFINITION_LIMIT, cutoff)).await
+                job.search(Box::pin(find(cx, index, name, "definition", DEFINITION_LIMIT, cutoff))).await
             else {
                 return nothing();
             };

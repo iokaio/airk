@@ -1249,7 +1249,10 @@ pub(super) async fn after_read(
     else {
         return nothing();
     };
-    let Ok(Some(uses)) = job.search(index_uses(cx, index, &field.name, cutoff)).await else {
+    let Ok(Some(uses)) = job
+        .search(Box::pin(index_uses(cx, index, &field.name, cutoff)))
+        .await
+    else {
         return nothing();
     };
     let (root_path, wording) = (Path::new(root).to_owned(), cx.wording);

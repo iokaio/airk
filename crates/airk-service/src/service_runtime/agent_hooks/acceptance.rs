@@ -534,7 +534,10 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let mut hits: BTreeMap<String, Vec<Hit>> = BTreeMap::new();
     for query in plan.queries.clone() {
-        let Ok(Some(Some(reply))) = job.search(proposals::find(cx, index, &query, "text", SEARCH_LIMIT, cutoff)).await else {
+        let Ok(Some(Some(reply))) = job
+            .search(Box::pin(proposals::find(cx, index, &query, "text", SEARCH_LIMIT, cutoff)))
+            .await
+        else {
             return nothing();
         };
         hits.insert(query, hits_of(&reply, &plan.doc));

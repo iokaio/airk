@@ -502,13 +502,13 @@ pub(super) async fn after_read(
     let now = Instant::now();
     let index_deadline = now + cutoff.saturating_duration_since(now) / 2;
     let evidence = job
-        .search(index_evidence(
+        .search(Box::pin(index_evidence(
             cx,
             index,
             &candidate,
             &scope,
             index_deadline,
-        ))
+        )))
         .await
         .ok()?;
     let wording = cx.wording;
