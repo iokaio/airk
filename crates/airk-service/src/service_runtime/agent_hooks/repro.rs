@@ -21,7 +21,7 @@ use airk_core::{
         hook::Observation,
         receipt::TestOutcome,
         session::{SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
-        tools::FIND_SCHEMA,
+        tools::{FIND_SCHEMA, FindKind, FindReply, Outcome},
         valid_history_path,
     },
     identity::framed_digest,
@@ -72,7 +72,7 @@ impl Search {
     }
 }
 
-fn candidates(reply: &ControlResponse, search: Search) -> Option<Vec<String>> {
+fn candidates(reply: &ControlResponse, search: Search, query: &str) -> Option<Vec<String>> {
     let ControlResponse::ToolResult { result } = reply else {
         return None;
     };
@@ -84,16 +84,27 @@ fn candidates(reply: &ControlResponse, search: Search) -> Option<Vec<String>> {
     if raw.len() > MAX_REPLY_BYTES {
         return None;
     }
-    let value = tool_reply(reply, FIND_SCHEMA)?;
-    let results = value.get("results")?.as_array()?;
-    if results.len() >= MAX_RESULTS || value["truncated"].as_bool() == Some(true) {
+    let reply: FindReply = serde_json::from_value(tool_reply(reply, FIND_SCHEMA)?).ok()?;
+    let indexed = match reply.outcome {
+        Outcome::Found => !reply.results.is_empty(),
+        Outcome::NothingFound => reply.results.is_empty(),
+        Outcome::NotIndexed => false,
+    };
+    if !indexed
+        || reply.query != query
+        || reply.kind != Some(FindKind::Text)
+        || reply.results.len() >= MAX_RESULTS
+        || reply.dropped != 0
+        || reply.limit_reached.is_some()
+        || reply.total != reply.results.len()
+    {
         return None;
     }
-    let paths: BTreeSet<_> = results
-        .iter()
-        .filter_map(|row| row.get("path")?.as_str())
+    let paths: BTreeSet<_> = reply
+        .results
+        .into_iter()
+        .map(|row| row.path)
         .filter(|path| search.accepts(path))
-        .map(str::to_owned)
         .collect();
     let cap = match search {
         Search::Test => 1,
@@ -422,6 +433,7 @@ async fn search(
             .await
             .ok()?,
         mode,
+        query,
     )
 }
 

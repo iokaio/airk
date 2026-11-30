@@ -276,19 +276,89 @@ fn repro_refuses_stale_unmatched_and_over_bound_evidence() {
 }
 
 #[test]
-fn saturated_search_cannot_nominate_a_unique_test() {
-    let response = |count, truncated| {
-        let data = json!({"schema": FIND_SCHEMA, "results": vec![json!({"path": TEST}); count], "truncated": truncated});
-        ControlResponse::ToolResult {
-            result: json!({"content": [{"type": "text", "text": data.to_string()}]}),
-        }
+fn incomplete_search_cannot_nominate_a_unique_test() {
+    use airk_core::agent_assist::{
+        FileRole,
+        tools::{FindResult, LimitReached, Live},
     };
-    assert_eq!(
-        candidates(&response(15, false), Search::Test).unwrap(),
-        [TEST]
-    );
-    assert!(candidates(&response(16, false), Search::Test).is_none());
-    assert!(candidates(&response(1, true), Search::Test).is_none());
+
+    let good = FindReply {
+        schema: FIND_SCHEMA.into(),
+        query: "Issue27".into(),
+        kind: Some(FindKind::Text),
+        revision: "airk-r1:fixture".into(),
+        outcome: Outcome::Found,
+        results: vec![FindResult {
+            path: TEST.into(),
+            line: 6,
+            kind: FindKind::Text,
+            role: FileRole::Test,
+            name: None,
+            range: None,
+            live: Live::Current,
+            uses: None,
+            first_uses: Vec::new(),
+            tests: Vec::new(),
+            syntax_kind: None,
+            signature: None,
+        }],
+        total: 1,
+        dropped: 0,
+        changed: Vec::new(),
+        limit_reached: None,
+        settings: None,
+    };
+    let paths = |reply: &FindReply| {
+        let result = json!({"content": [{
+            "type": "text",
+            "text": serde_json::to_string(reply).unwrap()
+        }]});
+        candidates(
+            &ControlResponse::ToolResult { result },
+            Search::Test,
+            "Issue27",
+        )
+    };
+    assert_eq!(paths(&good).unwrap(), [TEST]);
+    for reply in [
+        FindReply {
+            outcome: Outcome::NotIndexed,
+            results: Vec::new(),
+            total: 0,
+            ..good.clone()
+        },
+        FindReply {
+            limit_reached: Some(LimitReached::Time),
+            ..good.clone()
+        },
+        FindReply {
+            limit_reached: Some(LimitReached::Size),
+            ..good.clone()
+        },
+        FindReply {
+            dropped: 1,
+            ..good.clone()
+        },
+        FindReply {
+            total: 2,
+            ..good.clone()
+        },
+        FindReply {
+            total: 0,
+            ..good.clone()
+        },
+        FindReply {
+            outcome: Outcome::NothingFound,
+            ..good.clone()
+        },
+        FindReply {
+            results: vec![good.results[0].clone(); 16],
+            total: 16,
+            ..good
+        },
+    ] {
+        assert!(paths(&reply).is_none(), "{reply:?}");
+    }
 }
 
 #[test]

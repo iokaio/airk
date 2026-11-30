@@ -1340,6 +1340,6 @@ requires_setting = "hooks.facts.reproSteps"
 events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "issue", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 140, last_line = 148 }] },
-    { name = "test", event = { kind = "post_tool_use", tool = "read", paths = ["src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs"] }, observations = [{ path = "src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs", first_line = 54, last_line = 80 }] },
+    { name = "test", event = { kind = "post_tool_use", tool = "read", paths = ["src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs"] }, observations = [{ path = "src/Tests/Unit/ServiceWireTests/IssueRegressionTests.cs", first_line = 55, last_line = 80 }] },
     { name = "draft", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
 ]

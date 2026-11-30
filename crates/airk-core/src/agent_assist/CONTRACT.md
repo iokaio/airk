@@ -2164,8 +2164,9 @@ function. An issue-document read must witness the named issue or exact symptom
 and can nominate one test file through the index. Cites cover the declaration,
 assertions, bounded setup tokens, guard declarations and one adjacent project
 manifest. String literal sites omit their values. Two bounded index searches
-can nominate one test file and up to three workflow paths. A saturated search
-declines the recipe. Literal CI command sites must name the verified project
+can nominate one test file and up to three workflow paths. A saturated,
+unindexed, dropped, limited or internally inconsistent search declines the
+recipe. Literal CI command sites must name the verified project
 or Cargo target. Conditional workflows, matrix exclusions and commands with
 filters or other unsupported arguments supply no CI citation. The hook reports
 the declared recipe. It neither runs the commands nor infers the reporter's
