@@ -133,7 +133,7 @@ Fixtures and sealed keys are private files in `artifacts/bearing/` (`packets/` h
 | N41 | `N41-fixture-copilot-1` (Copilot) | `keys-grok2-1` (Grok2) | munarium | **Reviewed: accepted with follow-ups** (A60, `eda2e38f` by Codex4 on C4, train input M42; Claude3's deep review). F1, the dispatcher window, is applied during integration; C4 is unchanged by the shared reader |
 | N42 | `N42-fixture-copilot-1` (Copilot) | `keys-grok2-1` (Grok2) | munarium | Migrated (`c5c3913c`, A61, train input M25). Re-review: revise (Codex, 8 blockers). Codex runs the narrow pass, then the case closes **complete with exceptions**. The verbatim public prompt does not activate (A14 credential guard) |
 | N5 | `N5-fixture-claude-1` (Claude worker) | `keys-copilot-3` (Copilot) | munarium | Ready for implementation |
-| N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Integrated, screened only — independent review pending (A28, `hooks.facts.proposalDecisions`, default off); public case may be silent |
+| N6 | `N6-fixture-copilot-1` (Copilot) | `C8-N6-N19-oracle-grok-1` (Grok) | munarium | Integrated, screened only: migrated onto A64 (`af81972b`, rebased by Claude2). Independent review pending (A28, `hooks.facts.proposalDecisions`, default off) |
 | N10 | `N10-fixture-codex-1` (Codex) | `keys-copilot-2` (Copilot) | munarium | Ready for implementation |
 | N8 | Blind fact check (Copilot) | `N8-controls-v1` (Grok) | munarium | Integrated, screened only: migrated onto A64 (`af2ee232`, rebased by Claude2). Independent review pending (A20, `hooks.facts.claimSources`, default off); replay graded later |
 | N9 | `N9-fixture-grok-1` (Grok) | `N9-oracle-copilot-1` (Copilot) | munarium | Ready for implementation |
