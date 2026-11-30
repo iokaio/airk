@@ -219,6 +219,8 @@ pub enum TaskKind {
     OptionEvidence,
     DataHandling,
     AcceptanceReview,
+    /// N4 (A67): an explicit rollout or compatibility review.
+    RolloutReview,
     ClaimCheck,
     Definition,
     ProposalCheck,
@@ -293,6 +295,8 @@ pub enum TaskPayload {
     PlanCheck,
     FindingReview(FindingReviewRequest),
     RestoreReverted(String),
+    /// The two versions of an N4 rollout review, in request order.
+    RolloutReview([String; 2]),
     PersistedEncoding(Vec<String>),
     /// The requested product version and the first search term.
     SupportAnswer { version: String, term: Option<String> },
@@ -406,6 +410,7 @@ impl TaskPayload {
             Self::DataHandling(_) => TaskKind::DataHandling,
             Self::AcceptanceReview => TaskKind::AcceptanceReview,
             Self::FindingReview(_) => TaskKind::FindingReview,
+            Self::RolloutReview(_) => TaskKind::RolloutReview,
             Self::ClaimCheck => TaskKind::ClaimCheck,
             Self::Definition(_) => TaskKind::Definition,
             Self::ProposalCheck => TaskKind::ProposalCheck,

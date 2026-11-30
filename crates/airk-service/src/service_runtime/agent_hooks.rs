@@ -56,6 +56,7 @@ mod timeline;
 mod research;
 mod accessibility;
 mod measure_caption;
+mod rollout;
 mod units;
 mod measures;
 mod data_sinks;
@@ -780,6 +781,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::AcceptanceReview,
                         });
                     }
+                    if s.fact_rollout_compatibility
+                        && let Some([first, second]) = clues.rollout_versions()
+                    {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::RolloutReview([first.to_owned(), second.to_owned()]),
+                        });
+                    }
                     if s.fact_persisted_formats && clues.changes_encoding() {
                         install.push(TaskInstall {
                             root,
@@ -1390,6 +1399,17 @@ async fn after_tool(
             // N31 (decision A55) claims the shared window only for an explicit comparison.
             if tool == ToolKind::Read && s.fact_option_evidence && !read_inside.is_empty()
                 && let Some(outcome) = Box::pin(options::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                )).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N4 (decision A67) claims the shared window only for an explicit rollout review.
+            if tool == ToolKind::Read && s.fact_rollout_compatibility && !read_inside.is_empty()
+                && let Some(outcome) = Box::pin(rollout::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 )).await
             {

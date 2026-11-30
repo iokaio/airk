@@ -139,6 +139,7 @@ const INTENTS: &[&str] = &[
     AUDIT_REQUIREMENT_INTENT,
     REVIEW_ACCEPTANCE_INTENT,
     PLAN_IMPLEMENTATION_INTENT,
+    ROLLOUT_INTENT,
     DIAGNOSE_INTENT,
     ENCODING_INTENT,
     DOCUMENT_API_INTENT,
@@ -208,6 +209,7 @@ const SUMMARIZE_DECISIONS_INTENT: &str = "summarize_decisions";
 const AUDIT_REQUIREMENT_INTENT: &str = "audit_requirement";
 const REVIEW_ACCEPTANCE_INTENT: &str = "review_acceptance";
 const PLAN_IMPLEMENTATION_INTENT: &str = "plan_implementation";
+const ROLLOUT_INTENT: &str = "review_rollout";
 const DIAGNOSE_INTENT: &str = "diagnose_error";
 const UPDATE_EXPECTATION_INTENT: &str = "update_expectation";
 const CONFIGURATION_KEY: &str = "Knowledge__AllowLocalHttp";
@@ -412,6 +414,21 @@ impl PromptClues {
     }
 
     /// An explicit request to review a change against its requirement or acceptance criteria (A40).
+    /// The two product versions of an explicit rollout or compatibility review (A67), in request
+    /// order, without their `v` prefix.
+    pub fn rollout_versions(&self) -> Option<[&str; 2]> {
+        if self.intent.as_deref() != Some(ROLLOUT_INTENT) {
+            return None;
+        }
+        let [first, second] = self.identifiers.as_slice() else {
+            return None;
+        };
+        fn version(s: &str) -> Option<&str> {
+            s.strip_prefix('v').filter(|v| rollout_version(v))
+        }
+        Some([version(first)?, version(second)?])
+    }
+
     pub fn review_acceptance(&self) -> bool {
         self.intent.as_deref() == Some(REVIEW_ACCEPTANCE_INTENT)
     }
@@ -2041,6 +2058,55 @@ fn plan_implementation_request(lower: &str) -> bool {
 /// An opening "review/check/verify ... against <requirement>" request, with no negation. The
 /// requirement is a noun of the closed set after "against"; a bare "review the change" is a code
 /// review, and "review the requirement document" is not a review against anything.
+/// A dotted product version with two or three numeric parts of at most four digits.
+fn rollout_version(text: &str) -> bool {
+    let parts: Vec<&str> = text.split('.').collect();
+    (2..=3).contains(&parts.len()) && parts.iter().all(|p| (1..=4).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// The distinct product versions a request names, in order.
+fn request_versions(lower: &str) -> Vec<String> {
+    let mut found: Vec<String> = Vec::new();
+    for raw in lower.split(|c: char| c.is_whitespace() || ",;:()[]`\"'!?".contains(c)) {
+        let word = raw.trim_end_matches('.');
+        let word = word.strip_prefix('v').unwrap_or(word);
+        if rollout_version(word) && !found.iter().any(|v| v == word) {
+            found.push(word.to_owned());
+        }
+    }
+    found
+}
+
+/// One direct sentence that starts with a review verb and names rollout or compatibility, in a
+/// request that names exactly two product versions (A67). Negated sentences are not requests;
+/// quoted and reported words never reach this detector (A64).
+fn rollout_request(lower: &str) -> Option<[String; 2]> {
+    let lower = lower.replace(['’', '‘'], "'");
+    let [first, second] = request_versions(&lower).try_into().ok()?;
+    let requested = lower
+        .split(['?', '!', ';', '\n'])
+        .flat_map(|part| part.split(". "))
+        .any(|sentence| {
+            let words: Vec<&str> = sentence
+                .split_whitespace()
+                .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '\''))
+                .filter(|w| !w.is_empty())
+                .collect();
+            if words.iter().any(|w| matches!(*w, "not" | "don't" | "dont" | "never" | "without" | "no" | "skip" | "avoid")) {
+                return false;
+            }
+            let words = words.strip_prefix(&["please"]).unwrap_or(&words);
+            let words = words.strip_prefix(&["can", "you"]).unwrap_or(words);
+            let words = words.strip_prefix(&["could", "you"]).unwrap_or(words);
+            let verb = words.first().is_some_and(|w| matches!(*w, "review" | "check" | "assess" | "audit" | "evaluate"));
+            let cue = words.iter().any(|w| {
+                matches!(*w, "rollout" | "roll-out" | "rolling" | "compatibility" | "compatible" | "mixed-version" | "rollback" | "downgrade")
+            }) || words.windows(2).any(|pair| matches!(pair, ["roll", "out"] | ["roll", "back"] | ["upgrade", "order"]));
+            verb && cue
+        });
+    requested.then(|| [format!("v{first}"), format!("v{second}")])
+}
+
 fn acceptance_review_request(lower: &str) -> bool {
     let lower = lower.trim();
     if lower.starts_with(['"', '\'', '`', '“', '‘']) {
@@ -3043,6 +3109,7 @@ pub enum PromptDetector {
     ReportReconciliation,
     DataHandling,
     AcceptanceReview,
+    Rollout,
     Timeline,
     Research,
     SpeakerAttribution,
@@ -3088,6 +3155,7 @@ impl PromptDetector {
         Self::RestoreReverted,
         Self::DataHandling,
         Self::AcceptanceReview,
+        Self::Rollout,
         Self::Timeline,
         Self::Research,
         Self::SpeakerAttribution,
@@ -3137,6 +3205,7 @@ impl PromptDetector {
             Self::ReportReconciliation => settings.fact_report_reconciliation,
             Self::DataHandling => settings.fact_data_sinks,
             Self::AcceptanceReview => settings.fact_acceptance_criteria,
+            Self::Rollout => settings.fact_rollout_compatibility,
             Self::Timeline => settings.fact_incident_timeline,
             Self::Research => settings.fact_research_sources,
             Self::SpeakerAttribution => settings.fact_speaker_attribution,
@@ -3389,6 +3458,9 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
             REVIEW_ACCEPTANCE_INTENT,
             in_.ordinary.is_none() && acceptance_review_request(&in_.lower),
         )
+    }),
+    (PromptDetector::Rollout, |in_| {
+        rollout_request(&in_.lower).map(|versions| exclusive(ROLLOUT_INTENT, versions.into_iter().collect()))
     }),
     (PromptDetector::Benchmark, |in_| {
         if !matches!(in_.ordinary, None | Some("explain" | "investigate")) {
@@ -4260,6 +4332,34 @@ mod tests {
         assert!(clues.valid());
         clues.intent = Some("plan_implementations".into());
         assert!(!clues.valid());
+    }
+
+    #[test]
+    fn rollout_intent_requires_a_direct_review_and_two_versions() {
+        use super::{PromptDetector, extract_prompt_with_detectors};
+        let on = [PromptDetector::Rollout];
+        for (prompt, versions) in [
+            ("We're moving from 3.2 to 4.0 across the fleet. Review the protocol change for rollout safety.", ["3.2", "4.0"]),
+            ("Please check compatibility of the 2.1.0 reader with the 2.2.0 writer.", ["2.1.0", "2.2.0"]),
+            ("Could you assess whether a rollback from 5.0 to 4.9 is safe?", ["5.0", "4.9"]),
+        ] {
+            let (_, clues) = extract_prompt_with_detectors(prompt, &on);
+            assert!(clues.valid(), "{prompt}");
+            assert_eq!(clues.rollout_versions(), Some(versions), "{prompt}");
+        }
+        for prompt in [
+            "Review the protocol change for rollout safety.",
+            "Review the rollout of 3.2, 4.0 and 5.0.",
+            "Don’t review the 3.2 to 4.0 rollout yet.",
+            "The note says 'review the 3.2 to 4.0 rollout'. Summarize it.",
+            "We rolled 4.0 out over 3.2 last week. Review the changelog wording.",
+            "Summarize the 3.2 to 4.0 rollout.",
+        ] {
+            let (_, clues) = extract_prompt_with_detectors(prompt, &on);
+            assert!(clues.rollout_versions().is_none(), "{prompt}");
+        }
+        let (_, clues) = extract_prompt_with_detectors("Review the 3.2 to 4.0 rollout.", &[]);
+        assert!(clues.rollout_versions().is_none());
     }
 
     #[test]

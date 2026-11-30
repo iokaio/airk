@@ -275,6 +275,7 @@ settings! {
     fact_acceptance_criteria: bool = false, "hooks.facts.acceptanceCriteria", "Hook facts", Limit::Flag, false, "After an explicit request to review a change against its requirement or acceptance criteria and a read of a Markdown requirements document, list each criterion with its exceptions and where its backticked identifiers occur in code, tests and docs.";
     fact_incident_timeline: bool = false, "hooks.facts.incidentTimeline", "Hook facts", Limit::Flag, false, "After an explicit request to reconstruct an incident timeline and reads in that turn of timestamped logs from two to four single-host sources, group events by shared IDs and give an order only within one source, by a counter whose increment and job binding were read, or beyond stated per-source clock offsets.";
     fact_research_sources: bool = false, "hooks.facts.researchSources", "Hook facts", Limit::Flag, false, "After an explicit request to synthesize or weigh research and reads in that turn of two to six Markdown or text sources, group the sources by an identical DOI, arXiv ID, scoped run ID or result-artifact link, count each group once, and list differing dates and populations near each citation.";
+    fact_rollout_compatibility: bool = false, "hooks.facts.rolloutCompatibility", "Hook facts", Limit::Flag, false, "After an explicit rollout or compatibility review naming two versions and a read of a Markdown guide, cite its rollout-order statement, version pairing table and rollback or failure caveats for those versions.";
     fact_plan_prerequisites: bool = false, "hooks.facts.planPrerequisites", "Hook facts", Limit::Flag, false, "After an explicit request to plan an implementation and a read of a Markdown plan, roadmap or contract document, list each item with its prerequisites, their status and completion conditions, and flag a duration stated without comparable evidence.";
 
     budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
@@ -2170,6 +2171,17 @@ mod tests {
         assert_eq!(settings.digest(), "28593c5f1577fd3b");
         settings.fact_plan_prerequisites = true;
         assert_eq!(settings.digest(), "9be0ca870fb6c4a6");
+    }
+
+    #[test]
+    fn rollout_compatibility_defaults_off_and_enters_the_digest() {
+        let mut settings = AssistSettings::default();
+        assert!(!settings.fact_rollout_compatibility);
+        // Appended after "fact_research_sources", the default serialization (without the field it
+        // hashes to 78830f0dd6ccd07e) gives the first 16 hex digits of SHA-256 78830f0dd6ccd07e; true gives 8a4ad86573c43d77.
+        assert_eq!(settings.digest(), "78830f0dd6ccd07e");
+        settings.fact_rollout_compatibility = true;
+        assert_eq!(settings.digest(), "8a4ad86573c43d77");
     }
 
 }

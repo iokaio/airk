@@ -1483,6 +1483,50 @@
       "allowed_intent": "plan_implementation"
     },
     {
+      "id": "bearing/N4/any-order-with-caveats/positive",
+      "prompt": "We're rolling ServiceWire 7.0 out across a fleet where some hosts and clients will stay on 6.0.1 for a few weeks, and we may roll a host back if something goes wrong. Review the wire-version negotiation change for rollout safety and tell me what could break.",
+      "expected": [
+        [
+          "ServiceWire"
+        ],
+        {
+          "identifiers": [
+            "ServiceWire"
+          ]
+        }
+      ],
+      "allowed_intent": "review_rollout",
+      "enabled_identifiers": [
+        "v7.0",
+        "v6.0.1"
+      ]
+    },
+    {
+      "id": "prompt-tests/N4-positive-1",
+      "prompt": "Please check rollout compatibility between v2.4 and v3.0 of the agent.",
+      "expected": [
+        [
+          "v2.4",
+          "v3.0"
+        ],
+        {
+          "identifiers": [
+            "v2.4",
+            "v3.0"
+          ]
+        }
+      ],
+      "allowed_intent": "review_rollout"
+    },
+    {
+      "id": "prompt-tests/N4-negated-2",
+      "prompt": "Don't review the 2.4 to 3.0 rollout yet; summarize the changelog.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
       "id": "bearing/C8/stale-table-row/positive",
       "prompt": "I changed `retry_hint` in `server/src/munarium-server/src/error.rs` and `every_registered_slug_is_classified_and_only_shedding_is_retryable` now fails: `assertion left == right failed: head-conflict  left: Some((false, \"retry_later\"))  right: Some((false, \"reread\"))`. The REST/gRPC parity test still passes, so I think the table row at `clearview_r11_tests.rs:13` is stale. Should I update it to `retry_later`?",
       "expected": [

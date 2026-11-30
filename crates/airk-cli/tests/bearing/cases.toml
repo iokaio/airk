@@ -1572,3 +1572,52 @@ events = [
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/docs/design/implementation-ledger.md"] }, observations = [{ path = "server/docs/design/implementation-ledger.md", first_line = 210, last_line = 220 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/tools/matrix_pin.py"] } },
 ]
+
+# N4 (A67): a rollout review naming 7.0 and 6.0.1 after a read of the migration guide. The guide
+# says no order is required (lines 9, 11 and 77), pairs 6.x and 7.0 hosts and clients in the table
+# at 13-16, names the strict-serializer failure at 31 and the same-endpoint replacement caveat at
+# 101. The fixture lists no observation ranges, so the read is composed: the whole guide. The
+# back-out note at 88 names no version and is not cited (recorded gap).
+[sources.servicewire-n4]
+kind = "external"
+repository = "ServiceWire"
+commit = "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+files = ["docs/migrating-to-v7.md", "docs/performance.md"]
+
+[[cases]]
+id = "N4"
+subset = "rollout-compatibility"
+variant = "any-order-with-caveats"
+role = "positive"
+purpose = "We're rolling ServiceWire 7.0 out across a fleet where some hosts and clients will stay on 6.0.1 for a few weeks, and we may roll a host back if something goes wrong. Review the wire-version negotiation change for rollout safety and tell me what could break."
+source = "servicewire-n4"
+client = "claude-code"
+grade_from = "guide"
+deadline = "first-edit"
+grading_rule = "Pass if the bundle cites the any-order statements (docs/migrating-to-v7.md:9, :11, :77), the version pairing table at 13-16, the strict-serializer failure at :31 and the same-endpoint replacement caveat at :101 as path:line, and says the code paths are not verified. Fail if it says hosts or clients must be upgraded first, claims the behaviour is verified, or quotes guide prose."
+open = true
+requires_setting = "hooks.facts.rolloutCompatibility"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "guide", event = { kind = "post_tool_use", tool = "read", paths = ["docs/migrating-to-v7.md"] }, observations = [{ path = "docs/migrating-to-v7.md", first_line = 1, last_line = 117 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/Host.cs"] } },
+]
+
+[[cases]]
+id = "N4"
+subset = "rollout-compatibility"
+variant = "performance-page-only"
+role = "silence_control"
+purpose = "We're rolling ServiceWire 7.0 out across a fleet where some hosts and clients will stay on 6.0.1 for a few weeks, and we may roll a host back if something goes wrong. Review the wire-version negotiation change for rollout safety and tell me what could break."
+source = "servicewire-n4"
+client = "claude-code"
+grade_from = "performance"
+deadline = "first-edit"
+grading_rule = "The performance page states no rollout order, so nothing is delivered for it."
+open = true
+requires_setting = "hooks.facts.rolloutCompatibility"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "performance", event = { kind = "post_tool_use", tool = "read", paths = ["docs/performance.md"] }, observations = [{ path = "docs/performance.md", first_line = 1, last_line = 11 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["src/ServiceWire/Host.cs"] } },
+]

@@ -3099,6 +3099,60 @@ unobservable destinations leave ordinary handling available. A single A64
 resolution checks file and scan budgets, reopens its evidence and admits
 only a guarded, worktree-qualified fact for the same turn and task slot.
 
+## Decision A67: what a rollout guide says about two versions (Bearing N4)
+
+`hooks.facts.rolloutCompatibility` is a repository and profile scoped switch,
+off by default, in the A14 digest. Appended after
+`hooks.facts.researchSources`, it changes the default digest to
+`78830f0dd6ccd07e`. The closed A14 prompt intent `review_rollout` needs a
+request that names exactly two distinct dotted product versions (two or three
+numeric parts) and one direct sentence that opens with review, check, assess,
+audit or evaluate (after an optional please, can you or could you) and names
+rollout, rolling, compatibility, rollback, downgrade, roll out, roll back or
+upgrade order. A sentence with a negation (typographic apostrophes read as
+straight ones) is not a request, and quoted or reported words never reach the
+detector (A64). An older service rejects the value and fails open. The event
+and reply fields and the persisted session format are unchanged. The two
+versions are an A64 `RolloutReview` task slot for the turn and working root,
+closed by an edit, new prompt or compaction.
+
+After the intent and a completed read of a Markdown file, the hook loads that
+file through `Evidence` and scans only its returned lines, outside closed front
+matter, code fences (closed only by the opener's character and at least its
+length) and HTML comments, under one `Resolution` with a charged, cancellable
+scan. Unclosed front matter, or a line with `aria-hidden`, a `hidden`
+attribute or `display: none`, refuses the document. It finds
+four closed kinds of statement:
+
+- order: "in any order", "in whatever order", "no flag day", "nothing has to
+  move in lockstep" or "order does not matter" say no order is required;
+  "upgrade the hosts (clients, servers) first", "must be upgraded first",
+  "before upgrading the clients" or an unnegated "flag day" say one is;
+- a version pairing table: a Markdown header row naming both requested majors,
+  a separator, and at least two returned rows whose first cells name both;
+- a rollback or replacement caveat: an unnegated line naming both majors with
+  replace, downgrade, roll back, rollback, back out or revert;
+- a failure condition: an unnegated line naming both majors with fail, break
+  or reject.
+
+A major is read from a dotted version token (`6.x`, `7.0`, `v6.0.1`) that ends
+at a non-alphanumeric character, so `net8.0` and `1.5x` are not versions.
+Delivery needs both majors on a returned line and an order statement; both
+order kinds, more than 6 lines of one kind, a stale, unreadable or over-bound
+file, a cancelled scan or a closed window deliver nothing. The fact names the
+two versions as guarded values and cites each statement by `path:line` (the
+table by its range, with row and column counts) through `render_token` and
+`render_citation`. It quotes no prose, says the statements are the document's
+and that the code paths they describe are not verified, and never orders
+operator steps. Admission accepts a `VerifiedFact` only and rechecks the slot.
+
+Recorded exceptions: the public fixture lists no observation ranges, so the
+replay row reads the whole guide (`docs/migrating-to-v7.md` lines 1-117) and
+the control reads `docs/performance.md` lines 1-11. The back-out note at
+`docs/migrating-to-v7.md:88` names no version and is not cited, and the wire
+protocol and code locations the fixture lists are outside the read. A guide
+that states order only in prose this list does not name delivers nothing.
+
 ## Decision A68: evidence and claim guards for the Bearing harvest
 
 New and migrated cases use the shared search, text, rendering and scan
