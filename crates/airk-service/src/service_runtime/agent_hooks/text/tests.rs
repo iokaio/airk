@@ -332,6 +332,19 @@ fn live_fences_are_typed_operands_and_default_prose_is_identical() {
         ("powershell", FenceLanguage::PowerShell),
         ("ps1", FenceLanguage::Ps1),
         ("bash", FenceLanguage::Bash),
+        ("sh", FenceLanguage::Shell),
+        ("zsh", FenceLanguage::Shell),
+        ("console", FenceLanguage::Shell),
+        ("shell-session", FenceLanguage::Shell),
+        ("pwsh", FenceLanguage::PowerShell),
+        ("bash title=x", FenceLanguage::Bash),
+        ("bash\ttitle=x", FenceLanguage::Bash),
+        ("output", FenceLanguage::Output),
+        ("text", FenceLanguage::Output),
+        ("stdout title=x", FenceLanguage::Output),
+        ("log", FenceLanguage::Output),
+        ("plaintext", FenceLanguage::Output),
+        ("result", FenceLanguage::Output),
     ] {
         let text = format!("before\n~~~~{language}\nprepare --check\r\napply\n~~~~\nafter\n");
         let layout = read_structural(&text, TextFormat::Markdown);
@@ -351,6 +364,26 @@ fn live_fences_are_typed_operands_and_default_prose_is_identical() {
         assert_eq!(prose, [(1, "before"), (6, "after")]);
         assert_eq!(read(&text, 1..=6, TextFormat::Markdown).unwrap(), prose);
     }
+}
+
+#[test]
+fn untagged_fences_do_not_supply_typed_shell_operands() {
+    let text = "before\n~~~\nprepare --check\n~~~\nafter\n";
+    let spans = read_structural(text, TextFormat::Markdown);
+    assert!(spans.operands.is_empty());
+    assert_eq!(
+        spans.live,
+        [
+            LiveSpan {
+                line: 1,
+                text: "before"
+            },
+            LiveSpan {
+                line: 5,
+                text: "after"
+            },
+        ]
+    );
 }
 
 #[test]

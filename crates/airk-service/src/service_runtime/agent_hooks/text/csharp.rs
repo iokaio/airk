@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Opt-in C# string bodies, with interpolation expressions kept opaque.
 
-use super::{MAX_DEPTH, OperandKind, Reader, Result, TextError};
+use super::{MAX_DEPTH, OperandKind, Reader, Result, StatementKind, TextError};
 
 #[derive(Clone, Copy)]
 struct StringForm {
@@ -79,6 +79,14 @@ impl Reader<'_, '_, '_> {
                 b'"' => {
                     if emit && (start != self.at || !form.interpolated || !emitted_fragment) {
                         self.push_operand(start, line, kind)?;
+                        if !form.interpolated {
+                            self.statement_part(
+                                start..self.at,
+                                start - form.width..self.at + 1,
+                                line,
+                                StatementKind::Operand(kind),
+                            )?;
+                        }
                     }
                     return self.skip(1);
                 }

@@ -6,6 +6,7 @@ use crate::service_runtime::agent_hooks::budget::ScanBudget;
 use std::str;
 
 const MAX_TAG_BYTES: usize = 1024;
+const MAX_CAPTURED_ATTRIBUTES: usize = 24;
 const VOID: &[&[u8]] = &[
     b"area", b"base", b"br", b"col", b"embed", b"hr", b"img", b"input", b"link", b"meta", b"param",
     b"source", b"track", b"wbr",
@@ -15,11 +16,13 @@ const VOID: &[&[u8]] = &[
 pub(super) struct Markup<'s> {
     stack: Vec<Element<'s>>,
     xml: bool,
+    prose_only: bool,
 }
 
 struct Element<'s> {
     name: &'s [u8],
     hidden: bool,
+    suppress_text: bool,
     raw: bool,
     xml: bool,
 }
@@ -29,11 +32,16 @@ impl<'s> Markup<'s> {
         Self {
             stack: Vec::new(),
             xml,
+            prose_only: false,
         }
     }
 
+    pub(super) fn for_markdown(prose_only: bool) -> Self {
+        Self { prose_only, ..Self::default() }
+    }
+
     pub(super) fn hidden(&self) -> bool {
-        self.stack.last().is_some_and(|tag| tag.hidden)
+        self.stack.last().is_some_and(|tag| tag.suppress_text)
     }
 
     pub(super) fn finish(self) -> Result<()> {
@@ -104,12 +112,14 @@ impl<'s> Markup<'s> {
         let syntax = tag_bytes(reader)?;
         let capture = reader.capture_markup;
         let tag = Tag::parse(syntax, reader.budget, capture)?;
-        let inherited_hidden = self.hidden();
+        let inherited_hidden = self.stack.last().is_some_and(|tag| tag.hidden);
+        let inherited_suppression = self.hidden();
         let xml = self.stack.last().map_or(self.xml, |parent| parent.xml);
         let raw = name_in(tag.name, &[b"script", b"style"]);
         let hidden = tag.hidden
             || inherited_hidden
             || raw
+            || (self.prose_only && !xml && name_in(tag.name, &[b"pre", b"code"]))
             || name_in(tag.name, &[b"template", b"noscript", b"head"]);
         let (depth, empty) = if tag.closing {
             let parent = self.stack.pop().ok_or(TextError::Unsupported)?;
@@ -143,9 +153,12 @@ impl<'s> Markup<'s> {
                 if depth == MAX_DEPTH {
                     return Err(TextError::Limit);
                 }
+                // SVG metadata remains typed markup, but its body cannot supply prose.
+                let metadata_channel = capture && xml && name_in(tag.name, &[b"title", b"desc"]);
                 self.stack.push(Element {
                     name: tag.name,
                     hidden,
+                    suppress_text: hidden || inherited_suppression || metadata_channel,
                     raw: !xml && raw,
                     xml,
                 });
@@ -188,7 +201,7 @@ fn name_in(name: &[u8], names: &[&[u8]]) -> bool {
         .any(|candidate| name.eq_ignore_ascii_case(candidate))
 }
 
-fn tag_bytes<'s>(reader: &mut Reader<'s, '_, '_>) -> Result<&'s [u8]> {
+pub(super) fn tag_bytes<'s>(reader: &mut Reader<'s, '_, '_>) -> Result<&'s [u8]> {
     let start = reader.at;
     let mut quoted = None;
     reader.skip(1)?;
@@ -254,7 +267,7 @@ impl<'s> Tag<'s> {
                 (value, text) = attr_value(after)?;
             }
             if capture {
-                if operands.len() == 32 {
+                if operands.len() == MAX_CAPTURED_ATTRIBUTES {
                     return Err(TextError::Limit);
                 }
                 let name = str::from_utf8(key).map_err(|_| TextError::Encoding)?;

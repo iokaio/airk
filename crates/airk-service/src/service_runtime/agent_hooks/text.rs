@@ -3,8 +3,22 @@
 
 mod csharp;
 mod data;
+mod header;
 mod html;
 mod source;
+mod statement;
+mod xml;
+
+pub(super) use statement::{StatementKind, StatementLine};
+#[allow(unused_imports, reason = "Phase 6C installs the strict Markdown consumers separately")]
+pub(super) use statement::strict_markdown_statements;
+mod yaml_sequences;
+
+#[allow(
+    unused_imports,
+    reason = "Phase 6C installs the metadata consumers separately"
+)]
+pub(super) use header::{HeaderSyntax, generated_header};
 
 use super::budget::{ByteChunks, ScanBudget, Stop};
 use std::{ops::RangeInclusive, str};
@@ -17,16 +31,19 @@ const MAX_DEPTH: usize = 64;
 #[allow(dead_code, reason = "Phase 6C installs the opt-in callers separately")]
 pub(super) enum TextFormat {
     Markdown,
+    MarkdownProse,
     YamlFrontMatter,
     TomlFrontMatter,
     Rust,
     CFamily,
     CSharp,
     Yaml,
+    YamlSequences,
     Toml,
     Json,
     Html,
     Svg,
+    Xml,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -42,15 +59,18 @@ pub(super) enum FenceLanguage {
     PowerShell,
     Ps1,
     Bash,
+    /// A block labelled as program output, without shell semantics.
+    Output,
 }
 
 impl FenceLanguage {
     fn parse(info: &str) -> Option<Self> {
-        match info.trim() {
-            "shell" => Some(Self::Shell),
-            "powershell" => Some(Self::PowerShell),
+        match info.split_whitespace().next()? {
+            "shell" | "sh" | "zsh" | "console" | "shell-session" => Some(Self::Shell),
+            "powershell" | "pwsh" => Some(Self::PowerShell),
             "ps1" => Some(Self::Ps1),
             "bash" => Some(Self::Bash),
+            "output" | "text" | "stdout" | "log" | "plaintext" | "result" => Some(Self::Output),
             _ => None,
         }
     }
@@ -98,6 +118,8 @@ pub(super) struct StructuralSpans<'s> {
     pub(super) live: Vec<LiveSpan<'s>>,
     pub(super) operands: Vec<OperandSpan<'s>>,
     pub(super) values: Vec<DataValueSpan<'s>>,
+    pub(super) folded: Vec<DataValueSpan<'s>>,
+    pub(super) elements: Vec<XmlElementSpan<'s>>,
     pub(super) markup: Vec<MarkupSpan<'s>>,
     pub(super) markup_comments: bool,
 }
@@ -113,6 +135,27 @@ pub(super) struct DataValueSpan<'s> {
     pub(super) path: Vec<DataKey>,
     pub(super) line: usize,
     pub(super) text: &'s str,
+}
+
+/// Names and child ordinals identify one element even when siblings share a name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) struct XmlSegment<'s> {
+    pub(super) name: &'s str,
+    pub(super) child: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct XmlAttributeSpan<'s> {
+    pub(super) name: &'s str,
+    pub(super) text: &'s str,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) struct XmlElementSpan<'s> {
+    pub(super) path: Vec<XmlSegment<'s>>,
+    pub(super) line: usize,
+    pub(super) attributes: Vec<XmlAttributeSpan<'s>>,
+    pub(super) value: Option<LiveSpan<'s>>,
 }
 
 #[must_use = "an incomplete structural scan cannot supply live evidence"]
@@ -256,31 +299,70 @@ fn scan_spans<'s>(
     budget: &ScanBudget<'_>,
     capture_markup: bool,
 ) -> Result<StructuralSpans<'s>> {
-    let mut reader = Reader {
-        bytes,
-        range,
-        chunks: budget.byte_chunks(bytes, MAX_FILE_BYTES)?,
-        budget,
-        at: 0,
-        checked_to: 0,
-        line: 1,
-        line_start: 0,
-        run: None,
-        spans: StructuralSpans::default(),
-        forbid_splices: matches!(format, TextFormat::CFamily),
-        capture_markup,
-    };
+    let view = if capture_markup { View::Markup } else { View::Regular };
+    Ok(scan_reader(bytes, range, format, budget, view)?.spans)
+}
+
+/// Return live physical statements with inline operand bodies and explicit source gaps.
+#[allow(
+    dead_code,
+    reason = "Phase 6C installs the statement consumers separately"
+)]
+pub(super) fn statement_lines(
+    bytes: &[u8],
+    format: TextFormat,
+    budget: &ScanBudget<'_>,
+) -> Result<Vec<StatementLine>> {
+    if matches!(
+        format,
+        TextFormat::Yaml
+            | TextFormat::YamlSequences
+            | TextFormat::Toml
+            | TextFormat::Json
+            | TextFormat::Xml
+    ) {
+        return Err(TextError::Unsupported);
+    }
+    let reader = scan_reader(bytes, None, format, budget, View::Statements)?;
+    Ok(reader.statements.ok_or(TextError::Unsupported)?.lines)
+}
+
+#[derive(Clone, Copy)]
+enum View {
+    Regular,
+    Markup,
+    Statements,
+}
+
+fn scan_reader<'s, 'b, 'a>(
+    bytes: &'s [u8],
+    range: Option<RangeInclusive<usize>>,
+    format: TextFormat,
+    budget: &'b ScanBudget<'a>,
+    view: View,
+) -> Result<Reader<'s, 'b, 'a>> {
+    let mut reader = Reader::new(bytes, range, budget, matches!(format, TextFormat::CFamily))?;
+    reader.capture_markup = matches!(view, View::Markup);
+    reader.statements = matches!(view, View::Statements).then(statement::Capture::default);
     match format {
-        TextFormat::Markdown => reader.markdown(None)?,
-        TextFormat::YamlFrontMatter => reader.markdown(Some("---"))?,
-        TextFormat::TomlFrontMatter => reader.markdown(Some("+++"))?,
+        TextFormat::Markdown => reader.markdown(None, false)?,
+        TextFormat::MarkdownProse => reader.markdown(None, true)?,
+        TextFormat::YamlFrontMatter => reader.markdown(Some("---"), false)?,
+        TextFormat::TomlFrontMatter => reader.markdown(Some("+++"), false)?,
         TextFormat::Rust => reader.source(true)?,
         TextFormat::CFamily => reader.source(false)?,
         TextFormat::CSharp if reader.range.is_none() => reader.csharp()?,
         TextFormat::Yaml if reader.range.is_none() => reader.yaml()?,
+        TextFormat::YamlSequences if reader.range.is_none() => reader.yaml_sequences()?,
         TextFormat::Toml if reader.range.is_none() => reader.toml()?,
         TextFormat::Json if reader.range.is_none() => reader.json()?,
-        TextFormat::CSharp | TextFormat::Yaml | TextFormat::Toml | TextFormat::Json => {
+        TextFormat::Xml if reader.range.is_none() => reader.xml_elements()?,
+        TextFormat::CSharp
+        | TextFormat::Yaml
+        | TextFormat::YamlSequences
+        | TextFormat::Toml
+        | TextFormat::Json
+        | TextFormat::Xml => {
             return Err(TextError::Unsupported);
         }
         TextFormat::Html => reader.html(false)?,
@@ -288,11 +370,15 @@ fn scan_spans<'s>(
     }
     reader.end_line()?;
     let lines = reader.line - usize::from(reader.at == reader.line_start && reader.line > 1);
-    if reader.range.is_some_and(|range| *range.end() > lines) {
+    if reader
+        .range
+        .as_ref()
+        .is_some_and(|range| *range.end() > lines)
+    {
         return Err(TextError::InvalidRange);
     }
     reader.budget.checkpoint()?;
-    Ok(reader.spans)
+    Ok(reader)
 }
 
 struct Reader<'s, 'b, 'a> {
@@ -308,9 +394,33 @@ struct Reader<'s, 'b, 'a> {
     spans: StructuralSpans<'s>,
     forbid_splices: bool,
     capture_markup: bool,
+    statements: Option<statement::Capture>,
 }
 
-impl<'s> Reader<'s, '_, '_> {
+impl<'s, 'b, 'a> Reader<'s, 'b, 'a> {
+    fn new(
+        bytes: &'s [u8],
+        range: Option<RangeInclusive<usize>>,
+        budget: &'b ScanBudget<'a>,
+        forbid_splices: bool,
+    ) -> Result<Self> {
+        Ok(Self {
+            bytes,
+            range,
+            chunks: budget.byte_chunks(bytes, MAX_FILE_BYTES)?,
+            budget,
+            at: 0,
+            checked_to: 0,
+            line: 1,
+            line_start: 0,
+            run: None,
+            spans: StructuralSpans::default(),
+            forbid_splices,
+            capture_markup: false,
+            statements: None,
+        })
+    }
+
     fn rest(&self) -> &'s [u8] {
         &self.bytes[self.at..]
     }
@@ -370,8 +480,37 @@ impl<'s> Reader<'s, '_, '_> {
 
     fn end_line(&mut self) -> Result<()> {
         self.budget.checkpoint()?;
-        str::from_utf8(&self.bytes[self.line_start..self.at]).map_err(|_| TextError::Encoding)?;
-        self.flush_span()
+        let line = str::from_utf8(&self.bytes[self.line_start..self.at])
+            .map_err(|_| TextError::Encoding)?;
+        self.flush_span()?;
+        if let Some(statements) = &mut self.statements {
+            let end = self.at - usize::from(line.ends_with('\r'));
+            statements.end_line(self.line, end, self.budget)?;
+        }
+        Ok(())
+    }
+
+    fn statement_part(
+        &mut self,
+        source: std::ops::Range<usize>,
+        consumed: std::ops::Range<usize>,
+        line: usize,
+        kind: StatementKind,
+    ) -> Result<()> {
+        // An operand spanning more than one physical line is a gap in the statement view.
+        if line == self.line
+            && let Some(statements) = &mut self.statements
+        {
+            statements.part(
+                self.bytes,
+                source,
+                consumed,
+                self.line_start,
+                kind,
+                self.budget,
+            )?;
+        }
+        Ok(())
     }
 
     fn flush_span(&mut self) -> Result<()> {
@@ -380,6 +519,8 @@ impl<'s> Reader<'s, '_, '_> {
             let text = str::from_utf8(&self.bytes[start..self.at])
                 .map_err(|_| TextError::Encoding)?
                 .trim_end_matches('\r');
+            let range = start..start + text.len();
+            self.statement_part(range.clone(), range, self.line, StatementKind::Live)?;
             if !text.trim().is_empty() {
                 self.spans.live.push(LiveSpan {
                     line: self.line,
@@ -391,6 +532,17 @@ impl<'s> Reader<'s, '_, '_> {
     }
 
     fn push_operand(&mut self, start: usize, line: usize, kind: OperandKind) -> Result<()> {
+        if matches!(
+            kind,
+            OperandKind::RustString | OperandKind::RustChar | OperandKind::CSharpChar
+        ) {
+            self.statement_part(
+                start..self.at,
+                start..self.at,
+                line,
+                StatementKind::Operand(kind),
+            )?;
+        }
         if self.range.is_none() {
             self.budget.charge_matches(1)?;
             let text =
@@ -455,9 +607,9 @@ impl<'s> Reader<'s, '_, '_> {
         Err(TextError::Unsupported)
     }
 
-    fn markdown(&mut self, front_matter: Option<&str>) -> Result<()> {
+    fn markdown(&mut self, front_matter: Option<&str>, prose_only: bool) -> Result<()> {
         self.front_matter(front_matter)?;
-        let mut markup = html::Markup::default();
+        let mut markup = html::Markup::for_markdown(prose_only);
         let mut fence = None;
         let mut inline = None;
         let mut quoted = false;
@@ -527,6 +679,12 @@ impl<'s> Reader<'s, '_, '_> {
                     }
                     Some((width, start, line)) if width == run => {
                         self.push_operand(start, line, OperandKind::InlineCode)?;
+                        self.statement_part(
+                            start..self.at,
+                            start - width..self.at + run,
+                            line,
+                            StatementKind::Operand(OperandKind::InlineCode),
+                        )?;
                         self.skip(run)?;
                         inline = None;
                     }
@@ -611,5 +769,7 @@ fn list_body(line: &str) -> Option<&str> {
         .map(|body| body.trim_start_matches(' '))
 }
 
+#[cfg(test)]
+mod opt_in_tests;
 #[cfg(test)]
 mod tests;

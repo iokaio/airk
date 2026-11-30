@@ -5,12 +5,17 @@ use super::{DataKey, DataValueSpan, MAX_DEPTH, Reader, Result, TextError};
 use serde::de::{Deserialize, Deserializer, MapAccess, SeqAccess, Visitor};
 use std::{collections::BTreeSet, fmt, str};
 
-const MAX_VALUES: usize = 2048;
-const MAX_DATA_LINES: usize = 4096;
-const MAX_KEY: usize = 128;
+pub(super) const MAX_VALUES: usize = 2048;
+pub(super) const MAX_DATA_LINES: usize = 4096;
+pub(super) const MAX_KEY: usize = 128;
 
 impl<'s> Reader<'s, '_, '_> {
-    fn data_value(&mut self, path: &[DataKey], line: usize, text: &'s str) -> Result<()> {
+    pub(super) fn data_value(
+        &mut self,
+        path: &[DataKey],
+        line: usize,
+        text: &'s str,
+    ) -> Result<()> {
         if path.len() > MAX_DEPTH || self.spans.values.len() == MAX_VALUES {
             return Err(TextError::Limit);
         }
@@ -278,7 +283,10 @@ struct YamlParent {
     child: Option<usize>,
 }
 
-fn yaml_scalar<'s>(raw: &'s str, budget: &super::ScanBudget<'_>) -> Result<Option<&'s str>> {
+pub(super) fn yaml_scalar<'s>(
+    raw: &'s str,
+    budget: &super::ScanBudget<'_>,
+) -> Result<Option<&'s str>> {
     if raw.is_empty() || raw.starts_with('#') {
         return Ok(None);
     }

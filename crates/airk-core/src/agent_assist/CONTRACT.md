@@ -3029,10 +3029,24 @@ scoped wording for not found, no matches, unmeasured and no independent source.
 The structural reader takes the file bytes, format and inclusive one-based
 read range. It reads from line one to establish context and returns the
 original visible slices and their physical line numbers within the range.
-An opt-in reader also returns closed live shell fences with their declared
-language, inline code, Rust literals, C# string fragments outside interpolation
-holes, and supported YAML, TOML and JSON values with structural paths as typed
+An opt-in reader also returns closed live shell and output fences, with the
+first whitespace-delimited word of the info string selecting the type.
+Supported shell labels include `sh`, `zsh`, `console`, `shell-session`
+and `pwsh`. Output labels have their own type. The reader also provides
+inline code, Rust literals, C# string fragments outside interpolation holes,
+and supported YAML, TOML and JSON values with structural paths as typed
 operands separate from prose and code.
+Additional opt-in views support bounded YAML block sequences, literal XML
+attributes bound to element paths, Markdown prose without HTML code blocks,
+leading generated-header metadata used only to exclude a file, and physical
+statements with source and view offsets for inline operands and explicit
+gaps where comments or other stripped content break adjacency. The strict
+Markdown projection preserves verified inline code delimiters and physical
+line numbering, and refuses the document on a hidden gap in a live statement.
+Markup capture retains opening and closing positions, depth and attribute
+operands, with at most 24 attributes per tag. SVG title and description tags
+remain available as markup, with their contents excluded from captured live
+text.
 The Markdown reader excludes leading YAML or TOML front matter, fenced and
 indented code, inline code and HTML comments. A fence closes with the same
 character, at least the opener's length and only whitespace following it.
