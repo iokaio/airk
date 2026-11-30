@@ -7,25 +7,36 @@ import { watch } from 'node:fs';
 import { access, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
+import { launchWindowsBrowserJob } from './windowsBrowserJob.mjs';
 export const browserPath = process.env.AIRK_BROWSER ?? 'C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe';
 export const browserAvailable = await access(browserPath).then(() => true, () => false);
 export async function browserHarness() {
   const directory = await mkdtemp(join(tmpdir(), 'airk-shared-ui-dom-'));
-  const browser = spawn(browserPath, ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
-    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`, 'about:blank'],
-    { windowsHide: true, stdio: 'ignore' });
-  const observation = { pid: browser.pid, profile: directory, executable: browserPath,
+  const args = ['--headless', '--disable-gpu', '--no-first-run', '--no-default-browser-check',
+    '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', `--user-data-dir=${directory}`, 'about:blank'];
+  const observation = { profile: directory, executable: browserPath,
     spawned_at_utc: new Date().toISOString(), browser_close_acknowledged: false,
-    exit_observed: false, profile_removed: false };
-  browser.once('exit', (code, signal) => Object.assign(observation,
-    { exit_observed: true, exit_code: code, exit_signal: signal, exited_at_utc: new Date().toISOString() }));
+    profile_removed: false };
+  const job = process.platform === 'win32' ? launchWindowsBrowserJob(browserPath, args, observation) : undefined;
+  const browser = job?.browser ?? spawn(browserPath, args, { stdio: 'ignore' });
+  if (job) {
+    observation.job_owner_pid = browser.pid;
+    browser.once('exit', (code, signal) => Object.assign(observation,
+      { job_owner_exit_code: code, job_owner_exit_signal: signal, job_owner_exited_at_utc: new Date().toISOString() }));
+  } else {
+    Object.assign(observation, { pid: browser.pid, exit_observed: false });
+    browser.once('exit', (code, signal) => Object.assign(observation,
+      { exit_observed: true, exit_code: code, exit_signal: signal, exited_at_utc: new Date().toISOString() }));
+  }
   let socket, call;
   const close = async () => {
     try { if (call) { await call('Browser.close'); observation.browser_close_acknowledged = true; } } finally {
       socket?.close();
-      // Browser.close drains its subprocesses. Killing the parent immediately
-      // after its CDP reply can leave Windows profile databases locked.
-      if (browser.exitCode === null && browser.signalCode === null) {
+      // The Windows launcher can exit while the real browser still owns its
+      // profile. The job owner exits successfully only after the full job drains.
+      if (job) {
+        await job.drain(!call);
+      } else if (browser.exitCode === null && browser.signalCode === null) {
         const exited=once(browser,'exit',{signal:AbortSignal.timeout(10000)});
         if(!call)browser.kill();
         await exited;
@@ -41,7 +52,11 @@ export async function browserHarness() {
       await new Promise((ready, reject) => {
         const deadline = setTimeout(() => reject(Error('Browser endpoint deadline')), 15000);
         const observe = async () => { if (await access(portFile).then(() => true, () => false)) { clearTimeout(deadline); ready(); } };
-        watcher.on('change', observe); browser.once('error', error => { clearTimeout(deadline); reject(error); }); void observe();
+        const fail = error => { clearTimeout(deadline); reject(error); };
+        watcher.on('change', observe);
+        if (job) void job.waitForExit().then(() => fail(Error('Browser job exited before its endpoint was ready')), fail);
+        else browser.once('error', fail);
+        void observe();
       });
     } finally { watcher.close(); }
     const port = (await readFile(portFile, 'utf8')).split('\n')[0];

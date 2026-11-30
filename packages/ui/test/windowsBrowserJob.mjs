@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: Apache-2.0
+import { spawn } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { createInterface } from 'node:readline';
+import { fileURLToPath } from 'node:url';
+
+const launcher = fileURLToPath(new URL('./windowsBrowserJob.ps1', import.meta.url));
+
+export function launchWindowsBrowserJob(executable, args, observation) {
+  const payload = Buffer.from(JSON.stringify([resolve(executable), ...args])).toString('base64');
+  const processPath = join(process.env.SystemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  const browser = spawn(processPath, ['-NoProfile', '-NonInteractive', '-File', launcher, payload],
+    { windowsHide: true, stdio: ['pipe', 'pipe', 'pipe'] });
+  const messages = createInterface({ input: browser.stdout });
+  let empty = false;
+  messages.on('line', line => {
+    const started = /^started (\d+)$/.exec(line);
+    if (started) observation.pid = Number(started[1]);
+    const active = /^active (\d+)$/.exec(line);
+    if (active) {
+      observation.job_active_at_close ??= Number(active[1]);
+      empty = Number(active[1]) === 0;
+    }
+  });
+  let error, stderr = '';
+  browser.once('error', cause => { error = cause; });
+  browser.stderr.setEncoding('utf8').on('data', data => { stderr = (stderr + data).slice(-4096); });
+  // The owner may have already failed before receiving the request. Its actual
+  // close status below governs whether the profile can be removed.
+  browser.stdin.on('error', cause => { error ??= cause; });
+  const closed = new Promise(ready => browser.once('close', (code, signal) => ready({ code, signal })));
+
+  async function waitForExit() {
+    const { code, signal } = await closed;
+    if (code !== 0) throw new Error(error?.message || stderr.trim() || 'Browser job owner exited with ' + (code ?? signal));
+  }
+
+  async function drain(terminate) {
+    browser.stdin.end(terminate ? 'terminate\n' : 'drain\n');
+    let timer;
+    try {
+      await Promise.race([waitForExit(), new Promise((_, reject) => {
+        timer = setTimeout(() => {
+          // The owner's last job handle terminates its members if the owner itself hangs.
+          browser.kill();
+          reject(new Error('Browser job owner shutdown deadline'));
+        }, 12000);
+      })]);
+      if (!empty) throw new Error('Browser job owner did not confirm an empty job');
+      observation.job_drained = true;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  return { browser, messages, waitForExit, drain };
+}
