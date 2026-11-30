@@ -3,7 +3,7 @@ use super::*;
 use crate::service_runtime::agent_hooks::budget::StopToken;
 use airk_core::agent_assist::{
     hook::line_sha256,
-    tools::{FindKind, FindResult, LimitReached, Live},
+    tools::{FIND_SCHEMA, FindKind, FindResult, LimitReached, Live, Outcome},
 };
 use std::sync::atomic::AtomicBool;
 
@@ -101,10 +101,7 @@ fn count(text: &str) -> u32 {
 fn budget(cancel: &AtomicBool) -> ScanBudget<'_> {
     ScanBudget::new(
         StopToken::new(cancel, None),
-        ScanLimits {
-            matches: MAX_SPAN_LINES + MAX_FILES,
-            bytes: (1 + MAX_FILES) * MAX_FILE_BYTES as usize,
-        },
+        SCAN_LIMITS,
     )
 }
 
@@ -123,8 +120,8 @@ fn run(
     cancel: &AtomicBool,
 ) -> Option<String> {
     let table = read(root, doc, observed, cancel)?;
-    let paths: Vec<String> = paths.iter().map(|p| (*p).to_owned()).collect();
-    prepare(root, doc, observed, &table, &paths, 3, style, &budget(cancel))?
+    let replies = replies_for(&table, paths);
+    prepare(root, doc, observed, &table, &replies, SEARCH_LIMIT, style, &budget(cancel))?
         .map(|fact| fact.text().to_owned())
 }
 
@@ -160,7 +157,7 @@ fn result(path: &str, role: FileRole) -> FindResult {
 
 fn reply(results: Vec<FindResult>) -> FindReply {
     FindReply {
-        schema: "airk.find/1".into(),
+        schema: FIND_SCHEMA.into(),
         query: "linux".into(),
         kind: Some(FindKind::Text),
         revision: "r1".into(),
@@ -174,8 +171,27 @@ fn reply(results: Vec<FindResult>) -> FindReply {
     }
 }
 
+fn replies_for(table: &Table, paths: &[&str]) -> Vec<FindReply> {
+    table
+        .values
+        .iter()
+        .map(|query| FindReply {
+            query: query.clone(),
+            ..reply(paths.iter().map(|path| result(path, FileRole::Test)).collect())
+        })
+        .collect()
+}
+
+fn test_files_at_cap(replies: &[serde_json::Value], cap: usize) -> Option<Vec<String>> {
+    let replies: Vec<FindReply> = replies
+        .iter()
+        .map(|value| decode_reply(value.clone()))
+        .collect::<Option<_>>()?;
+    test_files(&complete_searches(&replies, cap)?)
+}
+
 fn test_files_full(replies: &[serde_json::Value]) -> Option<Vec<String>> {
-    test_files(replies, SEARCH_LIMIT)
+    test_files_at_cap(replies, SEARCH_LIMIT)
 }
 
 fn json(reply: &FindReply) -> serde_json::Value {
@@ -194,7 +210,7 @@ fn a_stated_table_lists_each_stated_pair_with_the_tests_named_for_both() {
         text,
         concat!(
             "QA matrix evidence for the table at `docs/qa/login-plan.md:5-9` (AIRK, read from the working folder): ",
-            "3 stated combinations, from 2 Rust test files found by 3 complete index searches.\n",
+            "3 stated combinations, from 2 Rust test files found by 4 complete index searches.\n",
             "- platform `linux` \u{d7} database `postgres` (`docs/qa/login-plan.md:7`): tests named for both at `server/tests/fleet.rs:4`\n",
             "- platform `windows` \u{d7} database `memory` (`docs/qa/login-plan.md:8`): no inspected test is named for both\n",
             "- platform `linux` \u{d7} database `memory` (`docs/qa/login-plan.md:9`): tests named for both at `server/tests/fleet.rs:7`\n",
@@ -299,14 +315,24 @@ fn unusable_evidence_falls_through_to_the_ordinary_path() {
     // A plan changed between the first read and delivery refuses too.
     let table = read(tree.path(), PLAN, std::slice::from_ref(&whole), &cancel).unwrap();
     put(tree.path(), PLAN, &PLAN_TEXT.replace("postgres", "mysql"));
-    let paths = vec![FLEET.to_owned()];
-    assert!(prepare(tree.path(), PLAN, &[whole], &table, &paths, 1, STYLE, &budget(&cancel)).is_none());
+    let replies = replies_for(&table, &[FLEET]);
+    assert!(prepare(tree.path(), PLAN, &[whole], &table, &replies, SEARCH_LIMIT, STYLE, &budget(&cancel)).is_none());
 }
 
 #[test]
 fn capped_partial_or_unindexed_searches_refuse_the_inventory() {
     let found = reply(vec![result(FLEET, FileRole::Test), result("server/src/lib.rs", FileRole::Source)]);
     assert_eq!(test_files_full(&[json(&found)]), Some(vec![FLEET.to_owned()]));
+    let mut transport_reply = json(&found);
+    transport_reply["request_id"] = serde_json::json!("a1");
+    transport_reply["read_scope"] = serde_json::json!({"index_ids": ["synthetic"], "source": "named"});
+    transport_reply["scope_observation"] = serde_json::json!({"qualifier": "selected_subset"});
+    assert_eq!(test_files_full(&[transport_reply.clone()]), Some(vec![FLEET.to_owned()]));
+    transport_reply["unexpected"] = serde_json::json!(true);
+    assert_eq!(test_files_full(&[transport_reply]), None);
+
+    let wrong_schema = FindReply { schema: "foreign.find/1".into(), ..found.clone() };
+    assert_eq!(test_files_full(&[json(&wrong_schema)]), None);
     let capped = FindReply { limit_reached: Some(LimitReached::Size), ..found.clone() };
     assert_eq!(test_files_full(&[json(&found), json(&capped)]), None);
     let dropped = FindReply { dropped: 2, ..found.clone() };
@@ -444,9 +470,9 @@ fn macro_templates_raw_byte_strings_and_unclosed_attributes_are_not_tests() {
 #[test]
 fn a_reply_at_the_kernel_text_cap_is_a_full_page() {
     let capped = reply((0..16).map(|n| result(&format!("t/t{n}.rs"), FileRole::Test)).collect());
-    assert_eq!(test_files(&[json(&capped)], 16), None);
+    assert_eq!(test_files_at_cap(&[json(&capped)], 16), None);
     let under = reply((0..15).map(|n| result(&format!("t/t{n}.rs"), FileRole::Test)).collect());
-    assert_eq!(test_files(&[json(&under)], 16), None, "more than MAX_FILES test files");
+    assert_eq!(test_files_at_cap(&[json(&under)], 16), None, "more than MAX_FILES test files");
     let few = reply(vec![result(FLEET, FileRole::Test)]);
-    assert_eq!(test_files(&[json(&few)], 16), Some(vec![FLEET.to_owned()]));
+    assert_eq!(test_files_at_cap(&[json(&few)], 16), Some(vec![FLEET.to_owned()]));
 }

@@ -17,26 +17,31 @@
 
 use super::{
     Context, HookReason, HookReply, admit_after_read,
+    behavior::syntax::{Kind, lex},
     budget::{Resolution, ScanBudget, ScanLimits},
     evidence::{Evidence, ReadLimits, valid_relative_path},
     generated,
     proposals::find,
-    render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token},
+    render::{
+        AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact,
+        render_citation, render_token,
+    },
+    search::{CompleteSearch, SearchCompleteness, classify, decode_reply},
+    text::{TextFormat, live_spans},
 };
 use airk_core::agent_assist::{
     FileRole,
     hook::Observation,
     session::{TaskKind, TaskPayload},
     settings::AssistSettings,
-    tools::{FindReply, Outcome},
+    tools::FindReply,
 };
 use airk_core::identity::framed_digest;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use tokio::time::Instant;
 
 const MAX_SPAN_LINES: usize = 400;
-const MAX_LINE_BYTES: usize = 4096;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_ROWS: usize = 24;
 const MAX_VALUES: usize = 6;
@@ -47,6 +52,11 @@ const MAX_TESTS: usize = 400;
 const MAX_LISTED: usize = 8;
 const MAX_SITES: usize = 3;
 const SEARCH_LIMIT: usize = 20;
+const SCAN_LIMITS: ScanLimits = ScanLimits {
+    // The result cap and the shared Rust lexer's token cap bound the second pass.
+    matches: MAX_SPAN_LINES * MAX_COLUMNS * MAX_COLUMNS + MAX_FILES * 65_536,
+    bytes: (1 + MAX_FILES) * MAX_FILE_BYTES as usize,
+};
 /// Closed dimension headers and how each is shown.
 const DIMENSIONS: [(&str, &str); 18] = [
     ("platform", "platform"),
@@ -94,62 +104,6 @@ struct Test {
 // ---------------------------------------------------------------------------------------------
 // The table.
 
-fn fence_marker(line: &str) -> Option<(char, usize, bool)> {
-    let line = line.trim_start();
-    let marker = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let length = line.chars().take_while(|c| *c == marker).count();
-    (length >= 3).then(|| (marker, length, line[length..].trim().is_empty()))
-}
-
-/// Lines inside or on a code fence; a closer must match the opener's marker and length.
-fn fenced(lines: &[&str]) -> Vec<bool> {
-    let mut open: Option<(char, usize)> = None;
-    lines
-        .iter()
-        .map(|raw| match (open, fence_marker(raw)) {
-            (None, Some((marker, length, _))) => {
-                open = Some((marker, length));
-                true
-            }
-            (Some((marker, length)), Some((m, l, bare))) if m == marker && l >= length && bare => {
-                open = None;
-                true
-            }
-            (Some(_), _) => true,
-            (None, None) => false,
-        })
-        .collect()
-}
-
-/// Lines a reader does not see as a table: fenced, inside an HTML comment, or indented code
-/// (four spaces or a tab).
-fn hidden(lines: &[&str]) -> Vec<bool> {
-    let fences = fenced(lines);
-    let mut comment = false;
-    lines
-        .iter()
-        .zip(fences)
-        .map(|(raw, fence)| {
-            let was = comment;
-            if !fence {
-                let mut rest = *raw;
-                loop {
-                    if comment {
-                        let Some((_, after)) = rest.split_once("-->") else { break };
-                        comment = false;
-                        rest = after;
-                    } else {
-                        let Some((_, after)) = rest.split_once("<!--") else { break };
-                        comment = true;
-                        rest = after;
-                    }
-                }
-            }
-            fence || was || comment || raw.contains("<!--") || raw.starts_with("    ") || raw.starts_with('\t')
-        })
-        .collect()
-}
-
 /// The cells of a table row: exactly one leading and one trailing pipe are removed, so an empty
 /// cell keeps its column. `None` when the row is not delimited by pipes.
 fn cells(row: &str) -> Option<Vec<String>> {
@@ -157,6 +111,7 @@ fn cells(row: &str) -> Option<Vec<String>> {
     Some(
         inner
             .split('|')
+            .take(MAX_COLUMNS + 1)
             .map(|cell| cell.trim().trim_matches(['`', '*']).trim().to_owned())
             .collect(),
     )
@@ -181,28 +136,38 @@ fn dimension(header: &str) -> Option<&'static str> {
 /// The single dimension table of the returned lines; `None` when there is none, more than one,
 /// or any of its values is not a bounded single token.
 fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option<Table> {
-    let lines: Vec<&str> = text.split('\n').collect();
-    if numbers.len() > MAX_SPAN_LINES
-        || numbers.iter().any(|n| lines.get(*n as usize - 1).is_none_or(|l| l.len() > MAX_LINE_BYTES))
-    {
+    if numbers.len() > MAX_SPAN_LINES {
         return None;
     }
-    let hidden = hidden(&lines);
-    let seen = |n: u32| numbers.contains(&n) && !hidden[n as usize - 1];
+    let first = *numbers.first()? as usize;
+    let last = *numbers.last()? as usize;
+    let spans = live_spans(text.as_bytes(), first..=last, TextFormat::Markdown, budget).ok()?;
+    let lines: Vec<&str> = text.lines().collect();
+    let mut live = BTreeMap::new();
+    for item in budget.iter(spans) {
+        let span = item.ok()?;
+        let number = u32::try_from(span.line).ok()?;
+        // A table row must be one intact live line. Inert spans must not join
+        // neighboring fragments or hide a cell's contents.
+        if numbers.contains(&number) && lines.get(span.line - 1) == Some(&span.text) {
+            live.insert(number, span.text);
+        }
+    }
     let mut found: Option<Table> = None;
-    for number in budget.iter(numbers) {
-        let number = *number.ok()?;
-        budget.charge_bytes(lines[number as usize - 1].len()).ok()?;
-        let header = lines[number as usize - 1];
-        if !seen(number) || !seen(number + 1) {
+    for line in budget.iter(&live) {
+        let (&number, &header) = line.ok()?;
+        let Some(rule) = live.get(&number.checked_add(1)?) else {
             continue;
-        }
+        };
         let Some(heads) = cells(header) else { continue };
-        if !separator(lines[number as usize], heads.len()) {
+        if !separator(rule, heads.len()) {
             continue;
         }
-        let dims: Vec<(usize, &'static str)> =
-            heads.iter().enumerate().filter_map(|(at, h)| dimension(h).map(|d| (at, d))).collect();
+        let dims: Vec<(usize, &'static str)> = heads
+            .iter()
+            .enumerate()
+            .filter_map(|(at, h)| dimension(h).map(|d| (at, d)))
+            .collect();
         if dims.len() < 2 {
             continue;
         }
@@ -219,8 +184,12 @@ fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option
         let mut values: Vec<String> = Vec::new();
         let mut row = number + 2;
         let mut last = number + 1;
-        while seen(row) && lines[row as usize - 1].trim_start().starts_with('|') {
-            let cells = cells(lines[row as usize - 1]).filter(|cells| cells.len() == heads.len())?;
+        while let Some(&line) = live
+            .get(&row)
+            .filter(|line| line.trim_start().starts_with('|'))
+        {
+            budget.checkpoint().ok()?;
+            let cells = cells(line).filter(|cells| cells.len() == heads.len())?;
             let mut stated: Vec<(&'static str, String)> = Vec::new();
             for &(at, name) in &dims {
                 let value = cells.get(at)?;
@@ -241,8 +210,14 @@ fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option
             for i in 0..stated.len() {
                 for j in i + 1..stated.len() {
                     budget.charge_matches(1).ok()?;
-                    let combination = Combination { row, first: stated[i].clone(), second: stated[j].clone() };
-                    if !combinations.iter().any(|c: &Combination| c.first == combination.first && c.second == combination.second) {
+                    let combination = Combination {
+                        row,
+                        first: stated[i].clone(),
+                        second: stated[j].clone(),
+                    };
+                    if !combinations.iter().any(|c: &Combination| {
+                        c.first == combination.first && c.second == combination.second
+                    }) {
                         combinations.push(combination);
                     }
                 }
@@ -256,7 +231,12 @@ fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option
         if combinations.is_empty() || values.len() > MAX_VALUES {
             return None;
         }
-        found = Some(Table { first: number, last, combinations, values });
+        found = Some(Table {
+            first: number,
+            last,
+            combinations,
+            values,
+        });
     }
     found
 }
@@ -264,187 +244,89 @@ fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option
 // ---------------------------------------------------------------------------------------------
 // Rust tests.
 
-/// The source with comments, string and character literals blanked; newlines are kept.
-fn code_only(text: &str) -> String {
-    let c: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let blank = |out: &mut String, ch: char| out.push(if ch == '\n' { '\n' } else { ' ' });
-    let mut at = 0;
-    while at < c.len() {
-        let next = c.get(at + 1).copied();
-        if c[at] == '/' && next == Some('/') {
-            while at < c.len() && c[at] != '\n' {
-                blank(&mut out, c[at]);
-                at += 1;
-            }
-            continue;
-        }
-        if c[at] == '/' && next == Some('*') {
-            let mut depth = 0;
-            while at < c.len() {
-                if c[at] == '/' && c.get(at + 1) == Some(&'*') {
-                    depth += 1;
-                    blank(&mut out, c[at]);
-                    blank(&mut out, '*');
-                    at += 2;
-                    continue;
-                }
-                if c[at] == '*' && c.get(at + 1) == Some(&'/') {
-                    depth -= 1;
-                    blank(&mut out, c[at]);
-                    blank(&mut out, '/');
-                    at += 2;
-                    if depth == 0 {
-                        break;
-                    }
-                    continue;
-                }
-                blank(&mut out, c[at]);
-                at += 1;
-            }
-            continue;
-        }
-        // `r"…"`, `br"…"` and `cr"…"`, with any number of hashes.
-        let r_at = if matches!(c[at], 'b' | 'c') && next == Some('r') { at + 1 } else { at };
-        if c[r_at] == 'r'
-            && matches!(c.get(r_at + 1), Some('"' | '#'))
-            && !c.get(at.wrapping_sub(1)).is_some_and(|p| p.is_alphanumeric() || *p == '_')
-        {
-            let hashes = c[r_at + 1..].iter().take_while(|ch| **ch == '#').count();
-            if c.get(r_at + 1 + hashes) == Some(&'"') {
-                let close: Vec<char> = std::iter::once('"').chain(std::iter::repeat_n('#', hashes)).collect();
-                let mut end = r_at + 2 + hashes;
-                while end < c.len() && !c[end..].starts_with(&close) {
-                    end += 1;
-                }
-                for ch in &c[at..(end + close.len()).min(c.len())] {
-                    blank(&mut out, *ch);
-                }
-                at = end + close.len();
-                continue;
-            }
-        }
-        if c[at] == '"' {
-            blank(&mut out, '"');
-            at += 1;
-            while at < c.len() && c[at] != '"' {
-                if c[at] == '\\' {
-                    blank(&mut out, c[at]);
-                    at += 1;
-                }
-                if at < c.len() {
-                    blank(&mut out, c[at]);
-                    at += 1;
-                }
-            }
-            if at < c.len() {
-                blank(&mut out, '"');
-                at += 1;
-            }
-            continue;
-        }
-        if c[at] == '\'' {
-            // A character literal: 'x', '\n', '\u{..}'. A lifetime has no closing quote nearby.
-            let close = if next == Some('\\') {
-                c[at + 2..].iter().take(10).position(|ch| *ch == '\'').map(|p| at + 2 + p)
-            } else {
-                (c.get(at + 2) == Some(&'\'')).then_some(at + 2)
-            };
-            if let Some(end) = close {
-                for ch in &c[at..=end] {
-                    blank(&mut out, *ch);
-                }
-                at = end + 1;
-                continue;
-            }
-        }
-        out.push(c[at]);
-        at += 1;
-    }
-    out
-}
-
-/// The `#[test]` functions of one Rust file, with their lines. `None` when the file carries any
-/// `cfg` other than `cfg(test)`, or a test carries `cfg` or `ignore`: whether those run is not
-/// established, so nothing is claimed for the file.
+/// Read live Rust tokens with their physical line numbers. Spaces between spans keep an
+/// excluded comment or literal from joining neighboring tokens.
 fn rust_tests(path: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Test>> {
-    let code = code_only(text);
-    // A `macro_rules!` template can carry test-shaped items that are never expanded.
-    if code
-        .match_indices("macro_rules")
-        .any(|(at, _)| !code[..at].ends_with(|ch: char| ch.is_alphanumeric() || ch == '_'))
-    {
-        return None;
+    let last = text.lines().count();
+    if last == 0 {
+        return Some(Vec::new());
     }
+    let spans = live_spans(text.as_bytes(), 1..=last, TextFormat::Rust, budget).ok()?;
+    let mut code = String::new();
+    let mut line = 1;
+    for span in budget.iter(spans) {
+        let span = span.ok()?;
+        code.extend(std::iter::repeat_n('\n', span.line - line));
+        code.push(' ');
+        code.push_str(span.text);
+        line = span.line;
+    }
+    let tokens = lex(&code, budget.token().flag())?;
     let mut tests = Vec::new();
-    let mut pending: Vec<String> = Vec::new();
-    let mut line: u32 = 1;
-    let c: Vec<char> = code.chars().collect();
-    let mut at = 0;
-    budget.charge_bytes(text.len()).ok()?;
-    while at < c.len() {
-        if at % 4096 == 0 {
-            budget.token().checkpoint().ok()?;
+    let mut named_test = false;
+    let mut guarded = false;
+    for entry in budget.iter(tokens.iter().enumerate()) {
+        let (at, token) = entry.ok()?;
+        let before = |n| at.checked_sub(n).and_then(|i| tokens.get(i)).map(|t| t.text);
+        // The shared lexer marks "![...]" as opaque. A live "#![...]" is an inner
+        // attribute, so inspect its head without treating macro bodies as code.
+        let inner_attribute = token.text == "["
+            && before(1) == Some("!")
+            && before(2) == Some("#")
+            && token.parent.is_none_or(|parent| {
+                let parent = tokens[parent];
+                parent.text == "{" && !parent.opaque
+            });
+        if token.opaque && !inner_attribute {
+            continue;
         }
-        match c[at] {
-            '\n' => {
-                line += 1;
-                at += 1;
-            }
-            '#' if c.get(at + 1) == Some(&'[') || (c.get(at + 1) == Some(&'!') && c.get(at + 2) == Some(&'[')) => {
-                let start = c[at..].iter().position(|ch| *ch == '[')? + at + 1;
-                let mut depth = 1;
-                let mut end = start;
-                while end < c.len() && depth > 0 {
-                    match c[end] {
-                        '[' => depth += 1,
-                        ']' => depth -= 1,
-                        '\n' => line += 1,
-                        _ => {}
-                    }
-                    end += 1;
-                }
-                if depth > 0 {
+        match token.text {
+            "macro_rules" => return None,
+            "[" if before(1) == Some("#") || inner_attribute => {
+                let attr = tokens.get(at + 1..token.close)?;
+                let first = attr.first()?.text;
+                if matches!(first, "cfg" | "cfg_attr")
+                    && !attr.iter().map(|t| t.text).eq(["cfg", "(", "test", ")"])
+                {
                     return None;
                 }
-                let attr: String = c[start..end.saturating_sub(1)].iter().filter(|ch| !ch.is_whitespace()).collect();
-                if attr.starts_with("cfg") && attr != "cfg(test)" {
-                    return None;
-                }
-                pending.push(attr);
-                at = end;
+                guarded |= matches!(first, "cfg" | "ignore");
+                let head = attr.split(|t| t.text == "(").next()?;
+                named_test |= head.last().is_some_and(|t| t.text == "test")
+                    && head.iter().enumerate().all(|(n, t)| {
+                        if n % 2 == 0 {
+                            t.kind == Kind::Word
+                        } else {
+                            t.text == "::"
+                        }
+                    });
             }
-            ';' | '{' | '}' => {
-                pending.clear();
-                at += 1;
-            }
-            'f' if c.get(at + 1) == Some(&'n')
-                && c.get(at + 2).is_some_and(|ch| ch.is_whitespace())
-                && !at.checked_sub(1).is_some_and(|p| c[p].is_alphanumeric() || c[p] == '_') =>
-            {
-                let name: String = c[at + 2..]
-                    .iter()
-                    .skip_while(|ch| ch.is_whitespace())
-                    .take_while(|ch| ch.is_alphanumeric() || **ch == '_')
-                    .collect();
-                let is_test = pending
-                    .iter()
-                    .any(|a| a == "test" || a.ends_with("::test") || a.contains("::test("));
-                if is_test {
-                    if pending.iter().any(|a| a.starts_with("ignore") || a.starts_with("cfg")) {
+            "fn" => {
+                if named_test {
+                    if guarded {
                         return None;
                     }
-                    if !name.is_empty() && name.chars().count() <= 160 {
-                        tests.push(Test { path: path.to_owned(), line, name });
+                    let name = tokens.get(at + 1).filter(|t| t.kind == Kind::Word)?.text;
+                    if name.chars().count() > 160 {
+                        return None;
                     }
+                    tests.push(Test {
+                        path: path.to_owned(),
+                        line: token.line,
+                        name: name.into(),
+                    });
                     if tests.len() > MAX_TESTS {
                         return None;
                     }
                 }
-                pending.clear();
-                at += 2;
+                named_test = false;
+                guarded = false;
             }
-            _ => at += 1,
+            ";" | "{" | "}" => {
+                named_test = false;
+                guarded = false;
+            }
+            _ => {}
         }
     }
     Some(tests)
@@ -475,15 +357,36 @@ struct Style {
     max_bytes: usize,
 }
 
-fn render(doc: &str, table: &Table, tests: &[Test], files: usize, searches: usize, style: Style) -> Option<FactText> {
-    let cite_style = if style.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
-    let anchor = |first: u32, through: Option<u32>| {
-        Some(LineAnchor { first: u64::from(first), through: through.map(u64::from), outside: false })
+fn render(
+    doc: &str,
+    table: &Table,
+    tests: &[Test],
+    files: usize,
+    searches: &[CompleteSearch<'_>],
+    style: Style,
+) -> Option<ClaimText> {
+    let cite_style = if style.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
     };
-    let number = |text: &mut FactText, n: usize| text.push(&render_token(TokenKind::Value, &n.to_string())?);
-    let mut text = FactText::new(style.max_bytes);
+    let anchor = |first: u32, through: Option<u32>| {
+        Some(LineAnchor {
+            first: u64::from(first),
+            through: through.map(u64::from),
+            outside: false,
+        })
+    };
+    let number = |text: &mut ClaimText, n: usize| {
+        text.push(&render_token(TokenKind::Value, &n.to_string())?)
+    };
+    let mut text = ClaimText::new(style.max_bytes);
     text.literal("QA matrix evidence for the table at ")?;
-    text.push(&render_citation(doc, anchor(table.first, Some(table.last)), cite_style)?)?;
+    text.push(&render_citation(
+        doc,
+        anchor(table.first, Some(table.last)),
+        cite_style,
+    )?)?;
     if style.prefix {
         text.literal(" (AIRK, read from the working folder)")?;
     }
@@ -492,11 +395,14 @@ fn render(doc: &str, table: &Table, tests: &[Test], files: usize, searches: usiz
     text.literal(" stated combinations, from ")?;
     number(&mut text, files)?;
     text.literal(" Rust test files found by ")?;
-    number(&mut text, searches)?;
+    number(&mut text, searches.len())?;
     text.literal(" complete index searches.")?;
     for combination in table.combinations.iter().take(MAX_LISTED) {
         text.literal("\n- ")?;
-        for (n, (name, value)) in [&combination.first, &combination.second].into_iter().enumerate() {
+        for (n, (name, value)) in [&combination.first, &combination.second]
+            .into_iter()
+            .enumerate()
+        {
             if n > 0 {
                 text.literal(" \u{d7} ")?;
             }
@@ -506,14 +412,23 @@ fn render(doc: &str, table: &Table, tests: &[Test], files: usize, searches: usiz
             text.literal("`")?;
         }
         text.literal(" (")?;
-        text.push(&render_citation(doc, anchor(combination.row, None), cite_style)?)?;
+        text.push(&render_citation(
+            doc,
+            anchor(combination.row, None),
+            cite_style,
+        )?)?;
         text.literal("): ")?;
         let sites: Vec<&Test> = tests
             .iter()
-            .filter(|t| names(&t.name, &combination.first.1) && names(&t.name, &combination.second.1))
+            .filter(|t| {
+                names(&t.name, &combination.first.1) && names(&t.name, &combination.second.1)
+            })
             .collect();
         if sites.is_empty() {
-            text.literal("no inspected test is named for both")?;
+            let proof = searches
+                .iter()
+                .find(|proof| proof.reply().query == combination.first.1)?;
+            text.absence(AbsenceClaim::NoMatchingTestName, proof)?;
             continue;
         }
         text.literal("tests named for both at ")?;
@@ -521,7 +436,11 @@ fn render(doc: &str, table: &Table, tests: &[Test], files: usize, searches: usiz
             if n > 0 {
                 text.literal(", ")?;
             }
-            text.push(&render_citation(&site.path, anchor(site.line, None), cite_style)?)?;
+            text.push(&render_citation(
+                &site.path,
+                anchor(site.line, None),
+                cite_style,
+            )?)?;
         }
         if sites.len() > MAX_SITES {
             text.literal(", and ")?;
@@ -542,11 +461,20 @@ fn render(doc: &str, table: &Table, tests: &[Test], files: usize, searches: usiz
 // ---------------------------------------------------------------------------------------------
 // Resolution and delivery.
 
-fn read_table(root: &Path, doc: &str, observed: &[Observation], budget: &ScanBudget<'_>) -> Option<Table> {
+fn read_table(
+    root: &Path,
+    doc: &str,
+    observed: &[Observation],
+    budget: &ScanBudget<'_>,
+) -> Option<Table> {
     let mut evidence = Evidence::open(
         root,
         budget.token(),
-        ReadLimits { files: 1, file_bytes: MAX_FILE_BYTES, total_bytes: MAX_FILE_BYTES },
+        ReadLimits {
+            files: 1,
+            file_bytes: MAX_FILE_BYTES,
+            total_bytes: MAX_FILE_BYTES,
+        },
     )
     .ok()?;
     let text = evidence.load(doc).ok()??;
@@ -555,25 +483,29 @@ fn read_table(root: &Path, doc: &str, observed: &[Observation], budget: &ScanBud
     table(&text, &numbers, budget)
 }
 
-/// The Rust test files of complete index searches; `None` on any failed, partial or capped search.
-fn test_files(replies: &[serde_json::Value], cap: usize) -> Option<Vec<String>> {
+fn complete_searches(replies: &[FindReply], cap: usize) -> Option<Vec<CompleteSearch<'_>>> {
+    replies
+        .iter()
+        .map(|reply| match classify(reply, cap) {
+            SearchCompleteness::Complete(proof) => Some(proof),
+            SearchCompleteness::Incomplete => None,
+        })
+        .collect()
+}
+
+/// The rooted Rust test files from the complete query set.
+fn test_files(searches: &[CompleteSearch<'_>]) -> Option<Vec<String>> {
     let mut paths: Vec<String> = Vec::new();
-    for value in replies {
-        let reply: FindReply = serde_json::from_value(value.clone()).ok()?;
-        if reply.outcome == Outcome::NotIndexed
-            || reply.dropped != 0
-            || reply.limit_reached.is_some()
-            || reply.total != reply.results.len()
-            || reply.results.len() >= cap
-        {
-            return None;
-        }
+    for proof in searches {
+        let reply = proof.reply();
         for result in &reply.results {
-            if result.role == FileRole::Test
-                && result.path.ends_with(".rs")
-                && valid_relative_path(&result.path)
-                && !paths.contains(&result.path)
-            {
+            if result.role != FileRole::Test || !result.path.ends_with(".rs") {
+                continue;
+            }
+            if !valid_relative_path(&result.path) {
+                return None;
+            }
+            if !paths.contains(&result.path) {
                 paths.push(result.path.clone());
             }
         }
@@ -587,8 +519,8 @@ fn prepare(
     doc: &str,
     observed: &[Observation],
     expected: &Table,
-    paths: &[String],
-    searches: usize,
+    replies: &[FindReply],
+    cap: usize,
     style: Style,
     budget: &ScanBudget<'_>,
 ) -> Option<Option<VerifiedFact>> {
@@ -608,8 +540,18 @@ fn prepare(
     if table(&text, &numbers, budget).as_ref() != Some(expected) {
         return None;
     }
+    if replies.len() != expected.values.len()
+        || !replies
+            .iter()
+            .map(|reply| &reply.query)
+            .eq(&expected.values)
+    {
+        return None;
+    }
+    let searches = complete_searches(replies, cap)?;
+    let paths = test_files(&searches)?;
     let mut tests = Vec::new();
-    for path in budget.iter(paths) {
+    for path in budget.iter(&paths) {
         let path = path.ok()?;
         // An unreadable or vanished test file refuses the whole fact.
         let source = evidence.load(path).ok()??;
@@ -618,7 +560,7 @@ fn prepare(
             return None;
         }
     }
-    let Some(fact) = render(doc, expected, &tests, paths.len(), searches, style) else {
+    let Some(fact) = render(doc, expected, &tests, paths.len(), &searches, style) else {
         return Some(None);
     };
     let verified = evidence.verify_cited(root)?;
@@ -657,7 +599,9 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) {
             return None;
         }
-        let slot = hooks.sessions.task_slot(cx.key, TaskKind::TestMatrix, root)?;
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::TestMatrix, root)?;
         if slot.payload != &TaskPayload::TestMatrix || !admitted(cx.s, true, returned) {
             return None;
         }
@@ -666,32 +610,53 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     let doc = doc_of(returned)?.to_owned();
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
     let nothing = || Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
-    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, std::time::Duration::from_millis(100)) else {
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        std::time::Duration::from_millis(100),
+    ) else {
         return nothing();
     };
     let cutoff = job.deadline();
-    let limits = ScanLimits { matches: MAX_SPAN_LINES + MAX_FILES, bytes: (1 + MAX_FILES) * MAX_FILE_BYTES as usize };
     let (root_path, observed, path) = (Path::new(root).to_owned(), returned.to_vec(), doc.clone());
-    let Ok(Some(table)) = job.blocking(limits, move |budget| read_table(&root_path, &path, &observed, budget)).await else {
+    let Ok(Some(table)) = job
+        .blocking(SCAN_LIMITS, move |budget| {
+            read_table(&root_path, &path, &observed, budget)
+        })
+        .await
+    else {
         return nothing();
     };
+    let cap = SEARCH_LIMIT.min(usize::try_from(cx.s.find_text_hits).unwrap_or(SEARCH_LIMIT));
     let mut replies = Vec::new();
     for value in &table.values {
-        let Ok(Some(Some(reply))) = job.search(Box::pin(find(cx, index, value, "text", SEARCH_LIMIT, cutoff))).await else {
+        let Ok(Some(Some(reply))) = job
+            .search(Box::pin(find(cx, index, value, "text", cap, cutoff)))
+            .await
+        else {
             return nothing();
         };
+        let Some(reply) = decode_reply(reply) else {
+            return nothing();
+        };
+        if reply.query != *value || matches!(classify(&reply, cap), SearchCompleteness::Incomplete)
+        {
+            return nothing();
+        }
         replies.push(reply);
     }
-    let cap = SEARCH_LIMIT.min(usize::try_from(cx.s.find_text_hits).unwrap_or(SEARCH_LIMIT));
-    let Some(paths) = test_files(&replies, cap) else {
-        return nothing();
+    let style = Style {
+        wiki: cx.wording.wiki,
+        prefix: cx.wording.prefix,
+        max_bytes: cx.wording.max_bytes,
     };
-    let style = Style { wiki: cx.wording.wiki, prefix: cx.wording.prefix, max_bytes: cx.wording.max_bytes };
-    let searches = replies.len();
     let (root_path, observed) = (Path::new(root).to_owned(), returned.to_vec());
     let Ok(Some(Some(fact))) = job
-        .blocking(limits, move |budget| {
-            prepare(&root_path, &doc, &observed, &table, &paths, searches, style, budget)
+        .blocking(SCAN_LIMITS, move |budget| {
+            prepare(
+                &root_path, &doc, &observed, &table, &replies, cap, style, budget,
+            )
         })
         .await
     else {
@@ -699,13 +664,23 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     };
     let digest = framed_digest(
         b"test-matrix/1",
-        &[index.as_bytes(), fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()],
+        &[
+            index.as_bytes(),
+            fact.root().as_os_str().as_encoded_bytes(),
+            fact.text().as_bytes(),
+        ],
     );
     let id = format!("test-matrix:{digest}");
     let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {
-        sessions.task_slot(cx.key, TaskKind::TestMatrix, root).is_some_and(|slot| slot.id == slot_id)
+        sessions
+            .task_slot(cx.key, TaskKind::TestMatrix, root)
+            .is_some_and(|slot| slot.id == slot_id)
     });
-    Some(Ok(if reply.reason == HookReason::Late { HookReply::nothing(HookReason::NothingToAdd) } else { reply }))
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

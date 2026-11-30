@@ -2199,30 +2199,29 @@ needs an empty ordinary intent. It accepts a direct clause that opens with
 matrix ends the object or is followed by `for`, `of`, `covering`, `that`,
 `which`, `to`, `so` or `and`, so the matrix itself is the deliverable ("Build a
 test matrix export endpoint" is an implementation request and stays silent);
-reported and quoted text cannot activate it. The request opens an A64 task slot for the turn
+A68 direct request matching excludes negated, reported and quoted clauses. The request opens an A64 task slot for the turn
 and working root.
 
 After a completed read of a Markdown document with hash-verified returned lines
-(at most 400 lines of at most 4 KiB, a file of at most 256 KiB, read through
-A64's rooted evidence reader), the returned lines outside code fences must hold
+(at most 400 returned lines and a file of at most 256 KiB, read through A64's
+rooted evidence reader and the A68 structural scan), the intact live lines must hold
 exactly one table whose header names at least two closed dimensions (`platform`,
 `OS`, `operating system`, `runtime`, `version`, `mode`, `profile`, `backend`,
 `database`, `store`, `transport`, `browser`, `arch`, `architecture`,
-`configuration`, `deployment`, `edition`, `tier`). Fences are tracked by marker
-and length. Each row is a stated configuration: only the value pairs one row
+`configuration`, `deployment`, `edition`, `tier`). Each row is a stated configuration: only the value pairs one row
 states are combinations, and no cross product is formed. More than 24 rows, more
 than 6 distinct values, a value that is not a guarded A64 value of at most 40
 characters, a second dimension table, a list instead of a table, or no table
 delivers nothing.
 
 Each distinct value is searched once in the index (at most 6 text searches of
-20 results). Any failed, not-indexed, dropped, size- or time-limited search, or
+20 requested results, subject to the configured text cap). The A68 completeness
+proof covers the issued limit. Any failed, not-indexed, dropped, size- or time-limited search, or
 one that returns its full limit, refuses the fact, so an incomplete inventory is
 never reported as complete. At most 8 Rust test files from the results are read
 through the same evidence reader. A `#[test]` or `#[<path>::test]` function
 counts for a value only when its name contains the value's words in order;
-comments and string literals are blanked first, so commented-out or quoted tests
-are not tests. A test under any `cfg` or `ignore` attribute, or a file carrying a
+only A68 live Rust spans supply tokens. A test under any `cfg` or `ignore` attribute, or a file carrying a
 `cfg` other than `cfg(test)`, refuses the whole fact: whether those run is not
 established. File names are never evidence. Every cited file is reverified
 before admission, after all scanning, and the slot must still be the one opened
@@ -2232,7 +2231,7 @@ Delivery is fixed text, closed dimension labels, guarded values and citations:
 the table's range, the number of stated combinations, test files and complete
 searches; for each combination (at most 8 listed, the rest counted) its row and
 either up to three tests named for both values, by line, or "no inspected test
-is named for both"; and "Test names show intent, not what a test exercises; no
+is named for both" with the complete-search proof for the checked value; and "Test names show intent, not what a test exercises; no
 oracle is inferred." It never names an oracle, never calls a combination
 uncovered beyond the inspected files, and reads no Git metadata. A fact over
 `hooks.addition.maxBytes` delivers nothing.

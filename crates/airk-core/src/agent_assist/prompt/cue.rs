@@ -33,12 +33,26 @@ fn negated(word: &str) -> bool {
 /// Verbs are individual words and object cues may be contiguous phrases. The first coordination,
 /// modifier or opaque span ends the object phrase. Negation anywhere in the clause refuses it.
 pub(super) fn has_request_cue(prompt: &str, verbs: &[&str], cues: &[&str]) -> bool {
+    let cues: Vec<_> = cues.iter().map(|cue| normalize(cue)).collect();
+    has_request_cue_matching(prompt, verbs, |_, object| {
+        cues.iter().any(|cue| {
+            let cue: Vec<_> = words(cue).collect();
+            !cue.is_empty() && object.windows(cue.len()).any(|part| part == cue)
+        })
+    })
+}
+
+/// Apply a case's object grammar after the shared direct-request and negation checks.
+pub(super) fn has_request_cue_matching(
+    prompt: &str,
+    verbs: &[&str],
+    accept: impl Fn(&str, &[&str]) -> bool,
+) -> bool {
     let Some(view) = RequestView::new(prompt) else {
         return false;
     };
     let keywords = normalize(view.keywords());
     let verbs: Vec<_> = verbs.iter().map(|verb| normalize(verb)).collect();
-    let cues: Vec<_> = cues.iter().map(|cue| normalize(cue)).collect();
     for clause in keywords.split(';').flat_map(sentences) {
         let tokens: Vec<_> = words(clause).collect();
         if tokens.iter().any(|word| negated(word)) {
@@ -46,7 +60,9 @@ pub(super) fn has_request_cue(prompt: &str, verbs: &[&str], cues: &[&str]) -> bo
         }
         let mut opening = tokens.as_slice();
         opening = opening.strip_prefix(&["please"]).unwrap_or(opening);
-        if let ["can" | "could" | "would", "you", rest @ ..] = opening {
+        if let ["can" | "could" | "would", "you", rest @ ..]
+        | ["i", "need" | "want", "you", "to", rest @ ..] = opening
+        {
             opening = rest.strip_prefix(&["please"]).unwrap_or(rest);
         }
         let Some((&verb, _)) = opening.split_first() else {
@@ -84,10 +100,7 @@ pub(super) fn has_request_cue(prompt: &str, verbs: &[&str], cues: &[&str]) -> bo
                 )
             })
             .collect();
-        if cues.iter().any(|cue| {
-            let cue: Vec<_> = words(cue).collect();
-            !cue.is_empty() && object.windows(cue.len()).any(|part| part == cue)
-        }) {
+        if accept(verb, &object) {
             return true;
         }
     }

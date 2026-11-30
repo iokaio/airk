@@ -1745,47 +1745,24 @@ fn benchmark_request(selectors: &str, lower: &str) -> Option<Vec<String>> {
 /// A44: a direct clause that opens with a request verb (after `please`, `can you` and similar) and
 /// asks for a QA, test, acceptance or coverage matrix. Reported and quoted clauses are opaque.
 fn test_matrix_request(keywords: &str) -> bool {
-    let lower = keywords.to_ascii_lowercase();
-    lower
-        .split(['.', '?', '!', ';', '\n'])
-        .filter(|clause| !clause.contains("airk-opaque-request-text"))
-        .any(|clause| {
-            let words: Vec<&str> = clause
-                .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'' && c != '-')
-                .filter(|w| !w.is_empty())
-                .collect();
-            let mut rest: &[&str] = &words;
-            for polite in [
-                &["please"][..],
-                &["can", "you"],
-                &["could", "you"],
-                &["would", "you"],
-                &["i", "need", "you", "to"],
-                &["i", "want", "you", "to"],
-                &["please"],
-            ] {
-                if let Some(tail) = rest.strip_prefix(polite) {
-                    rest = tail;
-                }
-            }
-            let Some((verb, object)) = rest.split_first() else {
-                return false;
-            };
-            matches!(
-                *verb,
-                "design" | "draft" | "build" | "create" | "write" | "prepare" | "plan" | "propose"
-                    | "outline"
-            ) && object.iter().take(6).enumerate().any(|(at, word)| {
-                // The matrix ends the object or is followed by its subject, so a "test matrix
-                // export endpoint" is an implementation request, not a test design.
-                *word == "matrix"
-                    && at > 0
-                    && matches!(object[at - 1], "qa" | "test" | "testing" | "acceptance" | "coverage")
-                    && object.get(at + 1).is_none_or(|next| {
-                        matches!(*next, "for" | "of" | "covering" | "that" | "which" | "to" | "so" | "and")
-                    })
-            })
+    const VERBS: &[&str] = &[
+        "design", "draft", "build", "create", "write", "prepare", "plan", "propose", "outline",
+    ];
+    cue::has_request_cue_matching(keywords, VERBS, |_, object| {
+        object.iter().take(6).enumerate().any(|(at, word)| {
+            // The matrix itself is the deliverable; a matrix export endpoint is an
+            // implementation request.
+            *word == "matrix"
+                && at > 0
+                && matches!(
+                    object[at - 1],
+                    "qa" | "test" | "testing" | "acceptance" | "coverage"
+                )
+                && object
+                    .get(at + 1)
+                    .is_none_or(|next| matches!(*next, "of" | "covering" | "that" | "which" | "so"))
         })
+    })
 }
 
 /// Recognize one positive request to synthesize or weigh research (A50): in one sentence with no
@@ -3510,6 +3487,7 @@ mod tests {
         for prompt in [
             "Build a test matrix export endpoint.",
             "Create a QA matrix generator for the CI dashboard.",
+            "Design a QA matrix but don’t generate cases for it.",
         ] {
             let (_, clues) = super::extract_prompt_with_detectors(prompt, &enabled);
             assert!(!clues.design_test_matrix(), "{prompt}");

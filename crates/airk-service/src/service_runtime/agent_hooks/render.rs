@@ -298,6 +298,7 @@ pub(super) enum AbsenceClaim {
     NoResults,
     Unmeasured,
     NoIndependentSource,
+    NoMatchingTestName,
 }
 
 #[cfg_attr(
@@ -428,6 +429,7 @@ impl ClaimText {
             AbsenceClaim::NotFound => "not found in the completed search",
             AbsenceClaim::NoResults => "no matching result found in the completed search",
             AbsenceClaim::Unmeasured => "unmeasured in the checked evidence",
+            AbsenceClaim::NoMatchingTestName => "no inspected test is named for both",
             AbsenceClaim::NoIndependentSource => {
                 "no independent source found in the completed search"
             }
@@ -514,10 +516,13 @@ fn has_unproved_claim(text: &str, proved: &[Range<usize>]) -> bool {
         let no_matching_result = earlier.0.eq_ignore_ascii_case("no")
             && previous.0.eq_ignore_ascii_case("matching")
             && (is("result") || is("results"));
+        let no_named_test = earlier.0.eq_ignore_ascii_case("no")
+            && previous.0.eq_ignore_ascii_case("inspected")
+            && is("test");
         let candidate_starts = [
             single.then_some(start),
             (equivalence || not_found || no_result).then_some(previous.1),
-            (independent || no_matching_result).then_some(earlier.1),
+            (independent || no_matching_result || no_named_test).then_some(earlier.1),
             last_no.filter(|_| is("found")),
         ];
         if candidate_starts.into_iter().flatten().any(|begin| {
