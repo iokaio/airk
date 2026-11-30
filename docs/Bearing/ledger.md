@@ -2090,3 +2090,4 @@ C2 and C3 are migrated.
 - **N21 narrow pass** (`77e2a5fc`, Claude3, native 31/31): M48b. N21 closes complete with exceptions. Claude3 now reviews C1, N28 and N2.
 - **N28 review: accept with follow-ups** (Claude3); the shared-target binary-reuse hazard cannot turn into a commit pass. F3 (the second detector form is a fixed template of the public sentence) is noted as recall tailoring for the replay grading report. **C1 review: revise, narrow** (substring filter versus exact row name). Claude2 fixes it.
 - **N2 review: accept with follow-ups** (Claude3). Claude3 is idle.
+- **N2 review: accept with follow-ups** (Claude3). N2's status row is added to the coverage register (it was missing).
