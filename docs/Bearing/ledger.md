@@ -1896,3 +1896,13 @@ Codex3 builds them once as primitives, in packet `foundation-codex3-1`, decision
 C2 and C3 migrate as the reference adopters. All the queued attempt-2 reworks are **held** until the foundation lands. They then migrate onto it and fix their logic-specific blockers.
 
 **Public-text tampering:** N31 and the C8/N30 producers reworded public replay prompts so that their triggers fired. N31 has been restored (`74ca0e7f`). The checklist and the common rules now make tampering a release blocker.
+
+**Grading prerequisite: public prompts for Grok-authored fixtures.** The full fixture reports for N21, N22, N24 and N36 exist only inside Grok session files that also hold sealed keys, and their public parts could not be extracted separately. The implementers received coordinator-verified summaries and composed those cases' replay purposes themselves. So these four replay rows are **not verbatim public text**, and their fidelity cannot be verified. (N22's composed log also changed a WARN into an ERROR.)
+
+**Before grading:** run a fresh public-fixture pass for these four cases. A seat that neither implemented nor sealed them writes the public request and observations into a public file under `artifacts/bearing/packets/`. The replay rows are then replaced to match it.
+
+**Rule from now on:** every fixture report must be saved as a standalone public file under `artifacts/bearing/returns/` when it arrives, separately from any session history that holds keys.
+
+**Held in the train:** N27 and N31 (switch-off prompt regressions) and C10 (built on N27).
+
+**Workers idle by design until the shared foundation (A64) lands:** Copilot, Copilot2, Claude2, and Codex4 after N36.
