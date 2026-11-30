@@ -116,9 +116,9 @@ fn onboarding_server_gate_cites_pins_and_compares_ci_commands_and_directories() 
         "Doc names \x60./gates.ps1\x60 at \x60CONTRIBUTING.md\x60:5",
         "CI runs \x60cargo test --locked\x60 from \x60server/core\x60 at \x60.github/workflows/server-ci.yml\x60:14; the doc runs it from \x60server\x60.",
         "CI runs \x60python3 check_license.py\x60 from \x60.\x60 at \x60.github/workflows/repo-hygiene.yml\x60:4.",
-        "The doc does not mention PowerShell \x60>=7\x60, which \x60server/gates.ps1\x60:3 requires.",
-        "The doc does not mention PowerShell \x60>=7\x60, which \x60server/test.ps1\x60:3 requires.",
-        "The doc does not mention Rust \x601.96.0\x60, which \x60server/rust-toolchain.toml\x60:2 requires.",
+        "No line of the doc names PowerShell \x60>=7\x60, which \x60server/gates.ps1\x60:3 requires.",
+        "No line of the doc names PowerShell \x60>=7\x60, which \x60server/test.ps1\x60:3 requires.",
+        "No line of the doc names Rust \x601.96.0\x60, which \x60server/rust-toolchain.toml\x60:2 requires.",
     ] {
         assert!(
             result.contains(expected),
@@ -128,6 +128,28 @@ fn onboarding_server_gate_cites_pins_and_compares_ci_commands_and_directories() 
     assert!(!result.contains("pytest"));
     assert!(!result.contains("3.11"));
     assert!(!result.to_ascii_lowercase().contains("unnecessary"));
+}
+
+#[test]
+fn onboarding_describes_a_pin_named_on_two_lines_as_a_same_line_gap() {
+    let repo = tree();
+    let expected = "No line of the doc names Rust \x601.96.0\x60";
+    for (mention, gap) in [
+        ("Install the Rust toolchain:\n\x601.96.0\x60", true),
+        ("Install the Rust toolchain \x601.96.0\x60", false),
+    ] {
+        let guide = format!("{GUIDE}\n{mention}\n");
+        put(repo.path(), PATH, &guide);
+        let result = resolve(
+            repo.path(),
+            observation(PATH, &guide, 3, 7),
+            Some("server"),
+            1600,
+        )
+        .expect("the maintained guide and toolchain pin are present");
+        assert_eq!(result.contains(expected), gap, "{result}");
+        assert!(result.contains("Rust \x601.96.0\x60"));
+    }
 }
 
 #[test]

@@ -383,7 +383,7 @@ fn render(
         text.literal("\n- ")?;
         let missing = pin.required && !pin.mentioned(&documented, scan)?;
         if missing {
-            text.literal("The doc does not mention ")?;
+            text.literal("No line of the doc names ")?;
         }
         push_pin(&mut text, pin)?;
         text.literal(if missing { ", which " } else { " at " })?;

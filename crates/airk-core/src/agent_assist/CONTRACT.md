@@ -2084,8 +2084,8 @@ working directories, literal matches and documented directory differences.
 
 The rooted working-tree reader supplies literal toolchain channels, SDKs,
 engines, Python and framework pins, and PowerShell version directives in
-named scripts. The fact can cite a required pin with no matching tool and
-version mention in the guide. It scopes its claims to the inspected workflows
+named scripts. The fact can cite a required pin when no single line of the
+guide contains both a recognized tool name and the matching version. It scopes its claims to the inspected workflows
 and discloses omitted workflow candidates or extra CI commands. Compact
 replies list at most one CI command beyond the guide comparisons. The
 resolver draws no conclusion from a warm cache. Shell expansion, reusable workflows and
