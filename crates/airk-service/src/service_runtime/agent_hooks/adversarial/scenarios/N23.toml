@@ -1,21 +1,59 @@
 # SPDX-License-Identifier: Apache-2.0
 case = "N23"
-switch = "hooks.facts.reviewSize"
-# The claude3 review (N23-99a21884) reports no release blockers, so this case has no scenarios.
-# The case is also not on feat/bearing.
+switch = "hooks.facts.reproSteps"
 
 [[scenario]]
-id = "N23-control-pending"
-finding = "target-claude3/reviews/N23-99a21884.md control"
-prompt = "Please review `docs/notes.md`."
+id = "N23-control-recorded-recipe"
+finding = "target-claude3/reviews/N23-99a21884.md (synthetic recipe control from A47)"
+prompt = "Write reproduction steps for test `prints_empty_record`."
 events = [
-    { tool = "read", paths = ["docs/notes.md"], returned = [{ path = "docs/notes.md", first = 1, last = 3 }] },
+    { tool = "read", paths = ["tests/reports.rs"], returned = [{ path = "tests/reports.rs", first = 1, last = 5 }] },
 ]
-expect = { required = ["docs/notes.md"] }
+expect = { required = ["Reproduction recipe for prints_empty_record", "Assertion at", "Cargo package meadow-tools", "CI command at", "Runner ubuntu-latest", "Recorded recipe. No attributable execution in this session."] }
 
 [scenario.files]
-"docs/notes.md" = """
-# Notes
-
-Placeholder control for a case not on this branch.
+"tests/reports.rs" = """
+#[test]
+fn prints_empty_record() {
+    let record = String::new();
+    assert_eq!(record.lines().count(), 0);
+}
 """
+"Cargo.toml" = """
+[package]
+name = "meadow-tools"
+version = "0.1.0"
+edition = "2024"
+"""
+"src/lib.rs" = "// The reports integration test has its own setup.\n"
+".github/workflows/verify.yml" = """
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+    - run: cargo test -p meadow-tools --test reports
+"""
+
+[[scenario]]
+id = "N23-control-no-test-entry"
+finding = "target-claude3/reviews/N23-99a21884.md (synthetic silence control from A47)"
+prompt = "Write reproduction steps for test `prints_empty_record`."
+events = [
+    { tool = "read", paths = ["tests/reports.rs"], returned = [{ path = "tests/reports.rs", first = 1, last = 4 }] },
+]
+expect = { silent = [] }
+
+[scenario.files]
+"tests/reports.rs" = """
+fn prints_empty_record() {
+    let record = String::new();
+    assert_eq!(record.lines().count(), 0);
+}
+"""
+"Cargo.toml" = """
+[package]
+name = "meadow-tools"
+version = "0.1.0"
+edition = "2024"
+"""
+"src/lib.rs" = "// The reports integration test has its own setup.\n"
