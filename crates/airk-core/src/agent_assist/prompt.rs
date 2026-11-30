@@ -1879,11 +1879,18 @@ fn measure_caption_request(lower: &str) -> bool {
 /// that names accessibility (A54). Negated and how-to sentences are not requests; quoted and
 /// reported words never reach this detector (A64).
 fn accessibility_request(lower: &str) -> bool {
-    let named = ["accessibility", "accessible", "screen-reader", "screen reader", "a11y", "alt text", "aria-label"]
-        .iter()
-        .any(|term| lower.contains(term));
-    named
-        && lower.split(['.', '?', '!', '\n']).any(|sentence| {
+    // Typographic apostrophes read as straight ones, so "don’t" is a negation.
+    let lower = lower.replace(['’', '‘'], "'");
+    let named = |sentence: &str| {
+        ["accessibility", "accessible", "screen-reader", "screen reader", "a11y", "alt text", "aria-label"]
+            .iter()
+            .any(|term| sentence.contains(term))
+    };
+    // The cue belongs to the same sentence as the review request.
+    lower.split(['.', '?', '!', ';', '\n']).any(|sentence| {
+            if !named(sentence) {
+                return false;
+            }
             let words: Vec<&str> = sentence
                 .split_whitespace()
                 .map(|w| w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '-' && c != '\''))
@@ -3326,6 +3333,8 @@ mod tests {
             "\"Check the alt text.\"",
             "The note says 'audit the page for accessibility'. Summarize it.",
             "The chart is accessible.",
+            "Accessibility is already covered. Can you review the migration checklist?",
+            "Please don’t check the chart’s accessibility.",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(!clues.accessibility_check(), "{prompt}");

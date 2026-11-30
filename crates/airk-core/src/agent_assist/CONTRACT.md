@@ -2327,6 +2327,22 @@ Recorded exception: names supplied by CSS, `<label>` association or
 `role="presentation"` on an ancestor are not detected; the closing rendered
 check remains required.
 
+Narrow pass after the re-review of `43175aae` (the case then closes complete
+with exceptions). Code spans close only on a backtick run of the opener's
+length and an unmatched run refuses; fences close on the opener's character
+and length. A page with a template, noscript, script, style, textarea, base
+URL, picture, source, `srcset` or any hiding markup refuses, as does an
+`<img>` that is hidden or selects among sources. An SVG root that is hidden
+or has a role outside img, graphics-document, graphics-symbol and figure
+refuses. Page scans index lines once, charge each match and stop at the first
+match over 64. An SVG's embedding-page search must be complete. The detector
+reads typographic apostrophes and needs the accessibility cue in the review
+sentence. The case future and its dispatcher call are boxed.
+
+Known exception: hiding by an ancestor, a stylesheet class or script is not
+detected beyond the page-wide markers, so the closing rendered check remains
+required.
+
 ## Decision A64: shared Bearing hook foundations
 
 New and migrated Bearing resolvers use the shared rendering, evidence and

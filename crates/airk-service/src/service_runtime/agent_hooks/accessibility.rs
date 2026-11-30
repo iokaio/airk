@@ -28,7 +28,7 @@
 use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::evidence::{Evidence, ReadLimits};
-use super::measure_caption::{dir_of, resolve};
+use super::measure_caption::{complete_reply, dir_of, resolve};
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
 use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated, read_within, tool_reply};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
@@ -70,72 +70,117 @@ fn length(text: &str) -> usize {
     text.trim().chars().count()
 }
 
-/// `text` with HTML comments, and for Markdown fenced code and inline code spans, replaced by
-/// spaces. Line breaks and byte offsets are preserved, so line numbers still apply.
-fn mask(text: &str, markdown: bool) -> String {
+fn blank(text: &str) -> String {
+    text.chars().map(|c| if c == '\n' { '\n' } else { ' ' }).collect()
+}
+
+/// The fence a line opens: its character and length.
+fn fence_of(line: &str) -> Option<(char, usize)> {
+    let trimmed = line.trim_start();
+    let first = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let count = trimmed.chars().take_while(|c| *c == first).count();
+    (count >= 3).then_some((first, count))
+}
+
+/// One Markdown line with its inline code spans blanked. A span closes only on a backtick run of
+/// exactly the opener's length; an unmatched run makes the markup context unknown (`None`).
+fn mask_spans(line: &str) -> Option<String> {
+    let bytes = line.as_bytes();
+    let mut out = String::with_capacity(line.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] != b'`' {
+            let next = line[i..].find('`').map_or(line.len(), |at| i + at);
+            out.push_str(&line[i..next]);
+            i = next;
+            continue;
+        }
+        let run = bytes[i..].iter().take_while(|b| **b == b'`').count();
+        let mut j = i + run;
+        let close = loop {
+            let Some(at) = line[j..].find('`') else { break None };
+            let start = j + at;
+            let len = bytes[start..].iter().take_while(|b| **b == b'`').count();
+            if len == run {
+                break Some(start + len);
+            }
+            j = start + len;
+        };
+        let end = close?;
+        out.push_str(&blank(&line[i..end]));
+        i = end;
+    }
+    Some(out)
+}
+
+/// `text` with HTML comments, and for Markdown fenced code (closed by the opener's character and
+/// at least its length) and inline code spans, replaced by spaces. Line breaks are preserved, so
+/// line numbers still apply. `None` when a code span is unmatched.
+fn mask(text: &str, markdown: bool) -> Option<String> {
     let mut out = String::with_capacity(text.len());
     let mut comment = false;
-    let mut fenced = false;
+    let mut fence: Option<(char, usize)> = None;
     for line in text.split_inclusive('\n') {
-        let trimmed = line.trim();
-        if markdown && !comment && (trimmed.starts_with("```") || trimmed.starts_with("~~~")) {
-            fenced = !fenced;
-            out.extend(line.chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
-            continue;
+        if markdown && !comment {
+            match (fence, fence_of(line)) {
+                (None, Some(open)) => {
+                    fence = Some(open);
+                    out.push_str(&blank(line));
+                    continue;
+                }
+                (Some((c, n)), Some((close, m))) if close == c && m >= n && line.trim().chars().all(|x| x == c) => {
+                    fence = None;
+                    out.push_str(&blank(line));
+                    continue;
+                }
+                (Some(_), _) => {
+                    out.push_str(&blank(line));
+                    continue;
+                }
+                (None, None) => {}
+            }
         }
-        if fenced {
-            out.extend(line.chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
-            continue;
-        }
-        let mut rest = line;
-        let mut span = false;
+        let spanned = if markdown && !comment { mask_spans(line)? } else { line.to_owned() };
+        let mut rest = spanned.as_str();
         while !rest.is_empty() {
             if comment {
                 match rest.find("-->") {
                     Some(end) => {
-                        out.extend(rest[..end + 3].chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
+                        out.push_str(&blank(&rest[..end + 3]));
                         rest = &rest[end + 3..];
                         comment = false;
                     }
                     None => {
-                        out.extend(rest.chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
+                        out.push_str(&blank(rest));
                         rest = "";
                     }
                 }
-                continue;
-            }
-            let next_comment = rest.find("<!--");
-            let next_tick = if markdown { rest.find('`') } else { None };
-            match (next_comment, next_tick) {
-                (Some(c), t) if t.is_none_or(|t| c < t) && !span => {
-                    out.push_str(&rest[..c]);
-                    out.push_str("    ");
-                    rest = &rest[c + 4..];
-                    comment = true;
-                }
-                (_, Some(t)) => {
-                    if span {
-                        out.extend(rest[..=t].chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
-                    } else {
-                        out.push_str(&rest[..t]);
-                        out.push(' ');
-                    }
-                    span = !span;
-                    rest = &rest[t + 1..];
-                }
-                _ => {
-                    if span {
-                        out.extend(rest.chars().map(|c| if c == '\n' { '\n' } else { ' ' }));
-                    } else {
-                        out.push_str(rest);
-                    }
-                    rest = "";
-                }
+            } else if let Some(open) = rest.find("<!--") {
+                out.push_str(&rest[..open]);
+                out.push_str("    ");
+                rest = &rest[open + 4..];
+                comment = true;
+            } else {
+                out.push_str(rest);
+                rest = "";
             }
         }
     }
-    out
+    Some(out)
 }
+
+/// Page markup whose rendering the hook cannot establish: inert or alternative content, a base
+/// URL, image selection, or hiding anywhere on the page.
+fn unsupported_page(masked: &str) -> bool {
+    let compact: String = masked.to_ascii_lowercase().chars().filter(|c| !c.is_whitespace() && !matches!(c, '"' | '\'')).collect();
+    ["<template", "<noscript", "<script", "<textarea", "<xmp", "<style", "<base", "<picture", "<source", "srcset=", "aria-hidden", "display:none", "visibility:hidden"]
+        .iter()
+        .any(|marker| compact.contains(marker))
+        || masked.to_ascii_lowercase().split(|c: char| !(c.is_ascii_alphanumeric() || c == '-')).any(|w| w == "hidden")
+}
+
+/// Roles an SVG root may report; anything else refuses.
+const ROLES: [&str; 4] = ["img", "graphics-document", "graphics-symbol", "figure"];
 
 /// One parsed tag: its name, attributes with their byte offsets, and where it ends.
 #[derive(Debug)]
@@ -218,10 +263,22 @@ fn tag_at(text: &str, start: usize) -> Option<Tag> {
     }
 }
 
-/// 1-based line of a byte offset.
-fn line_of(text: &str, offset: usize) -> u32 {
-    text.as_bytes()[..offset.min(text.len())].iter().filter(|&&b| b == b'\n').count() as u32 + 1
+/// Line starts of one text, built once, so each offset maps to its line in logarithmic time.
+struct LineIndex(Vec<usize>);
+
+impl LineIndex {
+    fn new(text: &str) -> Self {
+        Self(text.match_indices('\n').map(|(at, _)| at).collect())
+    }
+
+    /// 1-based line of a byte offset.
+    fn at(&self, offset: usize) -> u32 {
+        self.0.partition_point(|&newline| newline < offset) as u32 + 1
+    }
 }
+
+/// Image and SVG matches one page may hold before the scan refuses.
+const MAX_PAGE_MATCHES: usize = 64;
 
 /// Byte offset where 1-based `line` starts.
 fn line_start(text: &str, line: u32) -> usize {
@@ -250,15 +307,24 @@ struct Root {
 fn svg_root(text: &str, from: u32, scan: &ScanBudget<'_>) -> Option<Root> {
     let begin = line_start(text, from);
     let start = text[begin..].match_indices("<svg").map(|(at, _)| begin + at).find(|&at| opens(text, at, "<svg"))?;
+    let lines = LineIndex::new(text);
     let tag = tag_at(text, start)?;
-    let line = line_of(text, start);
-    if (line_of(text, tag.end) - line) as usize >= ROOT_LINES || tag.closing {
+    let line = lines.at(start);
+    if (lines.at(tag.end) - line) as usize >= ROOT_LINES || tag.closing {
         return None;
     }
-    let role = tag.get("role").map(str::to_owned);
+    // A hidden root or a presentational role has no accessible name to report.
+    if tag.get("aria-hidden").is_some() || tag.get("hidden").is_some() || tag.get("style").is_some_and(hides) {
+        return None;
+    }
+    let role = match tag.get("role") {
+        Some(role) if ROLES.contains(&role.trim().to_ascii_lowercase().as_str()) => Some(role.trim().to_ascii_lowercase()),
+        Some(_) => return None,
+        None => None,
+    };
     let label = tag.get("aria-label").map(|value| {
         let at = tag.attributes.iter().find(|(n, ..)| n == "aria-label").map_or(start, |(_, _, at)| *at);
-        (line_of(text, at), length(value))
+        (lines.at(at), length(value))
     });
     let mut root = Root { line, role, label, labelledby: tag.get("aria-labelledby").is_some(), title: None, desc: None };
     if tag.self_closing {
@@ -279,10 +345,10 @@ fn svg_root(text: &str, from: u32, scan: &ScanBudget<'_>) -> Option<Root> {
             continue;
         }
         if depth == 1 && child.name == "title" && root.title.is_none() {
-            root.title = Some(line_of(text, next));
+            root.title = Some(lines.at(next));
         }
         if depth == 1 && child.name == "desc" && root.desc.is_none() {
-            root.desc = Some(line_of(text, next));
+            root.desc = Some(lines.at(next));
         }
         if !child.self_closing {
             depth += 1;
@@ -299,10 +365,24 @@ struct Embed {
     src: String,
 }
 
+/// A style value that hides its element.
+fn hides(style: &str) -> bool {
+    let compact: String = style.to_ascii_lowercase().chars().filter(|c| !c.is_whitespace()).collect();
+    compact.contains("display:none") || compact.contains("visibility:hidden")
+}
+
 /// Images embedded in masked page text: `![alt](src)` and `<img ...>` (a tag may span lines).
-/// `Err` when an `<img>` is unterminated or carries an attribute that can replace its name.
-fn embeds(masked: &str) -> Result<Vec<Embed>, ()> {
+/// Each match is charged and the scan stops at the first match over the page bound. `Err` when
+/// an `<img>` is unterminated, hidden, or carries an attribute that can replace its name.
+fn embeds(masked: &str, scan: &ScanBudget<'_>) -> Result<Vec<Embed>, ()> {
+    let lines = LineIndex::new(masked);
     let mut out = Vec::new();
+    let charge = |out: &Vec<Embed>| {
+        if out.len() >= MAX_PAGE_MATCHES {
+            return Err(());
+        }
+        scan.charge_matches(1).map_err(|_| ())
+    };
     let mut from = 0;
     while let Some(found) = masked[from..].find("![") {
         let at = from + found;
@@ -316,7 +396,8 @@ fn embeds(masked: &str) -> Result<Vec<Embed>, ()> {
         let after = &body[close + 2..];
         let Some(end) = after.find(')') else { break };
         let src = after[..end].split_whitespace().next().unwrap_or("").to_owned();
-        out.push(Embed { line: line_of(masked, at), markdown: true, alt: Some(length(alt)).filter(|n| *n > 0), src });
+        charge(&out)?;
+        out.push(Embed { line: lines.at(at), markdown: true, alt: Some(length(alt)).filter(|n| *n > 0), src });
         from = at + 2 + close + 2 + end;
     }
     let mut from = 0;
@@ -327,12 +408,16 @@ fn embeds(masked: &str) -> Result<Vec<Embed>, ()> {
             continue;
         }
         let tag = tag_at(masked, at).ok_or(())?;
-        if NAME_OVERRIDES.iter().any(|name| tag.get(name).is_some()) {
+        if NAME_OVERRIDES.iter().any(|name| tag.get(name).is_some())
+            || ["hidden", "aria-hidden", "srcset", "sizes"].iter().any(|name| tag.get(name).is_some())
+            || tag.get("style").is_some_and(hides)
+        {
             return Err(());
         }
         if let Some(src) = tag.get("src") {
+            charge(&out)?;
             out.push(Embed {
-                line: line_of(masked, at),
+                line: lines.at(at),
                 markdown: false,
                 alt: tag.get("alt").map(length).filter(|n| *n > 0),
                 src: src.to_owned(),
@@ -344,9 +429,18 @@ fn embeds(masked: &str) -> Result<Vec<Embed>, ()> {
     Ok(out)
 }
 
-/// Starts of `<svg` roots in masked page text, as 1-based lines.
-fn inline_roots(masked: &str) -> Vec<u32> {
-    masked.match_indices("<svg").filter(|(at, _)| opens(masked, *at, "<svg")).map(|(at, _)| line_of(masked, at)).collect()
+/// Starts of `<svg` roots in masked page text, as 1-based lines; `Err` over the page bound.
+fn inline_roots(masked: &str, scan: &ScanBudget<'_>) -> Result<Vec<u32>, ()> {
+    let lines = LineIndex::new(masked);
+    let mut out = Vec::new();
+    for (at, _) in masked.match_indices("<svg").filter(|(at, _)| opens(masked, *at, "<svg")) {
+        if out.len() >= MAX_PAGE_MATCHES {
+            return Err(());
+        }
+        scan.charge_matches(1).map_err(|_| ())?;
+        out.push(lines.at(at));
+    }
+    Ok(out)
 }
 
 struct Request<'a> {
@@ -380,7 +474,7 @@ fn prepare(root: &Path, request: &Request<'_>, scan: &ScanBudget<'_>) -> Option<
     let mut pages: Vec<(String, String)> = Vec::new();
     let mut own: Option<Root> = None;
     if is_svg(&read) {
-        let root = svg_root(&mask(&text, false), 1, scan)?;
+        let root = svg_root(&mask(&text, false)?, 1, scan)?;
         if !seen.contains(&root.line) {
             return None;
         }
@@ -393,8 +487,11 @@ fn prepare(root: &Path, request: &Request<'_>, scan: &ScanBudget<'_>) -> Option<
                 continue;
             }
             let body = load(&mut evidence, scan, page)?;
-            let masked = mask(&body, is_prose(page));
-            let names_it = embeds(&masked).ok()?.iter().any(|e| resolve(dir_of(page), &e.src).as_deref() == Some(read.as_str()));
+            let masked = mask(&body, is_prose(page))?;
+            if unsupported_page(&masked) {
+                return None;
+            }
+            let names_it = embeds(&masked, scan).ok()?.iter().any(|e| resolve(dir_of(page), &e.src).as_deref() == Some(read.as_str()));
             if names_it {
                 pages.push((page.clone(), masked));
             }
@@ -403,14 +500,18 @@ fn prepare(root: &Path, request: &Request<'_>, scan: &ScanBudget<'_>) -> Option<
             return None;
         }
     } else {
-        pages.push((read.clone(), mask(&text, is_prose(&read))));
+        let masked = mask(&text, is_prose(&read))?;
+        if unsupported_page(&masked) {
+            return None;
+        }
+        pages.push((read.clone(), masked));
     }
 
     let mut images: Vec<Image> = Vec::new();
     let mut inlined: Option<Root> = None;
     for (page, masked) in &pages {
         let on_read = *page == read;
-        for embed in embeds(masked).ok()? {
+        for embed in embeds(masked, scan).ok()? {
             if on_read && !seen.contains(&embed.line) {
                 continue;
             }
@@ -421,7 +522,7 @@ fn prepare(root: &Path, request: &Request<'_>, scan: &ScanBudget<'_>) -> Option<
             images.push(Image { page: page.clone(), embed, target, svg: None });
         }
         if on_read && !is_svg(&read) {
-            let roots: Vec<u32> = inline_roots(masked).into_iter().filter(|line| seen.contains(line)).collect();
+            let roots: Vec<u32> = inline_roots(masked, scan).ok()?.into_iter().filter(|line| seen.contains(line)).collect();
             match roots.as_slice() {
                 [] => {}
                 [line] => {
@@ -443,7 +544,7 @@ fn prepare(root: &Path, request: &Request<'_>, scan: &ScanBudget<'_>) -> Option<
             (Some(target), Some(root)) if *target == read => Some(root.clone()),
             (Some(target), _) if is_svg(target) => {
                 let body = load(&mut evidence, scan, target)?;
-                Some(svg_root(&mask(&body, false), 1, scan)?)
+                Some(svg_root(&mask(&body, false)?, 1, scan)?)
             }
             _ => None,
         };
@@ -588,7 +689,10 @@ fn render(wording: &Wording, read: &str, images: &[Image], inlined: Option<&Root
 
 /// The Markdown or HTML files, other than the one read, that a text search of the index returned.
 /// No hit is dropped; too many refuse later.
-fn indexed_pages(reply: &Value, read: &str) -> Vec<String> {
+fn indexed_pages(reply: &Value, read: &str) -> Option<Vec<String>> {
+    if !complete_reply(reply) {
+        return None;
+    }
     let mut found: Vec<String> = Vec::new();
     for path in reply
         .get("results")
@@ -601,7 +705,7 @@ fn indexed_pages(reply: &Value, read: &str) -> Vec<String> {
             found.push(path.to_owned());
         }
     }
-    found
+    Some(found)
 }
 
 /// Whether this event may start a check: the switch, an open request and a page or SVG read.
@@ -611,7 +715,19 @@ fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]
         && returned.iter().any(|o| (is_page(&o.path) || is_svg(&o.path)) && safe_path(&o.path))
 }
 
-pub(in crate::service_runtime::agent_hooks) async fn after_read(
+/// Keep N39's search and scan future off the shared hook dispatcher's stack (the C4 pattern).
+#[inline(never)]
+pub(in crate::service_runtime::agent_hooks) fn after_read<'a>(
+    cx: &'a Context<'_>,
+    index: &'a str,
+    root: &'a str,
+    returned: &'a [Observation],
+    deadline: Instant,
+) -> impl std::future::Future<Output = Option<anyhow::Result<HookReply>>> + 'a {
+    Box::pin(resolve_after_read(cx, index, root, returned, deadline))
+}
+
+async fn resolve_after_read(
     cx: &Context<'_>,
     index: &str,
     root: &str,
@@ -654,7 +770,10 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         let Some(reply) = tool_reply(&response, FIND_SCHEMA) else {
             return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
         };
-        indexed_pages(&reply, &read)
+        let Some(pages) = indexed_pages(&reply, &read) else {
+            return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+        };
+        pages
     } else {
         Vec::new()
     };

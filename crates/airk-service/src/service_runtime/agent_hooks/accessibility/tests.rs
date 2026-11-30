@@ -63,6 +63,11 @@ fn prepare_with(root: &Path, returned: &[Observation], pages: &[String], cancel:
     prepare(root, &request, &scan).map(VerifiedFact::into_text)
 }
 
+fn budget() -> ScanBudget<'static> {
+    static CANCEL: AtomicBool = AtomicBool::new(false);
+    ScanBudget::new(StopToken::new(&CANCEL, None), SCAN)
+}
+
 fn run(root: &Path, returned: &[Observation], pages: &[String]) -> Option<String> {
     prepare_with(root, returned, pages, &AtomicBool::new(false))
 }
@@ -70,7 +75,7 @@ fn run(root: &Path, returned: &[Observation], pages: &[String]) -> Option<String
 fn root_of(svg: &str) -> Option<Root> {
     let cancel = AtomicBool::new(false);
     let scan = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
-    svg_root(&mask(svg, false), 1, &scan)
+    svg_root(&mask(svg, false)?, 1, &scan)
 }
 
 fn embedded_expectation() -> String {
@@ -187,11 +192,11 @@ fn roots_attributes_and_children_are_parsed_structurally() {
     assert_eq!((bare.label, bare.title), (None, None));
     assert!(root_of("<svg role=\"img\" aria-label=\"never closed\n").is_none());
     assert!(root_of("<svg role=\"img\">\n<title>T</title>\n").is_none());
-    let found = embeds("See ![a b](x.svg \"title\") and <img alt=\"\" src=\"y.png\">.").unwrap();
+    let found = embeds("See ![a b](x.svg \"title\") and <img alt=\"\" src=\"y.png\">.", &budget()).unwrap();
     assert_eq!(found.len(), 2);
     assert_eq!((found[0].markdown, found[0].alt, found[0].src.as_str()), (true, Some(3), "x.svg"));
     assert_eq!((found[1].markdown, found[1].alt, found[1].src.as_str()), (false, None, "y.png"));
-    assert!(embeds("<img src=\"x.svg\" alt=\"unterminated").is_err());
+    assert!(embeds("<img src=\"x.svg\" alt=\"unterminated", &budget()).is_err());
 }
 
 #[test]
@@ -293,4 +298,103 @@ fn sources_have_no_evaluation_repository_literals() {
             assert!(!source.contains(word.as_str()), "{word}");
         }
     }
+}
+
+// Re-review item 1: code spans of any backtick count, unmatched spans and inert containers are
+// not rendered markup.
+#[test]
+fn inert_markup_is_never_an_image() {
+    for page in [
+        "# Guide\n\nUse ``![example](images/chart.svg)`` in pages.\n",
+        "# Guide\n\nAn unmatched `` tick and ![x](images/chart.svg) here.\n",
+        "# Guide\n\n````markdown\n```\n![x](images/chart.svg)\n````\n",
+    ] {
+        let tree = worktree();
+        put(tree.path(), PAGE, page);
+        assert!(run(tree.path(), &[whole(PAGE, page)], &[]).is_none(), "{page}");
+    }
+    let tree = worktree();
+    let html = "<template>\n<img src=\"images/chart.svg\" alt=\"Example\">\n</template>\n<p>Text</p>\n";
+    put(tree.path(), "docs/page.html", html);
+    assert!(run(tree.path(), &[whole("docs/page.html", html)], &[]).is_none());
+}
+
+// Re-review item 2: a hidden image or SVG never receives an accessible-name statement.
+#[test]
+fn hidden_elements_get_no_name() {
+    let tree = worktree();
+    let hidden = svg_source(LABEL).replace("role=\"img\"", "role=\"img\" aria-hidden=\"true\"");
+    let html = format!("<html><body>\n{hidden}</body></html>\n");
+    put(tree.path(), INLINE, &html);
+    assert!(run(tree.path(), &[whole(INLINE, &html)], &[]).is_none());
+    for tag in ["<img hidden src=\"images/chart.svg\" alt=\"Costs\">", "<img src=\"images/chart.svg\" alt=\"Costs\" style=\"display: none\">"] {
+        let html = format!("<p>\n{tag}\n</p>\n");
+        put(tree.path(), "docs/page.html", &html);
+        assert!(run(tree.path(), &[whole("docs/page.html", &html)], &[]).is_none(), "{tag}");
+    }
+}
+
+// Re-review item 3: a base URL or image selection refuses before an SVG is bound.
+#[test]
+fn base_urls_and_image_selection_refuse() {
+    let tree = worktree();
+    for html in [
+        "<head><base href=\"variants/\"></head>\n<img src=\"images/chart.svg\" alt=\"Costs\">\n",
+        "<p>\n<img src=\"images/chart.svg\" srcset=\"images/other.svg 2x\" alt=\"Costs\">\n</p>\n",
+        "<picture>\n<source srcset=\"images/other.svg\">\n<img src=\"images/chart.svg\" alt=\"Costs\">\n</picture>\n",
+    ] {
+        put(tree.path(), "docs/page.html", html);
+        assert!(run(tree.path(), &[whole("docs/page.html", html)], &[]).is_none(), "{html}");
+    }
+}
+
+// Re-review item 4: only a closed role set is rendered.
+#[test]
+fn only_known_roles_are_rendered() {
+    let tree = worktree();
+    put(tree.path(), SVG, &svg_source(LABEL).replace("role=\"img\"", "role=\"internalReviewAlias\""));
+    assert!(run(tree.path(), &[observed(PAGE, &page_source(ALT), 1, 5)], &[]).is_none());
+    put(tree.path(), SVG, &svg_source(LABEL).replace("role=\"img\"", "role=\"presentation\""));
+    assert!(run(tree.path(), &[observed(PAGE, &page_source(ALT), 1, 5)], &[]).is_none());
+    put(tree.path(), SVG, &svg_source(LABEL).replace("role=\"img\"", "role=\"graphics-document\""));
+    let got = run(tree.path(), &[observed(PAGE, &page_source(ALT), 1, 5)], &[]).unwrap();
+    assert!(got.contains("has role graphics-document,"), "{got}");
+}
+
+// Re-review item 5: page scans stop at the first match over the bound, in linear time.
+#[test]
+fn page_scans_stop_at_their_bound() {
+    let scan = budget();
+    let many: String = (0..2000).map(|n| format!("![{n}](x{n}.svg)\n")).collect();
+    let started = std::time::Instant::now();
+    assert!(embeds(&many, &scan).is_err());
+    let svgs = "<svg></svg>\n".repeat(2000);
+    assert!(inline_roots(&svgs, &scan).is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+    let tree = worktree();
+    put(tree.path(), PAGE, &many);
+    assert!(run(tree.path(), &[whole(PAGE, &many)], &[]).is_none());
+}
+
+// Re-review item 6: an incomplete index reply refuses.
+#[test]
+fn incomplete_search_replies_refuse() {
+    let results = json!([{ "path": "docs/a.md" }, { "path": "docs/b.html" }]);
+    assert_eq!(indexed_pages(&json!({ "results": results, "total": 2, "dropped": 0 }), SVG).unwrap(), ["docs/a.md", "docs/b.html"]);
+    for reply in [
+        json!({ "results": results, "total": 7, "dropped": 0 }),
+        json!({ "results": results, "total": 2, "dropped": 1 }),
+        json!({ "results": results, "total": 2, "dropped": 0, "limit_reached": "time" }),
+    ] {
+        assert!(indexed_pages(&reply, SVG).is_none(), "{reply}");
+    }
+}
+
+// The dispatcher holds only a box, so this case cannot grow the shared future.
+#[test]
+fn n39_keeps_its_hook_future_out_of_the_shared_stack_frame() {
+    fn inline_bytes<F: std::future::Future>(_: impl FnOnce(&'static Context<'static>) -> F) -> usize {
+        std::mem::size_of::<F>()
+    }
+    assert_eq!(inline_bytes(|cx| after_read(cx, "", "", &[], Instant::now())), std::mem::size_of::<usize>());
 }

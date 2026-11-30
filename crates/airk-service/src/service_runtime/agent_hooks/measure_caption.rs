@@ -911,7 +911,7 @@ fn render(
 
 /// Whether a find reply listed every match: nothing dropped, no limit reached, and the total
 /// equal to the results returned.
-fn complete_reply(reply: &Value) -> bool {
+pub(super) fn complete_reply(reply: &Value) -> bool {
     let results = reply.get("results").and_then(Value::as_array).map_or(0, Vec::len);
     reply.get("dropped").and_then(Value::as_u64) == Some(0)
         && reply.get("limit_reached").is_none_or(Value::is_null)
