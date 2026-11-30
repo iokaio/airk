@@ -2092,3 +2092,4 @@ C2 and C3 are migrated.
 - **N2 review: accept with follow-ups** (Claude3). Claude3 is idle.
 - **N2 review: accept with follow-ups** (Claude3). N2's status row is added to the coverage register (it was missing).
 - **N35 and N29 narrow passes** (Codex2, native 31/31): `676303ad` (M43b) and `649c2b6c` (M15b). Both close complete with exceptions. **N7 F1** `43ecbb89` is M50b. Codex2 now reviews N4.
+- **units flake fixed** (`d028375c`, Claude; test-only). Cause: a fixed 50 ms window between `generated::run`'s 150 ms deadline and `FALLBACK_RESERVE`. Reproduced 13 of 60 times under 128 CPU-bound jobs; after the fix (paused clock, event waits, a 10 s real-time bound), 200 of 200. Train input F1. The airkctl probe-timing flake is with Codex3.
