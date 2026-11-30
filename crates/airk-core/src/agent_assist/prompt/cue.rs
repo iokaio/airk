@@ -33,8 +33,13 @@ fn negated(word: &str) -> bool {
 /// Verbs are individual words and object cues may be contiguous phrases. The first coordination,
 /// modifier or opaque span ends the object phrase. Negation anywhere in the clause refuses it.
 pub(super) fn has_request_cue(prompt: &str, verbs: &[&str], cues: &[&str]) -> bool {
+    RequestView::new(prompt).is_some_and(|view| has_request_cue_in_view(view.keywords(), verbs, cues))
+}
+
+/// Check an already classified request view without starting another detector pass.
+pub(super) fn has_request_cue_in_view(keywords: &str, verbs: &[&str], cues: &[&str]) -> bool {
     let cues: Vec<_> = cues.iter().map(|cue| normalize(cue)).collect();
-    has_request_cue_matching(prompt, verbs, |_, object| {
+    match_request_cue(keywords, verbs, |_, object| {
         cues.iter().any(|cue| {
             let cue: Vec<_> = words(cue).collect();
             !cue.is_empty() && object.windows(cue.len()).any(|part| part == cue)
@@ -51,7 +56,15 @@ pub(super) fn has_request_cue_matching(
     let Some(view) = RequestView::new(prompt) else {
         return false;
     };
-    let keywords = normalize(view.keywords());
+    match_request_cue(view.keywords(), verbs, accept)
+}
+
+fn match_request_cue(
+    keywords: &str,
+    verbs: &[&str],
+    accept: impl Fn(&str, &[&str]) -> bool,
+) -> bool {
+    let keywords = normalize(keywords);
     let verbs: Vec<_> = verbs.iter().map(|verb| normalize(verb)).collect();
     for clause in keywords.split(';').flat_map(sentences) {
         let tokens: Vec<_> = words(clause).collect();

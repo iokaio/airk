@@ -5,6 +5,7 @@ use airk_core::agent_assist::{
         HookClient, PromptDetector, extract_prompt, extract_prompt_with_detectors, line_sha256,
     },
     session::{Policy, PromptFinish, PromptUpdate, TaskBoundary, TaskInstall},
+    tools::FindReply,
 };
 use std::fs;
 
@@ -252,6 +253,16 @@ fn repro_request_and_permit_require_direct_opt_in_and_current_root() {
 }
 
 #[test]
+fn reproduction_selector_must_be_a_live_issue_or_literal_operand() {
+    let lines = [1, 2, 3, 4, 5].into_iter().collect();
+    with_scan(|scan| {
+        assert!(document_selector("<!-- Output was \x60Garden.Record[]\x60 (#27). -->\n", &lines, "Garden.Record[]", scan).is_none());
+        assert!(document_selector("~~~\nFailure #27\n~~~\n", &lines, "Issue27", scan).is_none());
+        assert_eq!(document_selector(ISSUE, &lines, "Garden.Record[]", scan).as_deref(), Some("Issue27"));
+    });
+}
+
+#[test]
 fn repro_refuses_stale_unmatched_and_over_bound_evidence() {
     let repo = fixture();
     let read = observed(TEST, SOURCE, 5, 16);
@@ -313,11 +324,12 @@ fn incomplete_search_cannot_nominate_a_unique_test() {
             "type": "text",
             "text": serde_json::to_string(reply).unwrap()
         }]});
-        candidates(
+        with_scan(|scan| candidates(
             &ControlResponse::ToolResult { result },
             Search::Test,
             "Issue27",
-        )
+            scan,
+        ))
     };
     assert_eq!(paths(&good).unwrap(), [TEST]);
     for reply in [
@@ -439,17 +451,41 @@ fn repro_keeps_credentials_and_unnecessary_command_values_out_of_output() {
 }
 
 #[test]
-fn repro_contains_no_evaluation_repository_literals() {
-    for module in [
-        include_str!("../repro.rs"),
-        include_str!("source.rs"),
-        include_str!("environment.rs"),
-    ] {
-        let lower = module.to_ascii_lowercase();
-        for forbidden in ["munarium", "askthefiles", "servicewire"] {
-            assert!(!lower.contains(forbidden), "evaluation repository literal");
-        }
-    }
+fn hidden_issue_operands_do_not_nominate_a_recipe() {
+    let seen = BTreeSet::from([1, 2]);
+    with_scan(|scan| {
+        let hidden = "Report <!-- `Garden.Record[]` #27 -->\n<pre>#27</pre>";
+        assert_eq!(document_selector(hidden, &seen, "Garden.Record[]", scan), None);
+        assert_eq!(document_selector(hidden, &seen, "Issue27", scan), None);
+        let split = "Report `Garden.Record[]` <!-- hidden --> (#27).\n";
+        assert_eq!(document_selector(split, &seen, "Garden.Record[]", scan), None);
+        let live = "Report `Garden.Record[]` (#27).\n";
+        assert_eq!(
+            document_selector(live, &seen, "Garden.Record[]", scan).as_deref(),
+            Some("Issue27"),
+        );
+    });
+}
+
+#[test]
+fn a_workflow_comment_or_unrelated_key_cannot_supply_a_runner_or_command() {
+    let repo = fixture();
+    let read = observed(TEST, SOURCE, 5, 16);
+    let body = concat!(
+        "jobs:\n",
+        "  verify:\n",
+        "    # runs-on: ubuntu-latest\n",
+        "    steps:\n",
+        "    - name: Check\n",
+        "      # run: dotnet test src/tests/Garden/Garden.csproj -f net10.0\n",
+        "      with:\n",
+        "        run: dotnet test src/tests/Garden/Garden.csproj -f net10.0\n",
+    );
+    write(repo.path(), CI, body);
+    let answer = resolve(repo.path(), &read, "Issue27", None, &[CI]).unwrap();
+    assert!(!answer.contains("CI command at"), "{answer}");
+    assert!(!answer.contains("ubuntu-latest"), "{answer}");
+    assert!(answer.contains("No attributable execution in this session."), "{answer}");
 }
 
 #[test]

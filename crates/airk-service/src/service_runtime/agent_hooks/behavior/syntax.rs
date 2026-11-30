@@ -171,6 +171,14 @@ pub(in crate::service_runtime::agent_hooks) fn lex_projected<'a>(
     Some(tokens)
 }
 
+pub(in crate::service_runtime::agent_hooks) fn lex_budgeted<'a>(
+    source: &'a str,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<Token<'a>>> {
+    scan.charge_bytes(source.len()).ok()?;
+    lex_checked(source, scan.token().flag(), Some(scan))
+}
+
 fn lex_checked<'a>(
     source: &'a str,
     cancel: &AtomicBool,

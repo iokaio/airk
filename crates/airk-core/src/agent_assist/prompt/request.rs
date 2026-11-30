@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 use super::{
-    MAX_PROMPT_BYTES, MAX_PROMPT_NAME_BYTES, quoted_spans, secret_marker, sentences,
-    valid_history_path, valid_release_tag, version_tag,
+    MAX_PROMPT_BYTES, MAX_PROMPT_NAME_BYTES, cue::has_request_cue_in_view, quoted_spans,
+    secret_marker, sentences, valid_history_path, valid_release_tag, version_tag,
 };
 use std::collections::BTreeSet;
 
@@ -27,15 +27,22 @@ impl RequestView {
             keywords: String::with_capacity(prompt.len()),
             selectors: String::with_capacity(prompt.len()),
             definition: String::with_capacity(prompt.len()),
-            reproduction: reproduction_request(&clauses),
+            reproduction: None,
         };
-        for clause in clauses {
+        for &clause in &clauses {
             if reported(clause) {
                 view.push_opaque();
                 view.push_literal(clause_boundary(clause));
             } else {
                 view.push_clause(clause);
             }
+        }
+        if has_request_cue_in_view(
+            view.keywords(),
+            &["write", "draft"],
+            &["reproduction steps", "steps"],
+        ) {
+            view.reproduction = reproduction_request(&clauses);
         }
         Some(view)
     }
@@ -226,7 +233,8 @@ fn reproduction_request(clauses: &[&str]) -> Option<String> {
         }
         [context, action] => {
             let action = action.trim_end_matches(['.', '!', '?']).to_ascii_lowercase();
-            if !matches!(action.as_str(), "write steps to reproduce it" | "write steps someone else can follow to reproduce it" | "write reproduction steps") {
+            if !matches!(action.as_str(), "write steps to reproduce it" | "write steps someone else can follow to reproduce it" | "write reproduction steps")
+            {
                 return None;
             }
             let lower = context.to_ascii_lowercase();

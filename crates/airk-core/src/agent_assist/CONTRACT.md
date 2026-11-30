@@ -2400,7 +2400,9 @@ assertions, bounded setup tokens, guard declarations and one adjacent project
 manifest. String literal sites omit their values. Two bounded index searches
 can nominate one test file and up to three workflow paths. A saturated,
 unindexed, dropped, limited or internally inconsistent search declines the
-recipe. Literal CI command sites must name the verified project
+recipe. Phase 6C validates the scoped find payload separately from transport
+metadata and uses live source spans, typed issue operands, and typed project
+and workflow values. Literal CI command sites must name the verified project
 or Cargo target. Conditional workflows, matrix exclusions and commands with
 filters or other unsupported arguments supply no CI citation. The hook reports
 the declared recipe. It neither runs the commands nor infers the reporter's

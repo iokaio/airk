@@ -14,6 +14,8 @@ use super::{
         CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
     },
     revision_history::resolution_deadline,
+    search::{SearchCompleteness, classify, decode_reply},
+    text::{OperandKind, StatementKind, TextFormat, statement_lines},
     tool_reply,
 };
 use airk_core::{
@@ -21,7 +23,7 @@ use airk_core::{
         hook::Observation,
         receipt::TestOutcome,
         session::{SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
-        tools::{FIND_SCHEMA, FindKind, FindReply, Outcome},
+        tools::{FIND_SCHEMA, FindKind, Outcome},
         valid_history_path,
     },
     identity::framed_digest,
@@ -72,7 +74,12 @@ impl Search {
     }
 }
 
-fn candidates(reply: &ControlResponse, search: Search, query: &str) -> Option<Vec<String>> {
+fn candidates(
+    reply: &ControlResponse,
+    search: Search,
+    query: &str,
+    budget: &ScanBudget<'_>,
+) -> Option<Vec<String>> {
     let ControlResponse::ToolResult { result } = reply else {
         return None;
     };
@@ -84,46 +91,41 @@ fn candidates(reply: &ControlResponse, search: Search, query: &str) -> Option<Ve
     if raw.len() > MAX_REPLY_BYTES {
         return None;
     }
-    let reply: FindReply = serde_json::from_value(tool_reply(reply, FIND_SCHEMA)?).ok()?;
+    budget.charge_bytes(raw.len()).ok()?;
+    let reply = decode_reply(tool_reply(reply, FIND_SCHEMA)?)?;
     let indexed = match reply.outcome {
         Outcome::Found => !reply.results.is_empty(),
         Outcome::NothingFound => reply.results.is_empty(),
         Outcome::NotIndexed => false,
     };
-    if !indexed
-        || reply.query != query
-        || reply.kind != Some(FindKind::Text)
-        || reply.results.len() >= MAX_RESULTS
-        || reply.dropped != 0
-        || reply.limit_reached.is_some()
-        || reply.total != reply.results.len()
-    {
+    if !indexed || reply.query != query || reply.kind != Some(FindKind::Text) {
         return None;
     }
-    let paths: BTreeSet<_> = reply
-        .results
-        .into_iter()
-        .map(|row| row.path)
-        .filter(|path| search.accepts(path))
-        .collect();
+    let SearchCompleteness::Complete(page) = classify(&reply, MAX_RESULTS) else {
+        return None;
+    };
     let cap = match search {
         Search::Test => 1,
         Search::Workflow => MAX_WORKFLOWS,
     };
-    (paths.len() <= cap).then(|| paths.into_iter().collect())
+    let mut paths = BTreeSet::new();
+    for item in budget.iter(&page.reply().results) {
+        let path = &item.ok()?.path;
+        if search.accepts(path) && !paths.contains(path) {
+            if paths.len() == cap {
+                return None;
+            }
+            paths.insert(path.clone());
+        }
+    }
+    budget.iter(paths).collect::<Result<Vec<_>, _>>().ok()
 }
 
-fn issue_on(line: &str) -> impl Iterator<Item = &str> {
-    line.match_indices('#').filter_map(|(at, _)| {
-        let tail = &line[at + 1..];
-        let count = tail.bytes().take_while(u8::is_ascii_digit).count();
-        ((1..=9).contains(&count)
-            && tail
-                .as_bytes()
-                .get(count)
-                .is_none_or(|byte| !byte.is_ascii_alphanumeric()))
+fn issue_after(tail: &str) -> Option<&str> {
+    let count = tail.bytes().take(10).take_while(u8::is_ascii_digit).count();
+    ((1..=9).contains(&count)
+        && tail.as_bytes().get(count).is_none_or(|byte| !byte.is_ascii_alphanumeric()))
         .then(|| &tail[..count])
-    })
 }
 
 fn document_selector(
@@ -133,38 +135,48 @@ fn document_selector(
     scan: &ScanBudget<'_>,
 ) -> Option<String> {
     let requested = source::issue_number(selector);
+    let statements = statement_lines(text.as_bytes(), TextFormat::MarkdownProse, scan).ok()?;
     let mut matching = false;
     let mut issue = None;
-    for row in scan.iter(text.lines().enumerate()) {
-        let (offset, line) = row.ok()?;
-        if !seen.contains(&(offset as u32 + 1)) {
+    for item in scan.iter(statements) {
+        let row = item.ok()?;
+        let number = u32::try_from(row.line).ok()?;
+        let Some(visible) = row.contiguous_text().filter(|_| seen.contains(&number)) else {
             continue;
+        };
+        let mut selected = false;
+        let mut on_line = BTreeSet::new();
+        for part in scan.iter(&row.parts) {
+            let part = part.ok()?;
+            let body = visible.get(part.view.clone())?;
+            match part.kind {
+                StatementKind::Operand(OperandKind::InlineCode) => selected |= body == selector,
+                StatementKind::Live => {
+                    for hash in scan.iter(body.match_indices('#')) {
+                        let (at, _) = hash.ok()?;
+                        if let Some(found) = issue_after(&body[at + 1..]) {
+                            if on_line.len() >= 8 && !on_line.contains(found) {
+                                return None;
+                            }
+                            on_line.insert(found);
+                        }
+                    }
+                }
+                _ => {}
+            }
         }
-        if requested.map_or_else(
-            || has_exact_literal(line, selector),
-            |id| issue_on(line).any(|v| v == id),
-        ) {
+        if requested.map_or(selected, |id| on_line.contains(id)) {
             matching = true;
-            for found in scan.iter(issue_on(line)) {
+            for found in scan.iter(on_line) {
                 let found = found.ok()?;
-                if issue.replace(found).is_some_and(|old| old != found) {
+                let id = found.to_owned();
+                if issue.replace(id.clone()).is_some_and(|old| old != id) {
                     return None;
                 }
             }
         }
     }
     matching.then(|| issue.map_or_else(|| selector.to_owned(), |id| format!("Issue{id}")))
-}
-
-fn has_exact_literal(line: &str, selector: &str) -> bool {
-    let mut parts = line.split('\x60');
-    parts.next();
-    while let (Some(literal), Some(_)) = (parts.next(), parts.next()) {
-        if literal == selector {
-            return true;
-        }
-    }
-    false
 }
 
 fn request<'a>(
@@ -358,7 +370,7 @@ fn prepare(
 ) -> Option<(VerifiedFact, Delivery)> {
     let mut evidence = Evidence::open(root, scan.token(), FILE_LIMITS).ok()?;
     let text = load(&mut evidence, &anchor.path, scan)?;
-    let seen = generated::observed_lines(&text, std::slice::from_ref(anchor))?;
+    let seen = generated::observed_lines_bounded(&text, std::slice::from_ref(anchor), scan)?;
     let (path, source, selector, seen) = if anchor.path.ends_with(".md") {
         let selector = document_selector(&text, &seen, selector, scan)?;
         let only = paths.test.as_ref()?;
@@ -427,14 +439,8 @@ async fn search(
         arguments["path"] = ".github/workflows/".into();
     }
     let call = open_call(index, "airk_find_code", arguments.as_object()?.clone());
-    candidates(
-        &work
-            .search(Box::pin(open_reads::response(cx.state, call)))
-            .await
-            .ok()?,
-        mode,
-        query,
-    )
+    let reply = work.search(Box::pin(open_reads::response(cx.state, call))).await.ok()?;
+    candidates(&reply, mode, query, &work.foreground_budget(SCAN_LIMITS))
 }
 
 pub(super) async fn after_read(

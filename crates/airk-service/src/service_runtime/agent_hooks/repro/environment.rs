@@ -3,6 +3,8 @@
 
 use super::source::safe_token;
 use super::{Evidence, ScanBudget, load, receipts::ReproTest};
+use super::super::text::{DataKey, TextFormat, XmlElementSpan, XmlSegment, structural_spans};
+use std::collections::BTreeMap;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Os {
@@ -45,17 +47,19 @@ fn framework(value: &str) -> bool {
         })
 }
 
-fn group(line: &str) -> Option<Os> {
-    if line == "<PropertyGroup>" {
-        return Some(Os::Any);
+fn property_scope(group: &XmlElementSpan<'_>, scan: &ScanBudget<'_>) -> Option<Os> {
+    let condition = match group.attributes.as_slice() {
+        [] => return Some(Os::Any),
+        [attr] if attr.name == "Condition" => attr.text,
+        _ => return None,
+    };
+    let mut compact = String::new();
+    for ch in scan.iter(condition.chars()) {
+        let ch = ch.ok()?;
+        if !ch.is_ascii_whitespace() {
+            compact.push(ch);
+        }
     }
-    let condition = line
-        .strip_prefix("<PropertyGroup Condition=\"")?
-        .strip_suffix("\">")?;
-    let compact: String = condition
-        .chars()
-        .filter(|ch| !ch.is_ascii_whitespace())
-        .collect();
     if compact.eq_ignore_ascii_case("'$(OS)'=='Windows_NT'") {
         Some(Os::Windows)
     } else if compact.eq_ignore_ascii_case("'$(OS)'!='Windows_NT'") {
@@ -66,57 +70,76 @@ fn group(line: &str) -> Option<Os> {
 }
 
 fn target_frameworks(text: &str, scan: &ScanBudget<'_>) -> Option<Vec<Framework>> {
-    let mut groups = None;
-    let mut rows = Vec::<Framework>::new();
-    let mut comment = false;
-    for item in scan.iter(text.lines().enumerate()) {
-        let (offset, raw) = item.ok()?;
-        let line = raw.trim_start_matches('\u{feff}').trim();
-        if line.starts_with("<!--") {
-            comment = !line.ends_with("-->");
-            continue;
-        }
-        if comment {
-            comment = !line.ends_with("-->");
-            continue;
-        }
-        if line.starts_with("<PropertyGroup") {
-            if groups.is_some() {
-                return None;
-            }
-            groups = Some(group(line));
-        } else if line == "</PropertyGroup>" {
-            groups.take()?;
-        }
-        if !line.starts_with("<TargetFramework") {
-            continue;
-        }
-        let os = groups.flatten()?;
-        let values = line
-            .strip_prefix("<TargetFrameworks>")
-            .and_then(|tail| tail.strip_suffix("</TargetFrameworks>"))
-            .or_else(|| {
-                line.strip_prefix("<TargetFramework>")
-                    .and_then(|tail| tail.strip_suffix("</TargetFramework>"))
-            })?;
-        if line.starts_with("<TargetFramework>") && values.contains(';') {
+    let spans = structural_spans(text.as_bytes(), TextFormat::Xml, scan).ok()?;
+    let root = spans.elements.first()?;
+    if root.path.as_slice() != [XmlSegment { name: "Project", child: 0 }]
+        || root.value.is_some()
+    {
+        return None;
+    }
+    for attr in scan.iter(&root.attributes) {
+        let attr = attr.ok()?;
+        if !matches!(attr.name, "Sdk" | "ToolsVersion")
+            && !(attr.name == "xmlns" && attr.text == "http://schemas.microsoft.com/developer/msbuild/2003")
+        {
             return None;
         }
-        for name in values.split(';').map(str::trim) {
-            if rows.len() == 6
-                || !framework(name)
-                || rows.iter().any(|row| row.name == name && row.os == os)
-            {
+    }
+    let mut active_group = None;
+    let mut rows = Vec::<Framework>::new();
+    for element in scan.iter(spans.elements.iter().skip(1)) {
+        let element = element.ok()?;
+        let tag = element.path.last()?.name;
+        if matches!(tag, "EnableDefaultCompileItems" | "DefaultItemExcludes" | "Compile" | "Import") {
+            return None;
+        }
+        for attr in scan.iter(&element.attributes) {
+            if attr.ok()?.name == "xmlns" {
                 return None;
+            }
+        }
+        if element.path.len() == 2 {
+            active_group = (tag == "PropertyGroup").then_some(element);
+        }
+        if !matches!(tag, "TargetFramework" | "TargetFrameworks") {
+            continue;
+        }
+        let group = active_group?;
+        if element.path.len() != 3 || !element.path.starts_with(&group.path)
+            || !element.attributes.is_empty()
+        {
+            return None;
+        }
+        let os = property_scope(group, scan)?;
+        let value = element.value.as_ref()?;
+        if tag == "TargetFramework" && value.text.contains(';') {
+            return None;
+        }
+        for name in scan.iter(value.text.split(';').map(str::trim)) {
+            let name = name.ok()?;
+            if rows.len() == 6 || !framework(name) {
+                return None;
+            }
+            for prior in scan.iter(&rows) {
+                let prior = prior.ok()?;
+                if prior.name == name && prior.os == os {
+                    return None;
+                }
             }
             rows.push(Framework {
                 name: name.to_owned(),
-                line: offset as u32 + 1,
+                line: u32::try_from(value.line).ok()?,
                 os,
             });
         }
     }
-    (!rows.is_empty() && groups.is_none() && !comment).then_some(rows)
+    (!rows.is_empty()).then_some(rows)
+}
+
+fn toml_name(raw: &str) -> Option<&str> {
+    let quote = raw.chars().next().filter(|ch| matches!(ch, '\'' | '"'))?;
+    let word = raw.strip_prefix(quote)?.strip_suffix(quote)?;
+    safe_token(word, 64).then_some(word)
 }
 
 pub(super) fn project(
@@ -134,12 +157,6 @@ pub(super) fn project(
         }
         let path = format!("{parent}/{folder}.csproj");
         let text = load(evidence, &path, scan)?;
-        if text.contains("EnableDefaultCompileItems")
-            || text.contains("<Compile ")
-            || text.contains("<Import ")
-        {
-            return None;
-        }
         return Some(Project {
             frameworks: target_frameworks(&text, scan)?,
             path,
@@ -156,28 +173,36 @@ pub(super) fn project(
     }
     let path = format!("{folder}Cargo.toml");
     let text = load(evidence, &path, scan)?;
-    scan.charge_matches(1).ok()?;
-    let manifest = toml::from_str::<toml::Value>(&text).ok()?;
-    let package = manifest.get("package")?;
-    let package_name = package.get("name")?.as_str()?;
+    let spans = structural_spans(text.as_bytes(), TextFormat::Toml, scan).ok()?;
+    let mut package_name = None;
+    let mut lib_name = None;
+    for value in scan.iter(&spans.values) {
+        let value = value.ok()?;
+        match value.path.as_slice() {
+            [DataKey::Key(table), DataKey::Key(field)] if table == "package" && field == "name" => {
+                package_name = Some(toml_name(value.text)?);
+            }
+            [DataKey::Key(table), DataKey::Key(field)]
+                if table == "package" && field == "autotests" && !lib && value.text == "false" =>
+            {
+                return None;
+            }
+            [DataKey::Key(table), DataKey::Key(field)] if table == "lib" && lib => {
+                match field.as_str() {
+                    "path" => return None,
+                    "test" if value.text == "false" => return None,
+                    "name" => lib_name = Some(toml_name(value.text)?),
+                    _ => {}
+                }
+            }
+            [DataKey::Key(table), ..] if table == "test" && !lib => return None,
+            _ => {}
+        }
+    }
+    let package_name = package_name?;
     let target = if lib {
-        let library = manifest.get("lib");
-        if library.is_some_and(|lib| {
-            lib.get("path").is_some()
-                || lib.get("test").and_then(toml::Value::as_bool) == Some(false)
-        }) {
-            return None;
-        }
-        match library.and_then(|lib| lib.get("name")) {
-            Some(name) => name.as_str()?.to_owned(),
-            None => package_name.replace('-', "_"),
-        }
+        lib_name.map_or_else(|| package_name.replace('-', "_"), str::to_owned)
     } else {
-        if package.get("autotests").and_then(toml::Value::as_bool) == Some(false)
-            || manifest.get("test").is_some()
-        {
-            return None;
-        }
         leaf.strip_suffix(".rs")?.to_owned()
     };
     if !safe_token(package_name, 64)
@@ -236,20 +261,7 @@ fn ci_runners(run: Option<(&str, u32)>, matrix: Option<(&str, RunnerSites)>) -> 
     }
 }
 
-fn matrix_row(text: &str, line: u32) -> Option<(&str, RunnerSites)> {
-    let (key, items) = text.split_once(": [")?;
-    let mut entries = Vec::new();
-    for raw in items.strip_suffix(']')?.split(',') {
-        let name = raw.trim().trim_matches(['"', '\'']);
-        if entries.len() == 4 || !runner(name) {
-            return None;
-        }
-        entries.push((name.to_owned(), line));
-    }
-    (!entries.is_empty() && safe_token(key, 32)).then_some((key, entries))
-}
-
-fn target_match(words: &[&str], project: &Project, cwd: &str) -> bool {
+fn target_match(words: &[&str], project: &Project, cwd: &str, scan: &ScanBudget<'_>) -> bool {
     if let Some(test) = &project.cargo {
         let Some(mut args) = words.strip_prefix(&["cargo", "test"]) else {
             return false;
@@ -258,6 +270,9 @@ fn target_match(words: &[&str], project: &Project, cwd: &str) -> bool {
         let mut target = false;
         let mut manifest = None;
         loop {
+            if scan.charge_matches(1).is_err() {
+                return false;
+            }
             args = match args {
                 [] => break,
                 ["-p" | "--package", name, rest @ ..] if !package && *name == test.package => {
@@ -293,10 +308,14 @@ fn target_match(words: &[&str], project: &Project, cwd: &str) -> bool {
     let mut args = args;
     let mut selected_framework = false;
     loop {
+        if scan.charge_matches(1).is_err() {
+            return false;
+        }
         args = match args {
             [] => return true,
             ["-f" | "--framework", name, rest @ ..]
                 if !selected_framework
+                    && scan.charge_matches(project.frameworks.len()).is_ok()
                     && project.frameworks.iter().any(|item| item.name == *name) =>
             {
                 selected_framework = true;
@@ -324,56 +343,56 @@ fn project_path_matches(file: &str, cwd: &str, project: &str) -> bool {
     }
 }
 
+fn scalar(value: &str) -> Option<&str> {
+    let value = value.trim();
+    if let Some(quote @ ('"' | '\'')) = value.chars().next() {
+        let body = value.strip_prefix(quote)?.strip_suffix(quote)?;
+        (!body.contains([quote, '\\', '\r', '\n'])).then_some(body)
+    } else {
+        (!value.contains(['\r', '\n'])).then_some(value)
+    }
+}
+
 type CommandSite = (u32, Option<(String, u32)>);
 
 fn command_at(
-    lines: &[&str],
-    row: usize,
+    text: &str,
+    line: u32,
     project: &Project,
     cwd: &str,
     scan: &ScanBudget<'_>,
 ) -> Option<CommandSite> {
-    let line = lines[row];
-    let trimmed = line.trim_start();
-    let run = trimmed
-        .strip_prefix("- ")
-        .unwrap_or(trimmed)
-        .strip_prefix("run: ")?;
-    let indent = |text: &str| text.len() - text.trim_start().len();
-    let mut command = Vec::new();
-    if matches!(run, ">" | ">-" | ">+") {
-        for item in scan.iter(lines.iter().enumerate().skip(row + 1)) {
-            let (i, next) = item.ok()?;
-            if indent(next) <= indent(line) {
-                break;
-            }
-            if command.len() == 5 || next.trim().is_empty() {
-                return None;
-            }
-            command.push((i as u32 + 1, *next));
-        }
-    } else {
-        command.push((row as u32 + 1, run));
-    }
-    let (first, _) = command.first()?;
     let mut argv = Vec::new();
-    for (site, portion) in command.iter().copied() {
-        for word in scan.iter(portion.split_ascii_whitespace()) {
+    for row in scan.iter(text.lines().enumerate()) {
+        let (index, content) = row.ok()?;
+        let site = line.checked_add(u32::try_from(index).ok()?)?;
+        for word in scan.iter(content.split_ascii_whitespace()) {
+            let word = word.ok()?;
             if argv.len() == 48 {
                 return None;
             }
-            argv.push((word.ok()?, site));
+            argv.push((word, site));
         }
     }
-    let words: Vec<_> = argv.iter().map(|&(arg, _)| arg).collect();
-    if !target_match(&words, project, cwd) {
+    let words = scan.iter(argv.iter().map(|&(arg, _)| arg)).collect::<Result<Vec<_>, _>>().ok()?;
+    if !target_match(&words, project, cwd, scan) {
         return None;
     }
-    let found = argv.windows(2).find_map(|w| {
-        (matches!(w[0].0, "-f" | "--framework") && framework(w[1].0))
-            .then(|| (w[1].0.to_owned(), w[1].1))
-    });
-    Some((*first, found))
+    let mut found = None;
+    for window in scan.iter(argv.windows(2)) {
+        let window = window.ok()?;
+        if matches!(window[0].0, "-f" | "--framework") && framework(window[1].0) {
+            found = Some((window[1].0.to_owned(), window[1].1));
+            break;
+        }
+    }
+    Some((line, found))
+}
+
+#[derive(Default)]
+struct Job<'s> {
+    runner: Option<(&'s str, u32)>,
+    matrix: Option<(&'s str, RunnerSites)>,
 }
 
 pub(super) fn workflow(
@@ -381,110 +400,90 @@ pub(super) fn workflow(
     project: &Project,
     scan: &ScanBudget<'_>,
 ) -> Option<Vec<Command>> {
-    let lines = scan
-        .iter(text.lines())
-        .collect::<Result<Vec<_>, _>>()
-        .ok()?;
-    for raw in scan.iter(&lines) {
-        let line = raw.ok()?.trim_start();
-        let line = line.strip_prefix("- ").unwrap_or(line);
-        if let Some((key, _)) = line.split_once(':')
-            && matches!(
-                key.trim_matches([' ', '\x27', '\x22']),
-                "if" | "continue-on-error" | "exclude" | "include"
-            )
-        {
-            return Some(Vec::new());
-        }
-    }
-    let mut jobs = false;
-    let mut job = false;
-    let mut run = None;
-    let mut matrix = None;
-    let mut in_matrix = false;
-    let (mut defaults, mut default_run) = (false, false);
-    let (mut in_steps, mut step) = (false, false);
+    let spans = structural_spans(text.as_bytes(), TextFormat::YamlSequences, scan).ok()?;
+    let mut jobs = BTreeMap::<&str, Job<'_>>::new();
     let mut cwd = "";
-    let mut commands = Vec::new();
-    for item in scan.iter(lines.iter().enumerate()) {
-        let (row, raw) = item.ok()?;
-        let line = raw.trim();
-        if line.is_empty() || line.starts_with('#') {
-            continue;
-        }
-        let space = raw.len() - raw.trim_start().len();
-        if space == 0 {
-            jobs = line == "jobs:";
-            defaults = line == "defaults:";
-            default_run = false;
-            job = false;
-        }
-        if !jobs {
-            if defaults && space == 2 {
-                default_run = line == "run:";
-            }
-            if defaults
-                && default_run
-                && space == 4
-                && let Some(path) = line.strip_prefix("working-directory: ")
+    for item in scan.iter(spans.values.iter().chain(&spans.folded)) {
+        let value = item.ok()?;
+        let path = value.path.as_slice();
+        for key in scan.iter(path.iter().skip(2)) {
+            if let DataKey::Key(key) = key.ok()?
+                && matches!(key.as_str(), "if" | "continue-on-error" | "include" | "exclude")
             {
-                let path = path.strip_prefix("./").unwrap_or(path);
-                if !cwd.is_empty()
-                    || !path
-                        .split('/')
-                        .all(|part| safe_token(part, 64) && !matches!(part, "." | ".."))
-                {
+                return Some(Vec::new());
+            }
+        }
+        if let [DataKey::Key(defaults), DataKey::Key(run), DataKey::Key(key)] = path
+            && defaults == "defaults" && run == "run" && key == "working-directory"
+        {
+            let directory = scalar(value.text)?;
+            cwd = directory.strip_prefix("./").unwrap_or(directory);
+            for part in scan.iter(cwd.split('/')) {
+                let part = part.ok()?;
+                if !safe_token(part, 64) || matches!(part, "." | "..") {
                     return None;
                 }
-                cwd = path;
             }
+        }
+        let [DataKey::Key(root), DataKey::Key(job), tail @ ..] = path else { continue };
+        if root != "jobs" {
             continue;
         }
-        if space == 2 && line.ends_with(':') {
-            job = true;
-            run = None;
-            matrix = None;
-            in_matrix = false;
-            in_steps = false;
-            step = false;
+        for key in scan.iter(tail) {
+            if let DataKey::Key(key) = key.ok()? && key == "working-directory" {
+                return Some(Vec::new());
+            }
         }
-        if !job {
+        if jobs.len() == 16 && !jobs.contains_key(job.as_str()) {
+            return None;
+        }
+        let job = jobs.entry(job.as_str()).or_default();
+        let site = u32::try_from(value.line).ok()?;
+        match tail {
+            [DataKey::Key(key)] if key == "runs-on" => {
+                job.runner = Some((scalar(value.text)?, site));
+            }
+            [DataKey::Key(strategy), DataKey::Key(matrix), DataKey::Key(key), DataKey::Index(index)]
+                if strategy == "strategy" && matrix == "matrix" =>
+            {
+                let (prior, entries) = job.matrix.get_or_insert_with(|| (key.as_str(), Vec::new()));
+                let label = scalar(value.text)?;
+                if *prior != key.as_str() || entries.len() != *index || entries.len() == 4 || !runner(label) {
+                    return Some(Vec::new());
+                }
+                entries.push((label.to_owned(), site));
+            }
+            _ => {}
+        }
+    }
+    let mut commands = Vec::new();
+    for item in scan.iter(
+        spans.values.iter().map(|value| (false, value))
+            .chain(spans.folded.iter().map(|value| (true, value))),
+    ) {
+        let (folded, value) = item.ok()?;
+        let [DataKey::Key(root), DataKey::Key(job), DataKey::Key(steps), DataKey::Index(_), DataKey::Key(run)] =
+            value.path.as_slice()
+        else {
+            continue;
+        };
+        if root != "jobs" || steps != "steps" || run != "run" {
             continue;
         }
-        if line.starts_with("working-directory:") {
-            // Local overrides need a full workflow evaluator to resolve.
-            return Some(Vec::new());
-        }
-        if space == 4 {
-            if line == "steps:" {
-                in_steps = true;
-            } else if line.starts_with("- ") {
-                step = in_steps;
-            } else {
-                in_steps = false;
-                step = false;
-            }
-            if let Some(label) = line.strip_prefix("runs-on: ") {
-                run = Some((label.trim_matches(['"', '\'']), row as u32 + 1));
-            }
-            in_matrix = false;
-        } else if space == 6 {
-            in_matrix = line == "matrix:";
-        } else if space == 8 && in_matrix && matrix.is_none() {
-            matrix = matrix_row(line, row as u32 + 1);
-        }
-        let step_run =
-            in_steps && step && (space == 4 && line.starts_with("- run: ") || space == 6);
-        if step_run && let Some((line, framework)) = command_at(&lines, row, project, cwd, scan) {
+        let command = if folded { value.text } else { scalar(value.text)? };
+        if let Some((line, framework)) = command_at(command, u32::try_from(value.line).ok()?, project, cwd, scan) {
             if commands.len() == 6 {
                 return None;
             }
+            let job = jobs.get(job.as_str())?;
             commands.push(Command {
                 line,
                 framework,
-                runners: ci_runners(run, matrix.clone()),
+                runners: ci_runners(job.runner, job.matrix.clone()),
             });
         }
     }
+    scan.checkpoint().ok()?;
+    commands.sort_by_key(|command| command.line);
     Some(commands)
 }
