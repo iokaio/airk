@@ -15,17 +15,18 @@
 //! - **unclassified references**: unnegated lines naming both requested versions with rollback
 //!   or replacement wording, or with failure wording. They are references, not findings.
 //!
-//! Only visible prose is evidence: front matter, fenced code (closed only by its own character
-//! and at least its length, indented at most three spaces), indented code, block quotes, inline
-//! code spans and HTML comments are dropped. Unclosed or TOML front matter, markup that hides
-//! text, an overlong line, or a version that shares a requested major but not its numbers (an
-//! older or other release line) refuses the document. Every line, version token and table row is
+//! Only visible prose is evidence, read through the shared structural reader (A68): front matter,
+//! fences, indented code, block quotes, inline code, HTML comments and hidden markup are not
+//! statements. A line split by a hidden gap, TOML front matter, a reader error, an overlong line,
+//! or a version that shares a requested major but not its numbers (an older or other release line)
+//! refuses the document. Every line, version token and table row is
 //! charged to the scan budget, which also checks cancellation. The fact reports what the document
 //! says, never that the code behaves that way, and it quotes no prose.
 
 use super::budget::{Resolution, ScanBudget, ScanLimits};
 use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::evidence::{Evidence, ReadLimits};
+use super::text::{OperandKind, TextFormat, structural_spans};
 use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token};
 use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated};
 use airk_core::agent_assist::session::{TaskKind, TaskPayload};
@@ -37,8 +38,8 @@ use tokio::time::Instant;
 
 /// Cited lines per statement kind; more refuses rather than truncates.
 const MAX_CITED: usize = 6;
-/// A longer line refuses the document.
-const MAX_LINE: usize = 16 * 1024;
+/// A longer line refuses the document: the shared reader's physical-line limit.
+const MAX_LINE: usize = 1024;
 const READ_LIMITS: ReadLimits = ReadLimits { files: 1, file_bytes: MAX_DOC_BYTES, total_bytes: MAX_DOC_BYTES };
 const SCAN: ScanLimits = ScanLimits { matches: 256 * 1024, bytes: 3 * MAX_DOC_BYTES as usize };
 
@@ -138,126 +139,96 @@ fn named(tokens: &[Vec<String>], requested: &[Vec<&str>; 2]) -> Option<[bool; 2]
     Some(hit)
 }
 
-/// Leading indentation in columns, a tab counting four.
-fn indent(line: &str) -> usize {
-    line.chars().take_while(|c| matches!(c, ' ' | '\t')).map(|c| if c == '\t' { 4 } else { 1 }).sum()
-}
-
-/// The fence a line opens or closes: its character and length, indented at most three columns.
-fn fence_of(line: &str) -> Option<(char, usize)> {
-    if indent(line) > 3 {
-        return None;
-    }
-    let trimmed = line.trim_start();
-    let first = trimmed.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let count = trimmed.chars().take_while(|c| *c == first).count();
-    (count >= 3).then_some((first, count))
-}
-
-/// Lines of a closed YAML front-matter block at the top of the file; `None` when it is unclosed
-/// or in another format.
-fn front_matter(text: &str) -> Option<usize> {
-    let mut lines = text.lines();
-    let first = lines.next().map(|l| l.trim_start_matches('\u{feff}').trim_end());
-    match first {
-        Some("+++") => None,
-        Some("---") => lines.position(|l| matches!(l.trim_end(), "---" | "...")).map(|at| at + 2),
-        _ => Some(0),
-    }
-}
-
-/// Whether a line carries markup that hides it from a reader.
-fn hidden(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    ["aria-hidden", " hidden>", " hidden ", " hidden=", "display:none", "display: none"].iter().any(|cue| lower.contains(cue))
-}
-
-/// Text outside inline code spans: a run of backticks closes only at a run of the same length; an
-/// unmatched run is literal.
-fn without_code_spans(text: &str) -> String {
-    let mut out = String::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('`') {
-        out.push_str(&rest[..open]);
-        let run = rest[open..].chars().take_while(|c| *c == '`').count();
-        let after = &rest[open + run..];
-        let mut search = after;
-        let mut close = None;
-        while let Some(at) = search.find('`') {
-            let len = search[at..].chars().take_while(|c| *c == '`').count();
-            let offset = after.len() - search.len() + at;
-            if len == run {
-                close = Some(offset + len);
-                break;
-            }
-            search = &search[at + len..];
-        }
-        match close {
-            Some(end) => {
-                out.push(' ');
-                rest = &after[end..];
-            }
-            None => {
-                out.push_str(&rest[open..open + run]);
-                rest = after;
-            }
-        }
-    }
-    out.push_str(rest);
-    out
-}
-
-/// Visible Markdown prose: lines outside front matter, fences, indented code and block quotes,
-/// with HTML comments (which may span lines) and inline code spans removed. Every line is charged.
+/// Visible Markdown statements from the shared structural reader: each line's live prose in source
+/// order, with each live inline code operand kept in place as a blank (code is never a statement).
+/// Front matter, fences, indented code, block quotes, comments and hidden markup are not live. A
+/// line whose live parts are separated by anything but inline-code delimiters (a comment or hidden
+/// markup inside it) is not one statement, and neither is code that crosses lines: either refuses
+/// the document, as do TOML front matter, a reader error and a line over the limit. Every line,
+/// span and operand is charged.
 fn statement_lines(text: &str, budget: &ScanBudget<'_>) -> Option<Vec<(u32, String)>> {
-    let skip = front_matter(text)?;
-    let mut fence: Option<(char, usize)> = None;
-    let mut comment = false;
-    let mut out = Vec::new();
-    for (index, line) in text.lines().enumerate().skip(skip) {
-        budget.charge_matches(1).ok()?;
-        budget.charge_bytes(line.len()).ok()?;
-        if line.len() > MAX_LINE || hidden(line) {
+    let first = text.lines().next().map(|l| l.trim_start_matches('\u{feff}').trim_end());
+    let format = match first {
+        Some("+++") => return None,
+        Some("---") => TextFormat::YamlFrontMatter,
+        _ => TextFormat::Markdown,
+    };
+    let bytes = text.as_bytes();
+    let base = bytes.as_ptr() as usize;
+    let mut bounds = Vec::new();
+    for line in budget.iter(text.lines()) {
+        let line = line.ok()?;
+        if line.len() > MAX_LINE {
             return None;
         }
-        if !comment {
-            match (fence, fence_of(line)) {
-                (None, Some(open)) => {
-                    fence = Some(open);
-                    continue;
-                }
-                (Some((c, n)), Some((close, m))) if close == c && m >= n && line.trim().chars().all(|x| x == c) => {
-                    fence = None;
-                    continue;
-                }
-                (Some(_), _) => continue,
-                (None, None) => {}
+        let start = line.as_ptr() as usize - base;
+        bounds.push((start, start + line.len()));
+    }
+    let read = structural_spans(bytes, format, budget).ok()?;
+    // (start, end, line, inline code)
+    let mut pieces: Vec<(usize, usize, usize, bool)> = Vec::new();
+    for span in budget.iter(&read.live) {
+        let span = span.ok()?;
+        let start = span.text.as_ptr() as usize - base;
+        pieces.push((start, start + span.text.len(), span.line, false));
+    }
+    for operand in budget.iter(&read.operands) {
+        let operand = operand.ok()?;
+        if operand.kind == OperandKind::InlineCode {
+            if operand.text.contains('\n') {
+                return None;
             }
-            if indent(line) > 3 || line.trim_start().starts_with('>') {
-                continue;
-            }
+            let start = operand.text.as_ptr() as usize - base;
+            pieces.push((start, start + operand.text.len(), operand.line, true));
         }
-        let mut visible = String::new();
-        let mut rest = line;
-        loop {
-            if comment {
-                let Some(end) = rest.find("-->") else { break };
-                rest = &rest[end + 3..];
-                comment = false;
-            }
-            match rest.find("<!--") {
-                Some(open) => {
-                    visible.push_str(&rest[..open]);
-                    rest = &rest[open + 4..];
-                    comment = true;
+    }
+    // The sort is charged like one more pass over the pieces.
+    budget.charge_matches(pieces.len()).ok()?;
+    pieces.sort_unstable_by_key(|piece| piece.0);
+    let delimiters = |from: usize, to: usize| {
+        from <= to && bytes[from..to].iter().all(|&b| matches!(b, b'`' | b' ' | b'\t' | b'\r'))
+    };
+    let mut out: Vec<(u32, String)> = Vec::new();
+    let mut previous: Option<(usize, usize)> = None;
+    for piece in budget.iter(&pieces) {
+        let (start, end, line, code) = *piece.ok()?;
+        let (line_start, _) = *bounds.get(line.checked_sub(1)?)?;
+        let joined = match previous {
+            Some((last_line, last_end)) if last_line == line => {
+                if !delimiters(last_end, start) {
+                    return None;
                 }
-                None => {
-                    visible.push_str(rest);
-                    break;
-                }
+                true
             }
+            Some((last_line, last_end)) => {
+                // The previous line must end with nothing but delimiters after its last part.
+                let (_, before_end) = *bounds.get(last_line.checked_sub(1)?)?;
+                if !delimiters(last_end, before_end) {
+                    return None;
+                }
+                false
+            }
+            None => false,
+        };
+        if !joined {
+            if !delimiters(line_start, start) {
+                return None;
+            }
+            out.push((u32::try_from(line).ok()?, String::new()));
         }
-        out.push((index as u32 + 1, without_code_spans(&visible)));
+        let slot = &mut out.last_mut()?.1;
+        if code {
+            slot.push(' ');
+        } else {
+            slot.push_str(&text[start..end]);
+        }
+        previous = Some((line, end));
+    }
+    if let Some((last_line, last_end)) = previous {
+        let (_, line_end) = *bounds.get(last_line.checked_sub(1)?)?;
+        if !delimiters(last_end, line_end) {
+            return None;
+        }
     }
     Some(out)
 }

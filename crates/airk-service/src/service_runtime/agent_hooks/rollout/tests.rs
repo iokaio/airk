@@ -98,9 +98,15 @@ fn fenced_and_commented_order_lines_are_not_statements() {
     let nested = "````md\n```\nUpgrade the hosts first.\n````\nok\n";
     let lines = statement_lines(nested, &budget()).unwrap();
     assert_eq!(lines.iter().map(|(n, l)| (*n, l.as_str())).collect::<Vec<_>>(), [(5, "ok")]);
+    // A comment that splits a line's live parts means the line is not one statement: refuse.
     let spanning = "a <!-- open\nUpgrade the hosts first.\n--> b\n";
-    let lines: Vec<String> = statement_lines(spanning, &budget()).unwrap().into_iter().map(|(_, l)| l).collect();
-    assert_eq!(lines, ["a ", "", " b"]);
+    assert!(statement_lines(spanning, &budget()).is_none());
+    let inline = "Run in any order <!-- not --> today.\n";
+    assert!(statement_lines(inline, &budget()).is_none());
+    // Inline code stays in place as a blank and never ends the statement.
+    let code = "Upgrade in `any` order; see `7.0`.\n";
+    let lines = statement_lines(code, &budget()).unwrap();
+    assert_eq!(lines, [(1, "Upgrade in   order; see  .".to_owned())]);
 }
 
 #[test]

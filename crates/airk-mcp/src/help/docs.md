@@ -736,7 +736,7 @@ Each of these switches defaults off and enters the settings digest.
 
 ## settings-hook-review-facts
 title: Which review and documentation hook facts can I turn on?
-words: review facts, documentation facts, claim sources, fact check hook, term definitions, define term, proposal decisions, review proposal, prose invariants, edit prose, hooks.facts
+words: review facts, documentation facts, claim sources, fact check hook, term definitions, define term, proposal decisions, review proposal, prose invariants, edit prose, hooks.facts, rollout compatibility, rollout order, mixed version, hooks.facts.rolloutCompatibility
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.optionEvidence cites measurements, constraints and counterevidence for options named in a comparison request.
@@ -744,10 +744,11 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.termDefinitions. After a quoted-term request, a Markdown read lists definition sites with status markers.
 - hooks.facts.proposalDecisions. After an explicit proposal review request, a Markdown read cites up to six decisions with explicit status and exception markers. Ambiguous records stay unresolved.
 - hooks.facts.proseInvariants. After an explicit request to shorten or reword prose, reading a Markdown span lists, with path:line, its defined terms, exception clauses, placeholders and MUST/SHALL/SHOULD/MAY keywords, to keep when rewriting. A span without any gets nothing.
+- hooks.facts.rolloutCompatibility. After an explicit rollout or compatibility review naming two versions, reading a Markdown guide cites, by path:line, its rollout-order statements, a verified version pairing table, and lines naming both versions with rollback or failure wording as unclassified references. Negated, conflicting or other-version order statements get nothing. The code is not verified and no prose is quoted.
 
 ## settings-hook-change-review-facts
 title: Which change review hook facts can I turn on?
-words: change review, caller regressions, review change, audit requirement, requirement obligations, expectation sources, update expectation, hooks.facts, reverted change, finding review, rollout compatibility, rollout order, mixed version, hooks.facts.rolloutCompatibility
+words: change review, caller regressions, review change, audit requirement, requirement obligations, expectation sources, update expectation, hooks.facts, reverted change, finding review
 
 Each of these switches defaults off and enters the settings digest.
 - hooks.facts.callerRegressions. After a base/head review request, cite a changed conditional or constant and unchanged direct callers. Behavior is unobserved.
@@ -755,7 +756,6 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.expectationSources. After an explicit request to update a failing expectation, reading a Rust or C# test span with an assertion lists, with path:line, the function under test, independent Markdown, JSON or YAML sources holding the expected values, and same-source items. Generated or test files do not count. With none, it says so.
 - hooks.facts.revertedChange. After an explicit restore request naming a commit and a verified source read, show a proved revert, the remaining source hunk and visible prerequisites.
 - hooks.facts.findingReview. Re-review a named witness at two revisions and compare recorded runs on matching clean commits.
-- hooks.facts.rolloutCompatibility. After an explicit rollout or compatibility review naming two versions, reading a Markdown guide cites, by path:line, its rollout-order statements, a verified version pairing table, and lines naming both versions with rollback or failure wording as unclassified references. Negated, conflicting or other-version order statements get nothing. The code is not verified and no prose is quoted.
 
 ## settings-hook-evidence-facts
 title: Which evidence and measurement hook facts can I turn on?

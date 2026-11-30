@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 171 keys in 19 groups as of A72. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 172 keys in 19 groups as of A72. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -3103,8 +3103,8 @@ only a guarded, worktree-qualified fact for the same turn and task slot.
 
 `hooks.facts.rolloutCompatibility` is a repository and profile scoped switch,
 off by default, in the A14 digest. Appended after
-`hooks.facts.researchSources`, it changes the default digest to
-`78830f0dd6ccd07e`. The closed A14 prompt intent `review_rollout` needs a
+`hooks.facts.researchSources`, the switch made the default digest
+`594c4a5759f0fc3d` at integration. The closed A14 prompt intent `review_rollout` needs a
 request that names exactly two distinct dotted product versions (two or three
 numeric parts) and one direct sentence that opens with review, check, assess,
 audit or evaluate (after an optional please, can you or could you) and names
@@ -3184,6 +3184,19 @@ why those lines are unclassified. Two releases of one major (for example
 2.1.0 and 2.2.0) are recognized in the prompt but always refused by the
 reader. A dotted operand with no section word or unit beside it ("budget of
 4.0") is read as a version.
+
+Phase 6C (A68 primitives). Statements come from the shared structural reader
+(`structural_spans`): each line's live prose in source order, with live inline
+code kept in place as a blank. Front matter (YAML, read by the reader's
+front-matter format), fences, indented code, block quotes, comments and hidden
+markup are not statements, replacing the case's own lexer. A line whose live
+parts a hidden gap separates (a comment or hidden markup inside it), inline
+code that crosses lines, TOML front matter, a reader error or a line over the
+reader's 1 KiB limit refuses the document. Every line, span, operand and the
+piece sort are charged. The request detector keeps its own sentence rule: the
+shared same-clause cue ends the object phrase at "for", so it would no longer
+recognize the verbatim public request ("Review the wire-version negotiation
+change for rollout safety"), which is a recorded exception.
 
 ## Decision A68: evidence and claim guards for the Bearing harvest
 
