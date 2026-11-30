@@ -1622,3 +1622,30 @@ The common packet rules now include the full help regeneration chain: `content.j
 - UI Node tests: 10/10.
 - Native: pass.
 - Log: `artifacts/bearing/returns/C9-integration.log`.
+
+**Second Copilot and Grok seats opened** (user authorization, 29 Nov 2026).
+- **`bearing-grok2`** (`ctx_9205e086b6a4`): `keys-grok2-1` seals the keys for the Copilot-authored C4, N4, N41 and N42, which unblocks Codex-group cases.
+- **`bearing-copilot2`** (`ctx_285b9c792ebc`): `N34-impl-copilot2-1`, decision A33, `hooks.facts.requirementObligations`, target `target-copilot2`, with 150 GB reserved.
+
+Copilot does not accept a launch-time `--model`; it uses its own configured model.
+
+**C6 closed complete with exceptions** (third independent review, Codex4: `artifacts/bearing/target-codex4/c6-review-attempt3.md`).
+- **Resolved:** argument-to-assertion pairing and credential-like factor names.
+- **Remaining exceptions:**
+  1. Endpoint binding by spelling, including a positive fixture whose sender and parser argv forms disagree, plus block and destructuring scope.
+  2. File-wide standard `Duration` detection for constructors.
+  3. The helper proof does not tie the converted parameter to the setting.
+  4. An `assert_eq!` exception exposes macro interiors.
+  5. Later member assignments can override the cited producer, and an environment literal passed to an unrelated function counts as a source.
+  6. The native search outlives the gate admission, and some scans do not check cancellation.
+  7. An assertion argument can supply a known value that is never checked.
+- **Public case:** the munarium case is silent under the narrowing (writer inside `format!`).
+
+Under the user's standing guidance after repeated failed reviews, C6 is complete with these exceptions. The switch stays off by default. These exceptions must be fixed before the switch could default on. Integration of `bb33efa5` follows N17.
+
+**N1: accepted** (Codex, `regression.rs`).
+- **What it delivers:** changed function spans at base and head through a bounded A22 `ReviewRange`, unchanged reachable callers through the index, and the changed conditionals. It states that the behavior difference is unobserved.
+- **Known gap:** the public ServiceWire rows stay open, because the direct callers share the changed blob and the unchanged route uses reflection.
+- **Next:** Codex is committing and rebasing it.
+
+**C5 dispatched** to Codex4 (`C5-impl-codex4-1`, `ctx_dbf61fe095ed`, decision A34, `hooks.facts.persistedFormats`, target `target-codex4`).
