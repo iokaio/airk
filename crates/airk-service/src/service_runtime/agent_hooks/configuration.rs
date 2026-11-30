@@ -23,7 +23,8 @@
 
 mod compose;
 mod live;
-pub(super) use live::after_read;
+pub(super) use compose::environment_locations;
+pub(super) use live::{Files, after_read};
 #[cfg(test)]
 mod tests;
 

@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Extract bounded ranking evidence locally before sending a hook event.
-use super::hook::{MAX_PROMPT_NAME_BYTES, MAX_PROMPT_NAMES};
+use super::{
+    hook::{MAX_PROMPT_NAME_BYTES, MAX_PROMPT_NAMES},
+    session::BehaviorScope,
+};
 use serde::{Deserialize, Serialize};
 
 const MAX_PROMPT_BYTES: usize = 8192;
@@ -104,7 +107,12 @@ const INTENTS: &[&str] = &[
     "investigate",
     CONFIGURATION_INTENT,
     FACT_CHECK_INTENT,
+    BEHAVIOR_INTENT,
 ];
+
+const BEHAVIOR_INTENT: &str = "explain_behavior";
+const BEHAVIOR_VALUE: &str = "mode_value.";
+const BEHAVIOR_REVISION: &str = "mode_revision.";
 
 const CONFIGURATION_INTENT: &str = "change_configuration";
 const FACT_CHECK_INTENT: &str = "fact_check";
@@ -172,6 +180,33 @@ impl PromptClues {
         tests.next().is_none().then_some(name)
     }
 
+    /// Bounded explicit selectors attached to a behavioral question.
+    pub fn profile_conditional_scope(&self) -> Option<BehaviorScope> {
+        if self.intent.as_deref() != Some(BEHAVIOR_INTENT) {
+            return None;
+        }
+        let mut scope = BehaviorScope {
+            value: None,
+            revision: None,
+            identifiers: Vec::new(),
+        };
+        for identifier in &self.identifiers {
+            if let Some(value) = identifier.strip_prefix(BEHAVIOR_VALUE) {
+                if !mode_value(value) || scope.value.replace(value.to_owned()).is_some() {
+                    return None;
+                }
+            } else if let Some(revision) = identifier.strip_prefix(BEHAVIOR_REVISION) {
+                if !mode_revision(revision) || scope.revision.replace(revision.to_owned()).is_some()
+                {
+                    return None;
+                }
+            } else {
+                scope.identifiers.push(identifier.clone());
+            }
+        }
+        Some(scope)
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -181,10 +216,12 @@ impl PromptClues {
         ]
         .into_iter()
         .all(|group| group.len() <= MAX_CLUES)
-            && self
-                .identifiers
-                .iter()
-                .all(|s| code_name(s) && !secret_marker(s))
+            && self.identifiers.iter().all(|s| {
+                code_name(s)
+                    || (self.intent.as_deref() == Some(BEHAVIOR_INTENT)
+                        && (s.strip_prefix(BEHAVIOR_VALUE).is_some_and(mode_value)
+                            || s.strip_prefix(BEHAVIOR_REVISION).is_some_and(mode_revision)))
+            })
             && self
                 .errors
                 .iter()
@@ -200,6 +237,8 @@ impl PromptClues {
                 .is_none_or(|intent| INTENTS.contains(&intent))
             && (self.intent.as_deref() != Some(CONFIGURATION_INTENT)
                 || self.configuration_launch().is_some())
+            && (self.intent.as_deref() != Some(BEHAVIOR_INTENT)
+                || self.profile_conditional_scope().is_some())
     }
 }
 
@@ -430,6 +469,148 @@ fn code_literal(token: &str) -> &str {
         .unwrap_or(token)
 }
 
+fn mode_value(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 24
+        && value.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && value
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"_-".contains(&b))
+        && value.bytes().filter(u8::is_ascii_digit).count() <= 4
+        && !secret_marker(value)
+}
+
+fn mode_revision(revision: &str) -> bool {
+    revision.parse::<crate::identity::RevisionToken>().is_ok()
+        || ((7..=64).contains(&revision.len()) && revision.bytes().all(|b| b.is_ascii_hexdigit()))
+        || ((4..=24).contains(&revision.len())
+            && revision.starts_with('v')
+            && revision[1..].contains('.')
+            && revision[1..]
+                .split('.')
+                .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())))
+}
+
+fn behavior_request(prompt: &str, lower: &str) -> Option<Vec<String>> {
+    let lower = lower.trim();
+    let lower = lower.strip_prefix("please ").unwrap_or(lower);
+    let (first, _) = lower.split_once(char::is_whitespace)?;
+    if !(matches!(
+        first,
+        "does" | "how" | "is" | "what" | "which" | "when" | "why"
+    ) && lower.ends_with('?')
+        || lower.starts_with("explain how "))
+    {
+        return None;
+    }
+    let words = lower
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>();
+    if words
+        .windows(2)
+        .any(|w| matches!(w, ["do", "not"] | ["don", "t"]))
+        || !words.iter().any(|word| {
+            matches!(
+                *word,
+                "run"
+                    | "runs"
+                    | "behave"
+                    | "behavior"
+                    | "behaviour"
+                    | "happen"
+                    | "happens"
+                    | "work"
+                    | "works"
+                    | "mode"
+                    | "profile"
+                    | "process"
+                    | "limits"
+            )
+        })
+    {
+        return None;
+    }
+
+    let mut value = None;
+    let mut revision = None;
+    let mut setting = None;
+    let words = prompt
+        .trim()
+        .trim_end_matches(['?', '.'])
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    for (index, word) in words.iter().enumerate() {
+        let label = word.to_ascii_lowercase();
+        let next = || {
+            words
+                .get(index + 1)
+                .map(|s| code_literal(s.trim_end_matches(',')))
+        };
+        if matches!(label.as_str(), "revision" | "commit") {
+            let named = next().filter(|name| mode_revision(name))?;
+            if revision.is_some_and(|existing| existing != named) {
+                return None;
+            }
+            revision = Some(named);
+        } else if label == "at"
+            && let Some(named) = next().filter(|name| mode_revision(name))
+        {
+            if revision.is_some_and(|existing| existing != named) {
+                return None;
+            }
+            revision = Some(named);
+        } else if matches!(label.as_str(), "profile" | "mode") {
+            // Accept "profile fast", "fast profile" and "profile=fast".
+            let previous = index
+                .checked_sub(1)
+                .and_then(|i| words.get(i))
+                .filter(|_| {
+                    index >= 2
+                        && matches!(
+                            words[index - 2].to_ascii_lowercase().as_str(),
+                            "the" | "for" | "with" | "in"
+                        )
+                })
+                .map(|s| code_literal(s));
+            let named = previous.or_else(|| next().filter(|s| *s != "does" && *s != "is"));
+            if let Some(named) = named.filter(|name| mode_value(name)) {
+                if value.is_some_and(|existing| existing != named) {
+                    return None;
+                }
+                value = Some(named);
+            }
+        } else if let Some((key, named)) = code_literal(word).split_once('=')
+            && (key.eq_ignore_ascii_case("profile")
+                || key.eq_ignore_ascii_case("mode")
+                || code_name(key) && key.contains('_'))
+        {
+            if !mode_value(named) || value.is_some_and(|existing| existing != named) {
+                return None;
+            }
+            value = Some(named);
+            if code_name(key) && key.contains('_') {
+                if setting.is_some_and(|existing| existing != key) {
+                    return None;
+                }
+                setting = Some(key);
+            }
+        }
+    }
+
+    let mut options = Vec::new();
+    if let Some(value) = value {
+        options.push(format!("{BEHAVIOR_VALUE}{value}"));
+    }
+    if let Some(revision) = revision {
+        options.push(format!("{BEHAVIOR_REVISION}{revision}"));
+    }
+    if let Some(setting) = setting {
+        options.push(setting.to_owned());
+    }
+    Some(options)
+}
+
 /// Preserve client spelling of safe code identifiers and relative paths; error phrases, symptoms,
 /// constraints and intent use a closed vocabulary. A credential-bearing prompt gives no clues.
 pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
@@ -481,6 +662,11 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     }
     if fact_check_request(&lower) {
         clues.intent = Some(FACT_CHECK_INTENT.to_owned());
+    }
+
+    if let Some(selectors) = behavior_request(prompt, &lower) {
+        clues.intent = Some(BEHAVIOR_INTENT.to_owned());
+        clues.identifiers.extend(selectors);
     }
 
     let mut quote = None;
@@ -622,6 +808,41 @@ mod tests {
                 clues.intent.as_deref(),
                 Some("change_configuration"),
                 "{prompt}"
+            );
+        }
+    }
+
+    #[test]
+    fn profile_conditionals_accept_explicit_questions_and_generic_selectors() {
+        for (prompt, value, revision) in [
+            ("Does the renderer run in its own process?", None, None),
+            (
+                "Which process runs with the quiet profile at revision 12abcde?",
+                Some("quiet"),
+                Some("12abcde"),
+            ),
+            (
+                "What happens with profile=wide at revision v2.3.1?",
+                Some("wide"),
+                Some("v2.3.1"),
+            ),
+        ] {
+            let (_, clues) = extract_prompt(prompt);
+            assert!(clues.valid());
+            let scope = clues.profile_conditional_scope().unwrap();
+            assert_eq!(scope.value.as_deref(), value);
+            assert_eq!(scope.revision.as_deref(), revision);
+        }
+        for prompt in [
+            "Do not explain how it works.",
+            "\"Explain how it works.\"",
+            "Explain how the engine works with profile=wide or profile=quiet.",
+        ] {
+            assert!(
+                extract_prompt(prompt)
+                    .1
+                    .profile_conditional_scope()
+                    .is_none()
             );
         }
     }

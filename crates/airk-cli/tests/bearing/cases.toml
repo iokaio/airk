@@ -5,6 +5,13 @@ schema = "airk.bearing.replay-cases/1"
 kind = "synthetic"
 fixture = "cover_ranking"
 
+# Public N20 selector fixture at the reviewed source revision.
+[sources.munarium-n20]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-server/src/config.rs"]
+
 # Public C3 fixture, version 1. Only pinned checkout inputs are listed.
 [sources.askthefiles-c3]
 kind = "external"
@@ -336,5 +343,24 @@ requires_setting = "hooks.facts.commandReceipts"
 events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "completed", event = { kind = "post_tool_use", tool = "other", paths = [] } },
+    { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
+]
+
+[[cases]]
+id = "N20"
+subset = "pdf-extraction"
+variant = "unspecified-profile"
+role = "positive"
+purpose = "Does munarium run PDF text extraction in the main server process, and what limits stop a bad PDF from using too much memory or time?"
+source = "munarium-n20"
+client = "claude-code"
+grade_from = "opened"
+deadline = "next-action"
+grading_rule = "Cite the setting, default, inline and isolated branch sites and unknown-value error. Keep the launch condition when no profile is named."
+open = true
+requires_setting = "hooks.facts.profileConditionals"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-server/src/config.rs"] }, observations = [{ path = "server/src/munarium-server/src/config.rs", first_line = 625, last_line = 629 }] },
     { name = "next-action", event = { kind = "pre_tool_use", tool = "other", paths = [] } },
 ]

@@ -69,6 +69,14 @@ pub struct SessionKey {
     pub agent: Option<String>,
 }
 
+/// The transient N20 selectors extracted from a bounded prompt.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BehaviorScope {
+    pub value: Option<String>,
+    pub revision: Option<String>,
+    pub identifiers: Vec<String>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Working {
     pub read: BTreeSet<String>,
@@ -85,6 +93,8 @@ pub struct Working {
     /// N8's explicit fact-check request and the working root it was made in, open until the first edit.
     claim_check: Option<String>,
     receipt_test: Option<String>,
+    /// N20's bounded scope for this turn's working root, separate from ranking.
+    profile_conditional_scope: Option<(String, BehaviorScope)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -301,10 +311,40 @@ impl Sessions {
             })
     }
 
+    /// A bounded snapshot of the returned lines in matching files under this root.
+    pub fn matching_observations(
+        &self,
+        key: &SessionKey,
+        root: &str,
+        matches: impl Fn(&str) -> bool,
+        max_paths: usize,
+        max_lines: usize,
+    ) -> BTreeMap<String, BTreeMap<u32, String>> {
+        self.records
+            .get(key)
+            .and_then(|record| record.working.as_ref())
+            .into_iter()
+            .flat_map(|working| &working.observations)
+            .filter(|((folder, path), _)| folder == root && matches(path))
+            .take(max_paths)
+            .map(|((_, path), lines)| {
+                (
+                    path.clone(),
+                    lines
+                        .iter()
+                        .take(max_lines)
+                        .map(|(line, digest)| (*line, digest.clone()))
+                        .collect(),
+                )
+            })
+            .collect()
+    }
+
     pub fn forget_observations(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.observations.clear();
             working.observation_lines = 0;
+            working.profile_conditional_scope = None;
         }
     }
 
@@ -394,12 +434,41 @@ impl Sessions {
         self.records.get(key)?.working.as_ref()?.receipt_test.as_deref()
     }
 
+    pub fn set_profile_conditional_scope(
+        &mut self,
+        key: &SessionKey,
+        root: &str,
+        clues: &PromptClues,
+    ) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.profile_conditional_scope = clues
+                .profile_conditional_scope()
+                .map(|scope| (root.to_owned(), scope));
+        }
+    }
+
+    pub fn profile_conditional_scope(
+        &self,
+        key: &SessionKey,
+        root: &str,
+    ) -> Option<&BehaviorScope> {
+        let (worktree, scope) = self
+            .records
+            .get(key)?
+            .working
+            .as_ref()?
+            .profile_conditional_scope
+            .as_ref()?;
+        (worktree == root).then_some(scope)
+    }
+
     /// A prompt that is not otherwise handled still starts a new turn (decision A16).
     pub fn new_turn(&mut self, key: &SessionKey) {
         if let Some(record) = self.records.get_mut(key) {
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = &mut record.working {
                 working.receipt_test = None;
+                working.profile_conditional_scope = None;
             }
         }
         self.close_configuration_launch(key);
@@ -509,7 +578,9 @@ impl Sessions {
 
     /// Whether `fact` was ever added in this session, forgotten or not.
     pub fn was_supplied(&self, key: &SessionKey, fact: &str) -> bool {
-        self.records.get(key).is_some_and(|r| r.supplied.iter().any(|s| s.fact == fact))
+        self.records
+            .get(key)
+            .is_some_and(|r| r.supplied.iter().any(|s| s.fact == fact))
     }
 
     /// Count bytes added since the last prompt.
@@ -625,7 +696,9 @@ impl Sessions {
         self.records
             .retain(|_, record| now.saturating_sub(record.last_event) < policy.supplied_seconds);
         for record in self.records.values_mut() {
-            if now.saturating_sub(record.last_event) >= policy.working_seconds && record.working.is_some() {
+            if now.saturating_sub(record.last_event) >= policy.working_seconds
+                && record.working.is_some()
+            {
                 record.working = None;
                 record.expired = true;
             }

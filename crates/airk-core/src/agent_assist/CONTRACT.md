@@ -576,7 +576,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 133 keys in 22 groups as of A21 (128 keys in 19 groups when this decision was recorded), each with a description, kind
+**The catalog.** 135 keys in 22 groups as of A21 (128 keys in 19 groups when this decision was recorded), each with a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
 file changed nothing (checked by the existing kernel and end-to-end tests).
@@ -863,6 +863,43 @@ documented in the resolver.
   Clues used for C3 stay in working memory independently of prompt ranking.
   The event and reply fields and the persisted session format are unchanged.
 
+## Decision A18: explain the active source conditional (Bearing N20)
+
+After a direct behavior question and a completed read of a Rust mode
+selector, the hook supplies the setting, literal default, accepted values, and
+branch and error locations. The owner is
+`airk-service/src/service_runtime/agent_hooks/behavior.rs`.
+
+- **Intent.** A14 adds the closed `explain_behavior` intent. The existing
+  bounded identifier list carries an optional literal mode and requested
+  revision using the reserved `mode_value.` and `mode_revision.` prefixes.
+  The request scope is transient and worktree-bound. Older services reject the
+  new intent and the adapter fails open without retrying.
+- **Source.** A bounded Rust tokenizer recognizes a literal environment or
+  configuration read feeding a literal `match` or an equality `if` chain,
+  including a simple immutable local binding. A returned selector-header
+  line must still match its fingerprint. Ambiguous selectors, unsupported
+  patterns, missing or changed reads, and exhausted bounds give no fact.
+- **Resolution.** A named value binds to its accepted branch. With no value
+  named, the fact retains each accepted branch and the condition on the
+  effective launch, environment and deployment. A literal default applies
+  when the selector reads no value. A revalidated Compose assignment supplies
+  an override location and carries no environment value into the result.
+  The completed read provides the default source revision. A requested
+  revision that the index cannot establish yields only the revision condition.
+- **Citations.** A branch cites its call or constructor site. Up to four
+  additional files may supply verified declarations of indexed branch
+  targets or evidence from previously observed Compose inputs. The hook
+  reads within the worktree and the shared after-tool deadline and budget.
+  It derives all site locations from the read and emits no excerpts,
+  application behavior summaries, runtime values or secrets.
+- **Admission.** The hook shares the C2 and C3 background gate and atomic
+  ticket admission. A changed turn or scope, duplicate fact or spent budget
+  leaves the ordinary path available. Fact identities include the worktree.
+- **Settings.** `hooks.facts.profileConditionals` defaults off and enters
+  the A14 digest normally. The event, reply and persisted session shapes
+  are unchanged.
+
 ## Decision A20: fact-checking documentation against versioned source (Bearing N8)
 
 Recorded 30 November 2026 from the user's accepted Bearing decisions. Owners
@@ -915,7 +952,7 @@ are `prompt.rs`, `settings.rs`, and
 
 `hooks.facts.commandReceipts` is a global switch, off by default, in the
 A14 digest. Added after A20's switch, it changes the default digest from
-`350c370b0bf5b951` to `13d38d99165e3636`. I1 can advertise
+`350c370b0bf5b951` to `13d38d99165e3636`; N20's A18 field, merged after it, makes the default `e128137b61c7fe4f`. I1 can advertise
 `command_result/1` only while the switch is on. The service ignores
 unfenced extensions. An old adapter supplies its ordinary event and an
 old service can handle the ordinary fallback. The live Bash capture is

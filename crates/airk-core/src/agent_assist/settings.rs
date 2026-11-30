@@ -237,6 +237,8 @@ settings! {
     fact_claim_sources: bool = false, "hooks.facts.claimSources", "Hook facts", Limit::Flag, false, "After an explicit fact-check request and a read of prose, name the source line that contradicts a stated default or version, keeping the claim's qualifiers.";
     fact_command_receipts: bool = false, "hooks.facts.commandReceipts", "Hook facts", Limit::Flag, true, "Offer an attributable Cargo invocation summary for an explicitly named test. Candidate revision needs independent evidence.";
 
+    fact_profile_conditionals: bool = false, "hooks.facts.profileConditionals", "Hook facts", Limit::Flag, false, "Explain a verified profile-dependent behavior after an eligible completed read, retaining conditions for unobserved launches.";
+
     budget_per_prompt: u64 = 6, "hooks.budget.perPrompt", "Hook budgets", Limit::Int(0, 100), false, "Additions between two prompts of one session.";
     budget_per_session: u64 = 60, "hooks.budget.perSession", "Hook budgets", Limit::Int(0, 1_000), false, "Additions over one session.";
     addition_max_bytes: u64 = 1_600, "hooks.addition.maxBytes", "Hook budgets", Limit::Int(256, 16_384), false, "Bytes in one after-tool addition.";
@@ -1334,9 +1336,9 @@ mod tests {
         let bearing = store.resolve(Some("bearing"), None).settings;
         assert!(bearing.fact_generated_owner);
         assert!(store.document("").problems.is_empty());
-        // C3, N8 and the 1A receipt switch append serialized fields after the C2 switch. The
-        // independently calculated digest with only C2 enabled is 8c2ca1ffa34e2d64.
-        assert_eq!(bearing.digest(), "8c2ca1ffa34e2d64");
+        // C3, N8, the 1A receipt switch and N20 append serialized fields after the C2 switch. The
+        // independently calculated digest with only C2 enabled is 4b2c20d98b10767e.
+        assert_eq!(bearing.digest(), "4b2c20d98b10767e");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1357,11 +1359,12 @@ mod tests {
         assert!(store.document("").problems.is_empty());
         // Recorded independently: the default serialization with, in declaration order,
         // `\"fact_configuration_overrides\":false,`, `\"fact_claim_sources\":false,` and
-        // `\"fact_command_receipts\":false,` after `\"fact_generated_owner\":false,`, hashed with
+        // `\"fact_command_receipts\":false,` and `\"fact_profile_conditionals\":false,` after
+        // `\"fact_generated_owner\":false,`, hashed with
         // SHA-256 outside the crate and cut to 16 hex digits. Using true in the C3 field gives
-        // df1b92a8578f985e.
-        assert_eq!(AssistSettings::default().digest(), "13d38d99165e3636");
-        assert_eq!(enabled.digest(), "df1b92a8578f985e");
+        // 8ae637af135d27ae.
+        assert_eq!(AssistSettings::default().digest(), "e128137b61c7fe4f");
+        assert_eq!(enabled.digest(), "8ae637af135d27ae");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1379,8 +1382,8 @@ mod tests {
         // `"fact_claim_sources":false,` immediately after
         // `"fact_configuration_overrides":false,`, hashed with Python hashlib.sha256 and cut
         // to 16 hex digits (without the new field it reproduces c261bcd38887257f).
-        assert_eq!(AssistSettings::default().digest(), "13d38d99165e3636");
-        assert_eq!(enabled.digest(), "bf5b1ae76bc9c07d");
+        assert_eq!(AssistSettings::default().digest(), "e128137b61c7fe4f");
+        assert_eq!(enabled.digest(), "3f4ed625ebe2e054");
         let _ = std::fs::remove_dir_all(dir);
     }
 
@@ -1397,8 +1400,32 @@ mod tests {
         assert!(spec_of("hooks.facts.commandReceipts").unwrap().global_only);
         // In declaration order, the boolean follows fact_claim_sources.
         // Independently hashed as compact JSON using SHA-256, first 16 hex digits.
-        assert_eq!(baseline.digest(), "13d38d99165e3636");
-        assert_eq!(enabled.digest(), "f9ddf774b8f7506e");
+        assert_eq!(baseline.digest(), "e128137b61c7fe4f");
+        assert_eq!(enabled.digest(), "b66c6c3265df449f");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn profile_conditional_hints_default_off_and_enter_the_digest() {
+        let (store, dir) = temp_store(
+            "profile-conditionals",
+            Some(r#"{ "[profile:bearing]": { "hooks.facts.profileConditionals": true } }"#),
+        );
+        assert!(
+            !store
+                .resolve(None, None)
+                .settings
+                .fact_profile_conditionals
+        );
+        let enabled = store.resolve(Some("bearing"), None).settings;
+        assert!(enabled.fact_profile_conditionals);
+        assert!(store.document("").problems.is_empty());
+        // Independently serialized the 3677cef6 defaults (c261bcd38887257f),
+        // inserted `"fact_profile_conditionals":false,` after
+        // `"fact_configuration_overrides":false,` and hashed the compact JSON
+        // with Python hashlib.sha256, taking its first 16 hex digits.
+        assert_eq!(AssistSettings::default().digest(), "e128137b61c7fe4f");
+        assert_eq!(enabled.digest(), "9e5b858465ec0d36");
         let _ = std::fs::remove_dir_all(dir);
     }
 

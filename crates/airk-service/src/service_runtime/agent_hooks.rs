@@ -10,6 +10,7 @@
 //! and an `airk_covering_tests` reply are the same facts. Nothing here runs a
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
+mod behavior;
 mod covering;
 mod configuration;
 mod claims;
@@ -462,6 +463,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_claim_check(&key, root, clues);
                 }
+                if current_prompt && s.fact_profile_conditionals
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_profile_conditional_scope(&key, root, clues);
+                }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
                 }
@@ -845,6 +851,17 @@ async fn after_tool(
             // N8 (decision A20) claims the shared window only for an explicit fact-check turn.
             if tool == ToolKind::Read && s.fact_claim_sources && !read_inside.is_empty()
                 && let Some(outcome) = claims::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            // N20 (decision A18) claims the shared window only for an explicit behavior question.
+            if tool == ToolKind::Read && s.fact_profile_conditionals && !read_inside.is_empty()
+                && let Some(outcome) = behavior::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

@@ -260,8 +260,9 @@ fn variable<'a>(
     key: String,
     value: Result<String, Blocker>,
     at: Location<'a>,
+    is_relevant: &impl Fn(&str) -> bool,
 ) -> Result<(), Blocker> {
-    if relevant(&key.replace("__", ":")) {
+    if is_relevant(&key) {
         let value = value.and_then(|value| {
             if value.contains('$') {
                 return Err(Blocker::Interpolation);
@@ -278,7 +279,11 @@ fn variable<'a>(
     Ok(())
 }
 
-fn environment<'a>(path: &'a str, field: &Field<'_, '_>) -> Result<Variables<'a>, Blocker> {
+fn environment<'a>(
+    path: &'a str,
+    field: &Field<'_, '_>,
+    is_relevant: impl Fn(&str) -> bool,
+) -> Result<Variables<'a>, Blocker> {
     let rows = block(field)?;
     let mut values = BTreeMap::new();
     let mut seen = BTreeSet::new();
@@ -302,6 +307,7 @@ fn environment<'a>(path: &'a str, field: &Field<'_, '_>) -> Result<Variables<'a>
                     path,
                     line: row.line,
                 },
+                &is_relevant,
             )?;
         }
     } else {
@@ -313,7 +319,7 @@ fn environment<'a>(path: &'a str, field: &Field<'_, '_>) -> Result<Variables<'a>
                 "" | "~" | "null" | "Null" | "NULL" => Err(Blocker::Interpolation),
                 value => scalar(value),
             };
-            if !relevant(&field.name.replace("__", ":"))
+            if !is_relevant(&field.name)
                 && let Err(blocker) = value
                 && blocker != Blocker::Interpolation
             {
@@ -327,10 +333,54 @@ fn environment<'a>(path: &'a str, field: &Field<'_, '_>) -> Result<Variables<'a>
                     path,
                     line: field.row.line,
                 },
+                &is_relevant,
             )?;
         }
     }
     Ok(values)
+}
+
+/// An observed Compose document can supply a process environment setting.
+/// Expose only assignment lines and blockers; values may be sensitive.
+pub(in crate::service_runtime::agent_hooks) fn environment_locations(
+    path: &str,
+    text: &str,
+    setting: &str,
+) -> Result<Vec<u32>, &'static str> {
+    fn inspect(path: &str, text: &str, setting: &str) -> Result<Vec<u32>, Blocker> {
+        let root = rows(text)?;
+        let mut locations = Vec::new();
+        for field in mapping(&root)? {
+            if matches!(field.name.as_str(), "include" | "extends") {
+                return Err(Blocker::ExternalCompose);
+            }
+            if field.name != "services" {
+                continue;
+            }
+            for service in mapping(block(&field)?)? {
+                for field in mapping(block(&service)?)? {
+                    match field.name.as_str() {
+                        "extends" | "include" => return Err(Blocker::ExternalCompose),
+                        "env_file" => return Err(Blocker::EnvFile),
+                        "environment" => {
+                            for variable in
+                                environment(path, &field, |key| key.eq_ignore_ascii_case(setting))?
+                                    .values()
+                            {
+                                locations.push(
+                                    u32::try_from(variable.at.line)
+                                        .map_err(|_| Blocker::SourceLocation)?,
+                                );
+                            }
+                        }
+                        _ => (),
+                    }
+                }
+            }
+        }
+        Ok(locations)
+    }
+    inspect(path, text, setting).map_err(Blocker::name)
 }
 
 #[derive(Default)]
@@ -377,14 +427,15 @@ fn read_service<'a>(
 ) -> Result<(), Blocker> {
     for field in mapping(rows)? {
         let result = match field.name.as_str() {
-            "environment" => environment(path, &field).map(|values| {
-                found.blockers.extend(
-                    values
-                        .values()
-                        .filter_map(|var| var.value.as_ref().err().copied()),
-                );
-                found.environment = values;
-            }),
+            "environment" => environment(path, &field, |key| relevant(&key.replace("__", ":")))
+                .map(|values| {
+                    found.blockers.extend(
+                        values
+                            .values()
+                            .filter_map(|var| var.value.as_ref().err().copied()),
+                    );
+                    found.environment = values;
+                }),
             "command" => argv(path, &field).map(|args| found.command = Some(args)),
             "entrypoint" => argv(path, &field).map(|args| found.entrypoint = Some(args)),
             "image" | "platform" => scalar(field.value).and_then(|text| {

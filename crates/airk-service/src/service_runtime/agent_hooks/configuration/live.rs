@@ -223,15 +223,18 @@ impl Stamp {
     }
 }
 
-struct Files<'a> {
+pub(in crate::service_runtime::agent_hooks) struct Files<'a> {
     root: OpenedDirectory,
     cancel: &'a AtomicBool,
     bytes: u64,
-    stamped: Vec<(&'static str, Option<Stamp>)>,
+    stamped: Vec<(String, Option<Stamp>)>,
 }
 
 impl<'a> Files<'a> {
-    fn open(root: &Path, cancel: &'a AtomicBool) -> io::Result<Self> {
+    pub(in crate::service_runtime::agent_hooks) fn open(
+        root: &Path,
+        cancel: &'a AtomicBool,
+    ) -> io::Result<Self> {
         Ok(Self {
             root: OpenedDirectory::open(root)?,
             cancel,
@@ -240,9 +243,16 @@ impl<'a> Files<'a> {
         })
     }
 
-    // Every path is from the closed recipe or loader catalog. Opening from an
-    // owned directory handle also refuses symlinks and other redirected leaves.
+    // Opening from an owned directory handle refuses redirected leaves.
+    // Index-supplied paths must meet the same relative-path rules as recipes.
     fn file(&self, path: &str) -> io::Result<File> {
+        if path.len() > 512
+            || path.contains(['\\', ':', '\x60'])
+            || path.chars().any(char::is_control)
+            || path.split('/').any(|part| matches!(part, "" | "." | ".."))
+        {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
         let (parent, leaf) = path.rsplit_once('/').unwrap_or(("", path));
         if let Some((first, rest)) = parent.split_once('/') {
             let mut directory = self.root.open_child(OsStr::new(first))?;
@@ -259,14 +269,17 @@ impl<'a> Files<'a> {
         }
     }
 
-    fn load(&mut self, path: &'static str) -> std::result::Result<Option<String>, ()> {
+    pub(in crate::service_runtime::agent_hooks) fn load(
+        &mut self,
+        path: &str,
+    ) -> std::result::Result<Option<String>, ()> {
         if self.cancel.load(Ordering::Relaxed) || self.stamped.len() >= MAX_PATHS {
             return Err(());
         }
         let file = match self.file(path) {
             Ok(file) => file,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.stamped.push((path, None));
+                self.stamped.push((path.to_owned(), None));
                 return Ok(None);
             }
             Err(_) => return Err(()),
@@ -282,8 +295,20 @@ impl<'a> Files<'a> {
         if Stamp::of(&file).ok().as_ref() != Some(&before) {
             return Err(());
         }
-        self.stamped.push((path, Some(before)));
+        self.stamped.push((path.to_owned(), Some(before)));
         Ok(Some(String::from_utf8(bytes.ok_or(())?).map_err(|_| ())?))
+    }
+
+    pub(in crate::service_runtime::agent_hooks) fn verified_worktree(
+        &self,
+        root: &Path,
+    ) -> Option<std::path::PathBuf> {
+        if !self.current() {
+            return None;
+        }
+        let worktree = std::fs::canonicalize(root).ok()?;
+        (OpenedDirectory::open(&worktree).ok()?.identity().ok()? == self.root.identity().ok()?)
+            .then_some(worktree)
     }
 
     fn current(&self) -> bool {
@@ -429,16 +454,11 @@ fn prepare(
             configured: None,
             ..
         }
-    ) || !reader.current()
-    {
-        return None;
-    }
-    let worktree = std::fs::canonicalize(root).ok()?;
-    if OpenedDirectory::open(&worktree).ok()?.identity().ok()? != reader.root.identity().ok()? {
+    ) {
         return None;
     }
     Some(Prepared {
-        worktree,
+        worktree: reader.verified_worktree(root)?,
         text: result.render(recipe.label()),
     })
 }

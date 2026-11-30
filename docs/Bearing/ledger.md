@@ -1311,3 +1311,36 @@ With the switch off, no addition was made. The private service `631574f4` was st
 - `C9-impl-codex2-1` (`ctx_d00efb027832`): stacked on N20.
 - `C10-N7-fixture-copilot-1` (`ctx_08c3da9fe8e9`).
 - **Standing approval added to the common packet rules:** a case may add one guarded UserPromptSubmit hunk with a transient, root-bound slot, following the C3, N8 and N20 precedent.
+
+**N20 integrated.** Codex2's attempt 2, from local commit `4ceb0f1f` on `tylerje/bearing-codex2`. It replaces the rejected fixture-literal attempt 1.
+
+**What it adds:**
+- `agent_hooks/behavior.rs`, `behavior/syntax.rs` and their tests;
+- the `hooks.facts.profileConditionals` switch (default off), the `explain_behavior` intent and decision A18;
+- one open replay row.
+
+**Recognizer.** It is a generic, bounded Rust mode-selector reader. It accepts `var`, `env_or` or `config_or` with literal arguments, an optional `unwrap_or`, and a `match` or `if` on that value whose arms name a call or constructor and include an unknown-value error branch. It delivers the setting, the default (or its absence), the values with their branch path:line, the error site and the runtime condition. It keeps the condition when no value is named.
+
+**C3 change.** The Compose parser now takes a relevance predicate instead of C3's fixed one. The change is mechanical, and C3 passes its own predicate. N20 can name a Compose override location while withholding the value.
+
+**Literal check.** The worker supplied the module's literal inventory, and it contains no evaluation-repository strings.
+
+**Coordinator merge onto 2b (`c9a600e5`).**
+- **Union merges:** dispatch blocks for N8 and N20 in `agent_hooks.rs`, session slots, prompt intents, `cases.toml`, decisions (A18 placed before A20 and A21), help (the N20 line moved to `settings-hook-task-facts`) and regenerated content.
+- **Catalog count:** corrected to 135 keys in 22 groups. The base had 132, and N8 had not updated the count.
+- **Digests:** re-pinned from the merged serialization, hashed outside the crate.
+  - Default: `e128137b61c7fe4f`.
+  - With one switch on: C2 `4b2c20d98b10767e`, C3 `8ae637af135d27ae`, N8 `3f4ed625ebe2e054`, receipts `b66c6c3265df449f`, N20 `9e5b858465ec0d36`.
+  - Removing N20's field reproduces the previous default, `13d38d99165e3636`.
+
+**Coordinator checks, target `target/`:**
+- Clippy `-D warnings` for `airk-core`, `airk-service` and `airk-mcp`: pass, 97 s. The CLI targets: pass, 8 s.
+- Nextest for `behavior`, `configuration`, `claims`, `receipts`, `agent_assist`, `agent_hooks` and `help::`: 178/178, 112 s.
+- Native `local-inference` `agent_hooks` and `bearing_replay`: 26/26, 157 s.
+- Log: `artifacts/bearing/returns/N20-integration.log`.
+
+**Process correction.** The coordinator dispatched C9 and N12 into the N20 and N32 worktrees before taking their reviewed changes. Each worker then made one authorized local, unpushed DCO commit holding only the reviewed change: `4ceb0f1f` (N20) and `476a751d` (N32). From now on, the coordinator takes a reviewed change before stacking the next packet on it.
+
+**Fixture returned: `C10-N7-fixture-copilot-1`** (Copilot). C10 is munarium `1f0f0fa`, then the revert `2f643c1`, the removal of the Windows Job Object. It is still blocked at head, and the opposite-state control is seeded as text. N7 is the munarium `0afc8d4` MCP Origin finding, fixed at head, with a derived witness. The first final message arrived empty and was requested again. Report: `artifacts/bearing/returns/C10-N7-fixture-copilot-1.report.md` (`1B2CA6C9`). Grok will seal the keys.
+
+**Dispatched:** `N19-impl-copilot-1` (`ctx_45e51ab0db5d`): Copilot's claims group, decision A27, `hooks.facts.termDefinitions`.
