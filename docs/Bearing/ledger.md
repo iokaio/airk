@@ -982,4 +982,13 @@ The coordinator checked the child-role dispatch in `main.rs` and commit `2c40480
 - **Version trap:** the 1.5 builder moves a lapsed final claim to failed automatically (`datastore.md:174`), which does not apply to 1.4.0.
 - **Unresolved:** whether munarium's docs are published outside the repository; `public` here is judged from the guides' operator audience. The `docs/README.md:54` entry is stale: it still calls 1.4.0 unreleased.
 
-The coordinator checked `datastore.md:632`. Report: `artifacts/bearing/returns/N26-fixture-claude-1.report.md` (`E3B0C442…`).
+The coordinator checked `datastore.md:632`. Report: `artifacts/bearing/returns/N26-fixture-claude-1.report.md` (`5B652A05…`).
+
+**N41-fixture-copilot-1 returned → verified.** munarium tantivy 0.22.1 (`Cargo.lock:4194`). The upgrade to 0.24 or later is recorded in `deny.toml:114-145`.
+
+- **Advisory:** the upgrade clears the `instant` advisory.
+- **Pinned to 0.22:** the analyzer oracle (46 strings, 30 of which differ) and the artifact identity vectors.
+- **APIs used:** `munarium-datastore` `lexical.rs` and `tokenizer.rs`.
+- **Narrow controls:** `zip` appears only in the `munarium-retrieval-pg` dev-dependencies (`Cargo.toml:30`), and `instant` is used only as a type alias.
+
+No network access was used. The coordinator checked the `zip` line. Report: `artifacts/bearing/returns/N41-fixture-copilot-1.report.md` (`B02D262E…`).
