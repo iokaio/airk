@@ -957,3 +957,8 @@ A careless review would rely on these redactions, but none applies to this path:
 The coordinator checked `interactions.rs:15-23`, runbook line 86 and the dev-guide claim. Report: `artifacts/bearing/returns/N5-fixture-claude-1.report.md` (`720841EF…`).
 
 **Munarium defect reported to the user; not fixed here.** munarium is outside Bearing's edit scope. The finding is reported to the user and is unconfirmed by execution.
+
+**Dispatches:**
+
+- **N26-fixture-claude-1:** Claude worker, dispatch `ctx_21ab891a55e1`. A support answer that uses only audience-approved material.
+- **N15-fixture-copilot-1:** Copilot, dispatch `ctx_7084cd2a6bb5`. An architecture path with a profile-dependent edge and a retired component with the same name.
