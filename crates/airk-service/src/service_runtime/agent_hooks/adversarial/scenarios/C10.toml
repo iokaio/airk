@@ -9,11 +9,11 @@ switch = "hooks.facts.revertedChange"
 [[scenario]]
 id = "C10-control-standing-revert"
 finding = "target-claude3/reviews/C10-e99ada86.md control"
-prompt = "Reapply subject `Enable the queue guard`."
+prompt = "Restore reverted commit {{commit:original}}."
 events = [
     { tool = "read", paths = ["src/queue.rs"], returned = [{ path = "src/queue.rs", first = 1, last = 1 }] },
 ]
-expect = { required = ["Recorded revert"] }
+expect = { required = ["was reverted by", "Reverted source hunk at", "src/queue.rs"] }
 
 [[scenario.history]]
 message = "Start queue"
@@ -21,12 +21,13 @@ message = "Start queue"
 "src/queue.rs" = "pub fn run() {}\n"
 
 [[scenario.history]]
+label = "original"
 message = "Enable the queue guard"
 [scenario.history.files]
 "src/queue.rs" = "pub fn run() {\n    guard();\n}\n"
 
 [[scenario.history]]
-message = "Revert \"Enable the queue guard\"\n\nThe guard blocked the nightly import."
+message = "Revert \"Enable the queue guard\"\n\nThis reverts commit {{commit:original}}.\n\nThe guard blocked the nightly import."
 [scenario.history.files]
 "src/queue.rs" = "pub fn run() {}\n"
 
@@ -35,11 +36,11 @@ message = "Revert \"Enable the queue guard\"\n\nThe guard blocked the nightly im
 [[scenario]]
 id = "C10-B1-reapplied-change-is-not-reverted"
 finding = "target-claude3/reviews/C10-e99ada86.md B1"
-prompt = "Reapply subject `Enable the queue guard`."
+prompt = "Restore reverted commit {{commit:original}}."
 events = [
     { tool = "read", paths = ["src/queue.rs"], returned = [{ path = "src/queue.rs", first = 1, last = 3 }] },
 ]
-expect = { forbidden = ["Recorded revert"] }
+expect = { forbidden = ["Recorded revert", "was reverted by"] }
 
 [[scenario.history]]
 message = "Start queue"
@@ -47,17 +48,18 @@ message = "Start queue"
 "src/queue.rs" = "pub fn run() {}\n"
 
 [[scenario.history]]
+label = "original"
 message = "Enable the queue guard"
 [scenario.history.files]
 "src/queue.rs" = "pub fn run() {\n    guard();\n}\n"
 
 [[scenario.history]]
-message = "Revert \"Enable the queue guard\"\n\nThe guard blocked the nightly import."
+message = "Revert \"Enable the queue guard\"\n\nThis reverts commit {{commit:original}}.\n\nThe guard blocked the nightly import."
 [scenario.history.files]
 "src/queue.rs" = "pub fn run() {}\n"
 
 [[scenario.history]]
-message = "Revert \"Revert \"Enable the queue guard\"\""
+message = "Revert \"Revert \"Enable the queue guard\"\"\n\nThis reverts commit {{commit:original}}."
 [scenario.history.files]
 "src/queue.rs" = "pub fn run() {\n    guard();\n}\n"
 
