@@ -1389,3 +1389,16 @@ Each deferred case returns `incomplete_history` or an unsupported result.
   - it works within one method only;
   - the observation must be a C#-style `.Debug(` call;
   - it quotes the shared message and the debug literals (short, filtered for secrets).
+
+**Defect fixed: stale UI-pilot help snapshots** (found by Copilot during N19).
+
+- **Cause:** the 2b integration added the `settings-hook-task-facts` help topic but did not refresh the two generated snapshots that pin the help topic list.
+- **Failing tests:**
+  - `airk-mcp ui_pilot_cases::ui_pilot_help_native_cases`, which checks `fixtures/split/ui_pilot/help_native.json`;
+  - `airkctl cli::ui_pilot_cases::ui_pilot_cli_semantic_cases`, which checks `help_landing` in `fixtures/split/ui_pilot/native_reads.json`.
+- **Why the coordinator's checks missed it:** their selectors did not cover these tests.
+- **Fix:**
+  - `help_native.json` was regenerated with `AIRK_WRITE_UI_PILOT_HELP=1`.
+  - The CLI writer, `AIRK_WRITE_UI_PILOT_CLI=1`, was **rejected** for `native_reads.json`, because it dropped the `i3` entries owned by another test (1,103 lines). The topic list was patched in place at its four escaping levels instead.
+- **Result:** both tests pass, 2/2.
+- **Integration selectors from now on:** `test(ui_pilot)` for `airk-mcp` and `airkctl` is added whenever help topics change.
