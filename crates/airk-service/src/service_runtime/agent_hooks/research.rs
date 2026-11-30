@@ -8,10 +8,11 @@ mod tests;
 
 use super::{
     Context, HookReason, HookReply, admit_after_read,
-    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits},
+    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits, checked_u64},
     evidence::{Evidence, ReadLimits},
     generated,
     render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token},
+    text::{TextFormat, live_spans},
 };
 use airk_core::agent_assist::{
     hook::{Observation, line_sha256},
@@ -27,6 +28,7 @@ const MAX_SOURCES: usize = 6;
 const MAX_ARTIFACTS: usize = 16;
 const MAX_LINES: usize = 1_000;
 const MAX_LINE_BYTES: usize = 2_000;
+const MAX_SOURCE_LINES: usize = 8_192;
 const MAX_FILE_BYTES: u64 = 256 * 1024;
 const MAX_TOTAL_BYTES: u64 = 1024 * 1024;
 const MAX_COLUMNS: usize = 16;
@@ -96,8 +98,11 @@ fn result_link(source: &str, line: &str) -> Option<String> {
     normalized(source, target.strip_suffix(')')?)
 }
 
-/// Verify the returned lines against the whole document's visibility context. Unsupported
-/// containers refuse rather than create an operative citation from an example.
+/// Verify the returned lines, then read citations from the shared Markdown reader's live spans
+/// (A68). A citation must be the whole physical line as one live span, so fences, indented code,
+/// inline code, comments and quotations cannot nominate an artifact. The physical line is used
+/// only to verify the observed hashes and to refuse hidden or uncertain markup, templates and
+/// front matter.
 fn add_source(
     evidence: &mut Evidence<'_>,
     budget: &ScanBudget<'_>,
@@ -109,15 +114,27 @@ fn add_source(
         return None;
     }
     let text = evidence.load(path).ok()??;
-    budget.charge_bytes(text.len()).ok()?;
-    let mut verified = 0;
-    let mut fence: Option<(u8, usize)> = None;
-    let mut opening = true;
-    for item in budget.iter(text.lines().enumerate()) {
-        let (index, raw) = item.ok()?;
-        if raw.len() > MAX_LINE_BYTES {
+    let mut lines = Vec::new();
+    for raw in budget.iter(text.lines()) {
+        let raw = raw.ok()?;
+        if raw.len() > MAX_LINE_BYTES || lines.len() >= MAX_SOURCE_LINES {
             return None;
         }
+        lines.push(raw);
+    }
+    if lines.is_empty() {
+        return None;
+    }
+    let spans = live_spans(text.as_bytes(), 1..=lines.len(), TextFormat::Markdown, budget).ok()?;
+    let mut live: BTreeMap<usize, Vec<&str>> = BTreeMap::new();
+    for span in budget.iter(spans) {
+        let span = span.ok()?;
+        live.entry(span.line).or_default().push(span.text);
+    }
+    let mut verified = 0;
+    let mut opening = true;
+    for item in budget.iter(lines.iter().enumerate()) {
+        let (index, raw) = item.ok()?;
         let number = u32::try_from(index + 1).ok()?;
         let observed = if let Some(hash) = observed.get(&number) {
             if line_sha256(raw) != *hash {
@@ -128,23 +145,11 @@ fn add_source(
         } else {
             false
         };
-        let raw = raw.trim_start_matches('\u{feff}');
-        let line = raw.trim();
-        let n_indent = raw.len() - raw.trim_start_matches(' ').len();
-        let mark = line.as_bytes().first().copied().filter(|c| matches!(c, b'`' | b'~'));
-        let run = mark.map_or(0, |c| line.bytes().take_while(|b| *b == c).count());
-        if let Some((c, len)) = fence {
-            if mark == Some(c) && run >= len && n_indent <= 3 && line[run..].is_empty() {
-                fence = None;
-            }
-            continue;
-        }
+        let line = raw.trim_start_matches('\u{feff}').trim();
         if line.is_empty() {
             continue;
         }
-        if n_indent >= 4
-            || raw.trim_start_matches(' ').starts_with('\t')
-            || line.contains(['<', '>'])
+        if line.contains(['<', '>'])
             || line.contains("{{")
             || line.contains("{%")
             || (opening && (matches!(line, "---" | "+++") || line.starts_with('{')))
@@ -152,16 +157,11 @@ fn add_source(
             return None;
         }
         opening = false;
-        if let Some(c) = mark
-            && run >= 3
+        if observed
+            && let Some([span]) = live.get(&(index + 1)).map(Vec::as_slice)
+            && span.trim_start_matches('\u{feff}').trim() == line
+            && let Some(target) = result_link(path, line)
         {
-            fence = Some((c, run));
-            continue;
-        }
-        if line.contains("```") || line.contains("~~~") {
-            return None;
-        }
-        if observed && let Some(target) = result_link(path, line) {
             budget.charge_matches(1).ok()?;
             citations.entry(target).or_default().entry(path.to_owned()).or_insert(number);
             if citations.len() > MAX_ARTIFACTS {
@@ -169,7 +169,15 @@ fn add_source(
             }
         }
     }
-    (fence.is_none() && verified == observed.len()).then_some(())
+    (verified == observed.len()).then_some(())
+}
+
+/// A finite decimal measurement: an optional sign, at most 20 integer digits and an optional
+/// fraction of at most 20 digits, read with the shared checked parsers.
+fn measurement(value: &str) -> bool {
+    let unsigned = value.strip_prefix(['-', '+']).unwrap_or(value);
+    let (whole, fraction) = unsigned.split_once('.').unwrap_or((unsigned, "0"));
+    checked_u64(whole).is_some() && checked_u64(fraction).is_some()
 }
 
 fn simple_field(value: &str) -> bool {
@@ -215,7 +223,7 @@ fn single_run(text: &str, separator: char, budget: &ScanBudget<'_>) -> Option<()
                 }
                 known = Some(value);
             } else {
-                measured |= value.parse::<f64>().is_ok_and(f64::is_finite);
+                measured |= measurement(value);
             }
         }
         if fields != names.len() || !measured {

@@ -2505,8 +2505,18 @@ numeric measurement on each row. The same verified file must be cited by at
 least two current-turn documents. The fact counts only this result artifact
 once and cites the linking lines. It does not group the documents' other claims.
 The read and render budgets, file identity verification, task slot and atomic
-admission continue to follow A64. Hidden and uncertain containers are refused.
-Fences are matched by character and length. Long lines and excessive work refuse.
+admission continue to follow A64. Long lines and excessive work refuse.
+
+6C migration. A citation is read only from the shared Markdown reader's live
+spans (A68): the link must be the whole physical line as one live span.
+Fences, indented code, inline code, comments and quotations are decided by the
+reader, so a link there nominates nothing; the rest of the document can still
+cite. The physical line is used only to verify the observed fingerprints and
+to refuse hidden or uncertain markup (`<`, `>`), templates and front matter.
+Source lines follow the reader's 1 KiB line bound. Measurements are finite
+decimals (optional sign, at most 20 integer and 20 fractional digits) read by
+the shared checked parsers; exponents and named values do not count. The
+synthesis prompt cue is unchanged.
 
 **Known exceptions.** A DOI or arXiv ID identifies a publication, and a bare
 run ID may be reused. Markdown reports can describe several experiments.

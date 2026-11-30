@@ -119,6 +119,27 @@ fn inert_or_uncertain_markup_does_not_nominate_a_result() {
 }
 
 #[test]
+fn only_a_whole_line_live_span_cites_and_inert_code_is_skipped() {
+    let a = format!("{LINK}
+    {LINK}");
+    let got = synthesize(&a, LINK, Some(TABLE)).unwrap();
+    assert!(got.contains("Citations: `notes/a.md:1`, `notes/b.md:1`."), "{got}");
+    let coded = "Results: [measurements](../runs/result.csv) `run-23`
+";
+    assert!(synthesize(coded, coded, Some(TABLE)).is_none());
+}
+
+#[test]
+fn measurements_are_finite_decimals_read_by_the_checked_parsers() {
+    for value in ["40", "32.1", "-4", "+0.5"] {
+        assert!(measurement(value), "{value}");
+    }
+    for value in ["1e5", "inf", "NaN", "1.", ".5", "1.2.3", "+-1", "123456789012345678901"] {
+        assert!(!measurement(value), "{value}");
+    }
+}
+
+#[test]
 fn a_new_turn_retains_only_its_disjoint_returned_read_ranges() {
     let root = tempfile::tempdir().unwrap();
     let path = root.path().to_str().unwrap();
