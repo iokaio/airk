@@ -1087,3 +1087,5 @@ The register marks N5, N26, N37 and N38 ready.
 - **Different-key control:** `MoneyStore` (`money.rs:82-90, 133-140`) locks a key per tenant for a different table.
 
 The coordinator found the advisory locks in `budget.rs`. Report: `artifacts/bearing/returns/C9-fixture-claude-1.report.md` (`D114DCC0…`).
+
+**Dispatch — N1-fixture-claude-1.** Claude worker, dispatch `ctx_a9dfc90060b8`. Regression-outside-the-diff fixture: an unchanged reachable caller that observes a base/head difference, plus a dead-branch control and a refactor control.
