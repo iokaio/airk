@@ -1947,6 +1947,30 @@ about a stuck job. It gives no direct instruction to draft a support
 answer, so the detector leaves the replay silent. The parity corpus also
 covers a separate prompt that directly requests a draft.
 
+Safety pass after the re-review of `a8c0a271`. A byte-order mark, another
+front-matter syntax, a quoted or flow-style audience key, or any other line
+that mentions the audience refuses rather than falling back to the path. The
+marker scan copies only the word before each version, checks cancellation
+every kilobyte of a line, charges each marker and stops at the second. The
+version operand must pass the event identifier grammar, so a version with
+more than four digits is not a request.
+
+Known exceptions, recorded when N26 closed complete with exceptions:
+- A row that mixes a newer and an older version's behaviour is labelled by
+  its one marker; the hook does not prove that every clause fits.
+- Marker comparison treats a shorter version as naming every longer one, so
+  "since 1.4.9" applies to a 1.4 request, and "from 1.4 to 1.5" reads as
+  "since 1.4" because `to` is not a range keyword.
+- Fences toggle on any three-backtick or three-tilde line; a shorter or
+  different fence inside a longer one is not matched to its opener.
+- Internal-by-path hits are removed after the index search returns, so a
+  search capped by stronger internal matches can omit the public candidate.
+- The detector accepts a draft verb anywhere in the sentence and any dotted
+  number of two or three parts as the version, including a noun use of
+  "draft" and a measurement such as 2.4 seconds.
+- The synthetic tests supply search results directly and do not exercise
+  retrieval capping with private matches ranked first.
+
 ## Decision A40: match each acceptance criterion to where its identifiers occur (Bearing N3)
 
 `hooks.facts.acceptanceCriteria` is a repository and profile scoped switch, off

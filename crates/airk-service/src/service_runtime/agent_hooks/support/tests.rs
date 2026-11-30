@@ -171,6 +171,9 @@ fn malformed_front_matter_refuses_instead_of_falling_back_to_the_path() {
 // prerelease suffix or an unpaired combination refuses.
 #[test]
 fn version_markers_require_a_product_marker_and_a_complete_constraint() {
+    let cancel = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
+    let markers = |line: &str| markers(line, &scan);
     let at = |line: &str| markers(line).unwrap().iter().map(|m| m.version.text()).collect::<Vec<_>>();
     assert_eq!(at("For v2.5, use a retry delay of 2.4 seconds."), ["2.5"]);
     assert!(markers("Address 10.0.0.1, published 2026-10-09, build 123.").unwrap().is_empty());
@@ -194,6 +197,48 @@ fn version_markers_require_a_product_marker_and_a_complete_constraint() {
     let guide = "# Guide\n\n| Symptom | Action |\n|---|---|\n| Job stays running | Fixed in v1.4.0-rc.1. |\n";
     put(tree.path(), GUIDE, guide);
     assert!(run(tree.path(), "1.4.0", Some("running"), &[observed(GUIDE, guide, 3, 5)], &[]).is_none());
+}
+
+// Re-review item 2: a quoted or flow-style key, a byte-order mark or another front-matter syntax
+// refuses; a guide directory never makes such a file public.
+#[test]
+fn uncertain_front_matter_refuses_instead_of_falling_back_to_public() {
+    let body = "# Guide\n\nOn v1.4, cancel the running job.\n";
+    for front in [
+        "---\n\"audience\": internal\n---\n",
+        "---\n'audience': internal\n---\n",
+        "---\n{audience: internal}\n---\n",
+        "---\nmeta: {audience: internal}\n---\n",
+        "+++\naudience = \"internal\"\n+++\n",
+        "\u{feff}---\naudience: internal\n---\n",
+    ] {
+        let tree = worktree();
+        let text = format!("{front}{body}");
+        put(tree.path(), GUIDE, &text);
+        let count = text.lines().count() as u32;
+        assert!(front_matter(&text).is_err(), "{front:?}");
+        assert!(run(tree.path(), "1.4.0", Some("running"), &[observed(GUIDE, &text, 1, count)], &[]).is_none(), "{front:?}");
+    }
+}
+
+// Re-review item 7: one pathological line stops at the marker bound in linear time, and a long
+// line observes cancellation inside the line.
+#[test]
+fn a_pathological_marker_line_stops_at_the_bound_and_observes_cancellation() {
+    let tree = worktree();
+    let line = format!("A running job {}\n", "v1.4 ".repeat(52_000));
+    let guide = format!("# Guide\n\n{line}");
+    put(tree.path(), GUIDE, &guide);
+    let started = std::time::Instant::now();
+    assert!(run(tree.path(), "1.4.0", Some("running"), &[observed(GUIDE, &guide, 3, 3)], &[]).is_none());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+
+    let cancel = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
+    let long = format!("Since v1.4, {}", "x 1.4 ".repeat(10_000));
+    assert_eq!(markers(&long, &scan).map(|m| m.len()), Ok(1));
+    cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+    assert!(markers(&long, &scan).is_err());
 }
 
 // Review item 6: hits that are internal by path are removed before candidates are chosen, so

@@ -61,10 +61,19 @@ enum Audience {
 }
 
 /// The audience a leading `---` block declares: `Ok(None)` when there is no block or no audience
-/// key, `Err(())` when the declaration is malformed, conflicting or unsupported.
+/// key, `Err(())` when the declaration is malformed, conflicting, unsupported or cannot be read
+/// with certainty. A byte-order mark, another front-matter syntax, a quoted or flow-style key, or
+/// any other line that mentions the audience refuses instead of falling back to the path.
 fn front_matter(text: &str) -> Result<Option<Audience>, ()> {
+    if text.starts_with('\u{feff}') {
+        return Err(());
+    }
     let mut lines = text.lines();
-    if lines.next().map(str::trim) != Some("---") {
+    let first = lines.next().map(str::trim);
+    if matches!(first, Some("+++" | ";;;")) || first.is_some_and(|line| line.starts_with("---") && line != "---") {
+        return Err(());
+    }
+    if first != Some("---") {
         return Ok(None);
     }
     let mut declared = None;
@@ -73,10 +82,17 @@ fn front_matter(text: &str) -> Result<Option<Audience>, ()> {
         if line == "---" {
             return Ok(declared);
         }
+        let mentions = line.to_ascii_lowercase().contains("audience");
         let Some((key, value)) = line.split_once(':') else {
+            if mentions {
+                return Err(());
+            }
             continue;
         };
         if !key.trim().eq_ignore_ascii_case("audience") {
+            if mentions {
+                return Err(());
+            }
             continue;
         }
         let value = value.trim();
@@ -212,12 +228,39 @@ impl Constraint {
     }
 }
 
-/// The markers on one line; `Err` when a version-looking token is ambiguous (a prerelease suffix).
-fn markers(line: &str) -> Result<Vec<Marker>, ()> {
+/// The alphabetic word that ends just before byte `at`, lowercased, after any whitespace. Only
+/// that word is copied, so a long line is scanned in linear time.
+fn word_before(line: &str, at: usize) -> String {
+    let bytes = line.as_bytes();
+    let mut end = at;
+    while end > 0 && bytes[end - 1].is_ascii_whitespace() {
+        end -= 1;
+    }
+    let mut start = end;
+    while start > 0 && bytes[start - 1].is_ascii_alphabetic() && end - start < 16 {
+        start -= 1;
+    }
+    line[start..end].to_ascii_lowercase()
+}
+
+/// Markers one line may hold before it is ambiguous: one, or a since/until pair.
+const MAX_LINE_MARKERS: usize = 2;
+/// Bytes of one line scanned between cancellation checks.
+const CHECK_BYTES: usize = 1024;
+
+/// The markers on one line; `Err` when a version-looking token is ambiguous (a prerelease suffix),
+/// when the line holds more markers than a constraint allows, or when the scan is stopped. Every
+/// marker is charged to `scan`, which also checks cancellation inside long lines.
+fn markers(line: &str, scan: &ScanBudget<'_>) -> Result<Vec<Marker>, ()> {
     let bytes = line.as_bytes();
     let mut out = Vec::new();
     let mut i = 0;
+    let mut checked = 0;
     while i < bytes.len() {
+        if i >= checked + CHECK_BYTES {
+            scan.token().checkpoint().map_err(|_| ())?;
+            checked = i;
+        }
         let start = i;
         let prefixed = matches!(bytes[i], b'v' | b'V');
         let digit_start = if prefixed { i + 1 } else { i };
@@ -236,9 +279,8 @@ fn markers(line: &str) -> Result<Vec<Marker>, ()> {
             i = end.max(start + 1);
             continue;
         };
-        let before = line[..start].trim_end().to_ascii_lowercase();
-        let word = before.rsplit(|c: char| !c.is_ascii_alphabetic()).next().unwrap_or("");
-        let relation = match word {
+        let word = word_before(line, start);
+        let relation = match word.as_str() {
             "since" | "from" => Some(Relation::Since),
             "until" => Some(Relation::Until),
             "before" => Some(Relation::Before),
@@ -247,9 +289,10 @@ fn markers(line: &str) -> Result<Vec<Marker>, ()> {
         };
         if let Some(relation) = relation {
             let prerelease = matches!(next, Some(b'-' | b'+')) && bytes.get(end + 1).is_some_and(u8::is_ascii_alphanumeric);
-            if prerelease {
+            if prerelease || out.len() == MAX_LINE_MARKERS {
                 return Err(());
             }
+            scan.charge_matches(1).map_err(|_| ())?;
             out.push(Marker { relation, version });
         }
         i = end.max(start + 1);
@@ -311,7 +354,7 @@ fn cite(
         }
         if let Some((depth, title)) = heading(line) {
             headings.retain(|(level, _)| *level < depth);
-            headings.push((depth, markers(title).and_then(constraint)));
+            headings.push((depth, markers(title, scan).and_then(constraint)));
             continue;
         }
         if line == "---" || line.chars().all(|c| "|-: ".contains(c)) {
@@ -321,7 +364,7 @@ fn cite(
         if !chosen(number, raw) {
             continue;
         }
-        let own = markers(raw).and_then(constraint).ok()?;
+        let own = markers(raw, scan).and_then(constraint).ok()?;
         let scoped = match own {
             Some(found) => Some(found),
             None => {
@@ -402,7 +445,7 @@ fn prepare(
                 if index == 0 {
                     let chosen = |n: u64, line: &str| {
                         u32::try_from(n).is_ok_and(|n| seen.contains(&n))
-                            && if term.is_some() { mentions(line) } else { markers(line).is_ok_and(|m| !m.is_empty()) }
+                            && if term.is_some() { mentions(line) } else { markers(line, scan).is_ok_and(|m| !m.is_empty()) }
                     };
                     cite(path, text, chosen, &requested, scan, &mut cited)?;
                 } else if term.is_some() {

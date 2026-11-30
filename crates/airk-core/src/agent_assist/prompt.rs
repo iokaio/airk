@@ -2426,8 +2426,11 @@ const DETECTORS: &[(PromptDetector, Detector)] = &[
         if in_.ordinary.is_some() {
             return None;
         }
+        // The operand must pass the same bounded identifier grammar as event validation.
         support_answer_request(&in_.lower)
-            .map(|version| supplemental(SUPPORT_ANSWER_INTENT, vec![format!("v{version}")]))
+            .map(|version| format!("v{version}"))
+            .filter(|operand| code_name(operand))
+            .map(|operand| supplemental(SUPPORT_ANSWER_INTENT, vec![operand]))
     }),
     (PromptDetector::Proposal, |in_| {
         flag(
@@ -3076,6 +3079,7 @@ mod tests {
             "The note says \"draft a support answer for 2.4.0\". Summarize it.",
             "Alice wrote that we should draft a support answer for 2.4.0.",
             "Draft the release notes for 1.4.0.",
+            "Draft a support answer for Server 1.10.10.",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(clues.support_answer().is_none(), "{prompt}");
