@@ -784,3 +784,8 @@ The coordinator checked the decoder citation. Report: `artifacts/bearing/returns
 - **N34:** the `instant` ignore still in force (tantivy 0.22.1 is locked); the lopdf advisory satisfied; the dev guide's deny inventory stale, with no check.
 
 The coordinator confirmed that `server/Cargo.lock` pins tantivy 0.22.1. The key is in the sealed Grok history (`artifacts/bearing/sealed/`). The register marks N25, N30, N31 and N34 ready.
+
+**Dispatches:**
+
+- **keys-grok-3:** Grok seals N12, N13, N29, N35 and C5 (dispatch `ctx_32ccb5bffad6`).
+- **N16-fixture-copilot-1:** Copilot builds the onboarding fixture, covering the entry point, pinned tools, working directory, a hidden prerequisite, and docs-versus-CI mismatches (dispatch `ctx_7c55f7815792`).
