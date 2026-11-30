@@ -5,6 +5,7 @@ use super::{
     Observation, Parser, ScanBudget,
     parser::{Catalog, safe_name},
 };
+use crate::service_runtime::agent_hooks::text::{self, LiveSpan, TextFormat};
 
 const MAX_GUIDE_FACTS: usize = 8;
 
@@ -86,6 +87,25 @@ fn unbound_flag<'a>(
     Some(None)
 }
 
+/// Inclusive one-based line count, matching `text::live_spans`.
+fn physical_lines(source: &str) -> usize {
+    if source.is_empty() {
+        return 1;
+    }
+    let newlines = source.bytes().filter(|byte| *byte == b'\n').count();
+    if source.ends_with('\n') {
+        newlines
+    } else {
+        newlines + 1
+    }
+}
+
+fn live_prose(spans: &[LiveSpan<'_>], line_no: usize, line: &str) -> bool {
+    spans
+        .binary_search_by_key(&line_no, |span| span.line)
+        .is_ok_and(|at| spans[at].text.trim() == line.trim())
+}
+
 pub(super) fn inspect<'a>(
     text: &'a str,
     anchor: &Observation,
@@ -96,8 +116,17 @@ pub(super) fn inspect<'a>(
 ) -> Option<Examples<'a>> {
     let first = anchor.first_line?;
     let last = anchor.last_line?;
+    let spans = text::live_spans(
+        text.as_bytes(),
+        1..=physical_lines(text),
+        TextFormat::Markdown,
+        scan,
+    )
+    .ok()?;
     let mut fence = None;
     let mut pending = None;
+    // A heading stays in force across the blank lines before its example.
+    let mut previous_live = false;
     for line in scan.iter(text.lines().enumerate().take(last as usize)) {
         let (zero, line) = line.ok()?;
         let number = zero as u32 + 1;
@@ -112,7 +141,7 @@ pub(super) fn inspect<'a>(
                 let tail = trimmed[width..].trim();
                 match fence {
                     None => {
-                        let eligible = matches!(
+                        let language = matches!(
                             (kind, tail),
                             (Parser::PowerShell, "powershell" | "pwsh" | "ps1")
                                 | (
@@ -120,7 +149,9 @@ pub(super) fn inspect<'a>(
                                     "shell" | "sh" | "bash" | "console"
                                 )
                         );
-                        fence = Some((marker, width, eligible && number >= first));
+                        // An operative example follows live prose. Fences in hidden text are inert.
+                        let admitted = language && previous_live && number >= first;
+                        fence = Some((marker, width, admitted));
                     }
                     Some((open, needed, _))
                         if open == marker && width >= needed && tail.is_empty() =>
@@ -132,10 +163,14 @@ pub(super) fn inspect<'a>(
                     }
                     _ => {}
                 }
+                previous_live = false;
                 continue;
             }
         }
         if !fence.is_some_and(|(_, _, eligible)| eligible) {
+            if fence.is_none() && !trimmed.is_empty() {
+                previous_live = live_prose(&spans, zero + 1, line);
+            }
             continue;
         }
         if trimmed.is_empty() || trimmed.starts_with('#') {

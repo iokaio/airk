@@ -2866,6 +2866,13 @@ fn change_review_request(prompt: &str) -> Option<Vec<String>> {
 }
 
 fn tutorial_request(prompt: &str) -> Option<String> {
+    if !cue::has_request_cue(
+        prompt,
+        &["write"],
+        &["tutorial", "quickstart", "example"],
+    ) {
+        return None;
+    }
     let mut words = prompt.split_whitespace();
     let mut verb = words.next()?;
     if verb.eq_ignore_ascii_case("please") {

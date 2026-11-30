@@ -26,9 +26,10 @@ use parser::{Catalog, MAX_SOURCE, Parser};
 use std::path::{Path, PathBuf};
 use tokio::time::Instant;
 
+/// Historical blobs and the two observed files, plus one live-prose pass over the guide.
 const LIMITS: ScanLimits = ScanLimits {
-    matches: 4 * MAX_SOURCE,
-    bytes: 4 * MAX_SOURCE,
+    matches: 5 * MAX_SOURCE,
+    bytes: 5 * MAX_SOURCE,
 };
 
 fn request(

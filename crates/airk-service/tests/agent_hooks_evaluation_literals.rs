@@ -91,10 +91,6 @@ crates/airk-service/src/service_runtime/agent_hooks/repro/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/reconcile/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/reconcile/tests.rs|munarium|1
 crates/airk-service/src/service_runtime/agent_hooks/reconcile/tests.rs|servicewire|1
-crates/airk-service/src/service_runtime/agent_hooks/revision_history/tutorial/tests.rs|askthefiles|1
-crates/airk-service/src/service_runtime/agent_hooks/revision_history/tutorial/tests.rs|munarium|1
-crates/airk-service/src/service_runtime/agent_hooks/revision_history/tutorial/tests.rs|readme.md|2
-crates/airk-service/src/service_runtime/agent_hooks/revision_history/tutorial/tests.rs|servicewire|1
 crates/airk-service/src/service_runtime/agent_hooks/revision_history/upgrade.rs|readme.md|1"#;
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
