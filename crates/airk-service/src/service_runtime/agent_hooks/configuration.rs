@@ -159,46 +159,80 @@ enum Outcome<'a> {
 }
 
 impl Outcome<'_> {
+    #[cfg(test)]
     fn render(&self, launch: &str) -> String {
-        fn cite(assignment: &Assignment<'_>) -> String {
-            format!(
-                "{} at {}:{}",
-                assignment.provider.name(),
+        self.guarded_text(launch).map(super::render::FactText::preview).unwrap_or_default()
+    }
+
+    fn guarded_text(&self, launch: &str) -> Option<super::render::FactText> {
+        use super::render::{
+            CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token,
+        };
+
+        fn cite(text: &mut FactText, assignment: &Assignment<'_>) -> Option<()> {
+            text.push(&render_token(TokenKind::Role, assignment.provider.name())?)?;
+            text.literal(" at ")?;
+            text.push(&render_citation(
                 assignment.at.path,
-                assignment.at.line
-            )
+                Some(LineAnchor {
+                    first: assignment.at.line as u64,
+                    through: None,
+                    outside: false,
+                }),
+                CitationStyle::Plain,
+            )?)
         }
+
+        let mut text = FactText::new(4096);
+        let launch = render_token(TokenKind::Identifier, launch)?;
+        let value = |value| render_token(TokenKind::Value, if value { "true" } else { "false" });
         match self {
-            Self::VerifiedWinner(assignment) => format!(
-                "For the documented {launch} launch, {KEY} takes effect as {} from {}. Edit that assignment.",
-                assignment.value,
-                cite(assignment)
-            ),
-            Self::VerifiedProfile(assignment) => format!(
-                "For the documented {launch} launch, {KEY} takes effect as {} from {}. Edit the profile environment assignment there.",
-                assignment.value,
-                cite(assignment)
-            ),
+            Self::VerifiedWinner(assignment) | Self::VerifiedProfile(assignment) => {
+                text.literal("For the documented ")?;
+                text.push(&launch)?;
+                text.literal(" launch, ")?;
+                text.literal(KEY)?;
+                text.literal(" takes effect as ")?;
+                text.push(&value(assignment.value)?)?;
+                text.literal(" from ")?;
+                cite(&mut text, assignment)?;
+                text.literal(if matches!(self, Self::VerifiedProfile(_)) {
+                    ". Edit the profile environment assignment there."
+                } else {
+                    ". Edit that assignment."
+                })?;
+            }
             Self::Conditional {
                 configured,
                 blockers,
             } => {
-                let conditions = blockers
-                    .iter()
-                    .map(|blocker| blocker.name())
-                    .collect::<Vec<_>>()
-                    .join(", ");
                 if let Some(assignment) = configured {
-                    format!(
-                        "For the {launch} launch, the observed {} sets {KEY} to {}. That value applies if the unresolved sources supply no override ({conditions}).",
-                        cite(assignment),
-                        assignment.value
-                    )
+                    text.literal("For the ")?;
+                    text.push(&launch)?;
+                    text.literal(" launch, the observed ")?;
+                    cite(&mut text, assignment)?;
+                    text.literal(" sets ")?;
+                    text.literal(KEY)?;
+                    text.literal(" to ")?;
+                    text.push(&value(assignment.value)?)?;
+                    text.literal(
+                        ". That value applies if the unresolved sources supply no override (",
+                    )?;
                 } else {
-                    format!("The configured value of {KEY} is unresolved ({conditions}).")
+                    text.literal("The configured value of ")?;
+                    text.literal(KEY)?;
+                    text.literal(" is unresolved (")?;
                 }
+                for (index, blocker) in blockers.iter().enumerate() {
+                    if index != 0 {
+                        text.literal(", ")?;
+                    }
+                    text.literal(blocker.name())?;
+                }
+                text.literal(").")?;
             }
         }
+        Some(text)
     }
 }
 

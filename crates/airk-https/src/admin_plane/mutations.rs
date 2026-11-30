@@ -442,6 +442,7 @@ pub(super) fn outcome(response: &ControlResponse) -> NativeOutcome {
         | ControlResponse::AdminNativeClosed {}
         // Hook capabilities, events and sessions are confined to the owner pipe.
         | ControlResponse::AgentHookCapabilities { .. }
+        | ControlResponse::AgentHookPromptContext { .. }
         | ControlResponse::AgentHook { .. }
         | ControlResponse::AgentSessions { .. } => NativeOutcome::Refused("admin_internal".into()),
         ControlResponse::Job { job } if job.outcome.is_none() => {

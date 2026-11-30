@@ -23,6 +23,7 @@ use airk_core::agent_assist::hook::{
 use serde_json::{Value, json};
 
 mod command_result;
+mod prompt_context;
 mod observations;
 
 /// Bytes of client input read; a larger input is not an event AIRK acts on.
@@ -355,9 +356,14 @@ pub(crate) fn run(
     };
     neutral.profile = profile_from_env();
     let Some(control) = control else { return 0 };
-    let Some(reply) = command_result::request_hook(&control, neutral, version) else {
-        return 0;
+    let reply = if matches!(neutral.event, HookEventKind::UserPromptSubmit { .. })
+        && let Some(prompt) = input.get("prompt").and_then(Value::as_str)
+    {
+        prompt_context::request(&control, neutral, version, prompt)
+    } else {
+        command_result::request_hook(&control, neutral, version)
     };
+    let Some(reply) = reply else { return 0 };
     if let Some(output) = render(client, event, &input, &reply) {
         let _ = writeln!(stdout, "{output}");
         let _ = stdout.flush();

@@ -437,7 +437,7 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     };
     if request.protocol == PROTOCOL_VERSION
         && instance_matches
-        && !matches!(request.method, ControlMethod::Health | ControlMethod::AgentHookCapabilities {})
+        && !matches!(request.method, ControlMethod::Health | ControlMethod::AgentHookCapabilities {} | ControlMethod::AgentHookPromptContext { .. })
         && let Ok(mut activity) = state.last_client_activity.lock()
     {
         *activity = Instant::now();
@@ -1285,6 +1285,12 @@ fn canonical_control(
                 instance: state.instance,
                 command_result: agent_hooks::command_receipts_enabled(),
             },
+            ControlMethod::AgentHookPromptContext { cwd, profile, budget_ms } => {
+                ControlResponse::AgentHookPromptContext {
+                    instance: state.instance,
+                    detectors: agent_hooks::prompt_context(&state, &cwd, profile.as_deref(), budget_ms).await,
+                }
+            }
             // Client hook events (agent_assist decision A4): answered in the service, never failed.
             ControlMethod::AgentHook { event } => ControlResponse::AgentHook {
                 reply: agent_hooks::event(&state, event).await,

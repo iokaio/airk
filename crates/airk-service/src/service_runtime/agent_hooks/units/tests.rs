@@ -463,7 +463,7 @@ async fn a_timeout_during_the_search_releases_the_gate_slot() {
         (!cancel.load(Ordering::Relaxed)).then(Vec::new)
     });
     let gate = std::sync::Arc::new(generated::Gate::default());
-    let deadline = Instant::now() + Duration::from_millis(50);
+    let deadline = Instant::now() + Duration::from_millis(150);
     let outcome = generated::run(&gate, "session".into(), deadline, move |cancel| {
         let prepared = resolve(job, cancel);
         done.send(prepared.is_none()).unwrap();

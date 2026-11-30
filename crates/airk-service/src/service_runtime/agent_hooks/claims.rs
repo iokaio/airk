@@ -16,7 +16,7 @@
 //! short names and values, never source or prose excerpts. A name or value that looks like a
 //! credential drops the claim.
 
-use super::{Context, HookReason, HookReply, admit_after_read, generated};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
 use airk_core::identity::framed_digest;
 use std::collections::BTreeSet;
@@ -1089,7 +1089,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         ],
     );
     let fact = format!("claims:{digest}");
-    Some(Ok(admit_after_read(cx, &fact, prepared.text, deadline, |sessions| {
+    Some(Ok(admit_legacy_after_read(cx, &fact, prepared.text, deadline, |sessions| {
         sessions.claim_check(cx.key, root)
     })))
 }

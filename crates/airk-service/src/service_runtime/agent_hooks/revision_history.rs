@@ -7,7 +7,7 @@ mod recognizers;
 mod release_notes;
 mod store;
 
-use super::{Context, HookReason, HookReply, admit_after_read, generated};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
 use airk_core::{
     agent_assist::{
         hook::Observation,
@@ -95,7 +95,7 @@ pub(super) async fn after_read(
             &[index.as_bytes(), root.as_bytes(), text.as_bytes()]
         )
     );
-    let reply = admit_after_read(cx, &fact, text, cutoff, |sessions| {
+    let reply = admit_legacy_after_read(cx, &fact, text, cutoff, |sessions| {
         sessions
             .change_handoff(cx.key, root)
             .is_some_and(|(base, head, handoff, receipts)| {
@@ -172,7 +172,7 @@ pub(super) async fn release_notes_after_read(
         return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let id = fact.id(index, root);
-    let reply = admit_after_read(cx, &id, fact.text, cutoff, |sessions| {
+    let reply = admit_legacy_after_read(cx, &id, fact.text, cutoff, |sessions| {
         request.still_requested(sessions, cx.key, root)
     });
     let reply = if reply.reason == HookReason::Late {
@@ -266,7 +266,7 @@ pub(super) async fn readiness_after_read(
         return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let id = fact.id(index, root);
-    let reply = admit_after_read(cx, &id, fact.text, cutoff, |sessions| {
+    let reply = admit_legacy_after_read(cx, &id, fact.text, cutoff, |sessions| {
         request.still_requested(sessions, cx.key, root)
     });
     Some(Ok(if reply.reason == HookReason::Late {

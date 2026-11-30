@@ -19,6 +19,7 @@ pub(super) fn checkpoint_required(state: &State, method: &ControlMethod) -> Resu
             method,
             ControlMethod::Health
                 | ControlMethod::AgentHookCapabilities {}
+                | ControlMethod::AgentHookPromptContext { .. }
                 | ControlMethod::HttpEndpoint
                 | ControlMethod::Shutdown
                 | ControlMethod::PrepareUpgradeCheckpoint { .. }

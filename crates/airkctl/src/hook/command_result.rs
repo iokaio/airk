@@ -15,8 +15,8 @@ use tokio::time::Instant;
 #[cfg(test)]
 mod tests;
 
-const PROBE_BUDGET: Duration = Duration::from_millis(50);
-const HOOK_BUDGET: Duration = Duration::from_secs(5);
+pub(super) const PROBE_BUDGET: Duration = Duration::from_millis(50);
+pub(super) const HOOK_BUDGET: Duration = Duration::from_secs(5);
 const MAX_COMMAND_BYTES: usize = 4_096;
 
 pub(super) fn extract(

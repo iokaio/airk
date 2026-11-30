@@ -36,17 +36,22 @@
 //! input; more than four inputs; a header the read did not return; returned lines that no longer
 //! match the file; and reaching any cap or the deadline.
 //!
-//! Every read is contained and bounded: the canonical path must lie under the canonical root, a
-//! non-regular file is refused before it is opened, and the opened handle must be the same regular
-//! file. One resolution opens at most 24 files and reads at most 16 MiB; the tokenizer and the
-//! recognizer check cancellation as they go. Nothing is run and nothing is written.
-use super::{Context, HookReason, HookReply};
+//! Every evidence read uses a pinned worktree directory. The reader requires a regular file
+//! before opening and through the opened handle. It bounds bytes and rechecks cited evidence.
+//! The tokenizer and recognizer check cancellation as they go. Nothing is run or written.
+pub(super) use super::budget::{Gate, Run, run, within};
+pub(super) use super::evidence::read_bounded;
+use super::{
+    Context, HookReason, HookReply,
+    budget::{Resolution, ScanLimits, StopToken},
+    evidence::{Evidence, ReadFailure, ReadLimits},
+    render::{CitationStyle, FactText, LineAnchor, render_citation},
+};
 use airk_core::agent_assist::hook::{Observation, line_sha256};
 use std::collections::{BTreeMap, BTreeSet};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
 /// Largest file read for one step: the opened file, a generator or one input.
@@ -63,8 +68,6 @@ const MAX_DEPTH: usize = 3;
 const MAX_INPUTS: usize = 4;
 /// Output-map keys one module may declare.
 const MAX_KEYS: usize = 512;
-/// Resolutions running at once across the whole service.
-const MAX_JOBS: usize = 2;
 /// Deepest nesting of brackets and of strings inside f-string fields followed; deeper input is
 /// refused, so neither the tokenizer's stack nor its recursion grows without a bound.
 const MAX_NESTING: usize = 64;
@@ -86,112 +89,6 @@ enum Halt {
 
 // ---------------------------------------------------------------------------------------------
 // Bounded background work: one resolution per session, at most MAX_JOBS across the service.
-
-/// The in-flight resolutions of the whole service.
-pub(super) struct Gate {
-    state: Mutex<GateState>,
-    limit: usize,
-}
-
-#[derive(Default)]
-struct GateState {
-    sessions: BTreeSet<String>,
-    jobs: usize,
-}
-
-impl Default for Gate {
-    fn default() -> Self {
-        Self::new(MAX_JOBS)
-    }
-}
-
-impl Gate {
-    fn new(limit: usize) -> Self {
-        Self {
-            state: Mutex::new(GateState::default()),
-            limit,
-        }
-    }
-}
-
-/// Holds one session's place and one job slot until the blocking job itself ends.
-struct Slot {
-    gate: Arc<Gate>,
-    session: String,
-}
-
-impl Drop for Slot {
-    fn drop(&mut self) {
-        if let Ok(mut state) = self.gate.state.lock() {
-            state.sessions.remove(&self.session);
-            state.jobs = state.jobs.saturating_sub(1);
-        }
-    }
-}
-
-/// Sets the cancellation flag when the waiting side ends, by timeout, return or being dropped.
-struct CancelOnDrop(Arc<AtomicBool>);
-
-impl Drop for CancelOnDrop {
-    fn drop(&mut self) {
-        self.0.store(true, Ordering::Relaxed);
-    }
-}
-
-#[derive(Debug, PartialEq, Eq)]
-pub(super) enum Run<T> {
-    /// The session already has a resolution running, or the service is at its job limit.
-    Busy,
-    Late,
-    Failed,
-    Done(T),
-}
-
-/// Run `job` on the blocking pool for `session`, waiting until `deadline`.
-pub(super) async fn run<T: Send + 'static>(
-    gate: &Arc<Gate>,
-    session: String,
-    deadline: tokio::time::Instant,
-    job: impl FnOnce(&AtomicBool) -> T + Send + 'static,
-) -> Run<T> {
-    {
-        let Ok(mut state) = gate.state.lock() else {
-            return Run::Failed;
-        };
-        if state.jobs >= gate.limit || state.sessions.contains(&session) {
-            return Run::Busy;
-        }
-        state.jobs += 1;
-        state.sessions.insert(session.clone());
-    }
-    let slot = Slot {
-        gate: gate.clone(),
-        session,
-    };
-    let cancel = Arc::new(AtomicBool::new(false));
-    let _cancel = CancelOnDrop(cancel.clone());
-    let handle = tokio::task::spawn_blocking(move || {
-        let _slot = slot;
-        job(&cancel)
-    });
-    match tokio::time::timeout_at(deadline, handle).await {
-        Err(_) => Run::Late,
-        Ok(Err(_)) => Run::Failed,
-        Ok(Ok(value)) => Run::Done(value),
-    }
-}
-
-/// `future` within the shared after-tool window, or `None` once the window has ended.
-pub(super) async fn within<T>(
-    deadline: tokio::time::Instant,
-    future: impl std::future::Future<Output = T>,
-) -> Option<T> {
-    // A window that has already ended starts nothing, even a step that would finish at once.
-    if tokio::time::Instant::now() >= deadline {
-        return None;
-    }
-    tokio::time::timeout_at(deadline, future).await.ok()
-}
 
 // ---------------------------------------------------------------------------------------------
 // Contained, bounded reading.
@@ -222,126 +119,58 @@ enum Fetch {
     Unusable,
 }
 
-/// Whether two metadata records describe the same file.
-fn same_file(before: &std::fs::Metadata, after: &std::fs::Metadata) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        before.dev() == after.dev() && before.ino() == after.ino()
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        before.creation_time() == after.creation_time()
-            && before.last_write_time() == after.last_write_time()
-            && before.file_size() == after.file_size()
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        before.len() == after.len() && before.modified().ok() == after.modified().ok()
-    }
-}
-
-/// At most `limit` bytes of `source`, or `None` when it holds more (a file that grew after its
-/// preflight) or fails. The buffer is sized from the limit, never from a length the file reports;
-/// at most `limit + 1` bytes are read. Also returns how many bytes were read.
-pub(super) fn read_bounded(source: impl Read, limit: u64) -> (u64, Option<Vec<u8>>) {
-    let mut bytes = Vec::with_capacity(usize::try_from(limit.min(64 * 1024)).unwrap_or(0));
-    let outcome = source.take(limit.saturating_add(1)).read_to_end(&mut bytes);
-    let read = bytes.len() as u64;
-    if outcome.is_err() || read > limit {
-        return (read, None);
-    }
-    (read, Some(bytes))
-}
-
 /// Bounded, read-only, contained file access for one resolution.
 struct Reader<'a> {
-    root: PathBuf,
-    cancel: &'a AtomicBool,
-    files: usize,
-    bytes: u64,
+    evidence: Evidence<'a>,
     cache: BTreeMap<String, Fetch>,
     modules: BTreeMap<String, Option<Rc<Module>>>,
 }
 
 impl<'a> Reader<'a> {
     fn new(root: &Path, cancel: &'a AtomicBool) -> Option<Self> {
+        Self::with_token(root, StopToken::new(cancel, None))
+    }
+
+    fn with_token(root: &Path, token: StopToken<'a>) -> Option<Self> {
         Some(Self {
-            root: std::fs::canonicalize(root).ok()?,
-            cancel,
-            files: 0,
-            bytes: 0,
+            evidence: Evidence::open(
+                root,
+                token,
+                ReadLimits {
+                    files: MAX_FILES,
+                    file_bytes: MAX_FILE_BYTES,
+                    total_bytes: MAX_TOTAL_BYTES,
+                },
+            )
+            .ok()?,
             cache: BTreeMap::new(),
             modules: BTreeMap::new(),
         })
     }
 
-    /// The canonical path of `relative` when it lies under the canonical root.
-    fn canonical(&self, relative: &str) -> Option<PathBuf> {
-        if !safe_relative(relative) {
-            return None;
-        }
-        let canonical = std::fs::canonicalize(self.root.join(relative)).ok()?;
-        canonical.starts_with(&self.root).then_some(canonical)
-    }
-
-    /// Whether two relative paths name the same file, by the filesystem's own rules.
     fn same(&self, a: &str, b: &str) -> bool {
-        // Paths that differ in more than case cannot name one file; skip the filesystem then.
-        a.to_lowercase() == b.to_lowercase()
-            && matches!((self.canonical(a), self.canonical(b)), (Some(x), Some(y)) if x == y)
+        safe_relative(a)
+            && safe_relative(b)
+            && a.to_lowercase() == b.to_lowercase()
+            && self.evidence.same_file(a, b)
     }
 
     fn fetch(&mut self, relative: &str) -> Result<Fetch, Halt> {
-        if self.cancel.load(Ordering::Relaxed) {
-            return Err(Halt::Stop);
-        }
+        self.evidence.token().checkpoint().map_err(|_| Halt::Stop)?;
         if let Some(found) = self.cache.get(relative) {
             return Ok(found.clone());
         }
-        let found = self.read(relative)?;
+        let found = if safe_relative(relative) {
+            match self.evidence.load(relative) {
+                Ok(Some(text)) => Fetch::Text(text.into()),
+                Ok(None) | Err(ReadFailure::Unusable | ReadFailure::PerFile) => Fetch::Unusable,
+                Err(ReadFailure::Stopped | ReadFailure::Limit) => return Err(Halt::Stop),
+            }
+        } else {
+            Fetch::Unusable
+        };
         self.cache.insert(relative.to_owned(), found.clone());
         Ok(found)
-    }
-
-    /// Canonicalize and contain first, refuse a non-regular file before opening it, then confirm
-    /// through the handle that the same regular file was opened, and read within what is left of
-    /// the total allowance.
-    fn read(&mut self, relative: &str) -> Result<Fetch, Halt> {
-        if self.files >= MAX_FILES {
-            return Err(Halt::Stop);
-        }
-        self.files += 1;
-        let Some(canonical) = self.canonical(relative) else {
-            return Ok(Fetch::Unusable);
-        };
-        let Ok(before) = std::fs::symlink_metadata(&canonical) else {
-            return Ok(Fetch::Unusable);
-        };
-        if !before.file_type().is_file() || before.len() > MAX_FILE_BYTES {
-            return Ok(Fetch::Unusable);
-        }
-        let remaining = MAX_TOTAL_BYTES.saturating_sub(self.bytes);
-        if before.len() > remaining {
-            return Err(Halt::Stop);
-        }
-        let Ok(file) = std::fs::File::open(&canonical) else {
-            return Ok(Fetch::Unusable);
-        };
-        let Ok(after) = file.metadata() else {
-            return Ok(Fetch::Unusable);
-        };
-        if !after.is_file() || !same_file(&before, &after) {
-            return Ok(Fetch::Unusable);
-        }
-        let limit = MAX_FILE_BYTES.min(remaining);
-        let (read, bytes) = read_bounded(file, limit);
-        self.bytes = self.bytes.saturating_add(read);
-        let Some(bytes) = bytes else {
-            return Ok(Fetch::Unusable);
-        };
-        Ok(String::from_utf8(bytes).map_or(Fetch::Unusable, |text| Fetch::Text(text.into())))
     }
 
     /// The recognized generator `relative`, tokenized once per resolution.
@@ -350,8 +179,8 @@ impl<'a> Reader<'a> {
             return Ok(found.clone());
         }
         let parsed = match self.fetch(relative)? {
-            Fetch::Text(text) => match tokenize(&text, self.cancel) {
-                Ok(lines) => match recognize(&lines, relative, self.cancel) {
+            Fetch::Text(text) => match tokenize_bounded(&text, self.evidence.token()) {
+                Ok(lines) => match recognize(&lines, relative, self.evidence.token()) {
                     Ok(module) => Some(Rc::new(module)),
                     Err(Halt::Refused) => None,
                     Err(Halt::Stop) => return Err(Halt::Stop),
@@ -399,7 +228,7 @@ struct Lexer<'a> {
     steps: usize,
     /// Strings being read, counting those nested inside f-string replacement fields.
     strings: usize,
-    cancel: &'a AtomicBool,
+    token: StopToken<'a>,
 }
 
 impl Lexer<'_> {
@@ -409,7 +238,7 @@ impl Lexer<'_> {
 
     fn tick(&mut self) -> Result<(), Halt> {
         self.steps += 1;
-        if self.steps.is_multiple_of(CHECK_EVERY) && self.cancel.load(Ordering::Relaxed) {
+        if self.steps.is_multiple_of(CHECK_EVERY) && self.token.checkpoint().is_err() {
             return Err(Halt::Stop);
         }
         Ok(())
@@ -569,14 +398,19 @@ const TWO_CHAR_OPS: &[&str] = &[
 ];
 
 /// The logical lines of a Python module, or why it cannot be read.
+#[cfg(test)]
 fn tokenize(source: &str, cancel: &AtomicBool) -> Result<Vec<Line>, Halt> {
+    tokenize_bounded(source, StopToken::new(cancel, None))
+}
+
+fn tokenize_bounded(source: &str, token: StopToken<'_>) -> Result<Vec<Line>, Halt> {
     let mut lx = Lexer {
         c: source.chars().collect(),
         i: 0,
         line: 1,
         steps: 0,
         strings: 0,
-        cancel,
+        token,
     };
     let mut lines = Vec::new();
     let mut toks: Vec<(Tok, u32)> = Vec::new();
@@ -988,12 +822,12 @@ fn bindings<'a>(toks: &'a Toks, out: &mut BTreeMap<&'a str, usize>) {
 }
 
 /// Read the module's roots, reads and output maps, checking cancellation as it goes.
-fn recognize(lines: &[Line], relative: &str, cancel: &AtomicBool) -> Result<Module, Halt> {
+fn recognize(lines: &[Line], relative: &str, token: StopToken<'_>) -> Result<Module, Halt> {
     let dirs = relative.split('/').count() - 1;
     let mut bound: BTreeMap<&str, usize> = BTreeMap::new();
     let mut roots = BTreeSet::new();
     for (index, line) in lines.iter().enumerate() {
-        if index.is_multiple_of(CHECK_EVERY) && cancel.load(Ordering::Relaxed) {
+        if index.is_multiple_of(CHECK_EVERY) && token.checkpoint().is_err() {
             return Err(Halt::Stop);
         }
         bindings(&line.toks, &mut bound);
@@ -1011,7 +845,7 @@ fn recognize(lines: &[Line], relative: &str, cancel: &AtomicBool) -> Result<Modu
     let mut body_indent = None;
     let mut in_def = false;
     for (index, line) in lines.iter().enumerate() {
-        if index.is_multiple_of(CHECK_EVERY) && cancel.load(Ordering::Relaxed) {
+        if index.is_multiple_of(CHECK_EVERY) && token.checkpoint().is_err() {
             return Err(Halt::Stop);
         }
         line_reads(&line.toks, &roots, &mut module.reads);
@@ -1236,7 +1070,7 @@ fn resolve_inner(
     use sha2::{Digest, Sha256};
     let digest = format!(
         "{:x}",
-        Sha256::digest(reader.root.to_string_lossy().as_bytes())
+        Sha256::digest(reader.evidence.root().to_string_lossy().as_bytes())
     );
     Ok(Some(Owner {
         worktree: digest[..16].to_owned(),
@@ -1247,58 +1081,70 @@ fn resolve_inner(
     }))
 }
 
-/// The hint for one owner. Paths are code spans (or wiki links); the facts were read live.
-fn render(owner: &Owner, wording: &super::Wording) -> String {
-    let p = |path: &str| {
-        if wording.wiki {
-            format!("[[{path}]]")
-        } else {
-            format!("`{path}`")
-        }
-    };
-    let label = if wording.prefix {
-        " (AIRK, read from the working folder)"
+/// The hint for one verified owner. Every source path passes the citation guard.
+fn render_guarded(owner: &Owner, wording: &super::Wording) -> Option<FactText> {
+    let style = if wording.wiki {
+        CitationStyle::Wiki
     } else {
-        ""
+        CitationStyle::Code
     };
-    let generator = p(&owner.generator);
-    let mut text = format!(
-        "Generated file{label}: {} is written by {generator}; the dict returned at {generator}:{} names it. \
-         Regenerating overwrites edits here.",
-        p(&owner.file),
-        owner.map_line,
-    );
-    let reads: Vec<String> = owner
-        .inputs
-        .iter()
-        .map(|input| {
-            format!(
-                "{} (read at {}:{})",
-                p(&input.path),
-                p(&input.read_by),
-                input.line
-            )
-        })
-        .collect();
-    match reads.as_slice() {
-        [] => {}
-        [one] => text.push_str(&format!(
-            "\n- A change to per-entry values belongs in {one}."
-        )),
-        many => text.push_str(&format!(
-            "\n- A change to per-entry values belongs in one of its inputs: {}.",
-            many.join(", ")
-        )),
+    let cite = |path: &str, line: Option<u64>| {
+        render_citation(
+            path,
+            line.map(|first| LineAnchor {
+                first,
+                through: None,
+                outside: true,
+            }),
+            style,
+        )
+    };
+    let generator = cite(&owner.generator, None)?;
+    let mut text = FactText::new(wording.max_bytes);
+    text.literal("Generated file")?;
+    if wording.prefix {
+        text.literal(" (AIRK, read from the working folder)")?;
     }
-    text.push_str(&format!(
-        "\n- A change to how this file's code is written belongs in {generator}.\nThen rerun {generator}."
-    ));
+    text.literal(": ")?;
+    text.push(&cite(&owner.file, None)?)?;
+    text.literal(" is written by ")?;
+    text.push(&generator)?;
+    text.literal("; the dict returned at ")?;
+    text.push(&cite(&owner.generator, Some(u64::from(owner.map_line)))?)?;
+    text.literal(" names it. Regenerating overwrites edits here.")?;
+    match owner.inputs.len() {
+        0 => (),
+        1 => text.literal("\n- A change to per-entry values belongs in ")?,
+        _ => text.literal("\n- A change to per-entry values belongs in one of its inputs: ")?,
+    }
+    for (index, input) in owner.inputs.iter().enumerate() {
+        if index > 0 {
+            text.literal(", ")?;
+        }
+        text.push(&cite(&input.path, None)?)?;
+        text.literal(" (read at ")?;
+        text.push(&cite(&input.read_by, Some(u64::from(input.line)))?)?;
+        text.literal(")")?;
+    }
+    if !owner.inputs.is_empty() {
+        text.literal(".")?;
+    }
+    text.literal("\n- A change to how this file's code is written belongs in ")?;
+    text.push(&generator)?;
+    text.literal(".\nThen rerun ")?;
+    text.push(&generator)?;
+    text.literal(".")?;
     if wording.full {
-        text.push_str(
-            "\nThe returned header matches the file, and the generator's returned map and reads were parsed in the working folder.",
-        );
+        text.literal("\nThe returned header matches the file, and the generator's returned map and reads were parsed in the working folder.")?;
     }
-    text
+    Some(text)
+}
+
+#[cfg(test)]
+fn render(owner: &Owner, wording: &super::Wording) -> String {
+    render_guarded(owner, wording)
+        .map(FactText::preview)
+        .unwrap_or_default()
 }
 
 /// The shared after-read gate, or `None` when the hook state's lock is poisoned.
@@ -1336,26 +1182,39 @@ pub(super) async fn after_read(
         return Ok(HookReply::nothing(HookReason::NothingToAdd));
     };
     let root_path = PathBuf::from(root);
-    let outcome = run(&gate, format!("{:?}", cx.key), deadline, move |cancel| {
-        let mut reader = Reader::new(&root_path, cancel)?;
-        resolve(&mut reader, &relative, &observed)
-    })
-    .await;
-    let owner = match outcome {
-        Run::Busy | Run::Done(None) => return Ok(HookReply::nothing(HookReason::NothingToAdd)),
-        Run::Late => return Ok(HookReply::nothing(HookReason::Late)),
-        // A failed or panicked resolution, or a poisoned gate: leave the ordinary path to run.
-        Run::Failed => return Ok(HookReply::nothing(HookReason::NothingToAdd)),
-        Run::Done(Some(owner)) => owner,
+    let cutoff_reserve = std::time::Duration::from_millis(100);
+    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, cutoff_reserve)
+    else {
+        return Ok(HookReply::nothing(HookReason::NothingToAdd));
     };
-    let text = render(&owner, &cx.wording);
-    Ok(super::admit_after_read(
-        cx,
-        &owner.fact(index),
-        text,
-        deadline,
-        |_| true,
-    ))
+    let cutoff = job.deadline();
+    let wording = cx.wording;
+    let outcome = job
+        .blocking(
+            ScanLimits {
+                matches: 1,
+                bytes: wording.max_bytes,
+            },
+            move |scan| {
+                let mut reader = Reader::with_token(&root_path, scan.token())?;
+                let owner = resolve(&mut reader, &relative, &observed)?;
+                scan.charge_matches(1).ok()?;
+                let fact = render_guarded(&owner, &wording)?
+                    .finish(reader.evidence.verify_cited(&root_path)?)?;
+                scan.charge_bytes(fact.text().len()).ok()?;
+                Some((owner, fact))
+            },
+        )
+        .await;
+    let Ok(Some((owner, text))) = outcome else {
+        return Ok(HookReply::nothing(HookReason::NothingToAdd));
+    };
+    let reply = super::admit_after_read(cx, &owner.fact(index), text, cutoff, |_| true);
+    Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    })
 }
 
 #[cfg(test)]

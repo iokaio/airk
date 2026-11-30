@@ -27,7 +27,7 @@
 
 use super::claims::{MAX_DOC_BYTES, Tree, head_commit, is_prose, safe_path};
 use super::definitions::{Markers, heading, nearest, statuses};
-use super::{Context, HookReason, HookReply, admit_after_read, generated};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
 use airk_core::identity::framed_digest;
 use std::collections::BTreeSet;
@@ -504,7 +504,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         ],
     );
     let fact = format!("obligations:{digest}");
-    Some(Ok(admit_after_read(cx, &fact, prepared.text, deadline, |sessions| {
+    Some(Ok(admit_legacy_after_read(cx, &fact, prepared.text, deadline, |sessions| {
         sessions.requirement_audit(cx.key, root)
     })))
 }

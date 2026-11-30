@@ -6,7 +6,7 @@ mod schema;
 #[cfg(test)]
 mod tests;
 
-use super::{Context, HookReason, HookReply, admit_after_read, generated, revision_history};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated, revision_history};
 use airk_core::{
     agent_assist::{hook::Observation, secret_marker},
     identity::framed_digest,
@@ -162,7 +162,7 @@ pub(super) async fn after_read(
         b"airk.bearing.n11/1",
         &[index.as_bytes(), root.as_bytes(), text.as_bytes()],
     );
-    let reply = admit_after_read(
+    let reply = admit_legacy_after_read(
         cx,
         &format!("api-declaration:{digest}"),
         text,

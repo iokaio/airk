@@ -108,7 +108,11 @@ operations only while all ancestor name pins remain alive. Directory creation
 runs the caller's Windows security initializer against the exact child name;
 Unix applies the supplied mode with mkdirat instead. This foundation supplies no
 privacy policy. Every opened file is nofollow, regular and single-linked;
-Windows file opens exclude write/delete sharing. Replace publication replaces
+Windows file opens exclude write/delete sharing. `open_regular_file` adds a
+metadata preflight before opening for read access. Unix checks the leaf
+relative to the pinned parent descriptor. Windows checks the leaf by path
+while the ancestor handles pin their names. The opened handle receives the
+regular-file, nofollow and single-link checks to catch a raced replacement. Replace publication replaces
 only the selected directory entry and does not follow the old leaf. The owner
 must provide serialization and any expected-old-byte authorization. File data
 must be synced before publication, followed by directory sync. Unsupported,

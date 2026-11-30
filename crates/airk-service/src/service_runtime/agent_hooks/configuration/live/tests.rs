@@ -83,7 +83,8 @@ fn observed(path: &str, line: u32, text: &str) -> Observation {
 }
 
 fn resolve_read(root: &Path, recipe: Recipe, observation: Observation) -> Option<String> {
-    prepare(root, recipe, &[observation], &AtomicBool::new(false)).map(|result| result.text)
+    prepare(root, recipe, &[observation], &AtomicBool::new(false))
+        .map(|result| result.fact.into_text())
 }
 
 #[test]

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{super::tests::Repo, *};
 use airk_core::agent_assist::{
-    hook::{HookClient, extract_prompt, line_sha256},
+    hook::{HookClient, PromptDetector, extract_prompt_with_detectors, line_sha256},
     session::{Admission, Policy},
 };
 use serde_json::json;
@@ -149,7 +149,7 @@ fn untagged_candidate_with_declared_gates_and_unpaired_files() {
     assert!(sessions.take_readiness(&actor, pending));
 
     sessions.observe(&policy, &actor, root, 1);
-    let (_, clues) = extract_prompt("Assess release readiness for 2.5.0 and rollback to 2.4.0.");
+    let (_, clues) = extract_prompt_with_detectors("Assess release readiness for 2.5.0 and rollback to 2.4.0.", &[PromptDetector::ReleaseReadiness]);
     sessions.set_release_readiness(&actor, root, &clues);
     let ticket = sessions.ticket(&actor).unwrap();
     assert!(request_for(false, &sessions, &actor, root, &ticket).is_none());

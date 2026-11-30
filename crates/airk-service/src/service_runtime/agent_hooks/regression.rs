@@ -5,7 +5,7 @@
 mod syntax;
 
 use super::revision_history::{ReviewRange, resolution_deadline};
-use super::{Context, HookReason, HookReply, admit_after_read, generated, open_call, open_reads};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated, open_call, open_reads};
 use airk_core::agent_assist::{
     hook::Observation,
     session::{SessionKey, Sessions, Ticket},
@@ -240,7 +240,7 @@ pub(super) async fn after_read(
             &[index.as_bytes(), root.as_bytes(), text.as_bytes()]
         )
     );
-    let reply = admit_after_read(cx, &fact, text, cutoff, |sessions| {
+    let reply = admit_legacy_after_read(cx, &fact, text, cutoff, |sessions| {
         sessions.review_change(cx.key, root) == Some(review.selectors())
     });
     let reply = if reply.reason == HookReason::Late {

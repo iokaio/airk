@@ -7,7 +7,7 @@ pub(super) mod syntax;
 #[cfg(test)]
 mod tests;
 
-use super::{Context, HookReason, HookReply, admit_after_read, configuration, generated};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, configuration, generated};
 use airk_core::agent_assist::{
     hook::{Observation, line_sha256},
     session::BehaviorScope,
@@ -525,7 +525,7 @@ pub(super) async fn after_read(
             prepared.text.as_bytes(),
         ],
     );
-    Some(Ok(admit_after_read(
+    Some(Ok(admit_legacy_after_read(
         cx,
         &format!("behavior:{digest}"),
         prepared.text,

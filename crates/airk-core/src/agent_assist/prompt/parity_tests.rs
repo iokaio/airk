@@ -1,0 +1,161 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Compare switch-off prompt extraction with the reviewed pre-Bearing snapshot.
+use serde::Deserialize;
+use std::collections::BTreeSet;
+
+use super::{PromptClues, PromptDetector, extract_prompt, extract_prompt_with_detectors};
+use crate::agent_assist::settings::AssistSettings;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Fixture {
+    baseline: String,
+    prompts: Vec<Prompt>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Prompt {
+    id: String,
+    prompt: String,
+    expected: (Vec<String>, PromptClues),
+    allowed_intent: Option<String>,
+    enabled_identifiers: Option<Vec<String>>,
+    enabled_control_intent: Option<String>,
+}
+
+fn fixture() -> Fixture {
+    let fixture: Fixture =
+        serde_json::from_str(include_str!("parity_fixture.json")).expect("valid parity fixture");
+    assert_eq!(fixture.baseline, "3677cef65001965ab6905697aa0b682d0036222b");
+    assert_eq!(fixture.prompts.len(), 149);
+    let ids = fixture
+        .prompts
+        .iter()
+        .map(|row| &row.id)
+        .collect::<BTreeSet<_>>();
+    assert_eq!(ids.len(), fixture.prompts.len());
+    fixture
+}
+
+#[test]
+fn switch_off_prompt_parity() {
+    let Fixture { baseline, prompts } = fixture();
+    let mut mismatches = Vec::new();
+    let enabled = PromptDetector::configured(&AssistSettings::default());
+    assert!(enabled.is_empty());
+    for row in prompts {
+        let ordinary = extract_prompt(&row.prompt);
+        let no_enabled = extract_prompt_with_detectors(&row.prompt, &enabled);
+        if ordinary != row.expected || no_enabled != row.expected {
+            mismatches.push(format!(
+                "{}: {:?} != {:?}",
+                row.id, no_enabled, row.expected
+            ));
+        }
+    }
+    assert!(
+        mismatches.is_empty(),
+        "{baseline}\n{}",
+        mismatches.join("\n")
+    );
+}
+
+// Expected case labels are independent of registry ordering and its settings predicates.
+fn intent(detector: PromptDetector) -> &'static str {
+    match detector {
+        PromptDetector::ApiDeclaration => "document_api",
+        PromptDetector::ChangeHandoff => "prepare_change_handoff",
+        PromptDetector::Configuration => "change_configuration",
+        PromptDetector::Contention => "fix_contended_write",
+        PromptDetector::Definition => "define_term",
+        PromptDetector::Diagnose => "diagnose_error",
+        PromptDetector::Encoding => "change_encoding",
+        PromptDetector::Expectation => "update_expectation",
+        PromptDetector::FactCheck => "fact_check",
+        PromptDetector::ProfileConditionals => "explain_behavior",
+        PromptDetector::Proposal => "review_proposal",
+        PromptDetector::Prose => "edit_prose",
+        PromptDetector::ReleaseNotes => "draft_release_notes",
+        PromptDetector::ReleaseReadiness => "assess_release_readiness",
+        PromptDetector::RequirementAudit => "audit_requirement",
+        PromptDetector::ReviewChange => "review_change",
+        PromptDetector::TestReceipt => "test",
+        PromptDetector::Tutorial => "write_tutorial",
+        PromptDetector::UnitFix => "fix_unit_mismatch",
+    }
+}
+
+fn enable_one(detector: PromptDetector) -> Vec<PromptDetector> {
+    let mut settings = AssistSettings::default();
+    match detector {
+        PromptDetector::ApiDeclaration => settings.fact_api_declarations = true,
+        PromptDetector::ChangeHandoff => settings.fact_change_handoff = true,
+        PromptDetector::Configuration => settings.fact_configuration_overrides = true,
+        PromptDetector::Contention => settings.fact_contention_siblings = true,
+        PromptDetector::Definition => settings.fact_term_definitions = true,
+        PromptDetector::Diagnose => settings.fact_diagnostic_branches = true,
+        PromptDetector::Encoding => settings.fact_persisted_formats = true,
+        PromptDetector::Expectation => settings.fact_expectation_sources = true,
+        PromptDetector::FactCheck => settings.fact_claim_sources = true,
+        PromptDetector::ProfileConditionals => settings.fact_profile_conditionals = true,
+        PromptDetector::Proposal => settings.fact_proposal_decisions = true,
+        PromptDetector::Prose => settings.fact_prose_invariants = true,
+        PromptDetector::ReleaseNotes => settings.fact_release_notes = true,
+        PromptDetector::ReleaseReadiness => settings.fact_release_readiness = true,
+        PromptDetector::RequirementAudit => settings.fact_requirement_obligations = true,
+        PromptDetector::ReviewChange => settings.fact_caller_regressions = true,
+        PromptDetector::TestReceipt => settings.fact_command_receipts = true,
+        // N10 is in the corpus but its runtime switch is still held in the train.
+        PromptDetector::Tutorial => return vec![detector],
+        PromptDetector::UnitFix => settings.fact_unit_boundaries = true,
+    }
+    let enabled = PromptDetector::configured(&settings);
+    assert_eq!(enabled, [detector]);
+    enabled
+}
+
+#[test]
+fn one_switch_enriches_only_its_reviewed_requests() {
+    let mut mismatches = Vec::new();
+    let modes: Vec<_> = PromptDetector::ALL
+        .iter()
+        .copied()
+        .map(|kind| (kind, enable_one(kind)))
+        .collect();
+    for row in fixture().prompts {
+        if row.allowed_intent.is_some() {
+            assert!(
+                row.id.ends_with("/positive")
+                    || row.id.starts_with("prompt-tests/") && row.id.contains("-positive-"),
+                "{}",
+                row.id
+            );
+        }
+        if row.enabled_control_intent.is_some() {
+            assert_eq!(row.id, "bearing/N1/unchanged-default/silence_control");
+        }
+        for (detector, enabled) in &modes {
+            let mut expected = row.expected.clone();
+            if row
+                .allowed_intent
+                .as_deref()
+                .or(row.enabled_control_intent.as_deref())
+                == Some(intent(*detector))
+            {
+                expected.1.intent = Some(intent(*detector).to_owned());
+                if let Some(identifiers) = &row.enabled_identifiers {
+                    expected.1.identifiers = identifiers.clone();
+                }
+            }
+            let actual = extract_prompt_with_detectors(&row.prompt, enabled);
+            if actual != expected || !actual.1.valid() {
+                mismatches.push(format!(
+                    "{} {detector:?}: {actual:?} != {expected:?}",
+                    row.id
+                ));
+            }
+        }
+    }
+    assert!(mismatches.is_empty(), "{}", mismatches.join("\n"));
+}

@@ -10,6 +10,10 @@
 //! and an `airk_covering_tests` reply are the same facts. Nothing here runs a
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
+mod admission;
+mod budget;
+mod evidence;
+mod render;
 mod api_docs;
 mod behavior;
 mod covering;
@@ -33,9 +37,13 @@ use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
     locate::{self, IndexRoot},
     map::{MAP_SCHEMA, MapFocus},
-    session::{Decision, PersistedSessions, Policy, SessionKey, SessionSummary, Sessions},
+    session::{
+        Decision, PersistedSessions, Policy, PromptFinish, PromptUpdate, SessionKey,
+        SessionSummary, Sessions, TaskBoundary, TaskInstall, TaskPayload,
+    },
     settings::{self, AssistSettings},
 };
+use admission::{admit_after_read, admit_legacy_after_read, admit_receipt_after_read};
 use covering::covering_after_tool;
 use serde_json::{Map, Value, json};
 use std::{path::Path, sync::Arc};
@@ -323,7 +331,15 @@ impl Wording {
         }
     }
     fn path(&self, path: &str) -> String {
-        if self.wiki { format!("[[{path}]]") } else { path.to_owned() }
+        let style = if self.wiki {
+            render::CitationStyle::Wiki
+        } else {
+            render::CitationStyle::Plain
+        };
+        render::render_citation(path, None, style).map_or_else(
+            || "location withheld".to_owned(),
+            |path| path.text().to_owned(),
+        )
     }
     fn source(&self) -> &'static str {
         if self.prefix { " (AIRK index)" } else { "" }
@@ -362,6 +378,31 @@ async fn hook_folder(state: &State, cwd: &str) -> anyhow::Result<Option<(locate:
     }))
 }
 
+/// A64-W read-only probe for the adapter. The event subsequently rechecks settings and root.
+pub(super) async fn prompt_context(
+    state: &State, cwd: &str, profile: Option<&str>, budget_ms: u8,
+) -> Vec<airk_core::agent_assist::hook::PromptDetector> {
+    use airk_core::agent_assist::hook::{MAX_FIELD_BYTES, PromptDetector};
+    if !(1..=50).contains(&budget_ms)
+        || cwd.is_empty() || cwd.len() > MAX_FIELD_BYTES || cwd.chars().any(char::is_control)
+        || profile.is_some_and(|name| name.is_empty() || name.len() > 64
+            || !name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte)))
+    {
+        return Vec::new();
+    }
+    let deadline = tokio::time::Instant::now() + std::time::Duration::from_millis(u64::from(budget_ms));
+    generated::within(deadline, async {
+        let Ok(Some((folder, _))) = hook_folder(state, cwd).await else {
+            return Vec::new();
+        };
+        let resolved = settings::resolve(profile, Some(&folder.root));
+        if tokio::time::Instant::now() >= deadline || !resolved.settings.hooks_user_prompt {
+            return Vec::new();
+        }
+        PromptDetector::configured(&resolved.settings)
+    }).await.unwrap_or_default()
+}
+
 pub(super) fn command_receipts_enabled() -> bool {
     settings::resolve(None, None).settings.fact_command_receipts
 }
@@ -390,18 +431,31 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         ) {
             hooks.sessions.clear_receipt_intent(&key, true);
             hooks.sessions.clear_release_readiness(&key);
+            let boundary = if matches!(event.event, HookEventKind::SessionEnd) {
+                TaskBoundary::End
+            } else {
+                TaskBoundary::Clear
+            };
+            hooks.sessions.task_boundary(&key, boundary);
         }
     }
     // A prompt starts a new turn before any lookup, enabled or not, so a read still being
     // resolved for the previous turn cannot pass its ticket (decision A16).
-    let (prompt_ticket, readiness_permit) = if let HookEventKind::UserPromptSubmit { clues, .. } = &event.event
+    let (prompt_permit, readiness_permit) = if let HookEventKind::UserPromptSubmit { clues, .. } =
+        &event.event
         && let Ok(mut hooks) = state.agent_hooks.lock()
     {
-        let readiness = clues.release_readiness().is_some();
-        hooks.sessions.new_turn(&key);
-        let capacity = hooks.policy.max_sessions;
-        let permit = readiness.then(|| hooks.sessions.reserve_readiness(&key, capacity)).flatten();
-        (hooks.sessions.ticket(&key), permit)
+        // A lazy state load must not replace the generation captured during intake.
+        hooks.load(&control);
+        let policy = hooks.policy.clone();
+        let prompt = hooks
+            .sessions
+            .begin_hook_prompt(&key, &event.cwd, &policy, now);
+        let readiness = clues.release_readiness().is_some() && prompt.is_some();
+        let permit = readiness
+            .then(|| hooks.sessions.reserve_readiness(&key, policy.max_sessions))
+            .flatten();
+        (prompt, permit)
     } else {
         (None, None)
     };
@@ -415,6 +469,26 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     | airk_core::agent_assist::hook::StartSource::Clear,
             }
     ) && let Ok(mut hooks) = state.agent_hooks.lock() {
+        if matches!(
+            event.event,
+            HookEventKind::PreCompact
+                | HookEventKind::SessionStart {
+                    source: airk_core::agent_assist::hook::StartSource::Compact,
+                }
+        ) {
+            hooks.sessions.task_boundary(&key, TaskBoundary::Compact);
+        } else if matches!(
+            event.event,
+            HookEventKind::PreToolUse {
+                tool: ToolKind::Edit,
+                ..
+            } | HookEventKind::PostToolUse {
+                tool: ToolKind::Edit,
+                ..
+            }
+        ) {
+            hooks.sessions.task_boundary(&key, TaskBoundary::Edit);
+        }
         hooks.sessions.close_configuration_launch(&key);
         hooks.sessions.close_change_handoff(&key);
         hooks.sessions.close_release_notes(&key);
@@ -435,10 +509,22 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     let policy = hook_policy(&s);
     let plain = |reply: HookReply| Ok(Outcome { reply, resolved: Some(first.clone()), shadowed: None, ranking: Vec::new() });
     if !event_enabled(&s, &event.event) {
-        if is_prompt {
+        if let Some(permit) = prompt_permit {
             let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
             hooks.sessions.take_readiness(&key, readiness_permit);
-            hooks.sessions.set_clues(&key, &Default::default());
+            if hooks.sessions.finish_hook_prompt(
+                &key,
+                permit,
+                PromptUpdate {
+                    policy: &policy,
+                    now: seconds(),
+                    ordinary_enabled: false,
+                    tasks: Vec::new(),
+                },
+            ) != PromptFinish::Stale
+            {
+                hooks.sessions.set_clues(&key, &Default::default());
+            }
         }
         return plain(HookReply::nothing(HookReason::Disabled));
     }
@@ -470,21 +556,34 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 return plain(HookReply::nothing(HookReason::Observed));
             }
             HookEventKind::UserPromptSubmit { names, clues } => {
-                let current_prompt = if prompt_ticket.is_some() {
-                    hooks.sessions.ticket(&key) == prompt_ticket
-                } else {
-                    // Restoring the supplied-fact list can create an untouched record here.
-                    hooks.sessions.get(&key).is_none_or(|record| {
-                        record.working.is_none() && record.turn == 0
-                    })
+                let Some(permit) = prompt_permit else {
+                    return plain(HookReply::nothing(HookReason::Observed));
                 };
-                hooks.sessions.observe(&policy, &key, &event.cwd, now);
-                hooks.sessions.prompt(&key);
-                if current_prompt && s.fact_configuration_overrides
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_configuration_launch(&key, root, clues);
+                let install = prompt_folder.as_ref().and_then(|(_, root)| {
+                    if !s.fact_configuration_overrides {
+                        return None;
+                    }
+                    let launch = clues.configuration_launch()?;
+                    Some(TaskInstall {
+                        root,
+                        payload: TaskPayload::ConfigurationLaunch(launch),
+                    })
+                });
+                let finish = hooks.sessions.finish_hook_prompt(
+                    &key,
+                    permit,
+                    PromptUpdate {
+                        policy: &policy,
+                        now: seconds(),
+                        ordinary_enabled: true,
+                        tasks: install.into_iter().collect(),
+                    },
+                );
+                if finish == PromptFinish::Stale {
+                    hooks.sessions.take_readiness(&key, readiness_permit);
+                    return plain(HookReply::nothing(HookReason::Observed));
                 }
+                let current_prompt = finish == PromptFinish::Tasks;
                 if current_prompt && s.fact_claim_sources
                     && let Some((_, root)) = &prompt_folder
                 {
@@ -1187,80 +1286,6 @@ async fn after_tool(
             }
             covering_after_tool(cx, folder, inside, None).await
         }
-    }
-}
-
-enum AfterReadFact<'a> {
-    Persistent(&'a str),
-    Receipt(&'a receipts::DeliveryToken),
-}
-
-/// Decide and account for a finished C2 or C3 hint under the current turn's lock.
-fn admit_after_read(
-    cx: &Context<'_>,
-    fact: &str,
-    text: String,
-    deadline: tokio::time::Instant,
-    still_relevant: impl FnOnce(&Sessions) -> bool,
-) -> HookReply {
-    admit_after_read_fact(cx, AfterReadFact::Persistent(fact), text, deadline, still_relevant)
-}
-
-fn admit_after_read_fact(
-    cx: &Context<'_>,
-    fact: AfterReadFact<'_>,
-    text: String,
-    deadline: tokio::time::Instant,
-    still_relevant: impl FnOnce(&Sessions) -> bool,
-) -> HookReply {
-    use airk_core::agent_assist::session::Admission;
-    let Some(ticket) = &cx.ticket else {
-        return HookReply::nothing(HookReason::NothingToAdd);
-    };
-    if text.len() > cx.wording.max_bytes {
-        return HookReply::nothing(HookReason::NothingToAdd);
-    }
-    let policy = Policy::from(cx.s);
-    let deliver = !cx.s.shadow;
-    let Ok(mut hooks) = cx.state.agent_hooks.lock() else {
-        return HookReply::nothing(HookReason::NothingToAdd);
-    };
-    if tokio::time::Instant::now() >= deadline {
-        return HookReply::nothing(HookReason::Late);
-    }
-    if !still_relevant(&hooks.sessions) {
-        return HookReply::nothing(HookReason::NothingToAdd);
-    }
-    let max_prompt_bytes = settings::usize_of(cx.s.addition_max_bytes_per_prompt);
-    let admission = match fact {
-        AfterReadFact::Persistent(fact) => {
-            let result = hooks.sessions.admit(&policy, cx.key, ticket, fact, text.len(),
-                max_prompt_bytes, cx.now, deliver);
-            if result == Admission::Admitted && deliver {
-                hooks.save(cx.control);
-            }
-            result
-        }
-        AfterReadFact::Receipt(token) => {
-            let Hooks { sessions, receipts, .. } = &mut *hooks;
-            let Some(delivered) = receipts.pending(token, tokio::time::Instant::now()) else {
-                return HookReply::nothing(HookReason::NothingToAdd);
-            };
-            let result = sessions.admit_transient(&policy, cx.key, ticket, text.len(),
-                max_prompt_bytes, deliver);
-            if result == Admission::Admitted && deliver {
-                *delivered = true;
-            }
-            result
-        }
-    };
-    match admission {
-        Admission::Admitted => {
-            HookReply::added(text)
-        }
-        Admission::AlreadySupplied => HookReply::nothing(HookReason::AlreadySupplied),
-        Admission::BudgetSpent => HookReply::nothing(HookReason::BudgetSpent),
-        Admission::Stale => HookReply::nothing(HookReason::NothingToAdd),
     }
 }
 

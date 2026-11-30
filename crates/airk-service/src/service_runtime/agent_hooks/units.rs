@@ -32,7 +32,7 @@
 
 use super::behavior::syntax::{self, Kind, Token};
 use super::configuration::Files;
-use super::{Context, HookReason, HookReply, admit_after_read, generated, open_call, open_reads};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated, open_call, open_reads};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
@@ -1527,7 +1527,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         &[index.as_bytes(), prepared.worktree.as_os_str().as_encoded_bytes(), prepared.text.as_bytes()],
     );
     let fact = format!("units:{digest}");
-    Some(Ok(admit_after_read(cx, &fact, prepared.text, deadline, |sessions| sessions.unit_fix(cx.key, root).is_some())))
+    Some(Ok(admit_legacy_after_read(cx, &fact, prepared.text, deadline, |sessions| sessions.unit_fix(cx.key, root).is_some())))
 }
 
 #[cfg(test)]

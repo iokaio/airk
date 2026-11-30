@@ -17,7 +17,7 @@
 //! only in earlier revisions are out of scope: they need the revision-history reader.
 
 use super::claims::{MAX_DOC_BYTES, Tree, head_commit, is_prose, safe_path};
-use super::{Context, HookReason, HookReply, admit_after_read, generated, read_within, tool_reply};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated, read_within, tool_reply};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings, tools::FIND_SCHEMA};
 use airk_core::identity::framed_digest;
 use serde_json::{Map, Value, json};
@@ -489,7 +489,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         ],
     );
     let fact = format!("definitions:{digest}");
-    Some(Ok(admit_after_read(cx, &fact, prepared.text, deadline, |sessions| {
+    Some(Ok(admit_legacy_after_read(cx, &fact, prepared.text, deadline, |sessions| {
         sessions.definition_check(cx.key, root) == Some(term.as_str())
     })))
 }

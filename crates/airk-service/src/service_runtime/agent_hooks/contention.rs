@@ -9,7 +9,7 @@ mod sql;
 #[cfg(test)]
 mod tests;
 
-use super::{Context, HookReason, HookReply, admit_after_read, configuration::Files, generated};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, configuration::Files, generated};
 use airk_core::{
     SearchResponse,
     agent_assist::{hook::Observation, settings::AssistSettings},
@@ -324,7 +324,7 @@ pub(super) async fn after_read(
             prepared.text.as_bytes(),
         ],
     );
-    Some(Ok(admit_after_read(
+    Some(Ok(admit_legacy_after_read(
         cx,
         &format!("contention:{digest}"),
         prepared.text,

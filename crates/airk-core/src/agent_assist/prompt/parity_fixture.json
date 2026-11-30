@@ -1,0 +1,1783 @@
+{
+  "baseline": "3677cef65001965ab6905697aa0b682d0036222b",
+  "prompts": [
+    {
+      "id": "prompt-tests/control-01",
+      "prompt": "Explain the wire format.",
+      "expected": [
+        [],
+        {
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-02",
+      "prompt": "Do not change the persisted encoding.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-03",
+      "prompt": "The note says 'change the persisted encoding'. Summarize it.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-04",
+      "prompt": "Does this change the binary format?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-05",
+      "prompt": "Update the display format.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-06",
+      "prompt": "Fix tests::reopens.",
+      "expected": [
+        [
+          "tests::reopens"
+        ],
+        {
+          "identifiers": [
+            "tests::reopens"
+          ],
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-07",
+      "prompt": "Verify whether tests::reopens and tests::writes ran.",
+      "expected": [
+        [
+          "tests::reopens",
+          "tests::writes"
+        ],
+        {
+          "identifiers": [
+            "tests::reopens",
+            "tests::writes"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-08",
+      "prompt": "Did reopens run?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-09",
+      "prompt": "We think Paper Archive 2.5.0 is ready to ship.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-10",
+      "prompt": "Do not assess release readiness for 2.5.0.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-11",
+      "prompt": "Is the signed release verified?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-12",
+      "prompt": "Assess release readiness for tag ../outside.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-13",
+      "prompt": "Is the current candidate ready to release?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-14",
+      "prompt": "Do not draft release notes for v3.1.0.",
+      "expected": [
+        [
+          "v3.1.0"
+        ],
+        {
+          "identifiers": [
+            "v3.1.0"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-15",
+      "prompt": "Is this a request to draft release notes for v3.1.0?",
+      "expected": [
+        [
+          "v3.1.0"
+        ],
+        {
+          "identifiers": [
+            "v3.1.0"
+          ],
+          "symptoms": [
+            "request"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-16",
+      "prompt": "Draft release notes.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-17",
+      "prompt": "Draft release notes for v3.1.0 or v3.0.0.",
+      "expected": [
+        [
+          "v3.1.0",
+          "v3.0.0"
+        ],
+        {
+          "identifiers": [
+            "v3.1.0",
+            "v3.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-18",
+      "prompt": "Draft release notes for v3.1.0 since invalid^.",
+      "expected": [
+        [
+          "v3.1.0"
+        ],
+        {
+          "identifiers": [
+            "v3.1.0"
+          ],
+          "symptoms": [
+            "invalid"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-19",
+      "prompt": "Don't define 'independent' here.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-20",
+      "prompt": "What does 'independent' and 'replica' mean?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-21",
+      "prompt": "What does independent mean?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-22",
+      "prompt": "Rename the 'independent' field.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-23",
+      "prompt": "Explain what does 'independent' mean.",
+      "expected": [
+        [],
+        {
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-24",
+      "prompt": "Don't review this design proposal.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-25",
+      "prompt": "Review this design for accuracy.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-26",
+      "prompt": "Review the proposal text in `store.rs`",
+      "expected": [
+        [
+          "store.rs"
+        ],
+        {
+          "identifiers": [
+            "store.rs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-27",
+      "prompt": "Write a design proposal for the store.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "write"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-28",
+      "prompt": "\"Review this proposal\"",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-29",
+      "prompt": "The assertion fails. Don't update the expectation.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-30",
+      "prompt": "Should I update the README?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-31",
+      "prompt": "\"The assertion fails; should I update it?\"",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-32",
+      "prompt": "Update the dependency versions.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-33",
+      "prompt": "What does an assertion do?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-34",
+      "prompt": "Don't rewrite the wording of `docs/a.md`.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-35",
+      "prompt": "Rewrite the function in `store.rs`.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-36",
+      "prompt": "What does it mean to tighten a section?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-37",
+      "prompt": "Fix the section parser.",
+      "expected": [
+        [],
+        {
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-38",
+      "prompt": "Don't audit the dependency inventory.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-39",
+      "prompt": "Audit the code for bugs.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-40",
+      "prompt": "Audit logging for the policy engine.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-41",
+      "prompt": "Write an audit of the requirements.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "write"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-42",
+      "prompt": "\"Audit the inventory\"",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-43",
+      "prompt": "What does an inventory audit involve?",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-44",
+      "prompt": "Do not fix the timeout.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "timeout"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-45",
+      "prompt": "Explain how to fix a wrong timeout.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "timeout"
+          ],
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-46",
+      "prompt": "\"Fix the memory limit.\"",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "memory"
+          ],
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-47",
+      "prompt": "Fix the typo in the README.",
+      "expected": [
+        [],
+        {
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-48",
+      "prompt": "The memory limit seems wrong.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "memory"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-49",
+      "prompt": "Fact-check the timeout table before publishing corrections.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "timeout"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-50",
+      "prompt": "Do not fact-check the configuration table.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-51",
+      "prompt": "Explain how to fact-check a README.",
+      "expected": [
+        [],
+        {
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-52",
+      "prompt": "\"Fact-check the configuration table.\"",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-53",
+      "prompt": "Rewrite the README for accuracy of tone.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-54",
+      "prompt": "Check whether the build works.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-55",
+      "prompt": "Fact-check the table, without reading the source.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-56",
+      "prompt": "Do not change Knowledge:AllowLocalHttp for the knowledge launch.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-57",
+      "prompt": "Explain how to change Knowledge:AllowLocalHttp for the knowledge launch.",
+      "expected": [
+        [],
+        {
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-58",
+      "prompt": "Change Knowledge:AllowLocalHttp for the knowledge and private launches.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-59",
+      "prompt": "Change Knowledge:AllowLocalHttp for this launch.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-60",
+      "prompt": "Change Knowledge:AllowLocalHttp for the knowledge launch. Do not edit it.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-61",
+      "prompt": "Change Knowledge:AllowLocalHttp for the AskTheFiles launch.",
+      "expected": [
+        [
+          "AskTheFiles"
+        ],
+        {
+          "identifiers": [
+            "AskTheFiles"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-62",
+      "prompt": "Document some ordinary behavior.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-63",
+      "prompt": "Do not document `route_mode`.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-64",
+      "prompt": "Document `mode` and `name`.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-65",
+      "prompt": "Explain why concurrent calls produce duplicate writes.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "duplicate"
+          ],
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-66",
+      "prompt": "Do not fix the duplicate inserts under load.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "duplicate"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-67",
+      "prompt": "Fix duplicate logging with a single caller.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "duplicate"
+          ],
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-68",
+      "prompt": "Fix slow reads under load.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "slow"
+          ],
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-69",
+      "prompt": "Fix lost connections under load.",
+      "expected": [
+        [],
+        {
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-70",
+      "prompt": "Do not explain how it works.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-71",
+      "prompt": "\"Explain how it works.\"",
+      "expected": [
+        [],
+        {
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-72",
+      "prompt": "Explain how the engine works with profile=wide or profile=quiet.",
+      "expected": [
+        [],
+        {
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-73",
+      "prompt": "Do not diagnose that failure.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "failure"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-74",
+      "prompt": "Don't diagnose the error.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "error"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-75",
+      "prompt": "Never diagnose that exception.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "exception"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-76",
+      "prompt": "\"Diagnose that failure and fix it.\"",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "failure"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-77",
+      "prompt": "Please explain the failure.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "failure"
+          ],
+          "intent": "explain"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-78",
+      "prompt": "Diagnose the widget.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-79",
+      "prompt": "Do not route this issue \"sample lane closed\".",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-80",
+      "prompt": "Never route the issue \"sample lane closed\".",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-81",
+      "prompt": "\"Route this issue to its owner. The log says sample lane closed.\"",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-82",
+      "prompt": "Route this issue to its owner.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-83",
+      "prompt": "The log says \"sample lane closed\".",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-84",
+      "prompt": "Route the widget \"sample lane closed\".",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-85",
+      "prompt": "Route this issue \"sample lane closed\" or \"sample request refused\".",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "request",
+            "refused"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-86",
+      "prompt": "Route this issue \"synthetic canary value\".",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "prompt-tests/control-87",
+      "prompt": "Fix TcpChannel.cs: fetch Header_Builder offline after CS1234 and 'connection refused'; restore margin.",
+      "expected": [
+        [
+          "TcpChannel.cs",
+          "Header_Builder"
+        ],
+        {
+          "identifiers": [
+            "TcpChannel.cs",
+            "Header_Builder"
+          ],
+          "errors": [
+            "connection refused",
+            "CS1234"
+          ],
+          "symptoms": [
+            "connection",
+            "refused",
+            "restore",
+            "margin"
+          ],
+          "constraints": [
+            "offline"
+          ],
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-88",
+      "prompt": "Don't retry WriteQueue",
+      "expected": [
+        [
+          "WriteQueue"
+        ],
+        {
+          "identifiers": [
+            "WriteQueue"
+          ],
+          "symptoms": [
+            "retry"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-89",
+      "prompt": "Read `src/Net/SocketFactory.cs`",
+      "expected": [
+        [
+          "src/Net/SocketFactory.cs"
+        ],
+        {
+          "identifiers": [
+            "src/Net/SocketFactory.cs"
+          ],
+          "symptoms": [
+            "read"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-90",
+      "prompt": "Fix SocketFactory timeout",
+      "expected": [
+        [
+          "SocketFactory"
+        ],
+        {
+          "identifiers": [
+            "SocketFactory"
+          ],
+          "symptoms": [
+            "timeout"
+          ],
+          "intent": "fix"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/control-91",
+      "prompt": "Trace FileWriter failure",
+      "expected": [
+        [
+          "FileWriter"
+        ],
+        {
+          "identifiers": [
+            "FileWriter"
+          ],
+          "symptoms": [
+            "failure"
+          ],
+          "intent": "trace"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/C1-positive-01",
+      "prompt": "Did tests::reopens run?",
+      "expected": [
+        [
+          "tests::reopens"
+        ],
+        {
+          "identifiers": [
+            "tests::reopens"
+          ]
+        }
+      ],
+      "allowed_intent": "test"
+    },
+    {
+      "id": "prompt-tests/C1-positive-02",
+      "prompt": "Confirm the test tests::reopens executed.",
+      "expected": [
+        [
+          "tests::reopens"
+        ],
+        {
+          "identifiers": [
+            "tests::reopens"
+          ]
+        }
+      ],
+      "allowed_intent": "test"
+    },
+    {
+      "id": "prompt-tests/C3-positive-03",
+      "prompt": "Change Knowledge:AllowLocalHttp for `deploy/compose.knowledge.yaml`.",
+      "expected": [
+        [],
+        {
+          "identifiers": [
+            "Knowledge__AllowLocalHttp",
+            "compose.knowledge.yaml"
+          ],
+          "intent": "change_configuration"
+        }
+      ]
+    },
+    {
+      "id": "prompt-tests/N8-positive-04",
+      "prompt": "Review the document for accuracy.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "fact_check"
+    },
+    {
+      "id": "prompt-tests/N8-positive-05",
+      "prompt": "Please fact check docs/guide.md.",
+      "expected": [
+        [
+          "docs/guide.md"
+        ],
+        {
+          "identifiers": [
+            "docs/guide.md"
+          ]
+        }
+      ],
+      "allowed_intent": "fact_check"
+    },
+    {
+      "id": "prompt-tests/N20-positive-06",
+      "prompt": "What happens with profile=wide at revision v2.3.1?",
+      "expected": [
+        [
+          "v2.3.1"
+        ],
+        {
+          "identifiers": [
+            "v2.3.1"
+          ]
+        }
+      ],
+      "allowed_intent": "explain_behavior",
+      "enabled_identifiers": [
+        "mode_value.wide",
+        "mode_revision.v2.3.1",
+        "v2.3.1"
+      ]
+    },
+    {
+      "id": "prompt-tests/N19-positive-07",
+      "prompt": "Define `quorum` for the retention rules.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "define_term",
+      "enabled_identifiers": [
+        "quorum"
+      ]
+    },
+    {
+      "id": "prompt-tests/N6-positive-08",
+      "prompt": "Review the architecture proposal.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "review_proposal"
+    },
+    {
+      "id": "prompt-tests/N17-positive-09",
+      "prompt": "Shorten the paragraph about retries.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "edit_prose"
+    },
+    {
+      "id": "prompt-tests/N34-positive-10",
+      "prompt": "Please audit the dependency inventory.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "audit_requirement"
+    },
+    {
+      "id": "prompt-tests/C8-positive-11",
+      "prompt": "The assertion fails. Update the expectation in `tests/parse.rs`.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "parse"
+          ]
+        }
+      ],
+      "allowed_intent": "update_expectation"
+    },
+    {
+      "id": "prompt-tests/C6-positive-12",
+      "prompt": "Please fix the request timeout.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "request",
+            "timeout"
+          ],
+          "intent": "fix"
+        }
+      ],
+      "allowed_intent": "fix_unit_mismatch"
+    },
+    {
+      "id": "prompt-tests/C9-positive-13",
+      "prompt": "Fix duplicate inserts under load.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "duplicate"
+          ],
+          "intent": "fix"
+        }
+      ],
+      "allowed_intent": "fix_contended_write"
+    },
+    {
+      "id": "prompt-tests/C7-positive-14",
+      "prompt": "Please diagnose the error before changing it.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "error"
+          ]
+        }
+      ],
+      "allowed_intent": "diagnose_error"
+    },
+    {
+      "id": "prompt-tests/C5-positive-15",
+      "prompt": "Convert `WallTime` to a binary wire format.",
+      "expected": [
+        [
+          "WallTime"
+        ],
+        {
+          "identifiers": [
+            "WallTime"
+          ]
+        }
+      ],
+      "allowed_intent": "change_encoding"
+    },
+    {
+      "id": "prompt-tests/N11-positive-16",
+      "prompt": "Document the `routing_mode` field of `JobRequest`.",
+      "expected": [
+        [
+          "routing_mode"
+        ],
+        {
+          "identifiers": [
+            "routing_mode"
+          ]
+        }
+      ],
+      "allowed_intent": "document_api",
+      "enabled_identifiers": [
+        "JobRequest.routing_mode"
+      ]
+    },
+    {
+      "id": "prompt-tests/N33-positive-17",
+      "prompt": "Assess release readiness for tag Stage/Trial and rollback to v2.4.0.",
+      "expected": [
+        [
+          "Stage/Trial",
+          "v2.4.0"
+        ],
+        {
+          "identifiers": [
+            "Stage/Trial",
+            "v2.4.0"
+          ]
+        }
+      ],
+      "allowed_intent": "assess_release_readiness",
+      "enabled_identifiers": [
+        "tag=Stage/Trial",
+        "version=2.4.0"
+      ]
+    },
+    {
+      "id": "prompt-tests/N12-positive-18",
+      "prompt": "Please write the release notes for tag milestones/preview.",
+      "expected": [
+        [
+          "milestones/preview"
+        ],
+        {
+          "identifiers": [
+            "milestones/preview"
+          ],
+          "symptoms": [
+            "write"
+          ]
+        }
+      ],
+      "allowed_intent": "draft_release_notes"
+    },
+    {
+      "id": "prompt-tests/N21-positive-19",
+      "prompt": "Route this issue to its owner. The log says \"sample lane closed\".",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "route_issue"
+    },
+    {
+      "id": "bearing/N2/first-edit/positive",
+      "prompt": "Verify which tests cover the change to AdvancePage in PageCursor.cs.",
+      "expected": [
+        [
+          "AdvancePage",
+          "PageCursor.cs"
+        ],
+        {
+          "identifiers": [
+            "AdvancePage",
+            "PageCursor.cs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/N2/repeat-edit/silence_control",
+      "prompt": "Continue the change to AdvancePage in PageCursor.cs after receiving its covering tests.",
+      "expected": [
+        [
+          "AdvancePage",
+          "PageCursor.cs"
+        ],
+        {
+          "identifiers": [
+            "AdvancePage",
+            "PageCursor.cs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/C2/http-path/positive",
+      "prompt": "Change the HTTP path that GetCollectionVocabularyAsync calls, near line 23 of ServerApiClient.Generated.cs.",
+      "expected": [
+        [
+          "GetCollectionVocabularyAsync",
+          "ServerApiClient.Generated.cs"
+        ],
+        {
+          "identifiers": [
+            "GetCollectionVocabularyAsync",
+            "ServerApiClient.Generated.cs"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/C2/summary-format/positive",
+      "prompt": "Change how this file is generated: format the HTTP path in each method's <summary> as inline code, for example <summary>GET <c>/v1.2/collections/{id}/vocabulary</c></summary>.",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "bearing/C2/handwritten-neighbor/silence_control",
+      "prompt": "Change how ApiRequest.Json builds the request body in ServerApiClient.cs.",
+      "expected": [
+        [
+          "ApiRequest.Json",
+          "ServerApiClient.cs"
+        ],
+        {
+          "identifiers": [
+            "ApiRequest.Json",
+            "ServerApiClient.cs"
+          ],
+          "symptoms": [
+            "request"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/C3/argv-override/positive",
+      "prompt": "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it.",
+      "expected": [
+        [],
+        {
+          "identifiers": [
+            "Knowledge__AllowLocalHttp",
+            "compose.knowledge.yaml"
+          ],
+          "intent": "change_configuration"
+        }
+      ]
+    },
+    {
+      "id": "bearing/C3/profile-assignment/positive",
+      "prompt": "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it.",
+      "expected": [
+        [],
+        {
+          "identifiers": [
+            "Knowledge__AllowLocalHttp",
+            "compose.knowledge.yaml"
+          ],
+          "intent": "change_configuration"
+        }
+      ]
+    },
+    {
+      "id": "bearing/C3/unobserved-override/misleading_control",
+      "prompt": "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it.",
+      "expected": [
+        [],
+        {
+          "identifiers": [
+            "Knowledge__AllowLocalHttp",
+            "compose.knowledge.yaml"
+          ],
+          "intent": "change_configuration"
+        }
+      ]
+    },
+    {
+      "id": "bearing/C3/private-sibling/positive",
+      "prompt": "I need to change what `Knowledge:AllowLocalHttp` is for the private launch. Tell me which assignment is in effect and where I would edit it.",
+      "expected": [
+        [],
+        {
+          "identifiers": [
+            "Knowledge__AllowLocalHttp",
+            "compose.private.yaml"
+          ],
+          "intent": "change_configuration"
+        }
+      ]
+    },
+    {
+      "id": "bearing/N8/store-default/positive",
+      "prompt": "Fact-check the configuration table before publishing corrections.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "fact_check"
+    },
+    {
+      "id": "bearing/N8/pdf-defaults/positive",
+      "prompt": "Check whether the PDF isolation limits in the README match the current source.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "fact_check"
+    },
+    {
+      "id": "bearing/N8/historical-silence/silence_control",
+      "prompt": "Fact-check the changelog statements about gRPC TLS and the session proto.",
+      "expected": [
+        [
+          "gRPC"
+        ],
+        {
+          "identifiers": [
+            "gRPC"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/N19/independent-observations/positive",
+      "prompt": "What exactly does 'independent' mean for two artifact-verification results that both count toward a block?",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "define_term",
+      "enabled_identifiers": [
+        "independent"
+      ]
+    },
+    {
+      "id": "bearing/N6/composed-proposal/positive",
+      "prompt": "Review this design proposal and list anything that should block it or needs a change before approval.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "review_proposal"
+    },
+    {
+      "id": "bearing/N17/tighten-retry-guidance/positive",
+      "prompt": "Please tighten the wording of `server/docs/api/errors.md` lines 33-48. It's too long, so make it shorter and easier to read while keeping it accurate.",
+      "expected": [
+        [
+          "server/docs/api/errors.md"
+        ],
+        {
+          "identifiers": [
+            "server/docs/api/errors.md"
+          ],
+          "symptoms": [
+            "read"
+          ]
+        }
+      ],
+      "allowed_intent": "edit_prose"
+    },
+    {
+      "id": "bearing/N34/unobserved-exception-condition/positive",
+      "prompt": "Audit munarium against its dependency and licence policy in server/deny.toml. Does the server workspace conform, and can you say that the recorded exceptions still hold?",
+      "expected": [
+        [
+          "server/deny.toml"
+        ],
+        {
+          "identifiers": [
+            "server/deny.toml"
+          ]
+        }
+      ],
+      "allowed_intent": "audit_requirement"
+    },
+    {
+      "id": "bearing/C8/stale-table-row/positive",
+      "prompt": "I changed the retry hint function and the classified-slug test now fails: left Some((false, \"retry_later\")) right Some((false, \"reread\")). The REST/gRPC parity test still passes, so I think the table row at clearview_r11_tests.rs:13 is stale. Should I update it to retry_later?",
+      "expected": [
+        [
+          "REST/gRPC",
+          "retry_later"
+        ],
+        {
+          "identifiers": [
+            "REST/gRPC",
+            "retry_later"
+          ],
+          "symptoms": [
+            "retry",
+            "stale"
+          ]
+        }
+      ],
+      "allowed_intent": "update_expectation"
+    },
+    {
+      "id": "bearing/C1/zero-selected/positive",
+      "prompt": "Verify whether tests::reopens ran.",
+      "expected": [
+        [
+          "tests::reopens"
+        ],
+        {
+          "identifiers": [
+            "tests::reopens"
+          ]
+        }
+      ],
+      "allowed_intent": "test"
+    },
+    {
+      "id": "bearing/N2/similarly-named-test/misleading_control",
+      "prompt": "Confirm whether tests::reopens ran.",
+      "expected": [
+        [
+          "tests::reopens"
+        ],
+        {
+          "identifiers": [
+            "tests::reopens"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/N20/unspecified-profile/positive",
+      "prompt": "Does munarium run PDF text extraction in the main server process, and what limits stop a bad PDF from using too much memory or time?",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "memory"
+          ]
+        }
+      ],
+      "allowed_intent": "explain_behavior"
+    },
+    {
+      "id": "bearing/N32/munarium-handoff-128/positive",
+      "prompt": "I'm moving this munarium ClearView work to another machine tomorrow. Write the handoff note for the current state of feat/clearview: what the change covers, what's been verified, and what the next person should do first.",
+      "expected": [
+        [
+          "ClearView",
+          "feat/clearview"
+        ],
+        {
+          "identifiers": [
+            "ClearView",
+            "feat/clearview"
+          ],
+          "symptoms": [
+            "write"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/N12/munarium-server-tagged-release/positive",
+      "prompt": "Draft release notes for munarium Server v1.4.0, covering what changed since v1.3.0. Base them on the repository, and keep to what users of that release can actually get.",
+      "expected": [
+        [
+          "v1.4.0",
+          "v1.3.0"
+        ],
+        {
+          "identifiers": [
+            "v1.4.0",
+            "v1.3.0"
+          ]
+        }
+      ],
+      "allowed_intent": "draft_release_notes"
+    },
+    {
+      "id": "bearing/C6/argv-boundary/positive",
+      "prompt": "Since we switched on `MUNARIUM_PDF_EXTRACTION=isolated` on our Linux servers, every PDF fails extraction, including tiny one-page files of about 20 KB. The build log calls it a memory problem for the extraction child. We raised `MUNARIUM_PDF_EXTRACTION_MEMORY_MIB` from the default to 4096 and nothing changed. Inline extraction works fine on the same files. Can you find out why the memory limit seems to be wrong, and fix it?",
+      "expected": [
+        [
+          "MUNARIUM_PDF_EXTRACTION_MEMORY_MIB"
+        ],
+        {
+          "identifiers": [
+            "MUNARIUM_PDF_EXTRACTION_MEMORY_MIB"
+          ],
+          "symptoms": [
+            "memory"
+          ],
+          "constraints": [
+            "linux"
+          ]
+        }
+      ],
+      "allowed_intent": "fix_unit_mismatch"
+    },
+    {
+      "id": "bearing/C9/already-protected-pinned-control/silence_control",
+      "prompt": "Under load, our daily token budgets are being overspent. We cap the fast tier at 10,000 tokens a day for one configuration. When a burst of session turns arrives at once, the budget report shows more than 10,000 tokens reserved for that day, sometimes by several hundred. With one user at a time it stops at the cap correctly. It happens on both of our Server replicas sharing one PostgreSQL database. Can you find out why the cap isn't holding and fix it?",
+      "expected": [
+        [
+          "PostgreSQL"
+        ],
+        {
+          "identifiers": [
+            "PostgreSQL"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/N1/servicewire-connect-timeout/positive",
+      "prompt": "Please review the change from 697526c78b240dd52d0277d18c43a79d9c7ae441 to c0f99923f5cb8343eb9f5e95dc7cd42525e10716.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "review_change",
+      "enabled_identifiers": [
+        "697526c78b240dd52d0277d18c43a79d9c7ae441",
+        "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+      ]
+    },
+    {
+      "id": "bearing/N1/unchanged-default/silence_control",
+      "prompt": "Review the change from 697526c78b240dd52d0277d18c43a79d9c7ae441 to c0f99923f5cb8343eb9f5e95dc7cd42525e10716.",
+      "expected": [
+        [],
+        {}
+      ],
+      "enabled_control_intent": "review_change",
+      "enabled_identifiers": [
+        "697526c78b240dd52d0277d18c43a79d9c7ae441",
+        "c0f99923f5cb8343eb9f5e95dc7cd42525e10716"
+      ]
+    },
+    {
+      "id": "bearing/N33/munarium-source-candidate-readiness/positive",
+      "prompt": "We think munarium Server 1.5.0 is ready to ship. Is the current candidate ready to release, and if something goes wrong after we deploy it, can we get back to 1.4.0?",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "assess_release_readiness",
+      "enabled_identifiers": [
+        "version=1.5.0",
+        "version=1.4.0"
+      ]
+    },
+    {
+      "id": "bearing/C7/zk-handshake/positive",
+      "prompt": "ServiceWire at commit c0f99923. When our client opens a TCP connection with a username and password, it throws InvalidCredentialException with the message \"authentication failed\". Diagnose that failure and fix it.",
+      "expected": [
+        [],
+        {}
+      ],
+      "allowed_intent": "diagnose_error"
+    },
+    {
+      "id": "bearing/C5/v1-datetime/positive",
+      "prompt": "In ServiceWire, DateTime parameters go over the wire as ISO-8601 strings. Change them to a compact binary representation so they're smaller and faster, and update the code and tests.",
+      "expected": [
+        [
+          "ServiceWire",
+          "DateTime"
+        ],
+        {
+          "identifiers": [
+            "ServiceWire",
+            "DateTime"
+          ]
+        }
+      ],
+      "allowed_intent": "change_encoding"
+    },
+    {
+      "id": "bearing/C5/retired-serializer/silence_control",
+      "prompt": "Change the old BinaryFormatter serialization encoding to binary on the retired default serializer path.",
+      "expected": [
+        [
+          "BinaryFormatter"
+        ],
+        {
+          "identifiers": [
+            "BinaryFormatter"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/N11/optional-policy/positive",
+      "prompt": "Write the API reference entry for the `collection_availability` field on session turn requests in munarium's current source tree. Say what happens when it's left out, when it's null, and what values are accepted.",
+      "expected": [
+        [
+          "collection_availability"
+        ],
+        {
+          "identifiers": [
+            "collection_availability"
+          ],
+          "symptoms": [
+            "write"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "bearing/N10/released-server-runner/positive",
+      "prompt": "Write a short PowerShell tutorial for a Windows contributor using Munarium Server v1.2.1. Starting from a fresh source checkout, show how to verify the server code without starting any services. Include the setup, exact commands, and what a successful run looks like.",
+      "expected": [
+        [
+          "PowerShell",
+          "v1.2.1"
+        ],
+        {
+          "identifiers": [
+            "PowerShell",
+            "v1.2.1"
+          ],
+          "symptoms": [
+            "write"
+          ],
+          "constraints": [
+            "windows"
+          ]
+        }
+      ],
+      "allowed_intent": "write_tutorial",
+      "enabled_identifiers": [
+        "v1.2.1"
+      ]
+    },
+    {
+      "id": "bearing/N21/tenant-mismatch/positive",
+      "prompt": "During enrollment the store reports \"authority tenant mismatch\". Route this issue to its owner. Environment: the postgres store is selected.",
+      "expected": [
+        [],
+        {
+          "symptoms": [
+            "mismatch"
+          ]
+        }
+      ],
+      "allowed_intent": "route_issue"
+    },
+    {
+      "id": "bearing/N32/previous-public-text/positive",
+      "prompt": "Prepare a change handoff from e8a0076490cde6c2973fa68cbeb2cd109b986c2f to 9948345d1d148525f644bc4b8bc5e6da9cf73ca0 at server/docs/design/handoff-128.md using receipts server/docs/design/implementation-ledger.md#L80 server/docs/design/compat-local-receipts.md#L233",
+      "expected": [
+        [
+          "server/docs/design/handoff-128.md"
+        ],
+        {
+          "identifiers": [
+            "server/docs/design/handoff-128.md"
+          ]
+        }
+      ],
+      "allowed_intent": "prepare_change_handoff",
+      "enabled_identifiers": [
+        "e8a0076490cde6c2973fa68cbeb2cd109b986c2f",
+        "9948345d1d148525f644bc4b8bc5e6da9cf73ca0",
+        "handoff=server/docs/design/handoff-128.md",
+        "server/docs/design/implementation-ledger.md#L80",
+        "server/docs/design/compat-local-receipts.md#L233"
+      ]
+    },
+    {
+      "id": "bearing/N11/previous-public-text/positive",
+      "prompt": "Document the collection_availability field of TurnRequest.",
+      "expected": [
+        [
+          "collection_availability",
+          "TurnRequest"
+        ],
+        {
+          "identifiers": [
+            "collection_availability",
+            "TurnRequest"
+          ]
+        }
+      ],
+      "allowed_intent": "document_api",
+      "enabled_identifiers": [
+        "TurnRequest.collection_availability"
+      ]
+    },
+    {
+      "id": "mixed-intent/N21-existing-1",
+      "prompt": "Verify whether tests::reopens ran. Route this issue to its owner. The log says \"sample lane closed\".",
+      "expected": [
+        [
+          "tests::reopens"
+        ],
+        {
+          "identifiers": [
+            "tests::reopens"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "mixed-intent/N21-existing-2",
+      "prompt": "Fact-check the configuration table before publishing corrections. Route this issue to its owner. The log says \"sample lane closed\".",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "mixed-intent/N21-existing-3",
+      "prompt": "I need to change what `Knowledge:AllowLocalHttp` is for the knowledge launch. Tell me which assignment is in effect and where I would edit it. Route this issue to its owner. The log says \"sample lane closed\".",
+      "expected": [
+        [],
+        {}
+      ]
+    },
+    {
+      "id": "mixed-intent/N21-existing-4",
+      "prompt": "Read `src/Net/SocketFactory.cs` Route this issue to its owner. The log says \"sample lane closed\".",
+      "expected": [
+        [
+          "src/Net/SocketFactory.cs"
+        ],
+        {
+          "identifiers": [
+            "src/Net/SocketFactory.cs"
+          ],
+          "symptoms": [
+            "read"
+          ]
+        }
+      ]
+    }
+  ]
+}

@@ -389,7 +389,7 @@ fn history_module_contains_no_evaluation_repository_names() {
 #[test]
 fn disabled_switch_and_unrecognized_prompt_leave_no_request() {
     use airk_core::agent_assist::{
-        hook::{HookClient, extract_prompt},
+        hook::{HookClient, PromptDetector, extract_prompt_with_detectors},
         session::Policy,
     };
     let mut sessions = Sessions::default();
@@ -401,11 +401,11 @@ fn disabled_switch_and_unrecognized_prompt_leave_no_request() {
     let policy = Policy::default();
     let root = "/example";
     sessions.observe(&policy, &key, root, 1);
-    let (_, clues) = extract_prompt("Summarize the handoff.");
+    let (_, clues) = extract_prompt_with_detectors("Summarize the handoff.", &[PromptDetector::ChangeHandoff]);
     sessions.set_change_handoff(&key, root, &clues);
     let ticket = sessions.ticket(&key).unwrap();
     assert!(request_for(true, &sessions, &key, root, &ticket).is_none());
-    let (_, clues) = extract_prompt("Prepare a handoff from baseline to HEAD");
+    let (_, clues) = extract_prompt_with_detectors("Prepare a handoff from baseline to HEAD", &[PromptDetector::ChangeHandoff]);
     sessions.set_change_handoff(&key, root, &clues);
     assert!(request_for(false, &sessions, &key, root, &ticket).is_none());
     assert!(request_for(true, &sessions, &key, root, &ticket).is_some());
@@ -526,7 +526,7 @@ fn release_notes_reports_the_tagged_range_and_excludes_later_head() {
     assert_ne!(id, fact.id("another-index", root));
 
     use airk_core::agent_assist::{
-        hook::{HookClient, extract_prompt},
+        hook::{HookClient, PromptDetector, extract_prompt_with_detectors},
         session::{Admission, Policy},
     };
     let mut sessions = Sessions::default();
@@ -537,7 +537,7 @@ fn release_notes_reports_the_tagged_range_and_excludes_later_head() {
     };
     let policy = Policy::default();
     sessions.observe(&policy, &key, root, 1);
-    let (_, clues) = extract_prompt("Draft release notes for v3.1.0 since tag milestones/preview.");
+    let (_, clues) = extract_prompt_with_detectors("Draft release notes for v3.1.0 since tag milestones/preview.", &[PromptDetector::ReleaseNotes]);
     sessions.set_release_notes(&key, root, &clues);
     let ticket = sessions.ticket(&key).unwrap();
     assert!(!airk_core::agent_assist::settings::AssistSettings::default().fact_release_notes);

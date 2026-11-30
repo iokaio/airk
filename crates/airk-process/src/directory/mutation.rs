@@ -7,6 +7,51 @@ impl OpenedDirectory {
         self.file(name, false)
     }
 
+    /// Preflight a regular leaf relative to the pinned parent on Unix or by
+    /// its name under pinned ancestors on Windows. Repeat the regular,
+    /// no-reparse and single-link checks on the opened handle.
+    pub fn open_regular_file(&self, name: &OsStr) -> io::Result<File> {
+        validate_child_name(name)?;
+        #[cfg(unix)]
+        {
+            use std::{
+                ffi::CString,
+                mem::MaybeUninit,
+                os::{fd::AsRawFd, unix::ffi::OsStrExt},
+            };
+            let name = CString::new(name.as_bytes()).map_err(|_| invalid("NUL in file name"))?;
+            let mut stat = MaybeUninit::<libc::stat>::uninit();
+            // SAFETY: the pinned fd and C string are live; stat is writable native storage.
+            if unsafe {
+                libc::fstatat(
+                    self.as_file().as_raw_fd(),
+                    name.as_ptr(),
+                    stat.as_mut_ptr(),
+                    libc::AT_SYMLINK_NOFOLLOW,
+                )
+            } != 0
+            {
+                return Err(io::Error::last_os_error());
+            }
+            // SAFETY: a successful fstatat initialized the output.
+            let stat = unsafe { stat.assume_init() };
+            if stat.st_mode & libc::S_IFMT != libc::S_IFREG || stat.st_nlink != 1 {
+                return Err(invalid("rooted file is not regular and single-linked"));
+            }
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::MetadataExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+            let metadata = std::fs::symlink_metadata(self.path.join(name))?;
+            if !metadata.is_file() || metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+            {
+                return Err(invalid("rooted file is not regular or is redirected"));
+            }
+        }
+        self.open_file(name)
+    }
+
     /// Exclusively create one file; caller checks its exact-handle privacy.
     pub fn create_file(&self, name: &OsStr) -> io::Result<File> {
         self.file(name, true)

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A21 invocation-only Cargo receipts. The adapter owns parsing raw output.
-use super::{AfterReadFact, Context, admit_after_read_fact, case_insensitive, generated};
+use super::{Context, admit_receipt_after_read, case_insensitive, generated};
 use airk_core::{
     agent_assist::{
         hook::{HookClient, HookEventKind, HookReply, StartSource, ToolKind},
@@ -474,9 +474,9 @@ pub(super) async fn after_event(
     };
 
     let text = render(&observation, &name, token.edited);
-    Some(admit_after_read_fact(
+    Some(admit_receipt_after_read(
         cx,
-        AfterReadFact::Receipt(&token),
+        &token,
         text,
         deadline,
         |sessions| sessions.receipt_test(cx.key) == Some(name.as_str()),

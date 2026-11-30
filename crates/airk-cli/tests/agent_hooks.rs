@@ -1378,7 +1378,7 @@ public sealed record ApiRequest { public static ApiRequest Json(object body) => 
 #[test]
 fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation() -> Result<()> {
     use airk_core::agent_assist::{
-        hook::extract_prompt,
+        hook::{PromptDetector, extract_prompt_with_detectors},
         receipt::{
             CaptureState, CommandResult, CommandResultInput, ExecutionDirectory, ResultFormat,
             Runner, TargetIdentity, Termination, ToolVersions, parse_command_result,
@@ -1435,7 +1435,7 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     };
     let other = || HookEventKind::PostToolUse { tool: ToolKind::Other, paths: Vec::new() };
     let prompt = || {
-        let (names, clues) = extract_prompt("Did tests::reopens run?");
+        let (names, clues) = extract_prompt_with_detectors("Did tests::reopens run?", &[PromptDetector::TestReceipt]);
         assert_eq!(clues.receipt_test(), Some("tests::reopens"));
         HookEventKind::UserPromptSubmit { names, clues }
     };

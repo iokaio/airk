@@ -5,7 +5,7 @@ mod syntax;
 mod tests;
 
 use super::{
-    Context, HookReason, HookReply, admit_after_read, configuration::Files, generated, open_call,
+    Context, HookReason, HookReply, admit_legacy_after_read, configuration::Files, generated, open_call,
     open_reads,
 };
 use airk_core::{
@@ -724,7 +724,7 @@ pub(super) async fn after_read(
     } else {
         prepared.text
     };
-    Some(Ok(admit_after_read(
+    Some(Ok(admit_legacy_after_read(
         cx,
         &format!("persisted:{digest}"),
         text,

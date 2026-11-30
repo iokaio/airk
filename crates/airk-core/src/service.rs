@@ -588,6 +588,13 @@ pub enum ControlMethod {
     ModelCatalog {},
     /// Read the agent hook extensions this running service consumes.
     AgentHookCapabilities {},
+    /// Resolve enabled prompt detectors for a bounded cwd/profile probe (A64-W).
+    AgentHookPromptContext {
+        cwd: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        profile: Option<String>,
+        budget_ms: u8,
+    },
     /// `airk.agent.hook/1`: one client hook event from `airkctl hook <client> <event>`
     /// (`agent_assist/CONTRACT.md` decision A4). Answered fast and never failed: an error is
     /// an empty reply.
@@ -763,6 +770,7 @@ impl ControlMethod {
             | Self::WorkspaceScopeDefaults {}
             | Self::AdminScopeGrant { .. }
             | Self::AgentHookCapabilities {}
+            | Self::AgentHookPromptContext { .. }
             | Self::AgentHook { .. }
             | Self::AgentSessions { .. }
             | Self::AgentSettings { .. }
@@ -1136,6 +1144,7 @@ impl ControlMethod {
             Self::ToolsCall { .. } => MAX_TOOLS_CALL_RESPONSE_BYTES,
             Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
             Self::ExplorerOffline { .. } => MAX_EXPLORER_OFFLINE_RESPONSE_BYTES,
+            Self::AgentHookPromptContext { .. } => 4 * 1024,
             Self::AssistanceDrain { .. } => MAX_ASSISTANCE_DRAIN_RESPONSE_BYTES,
             Self::ExplorerHandoff { .. } => MAX_HANDOFF_FRAME_BYTES,
             _ => MAX_FRAME_BYTES,
@@ -1161,6 +1170,7 @@ impl ControlMethod {
             // JSON escaping can grow the 16 KiB input; M3's budget covers it.
             Self::ToolsCall { .. } | Self::RecordClientError { .. } => MAX_TOOLS_CALL_REQUEST_BYTES,
             Self::ExplorerOffline { .. } => MAX_EXPLORER_OFFLINE_REQUEST_BYTES,
+            Self::AgentHookPromptContext { .. } => 32 * 1024,
             Self::AssistanceSubmit { .. } => MAX_ASSISTANCE_SUBMIT_REQUEST_BYTES,
             Self::HandoffPublish { .. } => MAX_HANDOFF_FRAME_BYTES,
             _ => MAX_FRAME_BYTES,
@@ -1732,6 +1742,11 @@ pub enum ControlResponse {
         instance: Incarnation,
         #[serde(rename = "command_result/1")]
         command_result: bool,
+    },
+    /// The resolver agreed to consume only these closed task detector IDs.
+    AgentHookPromptContext {
+        instance: Incarnation,
+        detectors: Vec<crate::agent_assist::hook::PromptDetector>,
     },
     /// The answer to [`ControlMethod::AgentHook`].
     AgentHook {

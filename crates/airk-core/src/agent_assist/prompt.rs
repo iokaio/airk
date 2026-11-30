@@ -6,6 +6,12 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
+mod request;
+use request::RequestView;
+
+#[cfg(test)]
+mod parity_tests;
+
 const MAX_PROMPT_BYTES: usize = 8192;
 const MAX_CLUES: usize = 8;
 const SYMPTOMS: &[&str] = &[
@@ -98,6 +104,10 @@ const CONSTRAINTS: &[(&str, &str)] = &[
     ("linux", "linux"),
     ("macos", "macos"),
 ];
+const LEGACY_INTENTS: &[&str] = &[
+    "fix", "trace", "test", "explain", "implement", "investigate", CONFIGURATION_INTENT,
+];
+
 const INTENTS: &[&str] = &[
     "fix",
     "trace",
@@ -122,6 +132,7 @@ const INTENTS: &[&str] = &[
     ENCODING_INTENT,
     DOCUMENT_API_INTENT,
     UPDATE_EXPECTATION_INTENT,
+    WRITE_TUTORIAL_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -133,6 +144,7 @@ const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const ENCODING_INTENT: &str = "change_encoding";
 const DOCUMENT_API_INTENT: &str = "document_api";
+const WRITE_TUTORIAL_INTENT: &str = "write_tutorial";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -176,10 +188,19 @@ impl PromptClues {
     pub fn terms(&self) -> impl Iterator<Item = &str> {
         self.identifiers
             .iter()
-            .filter(|_| !matches!(
-                self.intent.as_deref(),
-                Some(CHANGE_HANDOFF_INTENT | RELEASE_NOTES_INTENT | REVIEW_CHANGE_INTENT | RELEASE_READINESS_INTENT | DOCUMENT_API_INTENT)
-            ))
+            .filter(|_| {
+                !matches!(
+                    self.intent.as_deref(),
+                    Some(
+                        CHANGE_HANDOFF_INTENT
+                            | RELEASE_NOTES_INTENT
+                            | REVIEW_CHANGE_INTENT
+                            | RELEASE_READINESS_INTENT
+                            | DOCUMENT_API_INTENT
+                            | WRITE_TUTORIAL_INTENT
+                    )
+                )
+            })
             .chain(&self.errors)
             .chain(&self.symptoms)
             .chain(&self.constraints)
@@ -247,11 +268,7 @@ impl PromptClues {
         if self.intent.as_deref() != Some("test") {
             return None;
         }
-        let mut tests = self.identifiers.iter().map(String::as_str).filter(|name| {
-            name.contains("::") && super::receipt::test_name(name)
-        });
-        let name = tests.next()?;
-        tests.next().is_none().then_some(name)
+        qualified_test(&self.identifiers)
     }
 
     /// Bounded explicit selectors attached to a behavioral question.
@@ -366,6 +383,15 @@ impl PromptClues {
         self.intent.as_deref() == Some(DIAGNOSE_INTENT)
     }
 
+    /// The one release tag named by an explicit tutorial request.
+    pub fn tutorial_release(&self) -> Option<&str> {
+        let [tag] = self.identifiers.as_slice() else {
+            return None;
+        };
+        (self.intent.as_deref() == Some(WRITE_TUTORIAL_INTENT) && valid_release_tag(tag))
+            .then_some(tag.as_str())
+    }
+
     pub fn valid(&self) -> bool {
         [
             &self.identifiers,
@@ -377,21 +403,16 @@ impl PromptClues {
         .all(|group| group.len() <= MAX_CLUES)
             && if self.intent.as_deref() == Some(CHANGE_HANDOFF_INTENT) {
                 self.change_handoff().is_some()
-                    && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
             } else if self.intent.as_deref() == Some(RELEASE_READINESS_INTENT) {
                 self.release_readiness().is_some()
-                    && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
             } else if self.intent.as_deref() == Some(DOCUMENT_API_INTENT) {
                 self.api_declaration().is_some()
-                    && self.errors.is_empty()
-                    && self.symptoms.is_empty()
-                    && self.constraints.is_empty()
             } else if self.intent.as_deref() == Some(RELEASE_NOTES_INTENT) {
                 self.release_notes().is_some()
-                    && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
             } else if self.intent.as_deref() == Some(REVIEW_CHANGE_INTENT) {
                 self.review_change().is_some()
-                    && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
+            } else if self.intent.as_deref() == Some(WRITE_TUTORIAL_INTENT) {
+                self.tutorial_release().is_some()
             } else {
                 self.identifiers.iter().enumerate().all(|(index, s)| {
                     code_name(s)
@@ -901,13 +922,27 @@ fn fact_check_request(lower: &str) -> bool {
         .unwrap_or(rest);
     let has = |word: &str| rest.contains(&word);
     let tail = rest.join(" ");
+    let document = rest.iter().any(|word| {
+        let word = code_literal(word);
+        matches!(word, "configuration" | "document" | "guide" | "readme" | "docs")
+            || [".md", ".mdx"].iter().any(|extension| word.ends_with(extension))
+    });
+    let current_source = has("source") || has("code");
+    let competing_request = sentences(lower).into_iter().skip(1).any(|clause| {
+        let words: Vec<_> = clause.split_whitespace().collect();
+        let words = words.strip_prefix(&["please"]).unwrap_or(&words);
+        matches!(words, ["route" | "assign", ..])
+    });
+    if competing_request {
+        return false;
+    }
     match rest {
-        ["fact-check", ..] | ["fact", "check", ..] => true,
-        ["check", "whether" | "if", ..] => (has("match") || has("matches")) && (has("source") || has("code")),
+        ["fact-check", ..] | ["fact", "check", ..] => document || current_source,
+        ["check", "whether" | "if", ..] => (has("match") || has("matches")) && current_source,
         ["review" | "audit" | "verify" | "check", ..] => {
-            tail.contains(" for accuracy")
+            document && (tail.contains(" for accuracy")
                 || tail.contains(" for factual accuracy")
-                || tail.contains(" for correctness")
+                || tail.contains(" for correctness"))
         }
         _ => false,
     }
@@ -1016,8 +1051,11 @@ fn prose_edit_request(lower: &str) -> bool {
         return false;
     };
     let editing = match *verb {
-        "tighten" | "shorten" | "condense" | "simplify" | "reword" | "rephrase" | "rewrite"
+        "tighten" | "shorten" | "condense" | "simplify" | "reword" | "rephrase"
         | "trim" | "streamline" => true,
+        "rewrite" => object.iter().any(|word| {
+            matches!(*word, "wording" | "shorter" | "clearer" | "simpler" | "concise")
+        }),
         "make" => object
             .iter()
             .any(|w| matches!(*w, "shorter" | "simpler" | "tighter" | "concise")),
@@ -1187,17 +1225,36 @@ fn quoted_spans(sentence: &str) -> Vec<(usize, usize, &str)> {
             at += 1;
             continue;
         };
-        let end = (at + 1..chars.len()).find(|&i| {
-            chars[i].1 == close
-                && (close != '\'' || chars.get(i + 1).is_none_or(|(_, next)| !next.is_alphanumeric()))
+        let width = if mark == '`' {
+            chars[at..].iter().take_while(|(_, ch)| *ch == mark).count()
+        } else {
+            1
+        };
+        let body = at + width;
+        let end = (body..chars.len()).find(|&i| {
+            if chars[i].1 != close {
+                return false;
+            }
+            if mark == '`' {
+                return (i == body || chars[i - 1].1 != mark)
+                    && chars[i..].iter().take_while(|(_, ch)| *ch == mark).count() == width;
+            }
+            (!matches!(close, '\'' | '’')
+                || chars.get(i + 1).is_none_or(|(_, next)| !next.is_alphanumeric()))
+                && chars[..i]
+                    .iter()
+                    .rev()
+                    .take_while(|(_, ch)| *ch == '\\')
+                    .count()
+                    .is_multiple_of(2)
         });
         let Some(end) = end else {
-            at += 1;
-            continue;
+            break;
         };
-        let after = chars.get(end + 1).map_or(sentence.len(), |(i, _)| *i);
-        spans.push((start, after, &sentence[start + mark.len_utf8()..chars[end].0]));
-        at = end + 1;
+        let after = chars.get(end + width).map_or(sentence.len(), |(i, _)| *i);
+        let body = chars[body].0;
+        spans.push((start, after, &sentence[body..chars[end].0]));
+        at = end + width;
     }
     spans
 }
@@ -1248,7 +1305,7 @@ fn encoding_request(prompt: &str) -> bool {
         };
         if rest
             .iter()
-            .any(|word| matches!(*word, "not" | "never" | "avoid" | "whether" | "how"))
+            .any(|word| matches!(*word, "not" | "never" | "avoid" | "whether" | "how" | "retired" | "obsolete"))
         {
             return false;
         }
@@ -1324,6 +1381,29 @@ fn definition_request(prompt: &str) -> Option<String> {
 }
 
 // Reuse the existing "test" wire intent so old peers can handle a verification prompt.
+fn qualified_test(identifiers: &[String]) -> Option<&str> {
+    let mut tests = identifiers
+        .iter()
+        .map(String::as_str)
+        .filter(|name| name.contains("::") && super::receipt::test_name(name));
+    let name = tests.next()?;
+    tests.next().is_none().then_some(name)
+}
+
+fn direct_test_request(view: &RequestView, identifiers: &[String]) -> bool {
+    let mut words = view.leading_clause().split_whitespace();
+    let mut verb = words.next();
+    if verb.is_some_and(|verb| verb.eq_ignore_ascii_case("please")) {
+        verb = words.next();
+    }
+    verb.is_some_and(|verb| verb.eq_ignore_ascii_case("test"))
+        && qualified_test(identifiers).is_none_or(|target| {
+            words.any(|word| {
+                word.trim_matches(|c: char| "`'\"()[]{}<>,;!?.".contains(c)) == target
+            })
+        })
+}
+
 fn asks_about_test_execution(prompt: &str) -> bool {
     let words: Vec<_> = prompt.trim_end_matches(['.', '?', '!']).split_whitespace().collect();
     let words = words.strip_prefix(&["please"]).unwrap_or(&words);
@@ -1331,6 +1411,9 @@ fn asks_about_test_execution(prompt: &str) -> bool {
         Some((&verb, tail)) if matches!(verb, "check" | "confirm" | "verify" | "did") => (verb, tail),
         _ => return false,
     };
+    if verb == "confirm" && !matches!(tail, ["the", "test", ..] | ["test", ..]) {
+        return false;
+    }
     let tail = tail.strip_prefix(&["whether"]).unwrap_or(tail);
     let tail = tail.strip_prefix(&["the"]).unwrap_or(tail);
     let tail = tail.strip_prefix(&["test"]).unwrap_or(tail);
@@ -1375,14 +1458,17 @@ fn unit_fix_request(lower: &str) -> bool {
         let Some(noun) = has(&nouns) else {
             return false;
         };
-        noun > verb || has(&["wrong", "incorrect", "mismatch", "mismatched", "broken"]).is_some()
+        let named_quantity = words.get(verb + 1)
+            .is_some_and(|word| matches!(*word, "the" | "a" | "our" | "this"));
+        (noun > verb && named_quantity)
+            || has(&["wrong", "incorrect", "mismatch", "mismatched", "broken"]).is_some()
     })
 }
 
 /// A positive diagnose/diagnosing of a failure, error, or exception, outside quotes
 /// and not negated. The matched words are a closed flag; nothing from the prompt is copied.
 fn diagnose_request(prompt: &str) -> bool {
-    let bare = unquoted(prompt).to_ascii_lowercase();
+    let bare = prompt.to_ascii_lowercase();
     let words: Vec<&str> = bare
         .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
         .filter(|word| !word.is_empty())
@@ -1408,36 +1494,6 @@ fn diagnose_request(prompt: &str) -> bool {
                 )
             })
     })
-}
-
-fn unquoted(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    let mut out = String::with_capacity(text.len());
-    let mut index = 0;
-    while index < chars.len() {
-        let mark = chars[index];
-        let opener = matches!(mark, '"' | '`' | '“' | '‘')
-            || (mark == '\'' && (index == 0 || !chars[index - 1].is_ascii_alphanumeric()));
-        if !opener {
-            out.push(mark);
-            index += 1;
-            continue;
-        }
-        let end = match mark {
-            '“' => '”',
-            '‘' => '’',
-            other => other,
-        };
-        index += 1;
-        while index < chars.len() && chars[index] != end {
-            index += 1;
-        }
-        if index < chars.len() {
-            index += 1;
-        }
-        out.push(' ');
-    }
-    out
 }
 
 fn code_literal(token: &str) -> &str {
@@ -1548,7 +1604,20 @@ fn document_api_request(prompt: &str) -> Option<Vec<String>> {
     Some(selectors)
 }
 
-fn contention_request(normalized: &str) -> bool {
+fn contention_request(direct: &str) -> bool {
+    let clauses: Vec<_> = sentences(direct)
+        .into_iter()
+        .filter(|clause| !clause.trim().is_empty())
+        .collect();
+    clauses.iter().any(|clause| contention_clause(clause))
+        || clauses.windows(2).any(|pair| contention_clause(&pair.join(" ")))
+}
+
+fn contention_clause(text: &str) -> bool {
+    let normalized = text.split(|c: char| !c.is_ascii_alphanumeric() && c != '-')
+        .filter(|word| !word.is_empty())
+        .collect::<Vec<_>>()
+        .join(" ");
     let words: Vec<_> = normalized.split_whitespace().collect();
     let mut first = words.iter().copied();
     let lead = first.next();
@@ -1773,59 +1842,385 @@ fn change_review_request(prompt: &str) -> Option<Vec<String>> {
         .then(|| vec![base.to_owned(), head.to_owned()])
 }
 
+fn tutorial_request(prompt: &str) -> Option<String> {
+    let mut words = prompt.split_whitespace();
+    let mut verb = words.next()?;
+    if verb.eq_ignore_ascii_case("please") {
+        verb = words.next()?;
+    } else if verb.eq_ignore_ascii_case("can") || verb.eq_ignore_ascii_case("could") {
+        if !words.next()?.eq_ignore_ascii_case("you") {
+            return None;
+        }
+        verb = words.next()?;
+    }
+    if !verb.eq_ignore_ascii_case("write") {
+        return None;
+    }
+    let mut names_artifact = false;
+    for _ in 0..5 {
+        match words.next()?.to_ascii_lowercase().as_str() {
+            "tutorial" | "quickstart" | "example" => {
+                names_artifact = true;
+                break;
+            }
+            "a" | "an" | "the" | "short" | "runnable" | "powershell" | "shell" | "command" => {}
+            _ => return None,
+        }
+    }
+    if !names_artifact {
+        return None;
+    }
+    let mut release = None;
+    let mut explicit_tag = false;
+    for (index, word) in words.enumerate() {
+        if index == 32 {
+            return None;
+        }
+        let end = word.ends_with(['.', '!', '?']);
+        let word = word.trim_end_matches([',', '.', '!', '?', ';']);
+        let literal = code_literal(word);
+        let tag = literal.strip_prefix("refs/tags/").unwrap_or(literal);
+        if matches!(
+            literal.to_ascii_lowercase().as_str(),
+            "not" | "never" | "avoid" | "don't" | "don\u{2019}t" | "without"
+        ) {
+            return None;
+        }
+        if (explicit_tag || literal != tag || version_tag(tag))
+            && (!valid_release_tag(tag) || release.replace(tag).is_some())
+        {
+            return None;
+        }
+        explicit_tag = literal.eq_ignore_ascii_case("tag");
+        if word.ends_with(':') {
+            return None;
+        }
+        if end {
+            break;
+        }
+    }
+    (!explicit_tag).then_some(release?).map(str::to_owned)
+}
+
+/// A bounded control-plane capability, separate from prompt text and task operands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PromptDetector {
+    ChangeHandoff,
+    ReleaseReadiness,
+    ApiDeclaration,
+    ReleaseNotes,
+    Tutorial,
+    ReviewChange,
+    Contention,
+    ProfileConditionals,
+    FactCheck,
+    Configuration,
+    Diagnose,
+    TestReceipt,
+    Definition,
+    UnitFix,
+    Proposal,
+    Prose,
+    RequirementAudit,
+    Expectation,
+    Encoding,
+}
+
+impl PromptDetector {
+    pub const ALL: &'static [Self] = &[
+        Self::ChangeHandoff,
+        Self::ReleaseReadiness,
+        Self::ApiDeclaration,
+        Self::ReleaseNotes,
+        Self::Tutorial,
+        Self::ReviewChange,
+        Self::Contention,
+        Self::ProfileConditionals,
+        Self::FactCheck,
+        Self::Configuration,
+        Self::Diagnose,
+        Self::TestReceipt,
+        Self::Definition,
+        Self::UnitFix,
+        Self::Proposal,
+        Self::Prose,
+        Self::RequirementAudit,
+        Self::Expectation,
+        Self::Encoding,
+    ];
+
+    pub fn configured(settings: &super::settings::AssistSettings) -> Vec<Self> {
+        Self::ALL.iter().copied().filter(|detector| detector.enabled(settings)).collect()
+    }
+
+    fn enabled(self, settings: &super::settings::AssistSettings) -> bool {
+        match self {
+            Self::ChangeHandoff => settings.fact_change_handoff,
+            Self::ReleaseReadiness => settings.fact_release_readiness,
+            Self::ApiDeclaration => settings.fact_api_declarations,
+            Self::ReleaseNotes => settings.fact_release_notes,
+            Self::Tutorial => false,
+            Self::ReviewChange => settings.fact_caller_regressions,
+            Self::Contention => settings.fact_contention_siblings,
+            Self::ProfileConditionals => settings.fact_profile_conditionals,
+            Self::FactCheck => settings.fact_claim_sources,
+            Self::Configuration => settings.fact_configuration_overrides,
+            Self::Diagnose => settings.fact_diagnostic_branches,
+            Self::TestReceipt => settings.fact_command_receipts,
+            Self::Definition => settings.fact_term_definitions,
+            Self::UnitFix => settings.fact_unit_boundaries,
+            Self::Proposal => settings.fact_proposal_decisions,
+            Self::Prose => settings.fact_prose_invariants,
+            Self::RequirementAudit => settings.fact_requirement_obligations,
+            Self::Expectation => settings.fact_expectation_sources,
+            Self::Encoding => settings.fact_persisted_formats,
+        }
+    }
+}
+
+struct IntentMatch {
+    name: Option<&'static str>,
+    selectors: Vec<String>,
+    exclusive: bool,
+}
+
+struct DetectorInput<'a> {
+    view: &'a RequestView,
+    lower: String,
+    selector_lower: String,
+    ordinary: Option<&'a str>,
+    identifiers: &'a [String],
+}
+
+type Detector = fn(&DetectorInput<'_>) -> Option<IntentMatch>;
+
+fn exclusive(name: &'static str, selectors: Vec<String>) -> IntentMatch {
+    IntentMatch {
+        name: Some(name),
+        selectors,
+        exclusive: true,
+    }
+}
+
+fn supplemental(name: &'static str, selectors: Vec<String>) -> IntentMatch {
+    IntentMatch {
+        name: Some(name),
+        selectors,
+        exclusive: false,
+    }
+}
+
+fn flag(name: &'static str, matches: bool) -> Option<IntentMatch> {
+    matches.then(|| supplemental(name, Vec::new()))
+}
+
+// Registration order is precedence: strict structured operands, direct case
+// requests, then secondary requests that cannot displace ordinary task wording.
+// All detectors see the same input and produce independent candidates.
+const DETECTORS: &[(PromptDetector, Detector)] = &[
+    (PromptDetector::ChangeHandoff, |in_| {
+        change_handoff_request(in_.view.selectors())
+            .map(|args| exclusive(CHANGE_HANDOFF_INTENT, args))
+    }),
+    (PromptDetector::ReleaseReadiness, |in_| {
+        readiness_request(in_.view.selectors())
+            .map(|args| exclusive(RELEASE_READINESS_INTENT, args))
+    }),
+    (PromptDetector::ApiDeclaration, |in_| {
+        document_api_request(in_.view.selectors()).map(|args| exclusive(DOCUMENT_API_INTENT, args))
+    }),
+    (PromptDetector::ReleaseNotes, |in_| {
+        release_notes_request(in_.view.selectors())
+            .map(|args| exclusive(RELEASE_NOTES_INTENT, args))
+    }),
+    (PromptDetector::Tutorial, |in_| {
+        tutorial_request(in_.view.selectors())
+            .map(|tag| exclusive(WRITE_TUTORIAL_INTENT, vec![tag]))
+    }),
+    (PromptDetector::ReviewChange, |in_| {
+        change_review_request(in_.view.selectors())
+            .map(|args| exclusive(REVIEW_CHANGE_INTENT, args))
+    }),
+    (PromptDetector::Contention, |in_| {
+        flag(CONTENTION_INTENT, contention_request(&in_.lower))
+    }),
+    (PromptDetector::ProfileConditionals, |in_| {
+        behavior_request(in_.view.selectors(), &in_.lower)
+            .map(|args| supplemental(BEHAVIOR_INTENT, args))
+    }),
+    (PromptDetector::FactCheck, |in_| {
+        flag(FACT_CHECK_INTENT, fact_check_request(&in_.selector_lower))
+    }),
+    (PromptDetector::Configuration, |in_| {
+        configuration_request(&in_.selector_lower).map(|launch| {
+            supplemental(
+                CONFIGURATION_INTENT,
+                vec![CONFIGURATION_KEY.to_owned(), launch.to_owned()],
+            )
+        })
+    }),
+    (PromptDetector::Diagnose, |in_| {
+        flag(DIAGNOSE_INTENT, diagnose_request(in_.view.keywords()))
+    }),
+    (PromptDetector::TestReceipt, |in_| {
+        qualified_test(in_.identifiers)?;
+        if asks_about_test_execution(&in_.selector_lower) {
+            return flag("test", true);
+        }
+        (in_.ordinary == Some("test") && !direct_test_request(in_.view, in_.identifiers)).then_some(
+            IntentMatch {
+                name: None,
+                selectors: Vec::new(),
+                exclusive: false,
+            },
+        )
+    }),
+    (PromptDetector::Definition, |in_| {
+        if in_.ordinary.is_some() {
+            return None;
+        }
+        definition_request(in_.view.definition())
+            .map(|term| supplemental(DEFINE_TERM_INTENT, vec![term]))
+    }),
+    (PromptDetector::UnitFix, |in_| {
+        flag(
+            UNIT_FIX_INTENT,
+            matches!(in_.ordinary, None | Some("fix" | "investigate"))
+                && unit_fix_request(&in_.lower),
+        )
+    }),
+    (PromptDetector::Proposal, |in_| {
+        flag(
+            REVIEW_PROPOSAL_INTENT,
+            in_.ordinary.is_none() && proposal_review_request(&in_.lower),
+        )
+    }),
+    (PromptDetector::Prose, |in_| {
+        flag(
+            EDIT_PROSE_INTENT,
+            in_.ordinary.is_none() && prose_edit_request(&in_.selector_lower),
+        )
+    }),
+    (PromptDetector::RequirementAudit, |in_| {
+        flag(
+            AUDIT_REQUIREMENT_INTENT,
+            in_.ordinary.is_none() && requirement_audit_request(&in_.lower),
+        )
+    }),
+    (PromptDetector::Expectation, |in_| {
+        flag(
+            UPDATE_EXPECTATION_INTENT,
+            in_.ordinary.is_none() && expectation_update_request(&in_.lower),
+        )
+    }),
+    (PromptDetector::Encoding, |in_| {
+        flag(
+            ENCODING_INTENT,
+            in_.ordinary.is_none() && encoding_request(in_.view.keywords()),
+        )
+    }),
+];
+
+/// Matches are computed once from the direct request, then filtered by the service's
+/// enabled detectors before choosing a payload. The pinned ordinary fields are separate.
+pub struct PreparedPrompt {
+    legacy: (Vec<String>, PromptClues),
+    candidates: Vec<(PromptDetector, IntentMatch)>,
+}
+
+impl PreparedPrompt {
+    pub fn has_candidates(&self) -> bool {
+        let clues = &self.legacy.1;
+        self.candidates.iter().any(|(_, candidate)| {
+            candidate.name != clues.intent.as_deref()
+                || if candidate.exclusive {
+                    candidate.selectors != clues.identifiers
+                } else {
+                    !clues.identifiers.starts_with(&candidate.selectors)
+                }
+        })
+    }
+
+    pub fn select(self, enabled: &[PromptDetector]) -> (Vec<String>, PromptClues) {
+        let (names, mut clues) = self.legacy;
+        let Some((_, winner)) = self
+            .candidates
+            .into_iter()
+            .find(|(kind, _)| enabled.contains(kind))
+        else {
+            return (names, clues);
+        };
+        clues.intent = winner.name.map(str::to_owned);
+        if winner.exclusive {
+            clues.identifiers = winner.selectors;
+        } else if !winner.selectors.is_empty() {
+            let ordinary_identifiers = std::mem::replace(&mut clues.identifiers, winner.selectors);
+            for identifier in ordinary_identifiers {
+                add(&mut clues.identifiers, &identifier, MAX_CLUES);
+            }
+        }
+        (names, clues)
+    }
+}
+
+pub fn prepare_prompt(prompt: &str) -> PreparedPrompt {
+    let legacy = extract_prompt(prompt);
+    let mut prepared = PreparedPrompt {
+        legacy,
+        candidates: Vec::new(),
+    };
+    if prompt.len() > MAX_PROMPT_BYTES || prompt.contains("```") || prompt.contains("~~~") {
+        return prepared;
+    }
+    let Some(view) = RequestView::new(prompt) else {
+        return prepared;
+    };
+    // A30 permits a closed label only. Credential-bearing text is never passed to
+    // operand detectors and the all-off projection remains the empty legacy clues.
+    if secret_marker(prompt) {
+        if let Some(candidate) = flag(DIAGNOSE_INTENT, diagnose_request(view.keywords())) {
+            prepared
+                .candidates
+                .push((PromptDetector::Diagnose, candidate));
+        }
+        return prepared;
+    }
+    let lower = view.keywords().to_ascii_lowercase();
+    let ordinary = prepared.legacy.1.intent.as_deref();
+    let input = DetectorInput {
+        view: &view,
+        lower,
+        ordinary,
+        identifiers: &prepared.legacy.1.identifiers,
+        selector_lower: view.selectors().to_ascii_lowercase(),
+    };
+    prepared.candidates.extend(
+        DETECTORS
+            .iter()
+            .filter_map(|&(kind, detect)| detect(&input).map(|candidate| (kind, candidate))),
+    );
+    prepared
+}
+
+pub fn extract_prompt_with_detectors(
+    prompt: &str,
+    enabled: &[PromptDetector],
+) -> (Vec<String>, PromptClues) {
+    prepare_prompt(prompt).select(enabled)
+}
+
 /// Preserve client spelling of safe code identifiers and relative paths; error phrases, symptoms,
 /// constraints and intent use a closed vocabulary. A credential-bearing prompt gives no clues.
 pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     let mut names = Vec::new();
     let mut clues = PromptClues::default();
-    if prompt.len() > MAX_PROMPT_BYTES || prompt.contains("```") || prompt.contains("~~~") {
+    if prompt.len() > MAX_PROMPT_BYTES
+        || secret_marker(prompt)
+        || prompt.contains("```")
+        || prompt.contains("~~~")
+    {
         return (names, clues);
-    }
-    // A credential-bearing prompt still yields no identifiers. The closed diagnose
-    // flag carries none of that text, so a quoted message can be diagnosed.
-    if secret_marker(prompt) {
-        if diagnose_request(prompt) {
-            clues.intent = Some(DIAGNOSE_INTENT.to_owned());
-        }
-        return (names, clues);
-    }
-    if let Some(identifiers) = change_handoff_request(prompt) {
-        return (names, PromptClues {
-            identifiers,
-            intent: Some(CHANGE_HANDOFF_INTENT.to_owned()),
-            ..PromptClues::default()
-        });
-    }
-    if let Some(identifiers) = readiness_request(prompt) {
-        return (names, PromptClues {
-            identifiers,
-            intent: Some(RELEASE_READINESS_INTENT.to_owned()),
-            ..PromptClues::default()
-        });
-    }
-    if let Some(identifiers) = document_api_request(prompt) {
-        return (
-            names,
-            PromptClues {
-                identifiers,
-                intent: Some(DOCUMENT_API_INTENT.to_owned()),
-                ..PromptClues::default()
-            },
-        );
-    }
-    if let Some(identifiers) = release_notes_request(prompt) {
-        return (names, PromptClues {
-            identifiers,
-            intent: Some(RELEASE_NOTES_INTENT.to_owned()),
-            ..PromptClues::default()
-        });
-    }
-    if let Some(identifiers) = change_review_request(prompt) {
-        return (names, PromptClues {
-            identifiers,
-            intent: Some(REVIEW_CHANGE_INTENT.to_owned()),
-            ..PromptClues::default()
-        });
     }
     let lower = prompt.to_ascii_lowercase();
     let normalized = lower
@@ -1855,52 +2250,11 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
     if verb == Some("please") {
         verb = first.next();
     }
-    clues.intent = verb.filter(|v| INTENTS.contains(v)).map(str::to_owned);
-    if asks_about_test_execution(&lower) {
-        clues.intent = Some("test".to_owned());
-    }
+    clues.intent = verb.filter(|v| LEGACY_INTENTS.contains(v)).map(str::to_owned);
     if let Some(launch) = configuration_request(&lower) {
         clues.intent = Some(CONFIGURATION_INTENT.to_owned());
         add(&mut clues.identifiers, CONFIGURATION_KEY, MAX_CLUES);
         add(&mut clues.identifiers, launch, MAX_CLUES);
-    } else if diagnose_request(prompt) {
-        clues.intent = Some(DIAGNOSE_INTENT.to_owned());
-    }
-    if fact_check_request(&lower) {
-        clues.intent = Some(FACT_CHECK_INTENT.to_owned());
-    }
-    if clues.intent.is_none()
-        && let Some(term) = definition_request(prompt)
-    {
-        clues.intent = Some(DEFINE_TERM_INTENT.to_owned());
-        add(&mut clues.identifiers, &term, MAX_CLUES);
-    }
-    if matches!(clues.intent.as_deref(), None | Some("fix" | "investigate")) && unit_fix_request(&lower) {
-        clues.intent = Some(UNIT_FIX_INTENT.to_owned());
-    }
-    if clues.intent.is_none() && proposal_review_request(&lower) {
-        clues.intent = Some(REVIEW_PROPOSAL_INTENT.to_owned());
-    }
-    if clues.intent.is_none() && prose_edit_request(&lower) {
-        clues.intent = Some(EDIT_PROSE_INTENT.to_owned());
-    }
-    if clues.intent.is_none() && requirement_audit_request(&lower) {
-        clues.intent = Some(AUDIT_REQUIREMENT_INTENT.to_owned());
-    }
-    if clues.intent.is_none() && expectation_update_request(&lower) {
-        clues.intent = Some(UPDATE_EXPECTATION_INTENT.to_owned());
-    }
-    if let Some(selectors) = behavior_request(prompt, &lower) {
-        clues.intent = Some(BEHAVIOR_INTENT.to_owned());
-        clues.identifiers.extend(selectors);
-    }
-
-    if contention_request(&normalized) {
-        clues.intent = Some(CONTENTION_INTENT.to_owned());
-    }
-
-    if clues.intent.is_none() && encoding_request(prompt) {
-        clues.intent = Some(ENCODING_INTENT.to_owned());
     }
 
     let mut quote = None;
@@ -1962,7 +2316,7 @@ mod tests {
             "Please replace the persisted encoding for WallTime.",
             "Convert `WallTime` to a binary wire format.",
         ] {
-            let (_, clues) = super::extract_prompt(request);
+            let (_, clues) = extract_prompt(request);
             assert!(clues.valid() && clues.changes_encoding(), "{request}");
         }
         for request in [
@@ -1973,7 +2327,7 @@ mod tests {
             "Does this change the binary format?",
             "Update the display format.",
         ] {
-            assert!(!super::extract_prompt(request).1.changes_encoding(), "{request}");
+            assert!(!extract_prompt(request).1.changes_encoding(), "{request}");
         }
     }
 
@@ -1984,7 +2338,7 @@ mod tests {
             "Verify whether tests::reopens ran.",
             "Confirm the test tests::reopens executed.",
         ] {
-            let (_, clues) = super::extract_prompt(prompt);
+            let (_, clues) = extract_prompt(prompt);
             assert!(clues.valid());
             assert_eq!(clues.intent.as_deref(), Some("test"));
             assert_eq!(clues.receipt_test(), Some("tests::reopens"));
@@ -1994,11 +2348,15 @@ mod tests {
             "Verify whether tests::reopens and tests::writes ran.",
             "Did reopens run?",
         ] {
-            assert!(super::extract_prompt(prompt).1.receipt_test().is_none());
+            assert!(extract_prompt(prompt).1.receipt_test().is_none());
         }
     }
 
     use super::*;
+
+    fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
+        extract_prompt_with_detectors(prompt, PromptDetector::ALL)
+    }
 
     #[test]
     fn readiness_clues_identify_the_source_candidate_and_rollback() {
@@ -2047,13 +2405,13 @@ mod tests {
     }
 
     #[test]
-    fn explicit_change_handoff_retains_only_ordered_selectors() {
+    fn explicit_change_handoff_keeps_names_separate_from_ordered_selectors() {
         let a = "aa00000000000000000000000000000000000001";
         let b = "bb00000000000000000000000000000000000002";
         let (names, clues) = extract_prompt(&format!(
             "Please prepare a change handoff from {a} to {b} at docs/handoff.md using receipts docs/run.json docs/report.md#L7"
         ));
-        assert!(names.is_empty());
+        assert_eq!(names, ["docs/handoff.md", "docs/run.json"]);
         assert!(clues.valid());
         assert_eq!(clues.change_handoff(), Some((a,b, Some("docs/handoff.md"), &["docs/run.json".to_owned(), "docs/report.md#L7".to_owned()][..])));
         assert_eq!(clues.terms().collect::<Vec<_>>(), ["prepare_change_handoff"]);

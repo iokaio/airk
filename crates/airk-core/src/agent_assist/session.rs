@@ -15,6 +15,9 @@ use super::hook::{HookClient, Observation, PromptClues};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
+#[cfg(test)]
+mod foundation_tests;
+
 pub const STATE_SCHEMA: &str = "airk.agent.sessions/1";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,8 +91,7 @@ pub struct Working {
     pub names: BTreeSet<String>,
     /// Bounded clues from the current prompt, kept in working memory only.
     pub clues: PromptClues,
-    /// C3's explicit launch and actual working root, open only until the first edit.
-    configuration_launch: Option<(String, &'static str)>,
+    tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
     /// N8's explicit fact-check request and the working root it was made in, open until the first edit.
     claim_check: Option<String>,
     /// N19's explicit definition request: the working root and the quoted term, open until the first edit.
@@ -181,16 +183,226 @@ pub enum Decision {
     BudgetSpent,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum TaskKind {
+    ConfigurationLaunch,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TaskPayload {
+    ConfigurationLaunch(&'static str),
+}
+
+impl TaskPayload {
+    fn kind(&self) -> TaskKind {
+        match self {
+            Self::ConfigurationLaunch(_) => TaskKind::ConfigurationLaunch,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TaskId(u64);
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct ScopedTaskSlot {
+    id: TaskId,
+    root: String,
+    payload: TaskPayload,
+}
+
+pub struct TaskSlotRef<'a> {
+    pub id: TaskId,
+    pub payload: &'a TaskPayload,
+}
+
+#[derive(Clone, Copy)]
+pub struct PromptPermit(u64);
+
+#[derive(Clone, Debug)]
+struct PendingPrompt {
+    order: u64,
+    cwd: String,
+    ticket: Option<Ticket>,
+    received: u64,
+    tasks_open: bool,
+}
+
+pub struct TaskInstall<'a> {
+    pub root: &'a str,
+    pub payload: TaskPayload,
+}
+
+pub struct PromptUpdate<'a> {
+    pub policy: &'a Policy,
+    pub now: u64,
+    pub ordinary_enabled: bool,
+    pub tasks: Vec<TaskInstall<'a>>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptFinish {
+    Stale,
+    Ordinary,
+    Tasks,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub enum TaskBoundary {
+    Edit,
+    Compact,
+    Clear,
+    End,
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Sessions {
     records: BTreeMap<SessionKey, Record>,
     /// The next record generation (decision A16).
     next_generation: u64,
+    next_hook_prompt: u64,
+    pending_prompts: BTreeMap<SessionKey, PendingPrompt>,
     next_readiness_prompt: u64,
     pending_readiness: BTreeMap<SessionKey, u64>,
 }
 
 impl Sessions {
+    /// Take before any folder lookup. A newer prompt invalidates its predecessor.
+    pub fn begin_hook_prompt(
+        &mut self,
+        key: &SessionKey,
+        cwd: &str,
+        policy: &Policy,
+        now: u64,
+    ) -> Option<PromptPermit> {
+        self.prune(policy, now);
+        self.new_turn(key);
+        if policy.max_sessions == 0 {
+            return None;
+        }
+        while self.pending_prompts.len() >= policy.max_sessions {
+            let oldest = self
+                .pending_prompts
+                .iter()
+                .min_by_key(|(_, pending)| pending.order)?
+                .0
+                .clone();
+            self.pending_prompts.remove(&oldest);
+        }
+        self.next_hook_prompt = self.next_hook_prompt.checked_add(1)?;
+        self.pending_prompts.insert(
+            key.clone(),
+            PendingPrompt {
+                order: self.next_hook_prompt,
+                cwd: cwd.to_owned(),
+                ticket: self.ticket(key),
+                received: now,
+                tasks_open: true,
+            },
+        );
+        Some(PromptPermit(self.next_hook_prompt))
+    }
+
+    /// Consume the permit under the session lock. A stale prompt never mutates ordinary state.
+    pub fn finish_hook_prompt(
+        &mut self,
+        key: &SessionKey,
+        permit: PromptPermit,
+        update: PromptUpdate<'_>,
+    ) -> PromptFinish {
+        if self
+            .pending_prompts
+            .get(key)
+            .is_none_or(|pending| pending.order != permit.0)
+        {
+            return PromptFinish::Stale;
+        }
+        let pending = self
+            .pending_prompts
+            .remove(key)
+            .expect("matched pending prompt");
+        let same = match pending.ticket {
+            Some(ticket) => self.ticket(key).as_ref() == Some(&ticket),
+            None => self
+                .records
+                .get(key)
+                .is_none_or(|record| record.turn == 0 && record.cwd == pending.cwd),
+        };
+        if !same || update.now.saturating_sub(pending.received) >= update.policy.working_seconds {
+            return PromptFinish::Stale;
+        }
+        if !update.ordinary_enabled {
+            return PromptFinish::Ordinary;
+        }
+        self.observe(update.policy, key, &pending.cwd, update.now);
+        self.prompt(key);
+        if !pending.tasks_open {
+            return PromptFinish::Ordinary;
+        }
+        if let Some(working) = self
+            .records
+            .get_mut(key)
+            .and_then(|record| record.working.as_mut())
+        {
+            for TaskInstall { root, payload } in update.tasks {
+                working.tasks.insert(
+                    payload.kind(),
+                    ScopedTaskSlot {
+                        id: TaskId(permit.0),
+                        root: root.to_owned(),
+                        payload,
+                    },
+                );
+            }
+        }
+        PromptFinish::Tasks
+    }
+
+    pub fn task_boundary(&mut self, key: &SessionKey, boundary: TaskBoundary) {
+        match boundary {
+            TaskBoundary::Edit | TaskBoundary::Compact => {
+                if let Some(pending) = self.pending_prompts.get_mut(key) {
+                    pending.tasks_open = false;
+                }
+                if let Some(working) = self
+                    .records
+                    .get_mut(key)
+                    .and_then(|record| record.working.as_mut())
+                {
+                    working.tasks.clear();
+                }
+            }
+            TaskBoundary::End | TaskBoundary::Clear => {
+                let applies = |actor: &SessionKey| {
+                    actor.client == key.client
+                        && actor.session == key.session
+                        && (key.agent.is_none() || key.agent == actor.agent)
+                };
+                self.pending_prompts.retain(|actor, _| !applies(actor));
+                for (actor, record) in self.records.iter_mut() {
+                    if applies(actor)
+                        && let Some(working) = &mut record.working
+                    {
+                        working.tasks.clear();
+                    }
+                }
+            }
+        }
+    }
+
+    pub fn task_slot(
+        &self,
+        key: &SessionKey,
+        kind: TaskKind,
+        root: &str,
+    ) -> Option<TaskSlotRef<'_>> {
+        let slot = self.records.get(key)?.working.as_ref()?.tasks.get(&kind)?;
+        (slot.root == root).then_some(TaskSlotRef {
+            id: slot.id,
+            payload: &slot.payload,
+        })
+    }
+
     /// Note an event of this session at `now`, creating its record; expired and excess records go first.
     pub fn observe(
         &mut self,
@@ -200,6 +412,13 @@ impl Sessions {
         now: u64,
     ) -> &mut Record {
         self.prune(policy, now);
+        if self
+            .pending_prompts
+            .get(key)
+            .is_some_and(|pending| pending.cwd != cwd)
+        {
+            self.pending_prompts.remove(key);
+        }
         if !self.records.contains_key(key)
             && self.records.len() >= policy.max_sessions
             && let Some(oldest) = self
@@ -209,6 +428,7 @@ impl Sessions {
                 .map(|(k, _)| k.clone())
         {
             self.records.remove(&oldest);
+            self.pending_prompts.remove(&oldest);
         }
         let generation = self.next_generation;
         if !self.records.contains_key(key) {
@@ -227,6 +447,11 @@ impl Sessions {
             generation,
         });
         record.last_event = record.last_event.max(now);
+        if record.cwd != cwd
+            && let Some(working) = &mut record.working
+        {
+            working.tasks.clear();
+        }
         record.cwd = cwd.to_owned();
         record.working.get_or_insert_with(Working::default);
         record
@@ -404,29 +629,9 @@ impl Sessions {
         }
     }
 
-    /// Retain the explicit launch for the current worktree independently of prompt ranking.
-    pub fn set_configuration_launch(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.configuration_launch = clues
-                .configuration_launch()
-                .map(|launch| (root.to_owned(), launch));
-        }
-    }
-
-    pub fn configuration_launch(&self, key: &SessionKey, root: &str) -> Option<&'static str> {
-        let (worktree, launch) = self
-            .records
-            .get(key)?
-            .working
-            .as_ref()?
-            .configuration_launch
-            .as_ref()?;
-        (worktree == root).then_some(*launch)
-    }
-
     pub fn close_configuration_launch(&mut self, key: &SessionKey) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.configuration_launch = None;
+            working.tasks.clear();
             working.claim_check = None;
             working.definition_check = None;
             working.unit_fix = None;
@@ -1036,6 +1241,7 @@ impl Sessions {
 
     /// The client reported the session ended: its record and its sub-agents' records end now.
     pub fn end(&mut self, key: &SessionKey) {
+        self.task_boundary(key, TaskBoundary::End);
         self.clear_release_readiness(key);
         self.records.retain(|k, _| {
             !(k.client == key.client
@@ -1047,6 +1253,9 @@ impl Sessions {
     /// Clear one session (all its sub-agents) or, with `None`, every session.
     pub fn clear(&mut self, which: Option<(&HookClient, &str)>) -> usize {
         let before = self.records.len();
+        self.pending_prompts.retain(|key, _| {
+            which.is_some_and(|(client, session)| &key.client != client || key.session != session)
+        });
         self.pending_readiness.retain(|key, _| which.is_some_and(|(client, session)| {
             &key.client != client || key.session != session
         }));
@@ -1061,6 +1270,8 @@ impl Sessions {
 
     /// Working state ends an hour after the last event; the whole record a day after it.
     pub fn prune(&mut self, policy: &Policy, now: u64) {
+        self.pending_prompts
+            .retain(|_, pending| now.saturating_sub(pending.received) < policy.working_seconds);
         self.records
             .retain(|_, record| now.saturating_sub(record.last_event) < policy.supplied_seconds);
         for record in self.records.values_mut() {
@@ -1103,6 +1314,7 @@ impl Sessions {
 
     /// A first prompt can take a permit before the service loads its persisted facts.
     pub fn install_restored(&mut self, mut restored: Self) {
+        restored.next_hook_prompt = self.next_hook_prompt;
         restored.next_readiness_prompt = self.next_readiness_prompt;
         restored.pending_readiness = std::mem::take(&mut self.pending_readiness);
         *self = restored;
@@ -1207,7 +1419,9 @@ mod admission_tests {
         let key = key("encoding");
         started(&Policy::default(), &mut sessions, &key);
         let (_, clues) =
-            crate::agent_assist::prompt::extract_prompt("Change the WallTime encoding.");
+            crate::agent_assist::prompt::extract_prompt_with_detectors(
+                "Change the WallTime encoding.", &[crate::agent_assist::prompt::PromptDetector::Encoding],
+            );
         let opening = std::time::Instant::now();
         sessions.set_persisted_scope(&key, "/work", &clues, opening);
         assert_eq!(
@@ -1541,8 +1755,9 @@ mod admission_tests {
         let key = key("handoff");
         let policy = Policy::default();
         sessions.observe(&policy, &key, "/repo", 1);
-        let (_, clues) = crate::agent_assist::hook::extract_prompt(
-            "Prepare a change handoff from refs/heads/base to refs/heads/main"
+        let (_, clues) = crate::agent_assist::hook::extract_prompt_with_detectors(
+            "Prepare a change handoff from refs/heads/base to refs/heads/main",
+            &[crate::agent_assist::hook::PromptDetector::ChangeHandoff],
         );
         sessions.set_change_handoff(&key, "/repo", &clues);
         assert!(sessions.change_handoff(&key, "/repo").is_some());

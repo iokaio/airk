@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
 use crate::service_runtime::agent_hooks::revision_history::tests::Repo;
-use airk_core::agent_assist::hook::{HookClient, extract_prompt, line_sha256};
+use airk_core::agent_assist::hook::{HookClient, PromptDetector, extract_prompt_with_detectors, line_sha256};
 use airk_core::agent_assist::session::Policy;
 use std::{fs, time::Duration};
 
@@ -197,7 +197,7 @@ fn review_is_opt_in_root_and_turn_bound() {
     };
     let mut sessions = Sessions::default();
     sessions.observe(&Policy::default(), &key, "/checkout", 1);
-    let clues = extract_prompt("Please review the change from old to refs/heads/topic.").1;
+    let clues = extract_prompt_with_detectors("Please review the change from old to refs/heads/topic.", &[PromptDetector::ReviewChange]).1;
     assert_eq!(clues.review_change(), Some(("old", "refs/heads/topic")));
     assert!(clues.valid());
     assert_eq!(clues.terms().collect::<Vec<_>>(), ["review_change"]);
@@ -209,7 +209,7 @@ fn review_is_opt_in_root_and_turn_bound() {
         "Explain how to review changes from old to topic.",
     ] {
         assert!(
-            extract_prompt(prompt).1.review_change().is_none(),
+            extract_prompt_with_detectors(prompt, &[PromptDetector::ReviewChange]).1.review_change().is_none(),
             "{prompt}"
         );
     }

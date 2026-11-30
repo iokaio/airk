@@ -1624,3 +1624,89 @@ lock.
 
 Recorded exception: only Rust and C# assertions are read, and same-source
 detection follows direct calls one level deep.
+
+## Decision A64: shared Bearing hook foundations
+
+New and migrated Bearing resolvers use the shared rendering, evidence and
+budget primitives. The fact builder accepts fixed prose and guarded tokens
+whose shape and length depend on their kind. Use the code-identifier grammar
+for identifiers and the shorter prose grammar for brief labels. Citations
+require normalized worktree-relative components. Wiki links use code spans
+for markup delimiters. A code span chooses a fence longer than any internal
+backtick run.
+
+Open follow-up evidence through a pinned working-tree directory, count the
+files and bytes, and retain the relative paths and content stamps. Before
+admission, reopen the cited evidence through the same root and compare root
+identity, regular-file identity and content. A changed, replaced, unreadable
+or enlarged dependency declines delivery. Apply a single global and per-session
+admission to the whole resolution, including search. Reserve time for the
+ordinary hook. Cooperatively check deadline and cancellation inside scans.
+A blocking job holds its admission until it exits, including after timeout.
+A result is still subject to the ordinary atomic turn, worktree, deduplication
+and charging checks. Admission takes a VerifiedFact created by finishing
+the guarded builder with a completed evidence receipt. Every cited path must
+be a file verified by that receipt. An exhausted scan budget prevents the
+whole resolution from delivering, including when a caller ignores an iterator
+error. Compatibility calls reserve time for fallback in the same window.
+
+Amendment to A5. Take a transient prompt permit under the session lock before
+any folder lookup, including when a new prompt disables the hook. Consume it
+under the lock. An edit or compaction observed during lookup lets the current
+prompt finish ordinary bookkeeping but prevents installing a task slot. A
+newer prompt, working-folder change, session end or clear also invalidates a
+pending permit. Store typed slots by task and working root in working memory.
+Check the slot identity again when a fact is admitted. No permit or task slot
+is persisted.
+
+Amendment to A14. Run case detectors over one direct request view. Quoted or
+reported words cannot supply a task command. Typed parsers can use well-formed
+quoted operands only in their argument positions. Keep the ordinary lexical
+ranking clues independent of these detectors. Choose the first matching entry
+in the intent registry: structured selectors first, direct task requests
+second, and secondary task requests last. Secondary requests that require an
+empty or compatible ordinary intent keep that requirement. A21 requires the
+qualified test name in the same direct request as the test command. Only the
+selected detector can contribute operands. An enabled A30 diagnosis may emit
+its closed intent label for a credential-bearing prompt. No operands or
+other clues from that prompt are copied.
+
+C2 and C3 use verified admission. Unmigrated resolvers call the designated
+legacy adapter until their rework. Command receipts keep their existing
+invocation-token proof.
+
+Recorded exceptions. Pending prompt pressure can evict the oldest permit,
+which makes a still-running lookup stale. An edit fences only the actor that
+reports it, so a subagent's edit does not clear the parent's slot. The rooted
+reader refuses symlinks and multiply linked files, including regular files
+that earlier cases could resolve within the worktree. Windows preflights the
+leaf by name under pinned ancestors and repeats the checks through the
+opened handle.
+
+### A64-W: read-only prompt-context capability
+
+The adapter computes candidate matches locally. It makes a prompt-context
+control request only when a task detector can change the ordinary clues.
+The probe sends
+the event's cwd, profile and remaining probe budget. The same-user service
+resolves the current indexed cwd and profile. It returns its instance fence
+and the bounded set of enabled detector IDs, with no settings values, paths,
+prompt text or secrets in the reply. Both sides cap the probe at 50 ms.
+The probe and hook send use the caller's original deadline.
+
+The adapter sends the exact ordinary clues from 3677cef6 when the probe
+returns no applicable detector, times out, fails, or reaches an older
+service. It sends an enabled detector's task operands in the existing
+UserPromptSubmit fields, keeping the ordinary names, errors, symptoms and
+constraints. It fences the send to the probed instance. Only a definite
+pre-admission instance refusal permits a retry with ordinary clues.
+An older adapter can send its original neutral event directly to a newer
+service. Hook event, reply and persistence shapes remain unchanged.
+
+The 149-prompt fixture records every ordinary field at 3677cef6 with no
+switch-off allowances. Single-switch tests allow owned intent and operand
+changes only. The 12 originally observed own-positive payload differences
+are reviewed only with their owning detector enabled. The N1 control that
+differs from its positive only by the optional "Please" is also allowed
+only with N1 enabled. The service still requires the case's evidence before
+delivering a fact.

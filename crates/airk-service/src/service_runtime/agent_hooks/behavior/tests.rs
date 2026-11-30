@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::*;
-use airk_core::agent_assist::hook::extract_prompt;
+use airk_core::agent_assist::hook::{PromptDetector, extract_prompt_with_detectors};
 
 const SOURCE: &str = "src/modes.rs";
 const COMPOSE: &str = "deploy/compose.production.yaml";
@@ -55,7 +55,7 @@ const YAML: &str = "services:
 ";
 
 fn scope(prompt: &str) -> BehaviorScope {
-    extract_prompt(prompt)
+    extract_prompt_with_detectors(prompt, &[PromptDetector::ProfileConditionals])
         .1
         .profile_conditional_scope()
         .unwrap()

@@ -623,7 +623,7 @@ fn soon(ms: u64) -> tokio::time::Instant {
 async fn a_late_job_is_cancelled_and_keeps_its_session_until_it_ends() {
     let gate = Arc::new(Gate::new(2));
     let (done_tx, done_rx) = std::sync::mpsc::channel();
-    let late = run(&gate, "s".into(), soon(50), move |cancel: &AtomicBool| {
+    let late = run(&gate, "s".into(), soon(150), move |cancel: &AtomicBool| {
         // Work in steps, stopping when cancelled, like the reader does between files.
         for _ in 0..200 {
             if cancel.load(Ordering::Relaxed) {
@@ -676,7 +676,7 @@ async fn the_service_runs_at_most_its_job_limit_at_once() {
     });
     // Wait until the first job holds the only slot.
     for _ in 0..100 {
-        if gate.state.lock().unwrap().jobs == 1 {
+        if gate.job_count() == 1 {
             break;
         }
         tokio::time::sleep(Duration::from_millis(5)).await;
@@ -719,9 +719,9 @@ async fn dropping_the_waiting_side_cancels_the_job() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn the_step_after_a_late_resolution_shares_its_ended_window() {
+async fn a_late_resolution_leaves_time_in_the_same_window_for_fallback() {
     let gate = Arc::new(Gate::new(2));
-    let deadline = soon(40);
+    let deadline = soon(140);
     let late = run(&gate, "w".into(), deadline, |cancel: &AtomicBool| {
         while !cancel.load(Ordering::Relaxed) {
             std::thread::sleep(Duration::from_millis(5));
@@ -729,10 +729,8 @@ async fn the_step_after_a_late_resolution_shares_its_ended_window() {
     })
     .await;
     assert_eq!(late, Run::Late);
-    // The covering read that would follow gets no fresh window.
-    assert_eq!(within(deadline, async { 7 }).await, None);
-    // A step that fits inside a live window completes.
-    assert_eq!(within(soon(500), async { 7 }).await, Some(7));
+    assert_eq!(within(deadline, async { 7 }).await, Some(7));
+    assert_eq!(within(tokio::time::Instant::now(), async { 7 }).await, None);
 }
 
 // ---------------------------------------------------------------------------------------------

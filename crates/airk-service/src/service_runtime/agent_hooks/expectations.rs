@@ -15,7 +15,7 @@
 
 use super::claims::{MAX_DOC_BYTES, Tree, head_commit, safe_path};
 use super::proposals::{find, secret};
-use super::{Context, HookReason, HookReply, admit_after_read, generated};
+use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
 use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
 use airk_core::identity::framed_digest;
 use serde_json::Value;
@@ -1065,7 +1065,7 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         ],
     );
     let fact = format!("expectation:{digest}");
-    Some(Ok(admit_after_read(
+    Some(Ok(admit_legacy_after_read(
         cx,
         &fact,
         text,

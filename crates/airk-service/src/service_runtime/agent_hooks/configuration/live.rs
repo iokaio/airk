@@ -7,18 +7,21 @@ use super::{
     Outcome, Presence, json_location, json_setting, resolve,
 };
 use crate::service_runtime::agent_hooks::{
-    Context, HookReason, HookReply, admit_after_read, generated,
+    Context, HookReason, HookReply, admit_after_read,
+    budget::{Resolution, ScanBudget, ScanLimits, StopToken},
+    evidence::{Evidence, ReadLimits},
+    generated,
 };
-use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
+use airk_core::agent_assist::{
+    hook::Observation,
+    session::{TaskKind, TaskPayload},
+    settings::AssistSettings,
+};
 use airk_core::identity::framed_digest;
-use airk_process::directory::{ObjectIdentity, OpenedDirectory, identity};
 use sha2::{Digest, Sha256};
-use std::ffi::OsStr;
-use std::fs::File;
 use std::io;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::SystemTime;
+use std::sync::atomic::AtomicBool;
 use tokio::time::Instant;
 
 const PROGRAM: &str = "src/AskTheFiles.Web/Program.cs";
@@ -205,122 +208,43 @@ fn knowledge_recipe(text: &str) -> Option<Vec<&'static str>> {
     .then_some(ordered)
 }
 
-#[derive(PartialEq, Eq)]
-struct Stamp {
-    identity: ObjectIdentity,
-    size: u64,
-    modified: SystemTime,
-}
-
-impl Stamp {
-    fn of(file: &File) -> io::Result<Self> {
-        let metadata = file.metadata()?;
-        Ok(Self {
-            identity: identity(file)?,
-            size: metadata.len(),
-            modified: metadata.modified()?,
-        })
-    }
-}
-
-pub(in crate::service_runtime::agent_hooks) struct Files<'a> {
-    root: OpenedDirectory,
-    cancel: &'a AtomicBool,
-    bytes: u64,
-    stamped: Vec<(String, Option<Stamp>)>,
-}
+pub(in crate::service_runtime::agent_hooks) struct Files<'a>(Evidence<'a>);
 
 impl<'a> Files<'a> {
     pub(in crate::service_runtime::agent_hooks) fn open(
         root: &Path,
         cancel: &'a AtomicBool,
     ) -> io::Result<Self> {
-        Ok(Self {
-            root: OpenedDirectory::open(root)?,
-            cancel,
-            bytes: 0,
-            stamped: Vec::new(),
-        })
+        Self::with_token(root, StopToken::new(cancel, None))
     }
 
-    // Opening from an owned directory handle refuses redirected leaves.
-    // Index-supplied paths must meet the same relative-path rules as recipes.
-    fn file(&self, path: &str) -> io::Result<File> {
-        if path.len() > 512
-            || path.contains(['\\', ':', '\x60'])
-            || path.chars().any(char::is_control)
-            || path.split('/').any(|part| matches!(part, "" | "." | ".."))
-        {
-            return Err(io::ErrorKind::InvalidInput.into());
-        }
-        let (parent, leaf) = path.rsplit_once('/').unwrap_or(("", path));
-        if let Some((first, rest)) = parent.split_once('/') {
-            let mut directory = self.root.open_child(OsStr::new(first))?;
-            for part in rest.split('/') {
-                directory = directory.open_child(OsStr::new(part))?;
-            }
-            directory.open_file(OsStr::new(leaf))
-        } else if !parent.is_empty() {
-            self.root
-                .open_child(OsStr::new(parent))?
-                .open_file(OsStr::new(leaf))
-        } else {
-            self.root.open_file(OsStr::new(leaf))
-        }
+    fn with_token(root: &Path, token: StopToken<'a>) -> io::Result<Self> {
+        Evidence::open(
+            root,
+            token,
+            ReadLimits {
+                files: MAX_PATHS,
+                file_bytes: MAX_FILE_BYTES as u64,
+                total_bytes: MAX_TOTAL_BYTES as u64,
+            },
+        )
+        .map(Self)
     }
 
     pub(in crate::service_runtime::agent_hooks) fn load(
         &mut self,
         path: &str,
     ) -> std::result::Result<Option<String>, ()> {
-        if self.cancel.load(Ordering::Relaxed) || self.stamped.len() >= MAX_PATHS {
-            return Err(());
-        }
-        let file = match self.file(path) {
-            Ok(file) => file,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                self.stamped.push((path.to_owned(), None));
-                return Ok(None);
-            }
-            Err(_) => return Err(()),
-        };
-        let before = Stamp::of(&file).map_err(|_| ())?;
-        let bound =
-            (MAX_FILE_BYTES as u64).min((MAX_TOTAL_BYTES as u64).saturating_sub(self.bytes));
-        if before.size > bound {
-            return Err(());
-        }
-        let (read, bytes) = generated::read_bounded(&file, bound);
-        self.bytes += read;
-        if Stamp::of(&file).ok().as_ref() != Some(&before) {
-            return Err(());
-        }
-        self.stamped.push((path.to_owned(), Some(before)));
-        Ok(Some(String::from_utf8(bytes.ok_or(())?).map_err(|_| ())?))
+        self.0.load(path).map_err(|_| ())
     }
 
     pub(in crate::service_runtime::agent_hooks) fn verified_worktree(
         &self,
         root: &Path,
     ) -> Option<std::path::PathBuf> {
-        if !self.current() {
-            return None;
-        }
-        let worktree = std::fs::canonicalize(root).ok()?;
-        (OpenedDirectory::open(&worktree).ok()?.identity().ok()? == self.root.identity().ok()?)
-            .then_some(worktree)
-    }
-
-    fn current(&self) -> bool {
-        self.stamped.iter().all(|(path, stamp)| {
-            if self.cancel.load(Ordering::Relaxed) {
-                return false;
-            }
-            match self.file(path) {
-                Ok(file) => Stamp::of(&file).ok().as_ref() == stamp.as_ref() && stamp.is_some(),
-                Err(error) => error.kind() == io::ErrorKind::NotFound && stamp.is_none(),
-            }
-        })
+        self.0
+            .verify_cited(root)
+            .map(|verified| verified.root().to_owned())
     }
 }
 
@@ -361,23 +285,44 @@ fn closed_image(recipe: Recipe, dockerfile: Option<&str>) -> Option<ImageDefault
 }
 
 struct Prepared {
-    worktree: std::path::PathBuf,
-    text: String,
+    fact: super::super::render::VerifiedFact,
 }
 
+#[cfg(test)]
 fn prepare(
     root: &Path,
     recipe: Recipe,
     returned: &[Observation],
     cancel: &AtomicBool,
 ) -> Option<Prepared> {
-    let mut reader = Files::open(root, cancel).ok()?;
+    let budget = ScanBudget::new(
+        StopToken::new(cancel, None),
+        ScanLimits {
+            matches: MAX_PATHS,
+            bytes: MAX_TOTAL_BYTES,
+        },
+    );
+    prepare_bounded(root, recipe, returned, &budget)
+}
+
+fn prepare_bounded(
+    root: &Path,
+    recipe: Recipe,
+    returned: &[Observation],
+    budget: &ScanBudget<'_>,
+) -> Option<Prepared> {
+    let mut reader = Files::with_token(root, budget.token()).ok()?;
     let document = reader.load(recipe.document()).ok()??.replace("\r\n", "\n");
     let paths = recipe.inputs(&document)?;
 
-    let loader = LOADER
-        .iter()
-        .map(|(path, _, _)| reader.load(path).ok().flatten())
+    let loader = budget
+        .iter(&LOADER)
+        .map(|result| {
+            let (path, _, _) = result.ok()?;
+            let source = reader.load(path).ok()??;
+            budget.charge_bytes(source.len()).ok()?;
+            Some(source)
+        })
         .collect::<Option<Vec<_>>>()?;
     let (mut pinned, mut minimal) = (true, true);
     for ((_, digest, shape), source) in LOADER.iter().zip(&loader) {
@@ -457,10 +402,9 @@ fn prepare(
     ) {
         return None;
     }
-    Some(Prepared {
-        worktree: reader.verified_worktree(root)?,
-        text: result.render(recipe.label()),
-    })
+    let text = result.guarded_text(recipe.label())?;
+    let fact = text.finish(reader.0.verify_cited(root)?)?;
+    Some(Prepared { fact })
 }
 
 fn admitted_recipe(
@@ -486,46 +430,61 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     deadline: Instant,
 ) -> Option<anyhow::Result<HookReply>> {
     let ticket = cx.ticket.as_ref()?;
-    let (name, recipe) = {
+    let (name, recipe, slot_id) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
         if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) {
             return None;
         }
-        let name = hooks.sessions.configuration_launch(cx.key, root)?;
-        (name, admitted_recipe(cx.s, name, returned)?)
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::ConfigurationLaunch, root)?;
+        let &TaskPayload::ConfigurationLaunch(name) = slot.payload;
+        (name, admitted_recipe(cx.s, name, returned)?, slot.id)
     };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    if Instant::now() >= deadline {
-        return Some(Ok(HookReply::nothing(HookReason::Late)));
-    }
+    let Ok(mut job) = Resolution::begin(
+        &gate,
+        format!("{:?}", cx.key),
+        deadline,
+        std::time::Duration::from_millis(100),
+    ) else {
+        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    };
+    let cutoff = job.deadline();
     let root_path = Path::new(root).to_owned();
     let returned = returned.to_vec();
-    let prepared = match generated::run(&gate, format!("{:?}", cx.key), deadline, move |cancel| {
-        prepare(&root_path, recipe, &returned, cancel)
-    })
-    .await
-    {
-        generated::Run::Done(Some(prepared)) => prepared,
-        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
-        _ => return Some(Ok(HookReply::nothing(HookReason::NothingToAdd))),
+    let Ok(Some(prepared)) = job
+        .blocking(
+            ScanLimits {
+                matches: MAX_PATHS,
+                bytes: MAX_TOTAL_BYTES,
+            },
+            move |budget| prepare_bounded(&root_path, recipe, &returned, budget),
+        )
+        .await
+    else {
+        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let digest = framed_digest(
         b"configuration-override/1",
         &[
             index.as_bytes(),
-            prepared.worktree.as_os_str().as_encoded_bytes(),
+            prepared.fact.root().as_os_str().as_encoded_bytes(),
             name.as_bytes(),
-            prepared.text.as_bytes(),
+            prepared.fact.text().as_bytes(),
         ],
     );
     let fact = format!("configuration:{digest}");
-    Some(Ok(admit_after_read(
-        cx,
-        &fact,
-        prepared.text,
-        deadline,
-        |sessions| sessions.configuration_launch(cx.key, root) == Some(name),
-    )))
+    let reply = admit_after_read(cx, &fact, prepared.fact, cutoff, |sessions| {
+        sessions
+            .task_slot(cx.key, TaskKind::ConfigurationLaunch, root)
+            .is_some_and(|slot| slot.id == slot_id)
+    });
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

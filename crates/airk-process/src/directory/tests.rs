@@ -98,6 +98,24 @@ fn windows_file_disposition_preserves_mismatch_and_excludes_writers_during_the_c
 }
 
 #[test]
+fn regular_file_preflight_refuses_a_directory() -> io::Result<()> {
+    let tree = tempfile::tempdir()?;
+    let root = tree.path().canonicalize()?;
+    let parent = OpenedDirectory::open(&root)?;
+    std::fs::create_dir(root.join("folder"))?;
+    assert_eq!(
+        parent
+            .open_regular_file(OsStr::new("folder"))
+            .unwrap_err()
+            .kind(),
+        io::ErrorKind::InvalidInput
+    );
+    std::fs::write(root.join("regular"), b"inert evidence")?;
+    assert!(parent.open_regular_file(OsStr::new("regular")).is_ok());
+    Ok(())
+}
+
+#[test]
 fn an_open_directory_reports_the_same_native_identity_as_its_handle_and_path() -> io::Result<()> {
     let owner = tempfile::tempdir()?;
     let path = owner.path().canonicalize()?;

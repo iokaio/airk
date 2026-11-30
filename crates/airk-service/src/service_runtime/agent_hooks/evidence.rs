@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Read and reverify bounded evidence through pinned worktree directory handles.
+
+use super::budget::StopToken;
+use airk_process::directory::{ObjectIdentity, OpenedDirectory, identity};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ffi::OsStr,
+    fs::File,
+    io::{self, Read},
+    path::{Path, PathBuf},
+    time::SystemTime,
+};
+
+#[derive(Clone, Copy)]
+pub(super) struct ReadLimits {
+    pub(super) files: usize,
+    pub(super) file_bytes: u64,
+    pub(super) total_bytes: u64,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub(super) enum ReadFailure {
+    Stopped,
+    Limit,
+    PerFile,
+    Unusable,
+}
+
+#[derive(PartialEq, Eq)]
+struct Stamp {
+    identity: ObjectIdentity,
+    size: u64,
+    modified: SystemTime,
+}
+
+impl Stamp {
+    fn of(file: &File) -> io::Result<Self> {
+        let meta = file.metadata()?;
+        Ok(Self {
+            identity: identity(file)?,
+            size: meta.len(),
+            modified: meta.modified()?,
+        })
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct ReadStamp {
+    file: Stamp,
+    digest: [u8; 32],
+}
+
+/// Only a completed recheck of the named root and retained dependencies creates this proof.
+pub(super) struct VerifiedEvidence {
+    root: PathBuf,
+    files: BTreeSet<String>,
+}
+
+impl VerifiedEvidence {
+    pub(super) fn root(&self) -> &Path {
+        &self.root
+    }
+
+    pub(super) fn contains_file(&self, path: &str) -> bool {
+        self.files.contains(path)
+    }
+}
+
+pub(super) fn valid_relative_path(path: &str) -> bool {
+    path.len() <= 512
+        && !path.contains(['\\', ':'])
+        && !path.chars().any(char::is_control)
+        && !path.split('/').any(|part| matches!(part, "" | "." | ".."))
+}
+
+pub(super) struct Evidence<'a> {
+    root: OpenedDirectory,
+    original: PathBuf,
+    token: StopToken<'a>,
+    limits: ReadLimits,
+    bytes: u64,
+    attempts: usize,
+    dependencies: BTreeMap<String, Option<ReadStamp>>,
+}
+
+impl<'a> Evidence<'a> {
+    pub(super) fn open(root: &Path, token: StopToken<'a>, limits: ReadLimits) -> io::Result<Self> {
+        Ok(Self {
+            root: OpenedDirectory::open(root)?,
+            original: std::fs::canonicalize(root)?,
+            token,
+            limits,
+            bytes: 0,
+            attempts: 0,
+            dependencies: BTreeMap::new(),
+        })
+    }
+
+    pub(super) fn root(&self) -> &Path {
+        &self.original
+    }
+
+    pub(super) fn token(&self) -> StopToken<'a> {
+        self.token
+    }
+
+    fn open_from(root: &OpenedDirectory, path: &str) -> io::Result<File> {
+        if !valid_relative_path(path) {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut dir = root.clone();
+        let mut parts = path.split('/').peekable();
+        while let Some(part) = parts.next() {
+            if parts.peek().is_none() {
+                return dir.open_regular_file(OsStr::new(part));
+            }
+            dir = dir.open_child(OsStr::new(part))?;
+        }
+        Err(io::ErrorKind::InvalidInput.into())
+    }
+
+    pub(super) fn same_file(&self, left: &str, right: &str) -> bool {
+        self.token.checkpoint().is_ok()
+            && Self::open_from(&self.root, left)
+                .and_then(|file| identity(&file))
+                .is_ok_and(|left| {
+                    Self::open_from(&self.root, right)
+                        .and_then(|file| identity(&file))
+                        .is_ok_and(|right| right == left)
+                })
+    }
+
+    /// Reads and retains every dependency, including absence. A repeated load must yield the same
+    /// bytes and identity. Cases should cache parsed data within a resolution.
+    pub(super) fn load(&mut self, path: &str) -> Result<Option<String>, ReadFailure> {
+        self.token.checkpoint().map_err(|_| ReadFailure::Stopped)?;
+        if self.attempts >= self.limits.files {
+            return Err(ReadFailure::Limit);
+        }
+        self.attempts += 1;
+        let (text, stamp) = match Self::open_from(&self.root, path) {
+            Ok(file) => {
+                let before = Stamp::of(&file).map_err(|_| ReadFailure::Unusable)?;
+                if before.size > self.limits.file_bytes {
+                    return Err(ReadFailure::PerFile);
+                }
+                let remaining = self.limits.total_bytes.saturating_sub(self.bytes);
+                if before.size > remaining {
+                    return Err(ReadFailure::Limit);
+                }
+                let (read, bytes) = read_bounded(&file, before.size);
+                self.bytes = self.bytes.saturating_add(read);
+                self.token.checkpoint().map_err(|_| ReadFailure::Stopped)?;
+                if Stamp::of(&file).ok().as_ref() != Some(&before) {
+                    return Err(ReadFailure::Unusable);
+                }
+                let bytes = bytes
+                    .filter(|value| value.len() as u64 == before.size)
+                    .ok_or(ReadFailure::Unusable)?;
+                let digest = Sha256::digest(&bytes).into();
+                let text = String::from_utf8(bytes).map_err(|_| ReadFailure::Unusable)?;
+                (
+                    Some(text),
+                    Some(ReadStamp {
+                        file: before,
+                        digest,
+                    }),
+                )
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => (None, None),
+            Err(_) => return Err(ReadFailure::Unusable),
+        };
+        if self.dependencies.get(path).is_some_and(|old| old != &stamp) {
+            return Err(ReadFailure::Unusable);
+        }
+        self.dependencies.insert(path.to_owned(), stamp);
+        Ok(text)
+    }
+
+    /// Reopen the worktree and every dependency immediately before handing the fact to admission.
+    /// Verification reads no more bytes than the initial read pass.
+    pub(super) fn verify_cited(&self, root: &Path) -> Option<VerifiedEvidence> {
+        self.token.checkpoint().ok()?;
+        if self.dependencies.is_empty() {
+            return None;
+        }
+        let fresh = OpenedDirectory::open(root).ok()?;
+        if fresh.identity().ok()? != self.root.identity().ok()? {
+            return None;
+        }
+        for (path, expected) in &self.dependencies {
+            self.token.checkpoint().ok()?;
+            match (Self::open_from(&fresh, path), expected) {
+                (Err(error), None) if error.kind() == io::ErrorKind::NotFound => (),
+                (Ok(file), Some(expected)) => {
+                    if Stamp::of(&file).ok()? != expected.file {
+                        return None;
+                    }
+                    let (_, bytes) = read_bounded(&file, expected.file.size);
+                    let bytes = bytes.filter(|value| value.len() as u64 == expected.file.size)?;
+                    let digest: [u8; 32] = Sha256::digest(bytes).into();
+                    if digest != expected.digest || Stamp::of(&file).ok()? != expected.file {
+                        return None;
+                    }
+                }
+                _ => return None,
+            }
+        }
+        self.token.checkpoint().ok()?;
+        let canonical = std::fs::canonicalize(root).ok()?;
+        if OpenedDirectory::open(&canonical).ok()?.identity().ok()? != self.root.identity().ok()? {
+            return None;
+        }
+        let files = self
+            .dependencies
+            .iter()
+            .filter(|(_, stamp)| stamp.is_some())
+            .map(|(path, _)| path.clone())
+            .collect();
+        Some(VerifiedEvidence {
+            root: canonical,
+            files,
+        })
+    }
+}
+
+/// At most `limit` bytes of `source`, or `None` when it holds more (a file that grew after its
+/// preflight) or fails. The buffer is sized from the limit, never from a length the file reports;
+/// at most `limit + 1` bytes are read. Also returns how many bytes were read.
+pub(super) fn read_bounded(source: impl Read, limit: u64) -> (u64, Option<Vec<u8>>) {
+    let mut bytes = Vec::with_capacity(usize::try_from(limit.min(64 * 1024)).unwrap_or(0));
+    let outcome = source.take(limit.saturating_add(1)).read_to_end(&mut bytes);
+    let read = bytes.len() as u64;
+    if outcome.is_err() || read > limit {
+        return (read, None);
+    }
+    (read, Some(bytes))
+}
+
+#[cfg(test)]
+mod tests;

@@ -3,7 +3,7 @@
 //! one shared message and the debug line that distinguishes each. Deliver
 //! nothing unless that evidence is complete. Decision A19.
 
-use super::{Context, HookReason, HookReply, Wording, admit_after_read, generated};
+use super::{Context, HookReason, HookReply, Wording, admit_legacy_after_read, generated};
 use airk_core::agent_assist::hook::Observation;
 use airk_core::agent_assist::settings::AssistSettings;
 use airk_core::identity::framed_digest;
@@ -68,7 +68,7 @@ pub(super) async fn after_read(
         ],
     );
     let fact = format!("diagnostic:{digest}");
-    Some(Ok(admit_after_read(
+    Some(Ok(admit_legacy_after_read(
         cx,
         &fact,
         prepared.text,

@@ -6,7 +6,10 @@
 //! the reply back into its client's output. Contract: `CONTRACT.md` decision A4.
 use super::receipt::CommandResultExtension;
 use serde::{Deserialize, Serialize};
-pub use super::prompt::{extract_prompt, PromptClues};
+pub use super::prompt::{
+    PreparedPrompt, PromptClues, PromptDetector, extract_prompt, extract_prompt_with_detectors,
+    prepare_prompt,
+};
 
 pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
 /// Bytes of context one addition after a tool may carry (about 400 tokens).
