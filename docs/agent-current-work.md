@@ -6,6 +6,12 @@ All unlinked filesystem paths below are repository-relative unless absolute or p
 
 **29 November 2026 — Bearing plan approved; paid study budget.** The user reviewed and approved the Bearing plan and directed execution to begin under the four-seat split below. The user set **$300 total for paid actor and judge tests across the whole Bearing plan** (API-billed or extra-usage runs, such as Sonnet actor comparisons in the release studies) and enabled paid usage on the Claude Code account for that purpose. Producer and coordination work on all four seats still uses included subscription allowance only; any Claude extra-usage draw observed during seat work counts against the $300 and pauses the Claude worker. Each paid study still freezes its tasks, models, pairs and cost ceiling within the remaining budget before it runs. Push, PR, merge, publication and deployment of `feat/bearing` still need explicit authorization.
 
+**29 November 2026: further authorizations (user: "You are certainly authorized to do all three when you're ready").** The coordinator may do each of the following when ready:
+
+1. Install Bearing builds on this machine for the installed-client checks (0D, 0E and the installed journey), replacing or upgrading the user's running AIRK service.
+2. Push `feat/bearing` to origin and open a pull request. Merging is **not** authorized.
+3. Run the paid Sonnet release study and the post-completion Haiku benchmark within the $300 study budget. Each study is frozen and recorded in the ledger before it runs.
+
 **29 November 2026: post-completion Haiku benchmark added.** The user added a benchmark that runs after the Sonnet release study. It asks whether AIRK lets Haiku (`claude-haiku-5-5`) accomplish tasks that would ordinarily require Sonnet. The design is in the [roadmap](Bearing/product-roadmap.md#post-completion-benchmark-can-airk-let-a-smaller-model-do-the-work). Sonnet and Haiku first run with no AIRK. Tasks where Haiku alone matches Sonnet alone are screened out. On the remaining gap tasks, Haiku with Bearing is compared with Sonnet alone, and fresh Haiku-alone runs serve as a control. No ordinary-AIRK arms are run beyond the existing ones. It is paid from the $300 study budget and is not a release gate.
 
 **29 November 2026 — Bearing decisions accepted; C2 closed with exceptions.** The user accepted all five coordinator recommendations ("Do what you would recommend"):

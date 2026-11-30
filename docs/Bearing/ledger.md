@@ -849,3 +849,5 @@ The native target is back with the coordinator.
 - **Trap:** the sibling stage policy defaults to `require` (`wire-compatibility.md:219`).
 
 The coordinator confirmed the field is absent at `v1.4.0` and present at the pin. Report: `artifacts/bearing/returns/N11-fixture-copilot-1.report.md` (`E21BD6AF…`).
+
+**Authorizations (user).** The coordinator asked whether it needed anything and listed three upcoming items: installing a Bearing build on this machine for 0D/0E, pushing and opening a PR, and the paid studies. The user replied: "You are certainly authorized to do all three when you're ready." Recorded in the current assignment, the parallel guide's changes table and the register's study table. Merging remains unauthorized. The patch version bump is reminded before the PR.

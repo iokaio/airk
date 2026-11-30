@@ -151,5 +151,5 @@ The 24 IDs not listed have no fixture yet. N2's covering-test-link subset uses t
 
 | Study | Arms | Status | Budget |
 | --- | --- | --- | --- |
-| Integrated release study ([roadmap](product-roadmap.md#replay-integration-and-actor-evaluation)) | Ordinary AIRK and integrated Bearing, Sonnet | Not started. Waits for the release candidate | $300 Bearing study budget, $0 spent |
+| Integrated release study ([roadmap](product-roadmap.md#replay-integration-and-actor-evaluation)) | Ordinary AIRK and integrated Bearing, Sonnet | Not started. Waits for the release candidate. The user authorized running it within budget; it is frozen and recorded first | $300 Bearing study budget, $0 spent |
 | Post-completion Haiku benchmark ([roadmap](product-roadmap.md#post-completion-benchmark-can-airk-let-a-smaller-model-do-the-work)) | SN (Sonnet, no AIRK), HN (Haiku, no AIRK), HB (Haiku with Bearing), with screening for gap tasks | Not started. Runs after the release study | Same $300 budget |
