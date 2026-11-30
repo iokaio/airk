@@ -4,51 +4,77 @@
 //! After an explicit `audit_requirement` request and a completed read of a Markdown document, the
 //! lines of the returned span are scanned mechanically for:
 //!
-//! - obligations: a line with `MUST`, `SHALL` or `REQUIRED` in capitals (so also `MUST NOT`), with
+//! - obligations: operative prose with `MUST`, `SHALL` or `REQUIRED` in capitals (so also `MUST
+//!   NOT`), outside code fences, inline code, quotes, block quotes, comments and templates, with
 //!   any requirement identifier token (`R-12`, `SEC-3`, `REQ-AUTH`) on the line or in the nearest
 //!   heading of its section;
-//! - exceptions: a line with an exception cue (except, exception, waiver, exempt) and a date,
-//!   either ISO `YYYY-MM-DD` or the date after an expiry cue (`until`, `expires`, `expiry`,
-//!   `through`) in ISO, `20 Nov 2026` or `Nov 20, 2026` form. A line that names requirement
-//!   identifiers applies to those obligations; any other applies to every obligation of its
-//!   section, and one on an obligation's own line applies to that obligation;
-//! - evidence: relative links, or backticked paths, on the obligation line or the line after it,
-//!   each checked for existence in the working folder through the rooted `Tree`.
+//! - exceptions: operative prose with an exception cue (except, exception, waiver, exempt) that is
+//!   not negated ("no waiver", "does not have a waiver", "exceptions: none"). An exception on an
+//!   obligation's line belongs to it; one that names requirement identifiers belongs to those
+//!   obligations; any other belongs to the single obligation of its paragraph or, failing that,
+//!   of its section. An exception that could belong to several obligations delivers nothing;
+//! - expiry: a date after an expiry cue (`until`, `expires`, `expiry`, `through`) in ISO,
+//!   `20 Nov 2026` or `Nov 20, 2026` form. A bare ISO date counts only when no approval or
+//!   grant wording sits beside it; an expiry cue without a date, or conflicting dates, means
+//!   "no expiry stated";
+//! - evidence: relative links, or backticked paths, on the obligation line or the line after it
+//!   in the same paragraph. Each is opened through the rooted reader, exactly as resolved. A
+//!   backticked path that exists both from the folder root and from the document folder is
+//!   ambiguous and delivers nothing.
 //!
-//! Today's date comes from the service clock, which the caller supplies. An exception dated before
-//! today is "expired"; a later or equal date is "in force until <date>"; no date, or several
-//! undistinguished dates, is "no expiry stated". The nearest N19 status marker and "Open
+//! Today's date comes from the service clock. An exception dated before today is "expired"; a
+//! later or equal date is "in force until <date>". The nearest N19 status marker and "Open
 //! questions" label of the obligation are reported with it.
 //!
 //! Output holds identifiers, paths, lines, dates and closed words, never obligation prose. It says
 //! that an expired exception or missing evidence cannot close the obligation. A document with no
 //! obligation, an unreadable or stale file, a credential-like token or any bound exceeded delivers
 //! nothing. Whether a control actually observes an obligation stays with a person.
+//!
+//! Recorded exception: only Markdown documents are read, and conditions other than calendar dates
+//! are not interpreted.
 
-use super::claims::{MAX_DOC_BYTES, Tree, head_commit, is_prose, safe_path};
+use super::budget::{Resolution, ScanBudget, ScanLimits};
+use super::claims::{MAX_DOC_BYTES, is_prose, safe_path};
 use super::definitions::{Markers, heading, nearest, statuses};
-use super::{Context, HookReason, HookReply, admit_legacy_after_read, generated};
-use airk_core::agent_assist::{hook::Observation, settings::AssistSettings};
+use super::evidence::{Evidence, ReadFailure, ReadLimits};
+use super::render::{CitationStyle, FactText, LineAnchor, TokenKind, render_citation, render_token};
+use super::{Context, HookReason, HookReply, admit_after_read, generated};
+use airk_core::agent_assist::{
+    hook::Observation,
+    session::{TaskKind, TaskPayload},
+    settings::AssistSettings,
+};
 use airk_core::identity::framed_digest;
-use std::collections::BTreeSet;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
+use std::time::Duration;
 use tokio::time::Instant;
 
 const MAX_OBLIGATIONS: usize = 8;
 const MAX_EXCEPTIONS: usize = 3;
 const MAX_EVIDENCE: usize = 6;
+const MAX_LINES: usize = 60_000;
+const SCAN: ScanLimits = ScanLimits { matches: MAX_LINES + 512, bytes: 4 * 1024 * 1024 };
+const READS: ReadLimits = ReadLimits {
+    files: 1 + MAX_OBLIGATIONS * MAX_EVIDENCE * 2,
+    file_bytes: MAX_DOC_BYTES,
+    total_bytes: 2 * 1024 * 1024,
+};
 const KEYWORDS: [&str; 3] = ["MUST", "SHALL", "REQUIRED"];
 const EXCEPTION_CUES: [&str; 9] = [
-    "except", "exception", "exceptions", "exempt", "exempted", "exemption", "exemptions",
-    "waiver", "waivers",
+    "except", "exception", "exceptions", "exempt", "exempted", "exemption", "exemptions", "waiver",
+    "waivers",
 ];
+const NEGATIONS: [&str; 6] = ["no", "not", "without", "never", "nor", "cannot"];
 const EXPIRY_CUES: [&str; 6] = ["until", "till", "through", "expires", "expiry", "expiration"];
+const GRANT_WORDS: [&str; 20] = [
+    "approved", "granted", "signed", "reviewed", "recorded", "added", "created", "opened", "dated",
+    "since", "from", "effective", "accepted", "decided", "requested", "filed", "issued", "updated",
+    "on", "logged",
+];
 const NOT_IDENTIFIERS: [&str; 10] = ["SHA", "UTF", "ISO", "MD", "RFC", "CVE", "TLS", "AES", "RSA", "USB"];
 const MONTHS: [&str; 12] = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
-const SECRET_MARKERS: [&str; 10] = [
-    "secret", "passw", "token", "credential", "apikey", "api_key", "private_key", "bearer", "sk-", "akia",
-];
 
 type Day = (u32, u32, u32);
 
@@ -121,9 +147,12 @@ fn date_at(tokens: &[&str]) -> Option<Day> {
     valid((number(third, 4..=4)?, month_of(first)?, number(second, 1..=2)?))
 }
 
-/// The expiry of one exception line: the date after an expiry cue, else a single ISO date.
+/// The expiry of one exception line. A date after an expiry cue is the expiry; an undated cue or
+/// conflicting dates leave it unstated. A bare ISO date counts only beside no approval or grant
+/// wording, so an approval date is never reported as an expiry.
 fn expiry(line: &str) -> Option<Day> {
     let tokens = words(line);
+    let (mut dated, mut undated) = (BTreeSet::new(), 0usize);
     for (at, token) in tokens.iter().enumerate() {
         if !EXPIRY_CUES.contains(&token.to_ascii_lowercase().as_str()) {
             continue;
@@ -132,12 +161,32 @@ fn expiry(line: &str) -> Option<Day> {
         if after.first().is_some_and(|w| w.eq_ignore_ascii_case("on")) {
             after = &after[1..];
         }
-        if let Some(day) = date_at(after) {
-            return Some(day);
+        match date_at(after) {
+            Some(day) => {
+                dated.insert(day);
+            }
+            None => undated += 1,
         }
     }
-    let dates: BTreeSet<Day> = tokens.iter().filter_map(|token| iso(token)).collect();
-    (dates.len() == 1).then(|| dates.into_iter().next()).flatten()
+    if undated > 0 || dated.len() > 1 {
+        return None;
+    }
+    if let Some(day) = dated.into_iter().next() {
+        return Some(day);
+    }
+    let bare: Vec<(usize, Day)> = tokens.iter().enumerate().filter_map(|(at, t)| Some((at, iso(t)?))).collect();
+    let distinct: BTreeSet<Day> = bare.iter().map(|(_, day)| *day).collect();
+    if distinct.len() != 1 {
+        return None;
+    }
+    let beside = |at: usize| {
+        let (from, to) = (at.saturating_sub(3), (at + 3).min(tokens.len()));
+        tokens[from..to]
+            .iter()
+            .enumerate()
+            .any(|(offset, w)| from + offset != at && GRANT_WORDS.contains(&w.to_ascii_lowercase().as_str()))
+    };
+    bare.iter().all(|(at, _)| !beside(*at)).then(|| bare[0].1)
 }
 
 fn identifier(token: &str) -> bool {
@@ -164,28 +213,67 @@ fn identifiers(line: &str) -> Vec<String> {
     found
 }
 
-fn obligation(line: &str) -> bool {
-    line.split(|c: char| !c.is_ascii_alphabetic())
+/// The text of `line` outside inline code and double quotes; an unclosed span runs to the end.
+fn operative(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let (mut code, mut quoted) = (false, false);
+    for c in line.chars() {
+        match c {
+            '`' if !quoted => code = !code,
+            '"' | '\u{201c}' | '\u{201d}' if !code => quoted = !quoted,
+            _ if code || quoted => {}
+            _ => out.push(c),
+        }
+    }
+    out
+}
+
+fn obligation(operative: &str) -> bool {
+    let lower = operative.to_ascii_lowercase();
+    if lower.contains("rfc 2119") || lower.contains("rfc2119") || lower.contains("rfc 8174") || lower.contains("bcp 14") {
+        return false;
+    }
+    operative
+        .split(|c: char| !c.is_ascii_alphabetic())
         .any(|word| KEYWORDS.contains(&word))
 }
 
-fn exception(line: &str) -> bool {
-    let lower = line.to_ascii_lowercase();
-    // A statement that none exist records no exception.
-    if ["no exception", "no waiver", "no exemption", "without exception", "without waiver"]
-        .iter()
-        .any(|negation| lower.contains(negation))
-    {
-        return false;
-    }
-    lower
-        .split(|c: char| !c.is_ascii_alphabetic())
-        .any(|word| EXCEPTION_CUES.contains(&word))
+/// An exception cue that no negation or "none" disowns.
+fn exception(operative: &str) -> bool {
+    let tokens: Vec<String> = operative
+        .split(|c: char| !(c.is_ascii_alphabetic() || c == '\''))
+        .filter(|w| !w.is_empty())
+        .map(str::to_ascii_lowercase)
+        .collect();
+    tokens.iter().enumerate().any(|(at, word)| {
+        if !EXCEPTION_CUES.contains(&word.as_str()) {
+            return false;
+        }
+        let negated = (at.saturating_sub(4)..at).any(|index| {
+            let token = tokens[index].as_str();
+            (NEGATIONS.contains(&token) && !(index > 0 && matches!(tokens[index - 1].as_str(), "must" | "shall")))
+                || token.ends_with("n't")
+        });
+        let none = tokens.get(at + 1).is_some_and(|next| matches!(next.as_str(), "none" | "nil" | "na"));
+        !negated && !none
+    })
 }
 
-fn fence(line: &str) -> bool {
-    let line = line.trim_start();
-    line.starts_with("```") || line.starts_with("~~~")
+/// A fence marker of at least three backticks or tildes: its character and length.
+fn opens(line: &str) -> Option<(char, usize)> {
+    let mark = line.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let length = line.chars().take_while(|c| *c == mark).count();
+    (length >= 3).then_some((mark, length))
+}
+
+fn closes(line: &str, mark: char, length: usize) -> bool {
+    line.chars().all(|c| c == mark || c == ' ') && line.chars().take_while(|c| *c == mark).count() >= length
+}
+
+fn bullet(line: &str) -> bool {
+    let rest = line.trim_start_matches(|c: char| c.is_ascii_digit());
+    let marked = line.starts_with(['-', '*', '+']) && (line.len() == 1 || line[1..].starts_with(' '));
+    marked || line.starts_with('|') || (rest.len() < line.len() && (rest.starts_with(". ") || rest.starts_with(") ")))
 }
 
 /// A relative path as written, normalized below `dir`; `None` when it leaves the working folder.
@@ -231,19 +319,15 @@ fn path_like(token: &str) -> Option<&str> {
     ((path.contains('/') || lettered) && !path.contains("://") && !path.contains(' ')).then_some(path)
 }
 
-/// One candidate evidence path of a line: the form to display and the forms to try.
-struct Candidate {
-    shown: String,
-    tries: Vec<String>,
-}
-
-fn candidates(line: &str, dir: &str) -> Vec<Candidate> {
+/// The forms of one evidence reference to open: a link resolves from the document's folder only;
+/// a backticked path is tried from the folder root and from the document's folder.
+fn candidates(line: &str, dir: &str) -> Vec<Vec<String>> {
     let mut found = Vec::new();
     let mut rest = line;
     while let Some(at) = rest.find("](") {
         let tail = &rest[at + 2..];
         if let Some(path) = link_target(tail).and_then(|target| join(dir, target)) {
-            found.push(Candidate { shown: path.clone(), tries: vec![path] });
+            found.push(vec![path]);
         }
         rest = tail;
     }
@@ -254,213 +338,332 @@ fn candidates(line: &str, dir: &str) -> Vec<Candidate> {
         let Some(path) = path_like(span.trim()) else {
             continue;
         };
-        let (rooted, relative) = (join("", path), join(dir, path));
-        let tries: Vec<String> = [rooted.clone(), relative].into_iter().flatten().collect();
-        if let Some(shown) = rooted.or_else(|| tries.first().cloned()) {
-            found.push(Candidate { shown, tries });
+        let mut tries: Vec<String> = Vec::new();
+        for form in [join("", path), join(dir, path)].into_iter().flatten() {
+            if !tries.contains(&form) {
+                tries.push(form);
+            }
+        }
+        if !tries.is_empty() {
+            found.push(tries);
         }
     }
     found
 }
 
-struct Exception {
-    line: u32,
-    expiry: Option<Day>,
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Presence {
+    Present,
+    Missing,
+    Unread,
 }
 
-struct Evidence {
+struct Observed {
     path: String,
-    present: bool,
+    presence: Presence,
+}
+
+struct Excepted {
+    line: u32,
+    expiry: Option<Day>,
 }
 
 struct Obligation {
     line: u32,
     id: Option<String>,
-    exceptions: Vec<Exception>,
-    evidence: Vec<Evidence>,
+    section: usize,
+    block: usize,
+    exceptions: Vec<Excepted>,
+    evidence: Vec<Observed>,
 }
 
-struct Prepared {
-    worktree: PathBuf,
-    text: String,
+struct Pending {
+    line: u32,
+    section: usize,
+    block: usize,
+    named: Vec<String>,
+    expiry: Option<Day>,
 }
 
-fn secret(text: &str) -> bool {
-    let lower = text.to_ascii_lowercase();
-    SECRET_MARKERS.iter().any(|marker| lower.contains(marker))
+struct Meta {
+    usable: bool,
+    section: usize,
+    block: usize,
 }
 
-fn prepare(
-    root: &Path,
+#[derive(Clone, Copy)]
+struct Style {
     wiki: bool,
     prefix: bool,
+    max_bytes: usize,
+}
+
+/// Open one evidence path through the rooted reader. Only a stopped or exhausted read ends the audit.
+fn probe(
+    reader: &mut Evidence<'_>,
+    seen: &mut BTreeMap<String, Presence>,
+    path: &str,
+) -> Option<Presence> {
+    if let Some(known) = seen.get(path) {
+        return Some(*known);
+    }
+    let presence = match reader.load(path) {
+        Ok(Some(_)) => Presence::Present,
+        Ok(None) => Presence::Missing,
+        Err(ReadFailure::Unusable | ReadFailure::PerFile) => Presence::Unread,
+        Err(ReadFailure::Stopped | ReadFailure::Limit) => return None,
+    };
+    seen.insert(path.to_owned(), presence);
+    Some(presence)
+}
+
+fn prepare_bounded(
+    root: &Path,
+    style: Style,
     today: Day,
     returned: &[Observation],
-    cancel: &AtomicBool,
-) -> Option<Prepared> {
-    let mut tree = Tree::new(root, cancel)?;
+    budget: &ScanBudget<'_>,
+) -> Option<super::render::VerifiedFact> {
+    let mut reader = Evidence::open(root, budget.token(), READS).ok()?;
     let doc = returned.iter().find(|o| is_prose(&o.path) && safe_path(&o.path))?.path.clone();
     let observed: Vec<Observation> = returned.iter().filter(|o| o.path == doc).cloned().collect();
-    let text = tree.read(&doc, MAX_DOC_BYTES)?;
+    let text = reader.load(&doc).ok()??;
+    budget.charge_bytes(text.len()).ok()?;
     let span = generated::observed_lines(&text, &observed)?;
     let dir = doc.rsplit_once('/').map_or("", |(dir, _)| dir);
     let (markers, open): (Markers, Vec<(u32, u32)>) = statuses(&text);
-
-    // Section index and heading identifier of every line, outside code fences.
     let lines: Vec<&str> = text.lines().collect();
-    let (mut section, mut inside) = (0usize, false);
-    let mut headings: Vec<Option<String>> = vec![None];
-    let mut sections = vec![0usize; lines.len()];
-    let mut skipped = vec![false; lines.len()];
-    for (index, raw) in lines.iter().enumerate() {
-        let line = raw.trim();
-        if fence(line) {
-            inside = !inside;
-            skipped[index] = true;
-        } else if inside {
-            skipped[index] = true;
-        } else if let Some((_, title)) = heading(line) {
-            section += 1;
-            headings.push(identifiers(title).into_iter().next());
-            skipped[index] = true;
-        }
-        sections[index] = section;
-    }
-    let usable = |number: u32| {
-        span.contains(&number)
-            && number as usize <= lines.len()
-            && !skipped[number as usize - 1]
-    };
-
-    let mut found: Vec<Obligation> = Vec::new();
-    for &number in &span {
-        if !usable(number) || !obligation(lines[number as usize - 1]) {
-            continue;
-        }
-        let line = lines[number as usize - 1];
-        let id = identifiers(line).into_iter().next().or_else(|| headings[sections[number as usize - 1]].clone());
-        found.push(Obligation { line: number, id, exceptions: Vec::new(), evidence: Vec::new() });
-    }
-    if found.is_empty() || found.len() > MAX_OBLIGATIONS {
+    if lines.len() > MAX_LINES {
         return None;
     }
-    let own: BTreeSet<u32> = found.iter().map(|item| item.line).collect();
 
-    for &number in &span {
-        if !usable(number) || !exception(lines[number as usize - 1]) {
-            continue;
-        }
-        let line = lines[number as usize - 1];
-        let named = identifiers(line);
-        let expires = expiry(line);
-        for item in found.iter_mut() {
-            let applies = item.line == number
-                || if named.is_empty() {
-                    sections[item.line as usize - 1] == sections[number as usize - 1]
-                } else {
-                    item.id.as_ref().is_some_and(|id| named.contains(id))
-                };
-            if applies {
-                if item.exceptions.len() >= MAX_EXCEPTIONS {
-                    return None;
-                }
-                item.exceptions.push(Exception { line: number, expiry: expires });
+    let mut meta: Vec<Meta> = Vec::with_capacity(lines.len());
+    let (mut section, mut block) = (0usize, 0usize);
+    let mut headings: Vec<Option<String>> = vec![None];
+    let (mut fenced, mut comment): (Option<(char, usize)>, bool) = (None, false);
+    for each in budget.iter(lines.iter()) {
+        let line = each.ok()?.trim();
+        let mut usable = false;
+        if let Some((mark, length)) = fenced {
+            if closes(line, mark, length) {
+                fenced = None;
             }
+        } else if comment {
+            comment = !line.contains("-->");
+        } else if let Some(fence) = opens(line) {
+            fenced = Some(fence);
+            block += 1;
+        } else if line.starts_with("<!--") {
+            comment = !line.contains("-->");
+        } else if line.starts_with('>') || line.contains("{{") || line.contains("{%") || line.contains("<%") {
+        } else if let Some((_, title)) = heading(line) {
+            section += 1;
+            block += 1;
+            headings.push(identifiers(title).into_iter().next());
+        } else if line.is_empty() {
+            block += 1;
+        } else {
+            if bullet(line) {
+                block += 1;
+            }
+            usable = true;
         }
+        meta.push(Meta { usable, section, block });
     }
 
-    let mut checked = 0usize;
+    let mut found: Vec<Obligation> = Vec::new();
+    let mut pending: Vec<Pending> = Vec::new();
+    for each in budget.iter(span.iter()) {
+        let number = *each.ok()?;
+        let Some(at) = (number as usize).checked_sub(1).filter(|at| *at < lines.len()) else {
+            continue;
+        };
+        if !meta[at].usable {
+            continue;
+        }
+        let (line, sight) = (lines[at], operative(lines[at]));
+        let (section, block) = (meta[at].section, meta[at].block);
+        if obligation(&sight) {
+            if found.len() >= MAX_OBLIGATIONS {
+                return None;
+            }
+            let id = identifiers(line).into_iter().next().or_else(|| headings[section].clone());
+            found.push(Obligation { line: number, id, section, block, exceptions: Vec::new(), evidence: Vec::new() });
+            if exception(&sight) {
+                let at = found.len() - 1;
+                found[at].exceptions.push(Excepted { line: number, expiry: expiry(line) });
+            }
+        } else if exception(&sight) {
+            if pending.len() > MAX_OBLIGATIONS * MAX_EXCEPTIONS {
+                return None;
+            }
+            pending.push(Pending { line: number, section, block, named: identifiers(line), expiry: expiry(line) });
+        }
+    }
+    if found.is_empty() {
+        return None;
+    }
+    for each in budget.iter(pending.iter()) {
+        let note = each.ok()?;
+        let owners: Vec<usize> = if note.named.is_empty() {
+            let same = |select: &dyn Fn(&Obligation) -> bool| -> Vec<usize> {
+                (0..found.len()).filter(|at| select(&found[*at])).collect()
+            };
+            let paragraph = same(&|o| o.block == note.block);
+            if paragraph.is_empty() { same(&|o| o.section == note.section) } else { paragraph }
+        } else {
+            (0..found.len()).filter(|at| found[*at].id.as_ref().is_some_and(|id| note.named.contains(id))).collect()
+        };
+        // An exception that could belong to several obligations binds to none.
+        if owners.len() > 1 && note.named.is_empty() {
+            return None;
+        }
+        for at in owners {
+            if found[at].exceptions.len() >= MAX_EXCEPTIONS {
+                return None;
+            }
+            found[at].exceptions.push(Excepted { line: note.line, expiry: note.expiry });
+        }
+    }
     for item in found.iter_mut() {
-        let mut seen: BTreeSet<String> = BTreeSet::new();
+        item.exceptions.sort_by_key(|entry| entry.line);
+    }
+
+    let own: BTreeSet<u32> = found.iter().map(|item| item.line).collect();
+    let mut seen: BTreeMap<String, Presence> = BTreeMap::new();
+    for item in found.iter_mut() {
+        let mut shown: BTreeSet<String> = BTreeSet::new();
         for number in [item.line, item.line + 1] {
-            // The next line is evidence only when it is part of the span and no obligation of its own.
-            if !usable(number) || (number != item.line && own.contains(&number)) {
+            let Some(at) = (number as usize).checked_sub(1).filter(|at| *at < lines.len()) else {
+                continue;
+            };
+            // The next line is evidence only inside the span, in the same paragraph, and no obligation.
+            let next = number != item.line;
+            if !span.contains(&number) || !meta[at].usable || next && (own.contains(&number) || meta[at].block != item.block) {
                 continue;
             }
-            for candidate in candidates(lines[number as usize - 1], dir) {
-                if !seen.insert(candidate.shown.clone()) {
+            for tries in candidates(lines[at], dir) {
+                budget.charge_matches(1).ok()?;
+                let mut hits: Vec<(&String, Presence)> = Vec::new();
+                for path in &tries {
+                    hits.push((path, probe(&mut reader, &mut seen, path)?));
+                }
+                let present: Vec<&(&String, Presence)> = hits.iter().filter(|(_, p)| *p == Presence::Present).collect();
+                let (path, presence) = match present.len() {
+                    0 => hits.iter().find(|(_, p)| *p == Presence::Unread).unwrap_or(&hits[0]).to_owned(),
+                    1 => *present[0],
+                    _ => return None,
+                };
+                if !shown.insert(path.clone()) {
                     continue;
                 }
                 if item.evidence.len() >= MAX_EVIDENCE {
                     return None;
                 }
-                checked += 1;
-                let mut present = false;
-                for path in &candidate.tries {
-                    if tree.exists(path)? {
-                        present = true;
-                        break;
-                    }
-                }
-                item.evidence.push(Evidence { path: candidate.shown, present });
+                item.evidence.push(Observed { path: path.clone(), presence });
             }
         }
     }
-    if checked > MAX_OBLIGATIONS * MAX_EVIDENCE || tree.over || !tree.current(&[doc.as_str()]) {
-        return None;
-    }
-    let tokens = found
-        .iter()
-        .filter_map(|item| item.id.as_deref())
-        .chain(found.iter().flat_map(|item| item.evidence.iter().map(|e| e.path.as_str())));
-    if tokens.into_iter().any(secret) {
-        return None;
-    }
 
-    let worktree = std::fs::canonicalize(root).ok()?;
-    let p = |path: &str, line: u32| {
-        if wiki { format!("[[{path}]]:{line}") } else { format!("`{path}:{line}`") }
+    let cite_style = if style.wiki { CitationStyle::Wiki } else { CitationStyle::Code };
+    let cite = |line: u32| {
+        render_citation(&doc, Some(LineAnchor { first: u64::from(line), through: None, outside: false }), cite_style)
     };
-    let label = match (prefix, head_commit(&worktree)) {
-        (true, Some(commit)) => format!(" (AIRK, working copy at commit {commit})"),
-        (true, None) => " (AIRK, read from the working folder)".to_owned(),
-        (false, Some(commit)) => format!(" (commit {commit})"),
-        (false, None) => String::new(),
-    };
-    let mut out = format!("Requirement audit of `{doc}`{label}, as of {}; obligations: {}.", show(today), found.len());
+    let mut out = FactText::new(style.max_bytes);
+    out.literal("Requirement audit of ")?;
+    out.push(&render_citation(&doc, None, CitationStyle::Code)?)?;
+    if style.prefix {
+        out.literal(" (AIRK, read from the working folder)")?;
+    }
+    out.literal(", as of ")?;
+    out.push(&render_token(TokenKind::Value, &show(today))?)?;
+    out.literal("; obligations: ")?;
+    out.push(&render_token(TokenKind::Value, &found.len().to_string())?)?;
+    out.literal(".")?;
     for item in &found {
-        let name = item.id.as_deref().unwrap_or("obligation");
-        out.push_str(&format!("\n- {name} {}", p(&doc, item.line)));
+        budget.token().checkpoint().ok()?;
+        out.literal("\n- ")?;
+        match &item.id {
+            Some(id) => out.push(&render_token(TokenKind::Value, id)?)?,
+            None => out.literal("obligation")?,
+        }
+        out.literal(" ")?;
+        out.push(&cite(item.line)?)?;
         if let Some((at, status)) = nearest(&markers, item.line) {
-            out.push_str(&format!("; status {} (marker {})", status.word(), p(&doc, at)));
+            out.literal("; status ")?;
+            out.literal(status.word())?;
+            out.literal(" (marker ")?;
+            out.push(&cite(at)?)?;
+            out.literal(")")?;
         }
         if let Some((start, _)) = open.iter().find(|(s, e)| (*s..=*e).contains(&item.line)) {
-            out.push_str(&format!("; inside open questions ({})", p(&doc, *start)));
+            out.literal("; inside open questions (")?;
+            out.push(&cite(*start)?)?;
+            out.literal(")")?;
         }
         let mut cannot = false;
         for entry in &item.exceptions {
-            let state = match entry.expiry {
+            out.literal("\n  exception ")?;
+            out.push(&cite(entry.line)?)?;
+            out.literal(": ")?;
+            match entry.expiry {
                 Some(day) if day < today => {
                     cannot = true;
-                    format!("expired ({})", show(day))
+                    out.literal("expired (")?;
+                    out.push(&render_token(TokenKind::Value, &show(day))?)?;
+                    out.literal(")")?;
                 }
-                Some(day) => format!("in force until {}", show(day)),
-                None => "no expiry stated".to_owned(),
-            };
-            out.push_str(&format!("\n  exception {}: {state}", p(&doc, entry.line)));
+                Some(day) => {
+                    out.literal("in force until ")?;
+                    out.push(&render_token(TokenKind::Value, &show(day))?)?;
+                }
+                None => out.literal("no expiry stated")?,
+            }
         }
         if item.evidence.is_empty() {
-            out.push_str("\n  no evidence path stated");
+            out.literal("\n  no evidence path stated")?;
         } else {
-            let each: Vec<String> = item
-                .evidence
-                .iter()
-                .map(|e| format!("`{}` {}", e.path, if e.present { "present" } else { "missing" }))
-                .collect();
-            out.push_str(&format!("\n  evidence: {}", each.join("; ")));
-            cannot |= item.evidence.iter().any(|e| !e.present);
+            out.literal("\n  evidence: ")?;
+            for (index, observed) in item.evidence.iter().enumerate() {
+                if index > 0 {
+                    out.literal("; ")?;
+                }
+                match observed.presence {
+                    Presence::Present => {
+                        out.push(&render_citation(&observed.path, None, CitationStyle::Code)?)?;
+                        out.literal(" present")?;
+                    }
+                    Presence::Missing | Presence::Unread => {
+                        cannot = true;
+                        out.literal("`")?;
+                        out.push(&render_token(TokenKind::Value, &observed.path)?)?;
+                        out.literal(if observed.presence == Presence::Missing { "` missing" } else { "` unreadable" })?;
+                    }
+                }
+            }
         }
         if cannot {
-            out.push_str("\n  An expired exception or missing evidence cannot close this obligation.");
+            out.literal("\n  An expired exception or missing evidence cannot close this obligation.")?;
         }
     }
-    Some(Prepared { worktree, text: out })
+    out.finish(reader.verify_cited(root)?)
 }
 
-/// Whether this event may start an audit: the switch, an open request and a prose read.
-fn admitted(settings: &AssistSettings, requested: bool, returned: &[Observation]) -> bool {
+#[cfg(test)]
+fn prepare(
+    root: &Path,
+    style: Style,
+    today: Day,
+    returned: &[Observation],
+    cancel: &std::sync::atomic::AtomicBool,
+) -> Option<super::render::VerifiedFact> {
+    let budget = ScanBudget::new(super::budget::StopToken::new(cancel, None), SCAN);
+    prepare_bounded(root, style, today, returned, &budget)
+}
+
+/// Whether this event may start an audit: the switch and a prose read.
+fn admitted(settings: &AssistSettings, returned: &[Observation]) -> bool {
     settings.fact_requirement_obligations
-        && requested
         && returned.iter().any(|o| is_prose(&o.path) && safe_path(&o.path))
 }
 
@@ -472,41 +675,43 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
     deadline: Instant,
 ) -> Option<anyhow::Result<HookReply>> {
     let ticket = cx.ticket.as_ref()?;
-    {
+    let slot_id = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
-        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket)
-            || !admitted(cx.s, hooks.sessions.requirement_audit(cx.key, root), returned)
-        {
+        if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) || !admitted(cx.s, returned) {
             return None;
         }
-    }
+        hooks.sessions.task_slot(cx.key, TaskKind::RequirementAudit, root).filter(|slot| *slot.payload == TaskPayload::RequirementAudit)?.id
+    };
     let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    if Instant::now() >= deadline {
-        return Some(Ok(HookReply::nothing(HookReason::Late)));
-    }
-    let (root_path, returned, wording) = (Path::new(root).to_owned(), returned.to_vec(), (cx.wording.wiki, cx.wording.prefix));
+    let Ok(mut job) = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, Duration::from_millis(100)) else {
+        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
+    };
+    let cutoff = job.deadline();
+    let root_path = Path::new(root).to_owned();
+    let returned = returned.to_vec();
+    let style = Style { wiki: cx.wording.wiki, prefix: cx.wording.prefix, max_bytes: cx.wording.max_bytes };
     let today = day_of(cx.now);
-    let prepared = match generated::run(&gate, format!("{:?}", cx.key), deadline, move |cancel| {
-        prepare(&root_path, wording.0, wording.1, today, &returned, cancel)
-    })
-    .await
-    {
-        generated::Run::Done(Some(prepared)) => prepared,
-        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
-        _ => return Some(Ok(HookReply::nothing(HookReason::NothingToAdd))),
+    let Ok(Some(fact)) = job
+        .blocking(SCAN, move |budget| prepare_bounded(&root_path, style, today, &returned, budget))
+        .await
+    else {
+        return Some(Ok(HookReply::nothing(HookReason::NothingToAdd)));
     };
     let digest = framed_digest(
-        b"requirement-obligations/1",
-        &[
-            index.as_bytes(),
-            prepared.worktree.as_os_str().as_encoded_bytes(),
-            prepared.text.as_bytes(),
-        ],
+        b"requirement-obligations/2",
+        &[index.as_bytes(), fact.root().as_os_str().as_encoded_bytes(), fact.text().as_bytes()],
     );
-    let fact = format!("obligations:{digest}");
-    Some(Ok(admit_legacy_after_read(cx, &fact, prepared.text, deadline, |sessions| {
-        sessions.requirement_audit(cx.key, root)
-    })))
+    let id = format!("obligations:{digest}");
+    let reply = admit_after_read(cx, &id, fact, cutoff, |sessions| {
+        sessions
+            .task_slot(cx.key, TaskKind::RequirementAudit, root)
+            .is_some_and(|slot| slot.id == slot_id)
+    });
+    Some(Ok(if reply.reason == HookReason::Late {
+        HookReply::nothing(HookReason::NothingToAdd)
+    } else {
+        reply
+    }))
 }
 
 #[cfg(test)]

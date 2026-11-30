@@ -1550,6 +1550,27 @@ Recorded exception: whether an unlisted control observes an obligation is not
 decided; only files the Markdown trigger reads (not TOML, YAML or code) are
 audited, and exception conditions other than dates are not interpreted.
 
+A64 migration: the request is a `RequirementAudit` task slot of the shared
+session store (no per-case session field). The hook reads through `Evidence`
+(rooted, identity-checked, verified immediately before delivery), runs one
+`Resolution` with a `ScanBudget`, and renders only through `render_token` and
+`render_citation`; admission accepts a `VerifiedFact` only. Obligations and
+exceptions are read from operative prose only, so inline code, quotes, block
+quotes, comments, templates, RFC 2119 boilerplate and negated wording ("no
+waiver", "does not have a waiver", "exceptions: none") add nothing. A bare
+date counts as an expiry only when no approval or grant wording sits beside
+it, and an expiry cue without a date, or with conflicting dates, is `no expiry
+stated`. An exception binds to its own line's obligation, the obligations it
+names, or the single obligation of its paragraph then its section; an
+exception that could belong to several obligations delivers nothing. A
+backticked path that exists both from the root and from the document folder is
+ambiguous and delivers nothing.
+
+Public replay row: the verified task asks for an audit of `server/deny.toml`,
+which is TOML, so the Markdown-only trigger and hook cannot deliver on it. The
+replay row keeps the verified text and the ledger read unchanged and records
+that miss; the TOML audit is outside A33.
+
 ## Decision A34: preserve an older persisted encoding (Bearing C5)
 
 `hooks.facts.persistedFormats` defaults off and enters the A14 settings

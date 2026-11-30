@@ -100,8 +100,6 @@ pub struct Working {
     proposal_check: Option<String>,
     /// N17's explicit prose-edit request and the working root it was made in, open until the first edit.
     prose_check: Option<String>,
-    /// N34's explicit requirement-audit request and the working root it was made in, open until the first edit.
-    requirement_audit: Option<String>,
     /// C8's explicit expectation-update request and the working root it was made in, open until the first edit.
     expectation_check: Option<String>,
     receipt_test: Option<String>,
@@ -185,6 +183,7 @@ pub enum TaskKind {
     ConfigurationLaunch,
     /// C6 (A25): an explicit unit-fix request.
     UnitFix,
+    RequirementAudit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,6 +191,8 @@ pub enum TaskPayload {
     ConfigurationLaunch(&'static str),
     /// The prompt's identifiers, which link a field when several are returned.
     UnitFix(Vec<String>),
+    /// N34's explicit requirement-audit request.
+    RequirementAudit,
 }
 
 impl TaskPayload {
@@ -199,6 +200,7 @@ impl TaskPayload {
         match self {
             Self::ConfigurationLaunch(_) => TaskKind::ConfigurationLaunch,
             Self::UnitFix(_) => TaskKind::UnitFix,
+            Self::RequirementAudit => TaskKind::RequirementAudit,
         }
     }
 }
@@ -637,7 +639,6 @@ impl Sessions {
             working.claim_check = None;
             working.definition_check = None;
             working.proposal_check = None;
-            working.requirement_audit = None;
             working.prose_check = None;
             working.expectation_check = None;
         }
@@ -670,21 +671,6 @@ impl Sessions {
             .get(key)
             .and_then(|record| record.working.as_ref())
             .and_then(|working| working.prose_check.as_deref())
-            == Some(root)
-    }
-
-    /// Retain an explicit requirement-audit request for the current worktree (decision A33).
-    pub fn set_requirement_audit(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.requirement_audit = clues.audit_requirement().then(|| root.to_owned());
-        }
-    }
-
-    pub fn requirement_audit(&self, key: &SessionKey, root: &str) -> bool {
-        self.records
-            .get(key)
-            .and_then(|record| record.working.as_ref())
-            .and_then(|working| working.requirement_audit.as_deref())
             == Some(root)
     }
 

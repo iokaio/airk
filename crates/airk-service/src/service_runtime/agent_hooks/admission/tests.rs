@@ -38,7 +38,6 @@ fn legacy_admission_is_confined_to_unmigrated_modules() {
         "definitions.rs",
         "diagnostic.rs",
         "expectations.rs",
-        "obligations.rs",
         "persisted.rs",
         "proposals.rs",
         "prose.rs",

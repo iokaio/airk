@@ -582,6 +582,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::UnitFix(clues.identifiers.clone()),
                         });
                     }
+                    if s.fact_requirement_obligations && clues.audit_requirement() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::RequirementAudit,
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -627,11 +633,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     && let Some((_, root)) = &prompt_folder
                 {
                     hooks.sessions.set_proposal_check(&key, root, clues);
-                }
-                if current_prompt && s.fact_requirement_obligations
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_requirement_audit(&key, root, clues);
                 }
                 if current_prompt && s.fact_contention_siblings
                     && let Some((_, root)) = &prompt_folder
