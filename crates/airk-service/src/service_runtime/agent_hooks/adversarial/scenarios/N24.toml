@@ -156,10 +156,12 @@ east clock offset is not +0 s
 id = "N24-b4-offset-overflow"
 finding = "target-codex2/reviews/N24-19c88572.md 4"
 prompt = "Please build a timeline of the outage from these logs."
+# The offset notes are read first, so the overflowing offset is in the evidence when the hook
+# could deliver after the second log.
 events = [
+    { tool = "read", paths = ["notes/clocks.txt"], returned = [{ path = "notes/clocks.txt", first = 1, last = 2 }] },
     { tool = "read", paths = ["logs/a.log"], returned = [{ path = "logs/a.log", first = 1, last = 1 }] },
     { tool = "read", paths = ["logs/b.log"], returned = [{ path = "logs/b.log", first = 1, last = 1 }] },
-    { tool = "read", paths = ["notes/clocks.txt"], returned = [{ path = "notes/clocks.txt", first = 1, last = 2 }] },
 ]
 expect = { silent = [] }
 
