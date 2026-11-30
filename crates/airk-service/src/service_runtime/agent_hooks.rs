@@ -795,7 +795,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     let reply = match &event.event {
         HookEventKind::UserPromptSubmit { .. } => {
             let working = locate::Located { root: working_root, ..folder };
-            receipts::after_event(&cx, &working, None, receipt_deadline)
+            Box::pin(receipts::after_event(&cx, &working, None, receipt_deadline))
                 .await
                 .unwrap_or_else(|| HookReply::nothing(HookReason::Observed))
         }
@@ -862,7 +862,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             }
             let folder = locate::Located { root: working_root, ..folder };
             if let Some(result) = &event.command_result
-                && let Some(reply) = receipts::after_event(&cx, &folder, Some(result), receipt_deadline).await
+                && let Some(reply) = Box::pin(receipts::after_event(&cx, &folder, Some(result), receipt_deadline)).await
             {
                 reply
             } else {
@@ -1092,7 +1092,7 @@ async fn after_tool(
             if tool == ToolKind::Read && s.fact_generated_owner && !read_inside.is_empty() {
                 window_shared = true;
                 let outcome =
-                    generated::after_read(cx, &folder.index, &folder.root, &read_inside, deadline)
+                    Box::pin(generated::after_read(cx, &folder.index, &folder.root, &read_inside, deadline))
                         .await;
                 // Any C2 failure falls through to the ordinary path.
                 if generated::ends_event(&outcome) {
@@ -1101,9 +1101,9 @@ async fn after_tool(
             }
             // C3 claims the shared window only if this turn and read are candidates.
             if tool == ToolKind::Read && s.fact_configuration_overrides && !read_inside.is_empty()
-                && let Some(outcome) = configuration::after_read(
+                && let Some(outcome) = Box::pin(configuration::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1112,9 +1112,9 @@ async fn after_tool(
             }
             // N8 (decision A20) claims the shared window only for an explicit fact-check turn.
             if tool == ToolKind::Read && s.fact_claim_sources && !read_inside.is_empty()
-                && let Some(outcome) = claims::after_read(
+                && let Some(outcome) = Box::pin(claims::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1125,13 +1125,13 @@ async fn after_tool(
             if matches!(tool, ToolKind::Read | ToolKind::Search)
                 && s.fact_diagnostic_branches
                 && !diagnostic.is_empty()
-                && let Some(outcome) = diagnostic::after_read(
+                && let Some(outcome) = Box::pin(diagnostic::after_read(
                     cx,
                     &folder.index,
                     &folder.root,
                     diagnostic,
                     deadline,
-                )
+                ))
                 .await
             {
                 window_shared = true;
@@ -1141,9 +1141,9 @@ async fn after_tool(
             }
             // N20 (decision A18) claims the shared window only for an explicit behavior question.
             if tool == ToolKind::Read && s.fact_profile_conditionals && !read_inside.is_empty()
-                && let Some(outcome) = behavior::after_read(
+                && let Some(outcome) = Box::pin(behavior::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1152,9 +1152,9 @@ async fn after_tool(
             }
             // N19 (decision A27) claims the shared window only for an explicit definition request.
             if tool == ToolKind::Read && s.fact_term_definitions && !read_inside.is_empty()
-                && let Some(outcome) = definitions::after_read(
+                && let Some(outcome) = Box::pin(definitions::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1163,9 +1163,9 @@ async fn after_tool(
             }
             // N6 (decision A28) claims the shared window only for an explicit proposal review.
             if tool == ToolKind::Read && s.fact_proposal_decisions && !read_inside.is_empty()
-                && let Some(outcome) = proposals::after_read(
+                && let Some(outcome) = Box::pin(proposals::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1174,9 +1174,9 @@ async fn after_tool(
             }
             // N17 (decision A31) claims the shared window only for an explicit prose-edit request.
             if tool == ToolKind::Read && s.fact_prose_invariants && !read_inside.is_empty()
-                && let Some(outcome) = prose::after_read(
+                && let Some(outcome) = Box::pin(prose::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1185,9 +1185,9 @@ async fn after_tool(
             }
             // C6 (decision A25) claims the shared window only for an explicit unit-fix turn.
             if tool == ToolKind::Read && s.fact_unit_boundaries && !read_inside.is_empty()
-                && let Some(outcome) = units::after_read(
+                && let Some(outcome) = Box::pin(units::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1196,9 +1196,9 @@ async fn after_tool(
             }
             // N34 (decision A33) claims the shared window only for an explicit requirement audit.
             if tool == ToolKind::Read && s.fact_requirement_obligations && !read_inside.is_empty()
-                && let Some(outcome) = obligations::after_read(
+                && let Some(outcome) = Box::pin(obligations::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1207,9 +1207,9 @@ async fn after_tool(
             }
             // N3 (decision A40) claims the shared window only for an explicit acceptance review.
             if tool == ToolKind::Read && s.fact_acceptance_criteria && !read_inside.is_empty()
-                && let Some(outcome) = acceptance::after_read(
+                && let Some(outcome) = Box::pin(acceptance::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1218,9 +1218,9 @@ async fn after_tool(
             }
             // C8 (decision A35) claims the shared window only for an explicit expectation-update request.
             if tool == ToolKind::Read && s.fact_expectation_sources && !read_inside.is_empty()
-                && let Some(outcome) = expectations::after_read(
+                && let Some(outcome) = Box::pin(expectations::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1228,9 +1228,9 @@ async fn after_tool(
                 }
             }
             if tool == ToolKind::Read && s.fact_change_handoff && !read_inside.is_empty()
-                && let Some(outcome) = revision_history::handoff_after_read(
+                && let Some(outcome) = Box::pin(revision_history::handoff_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1238,9 +1238,9 @@ async fn after_tool(
                 }
             }
             if tool == ToolKind::Read && s.fact_release_notes && !read_inside.is_empty()
-                && let Some(outcome) = revision_history::release_notes_after_read(
+                && let Some(outcome) = Box::pin(revision_history::release_notes_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1248,9 +1248,9 @@ async fn after_tool(
                 }
             }
             if tool == ToolKind::Read && s.fact_contention_siblings && !read_inside.is_empty()
-                && let Some(outcome) = contention::after_read(
+                && let Some(outcome) = Box::pin(contention::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1258,9 +1258,9 @@ async fn after_tool(
                 }
             }
             if tool == ToolKind::Read && s.fact_caller_regressions && !read_inside.is_empty()
-                && let Some(outcome) = regression::after_read(
+                && let Some(outcome) = Box::pin(regression::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1268,9 +1268,9 @@ async fn after_tool(
                 }
             }
             if tool == ToolKind::Read && s.fact_api_declarations && !read_inside.is_empty()
-                && let Some(outcome) = api_docs::after_read(
+                && let Some(outcome) = Box::pin(api_docs::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1278,9 +1278,9 @@ async fn after_tool(
                 }
             }
             if tool == ToolKind::Read && s.fact_release_readiness && !read_inside.is_empty()
-                && let Some(outcome) = revision_history::readiness_after_read(
+                && let Some(outcome) = Box::pin(revision_history::readiness_after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1303,7 +1303,7 @@ async fn after_tool(
                 && s.fact_persisted_formats
                 && !read_inside.is_empty()
                 && let Some(outcome) =
-                    persisted::after_read(cx, &folder.index, &folder.root, &read_inside, deadline)
+                    Box::pin(persisted::after_read(cx, &folder.index, &folder.root, &read_inside, deadline))
                         .await
             {
                 window_shared = true;
@@ -1313,9 +1313,9 @@ async fn after_tool(
             }
             // N40 (decision A38) claims the shared window only for an explicit reconciliation request.
             if tool == ToolKind::Read && s.fact_report_reconciliation && !read_inside.is_empty()
-                && let Some(outcome) = reconcile::after_read(
+                && let Some(outcome) = Box::pin(reconcile::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
-                ).await
+                )).await
             {
                 window_shared = true;
                 if generated::ends_event(&outcome) {
@@ -1327,7 +1327,7 @@ async fn after_tool(
                 && s.fact_data_sinks
                 && !read_inside.is_empty()
                 && let Some(outcome) =
-                    data_sinks::after_read(cx, &folder.index, &folder.root, &read_inside, deadline)
+                    Box::pin(data_sinks::after_read(cx, &folder.index, &folder.root, &read_inside, deadline))
                         .await
             {
                 window_shared = true;
@@ -1367,7 +1367,7 @@ async fn after_tool(
                     HookReason::NothingToAdd
                 }));
             }
-            tokio::time::timeout_at(deadline, related_after_read(cx, folder, inside))
+            tokio::time::timeout_at(deadline, Box::pin(related_after_read(cx, folder, inside)))
                 .await
                 .unwrap_or_else(|_| Ok(HookReply::nothing(HookReason::Late)))
         }
@@ -1670,6 +1670,40 @@ pub(super) fn sessions(state: &Arc<State>, clear: Option<Option<(String, String)
 mod tests {
     use super::{MAX_SILENT_BYTES, SILENT_FILE, in_silenced_folder, render_related};
     use serde_json::json;
+
+    #[test]
+    fn bearing_dispatcher_boxes_hook_futures() {
+        let source = include_str!("agent_hooks.rs");
+        for (start, end) in [
+            ("\nasync fn answer(", "\nfn clear_receipts_at_ticket("),
+            ("\nasync fn after_tool(", "\nfn fits_prompt_bytes("),
+        ] {
+            let (_, rest) = source.split_once(start).expect("missing hook dispatcher");
+            let (dispatcher, _) = rest.split_once(end).expect("missing dispatcher boundary");
+            let compact: String = dispatcher
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .flat_map(str::split_whitespace)
+                .collect();
+            let mut calls = 0;
+            for suffix in ["after_read(", "after_event("] {
+                for (offset, _) in compact.match_indices(suffix) {
+                    let prefix = &compact[..offset];
+                    let before_call = prefix.trim_end_matches(|c: char| {
+                        c.is_ascii_alphanumeric() || matches!(c, '_' | ':')
+                    });
+                    let name = &prefix[before_call.len()..];
+                    assert!(
+                        before_call.ends_with("Box::pin("),
+                        "unboxed hook future: {name}{suffix} in {}",
+                        start.trim()
+                    );
+                    calls += 1;
+                }
+            }
+            assert!(calls > 0, "no hook future calls found in {}", start.trim());
+        }
+    }
 
     #[test]
     fn probe_and_hook_use_the_private_silent_folder_record() {
