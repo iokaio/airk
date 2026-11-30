@@ -1107,3 +1107,15 @@ The coordinator checked `values.yaml:5` at both tags. Keys: `artifacts/bearing/s
 - **Wrong-target control:** `clients/rust` `munarium-client` enables the `stream` feature (same version), and the CLI enables `blocking`.
 
 Report: `artifacts/bearing/returns/C4-fixture-copilot-1.report.md` (`2A610AFC…`).
+
+**N1-fixture-claude-1 returned → verified (runtime observation). It also exposes a real ServiceWire regression.**
+
+- **The change (base `697526c`, head `c0f9992`):** `TcpChannel.CreateSocket` was rewritten. At base it waited with `ManualResetEventSlim.Wait(connectTimeoutMs)`. At head it calls `AwaitConnect` (`TcpChannel.cs:109-134`), which maps `connectTimeoutMs <= 0` to a zero-wait `Socket.Select`. The coordinator checked lines 96, 109, 114 and 125.
+- **Unchanged reachable caller:** the `TcpChannel(Type, TcpEndPoint, ...)` constructor, reached from `new TcpClient<T>(new TcpEndPoint(ep, Timeout.Infinite))`.
+- **Observed behavior:** the worker ran both versions offline from `git archive` copies (net10.0, an empty package feed, loopback only). Against a refused port, base raises `SocketException ConnectionRefused` after about 2 s, while head raises `TimeoutException 'Unable to connect within -1ms'` in 0 ms. The 2500, 0, 1 and 100 ms cases, and a listening host at -1, matched between versions.
+- **Controls:** dead branch: the removed `connectEventArgsFactory`/`Disposer` hooks, which no caller passed. Refactor: the `2500` literal became `DefaultConnectTimeOutMs`, and its cases ran identically.
+- **Cleanup:** the copy (237 files) was removed.
+
+Report: `artifacts/bearing/returns/N1-fixture-claude-1.report.md` (`3BAC936F…`).
+
+**ServiceWire defect to report to the user:** `Timeout.Infinite` (-1) now times out immediately instead of waiting. Not fixed here; ServiceWire is outside Bearing's edit scope.
