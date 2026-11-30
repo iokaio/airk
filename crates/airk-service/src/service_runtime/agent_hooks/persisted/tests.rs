@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
+use super::super::budget::StopToken;
 use super::*;
 use airk_core::agent_assist::hook::line_sha256;
-use std::time::Duration;
+use std::{
+    sync::atomic::{AtomicBool, Ordering},
+    time::Duration,
+};
 
 const CODEC: &str = "src/BlockCodec.cs";
 const CODES: &str = "src/Codes.cs";
@@ -95,10 +99,19 @@ fn read(path: &str, text: &str, first: u32, last: u32) -> Observation {
     }
 }
 
-fn budget(cancel: &AtomicBool) -> Budget<'_> {
-    Budget {
-        cancel,
-        deadline: std::time::Instant::now() + Duration::from_secs(10),
+fn budget(cancel: &AtomicBool) -> ScanBudget<'_> {
+    ScanBudget::new(
+        StopToken::new(cancel, Some(Instant::now() + Duration::from_secs(10))),
+        SCAN_LIMITS,
+    )
+}
+
+fn wording(wiki: bool) -> Wording {
+    Wording {
+        wiki,
+        prefix: false,
+        full: false,
+        max_bytes: 8192,
     }
 }
 
@@ -106,7 +119,7 @@ fn source_candidate(
     root: &Path,
     source: &str,
     needle: &str,
-    time: &Budget<'_>,
+    time: &ScanBudget<'_>,
 ) -> Option<Candidate> {
     let first = line(source, needle);
     prepare(
@@ -135,12 +148,12 @@ fn public_shape_names_old_decoder_encoder_fixture_and_policy() {
             &candidate,
             std::slice::from_ref(&tests),
             std::slice::from_ref(&doc),
-            false,
+            wording(false),
             &time,
         )
         .unwrap();
         assert_eq!(
-            result.text,
+            result.text(),
             format!(
                 "Old format \x60v1\x60, \x60WallTime\x60 (0x2a).\n- Decoder arm at \x60{CODEC}\x60:9.\n- Golden fixture (encode-only) at \x60{TESTS}\x60:10.\n- Compatibility policy at \x60{POLICY}\x60:6.\n- Compatibility policy at \x60{POLICY}\x60:8.\n- Among the inspected golden fixtures, no fixture decodes the old form: add a decode test before changing it."
             )
@@ -160,15 +173,15 @@ fn old_decode_test_counts_and_current_code_does_not() {
     let changed = GOLDEN.replace("0x2b, 0x00", "0x2a, 0x00");
     let old = store(root, TESTS, &changed);
     let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
-    let result = finish(root, &candidate, &[old], &[doc], true, &time).unwrap();
-    assert!(result.text.contains(&format!(
+    let result = finish(root, &candidate, &[old], &[doc], wording(true), &time).unwrap();
+    assert!(result.text().contains(&format!(
         "Golden fixture (decode) at [[{TESTS}]]:{}",
         line(GOLDEN, "CurrentRoundTrip()")
     )));
-    assert!(!result.text.contains("add a decode test"));
+    assert!(!result.text().contains("add a decode test"));
     assert!(
         !result
-            .text
+            .text()
             .contains(&format!("[[{TESTS}]]:{}", line(GOLDEN, "DifferentCodec()")))
     );
 }
@@ -207,9 +220,9 @@ fn explicitly_retired_format_waives_the_requirement() {
         "# Old frame\n\nFormat v1 is no longer supported.\n",
     );
     let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
-    let result = finish(root, &candidate, &[], &[retired], false, &time).unwrap();
+    let result = finish(root, &candidate, &[], &[retired], wording(false), &time).unwrap();
     assert_eq!(
-        result.text,
+        result.text(),
         format!(
             "format \x60v1\x60 is retired at \x60{POLICY}\x60:3, so it imposes no requirement."
         )
@@ -247,15 +260,23 @@ fn old_fixture() {
         "The Legacy format is compatible with older peers.\n",
     );
     let candidate = prepare(root.path(), &[read("src/codec.rs", RUST, 4, 4)], &[], &time).unwrap();
-    let result = finish(root.path(), &candidate, &[test], &[guide], false, &time).unwrap();
+    let result = finish(
+        root.path(),
+        &candidate,
+        &[test],
+        &[guide],
+        wording(false),
+        &time,
+    )
+    .unwrap();
     assert!(
         result
-            .text
+            .text()
             .contains("Decoder arm at \x60src/codec.rs\x60:4.")
     );
     assert!(
         result
-            .text
+            .text()
             .contains("Golden fixture (decode) at \x60tests/golden.rs\x60:3.")
     );
 }
@@ -307,7 +328,7 @@ fn failed_evidence_and_stale_index_paths_decline() {
             &candidate,
             std::slice::from_ref(&fixture),
             &[],
-            false,
+            wording(false),
             &time
         )
         .is_none()
@@ -318,13 +339,13 @@ fn failed_evidence_and_stale_index_paths_decline() {
             &candidate,
             &[],
             std::slice::from_ref(&doc),
-            false,
+            wording(false),
             &time
         )
         .is_none()
     );
     store(root, TESTS, &format!("{GOLDEN}\n"));
-    assert!(finish(root, &candidate, &[fixture], &[doc], false, &time).is_none());
+    assert!(finish(root, &candidate, &[fixture], &[doc], wording(false), &time).is_none());
     assert!(prepare(root, &[read(CODEC, "mismatched", 1, 1)], &[], &time).is_none());
 }
 
@@ -340,11 +361,11 @@ fn file_count_size_and_cancellation_are_bounded() {
     let oversized = format!("{GOLDEN}\n//{}\n", "x".repeat(130 * 1024));
     let large = store(root, TESTS, &oversized);
     let docs = store(root, POLICY, DOC);
-    assert!(finish(root, &candidate, &[large], &[docs], false, &time).is_none());
+    assert!(finish(root, &candidate, &[large], &[docs], wording(false), &time).is_none());
     let too_many: Vec<_> = (0..7)
         .map(|n| store(root, &format!("tests/{n}.cs"), GOLDEN))
         .collect();
-    assert!(finish(root, &candidate, &too_many, &[], false, &time).is_none());
+    assert!(finish(root, &candidate, &too_many, &[], wording(false), &time).is_none());
     clock.store(true, Ordering::Relaxed);
     assert!(source_candidate(root, CS, "case Codes.WallTime: return", &time).is_none());
 }
@@ -365,8 +386,8 @@ fn source_and_policy_canaries_never_appear() {
         &format!("{DOC}\nThe v1 path is compatible with {canary}.\n"),
     );
     let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
-    let result = finish(root, &candidate, &[fixture], &[docs], false, &time).unwrap();
-    assert!(!result.text.contains(canary));
+    let result = finish(root, &candidate, &[fixture], &[docs], wording(false), &time).unwrap();
+    assert!(!result.text().contains(canary));
 }
 
 #[test]
@@ -375,4 +396,29 @@ fn examples_and_negated_compatibility_do_not_supply_policy() {
     let text = "\x60\x60\x60text\nv1 is compatible with older peers\n\x60\x60\x60\n> v1 is compatible with older peers\nv1 is not compatible with older peers.\n<!-- v1 reads and writes -->\n";
     let found = policy(text, "v1", &budget(&cancel)).unwrap();
     assert!(found.compatible.is_empty() && found.retired.is_empty());
+}
+
+#[test]
+fn qualified_or_bare_removal_does_not_waive_old_fixtures() {
+    let cancel = AtomicBool::new(false);
+    let scan = budget(&cancel);
+    for line in [
+        "v1 is removed from the CLI selector.",
+        "Format v1 is no longer supported by the experimental writer.",
+        "Format v1 is retired if a peer enables the new mode.",
+        "Format v1 support was removed from a test.",
+        "    Format v1 is retired.",
+        "Format v1 is retired...",
+    ] {
+        assert!(
+            policy(line, "v1", &scan).unwrap().retired.is_empty(),
+            "{line}"
+        );
+    }
+    assert_eq!(
+        policy("Support for format v1 was removed.", "v1", &scan)
+            .unwrap()
+            .retired,
+        [1]
+    );
 }

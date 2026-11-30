@@ -504,7 +504,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_release_notes(&key);
         hooks.sessions.close_release_readiness(&key);
         hooks.sessions.close_diagnose_root(&key);
-        hooks.sessions.close_persisted_scope(&key);
         hooks.sessions.close_api_declaration(&key);
     }
     let prompt_folder = if is_prompt {
@@ -689,6 +688,12 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                             payload: TaskPayload::AcceptanceReview,
                         });
                     }
+                    if s.fact_persisted_formats && clues.changes_encoding() {
+                        install.push(TaskInstall {
+                            root,
+                            payload: TaskPayload::PersistedEncoding(clues.identifiers.clone()),
+                        });
+                    }
                 }
                 let finish = hooks.sessions.finish_hook_prompt(
                     &key,
@@ -721,14 +726,6 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 {
                     hooks.sessions.set_diagnose_root(&key, root, clues);
                 }
-                if current_prompt
-                    && s.fact_persisted_formats
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks
-                        .sessions
-                        .set_persisted_scope(&key, root, clues, started.into_std());
-                }
                 if current_prompt && s.fact_api_declarations
                     && let Some((_, root)) = &prompt_folder
                 {
@@ -749,11 +746,8 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 hooks.sessions.set_receipt_test(&key, name);
                 ticket = hooks.sessions.ticket(&key);
             }
-            HookEventKind::PreToolUse { tool, .. } => {
+            HookEventKind::PreToolUse { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
-                if *tool == ToolKind::Edit {
-                    hooks.sessions.close_persisted_scope(&key);
-                }
                 if !s.prefetch {
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
@@ -771,11 +765,8 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             HookEventKind::SubagentStart { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
             }
-            HookEventKind::PostToolUse { tool, .. } => {
+            HookEventKind::PostToolUse { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
-                if *tool == ToolKind::Edit {
-                    hooks.sessions.close_persisted_scope(&key);
-                }
                 ticket = hooks.sessions.ticket(&key);
             }
         }

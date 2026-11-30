@@ -5,21 +5,30 @@ mod syntax;
 mod tests;
 
 use super::{
-    Context, HookReason, HookReply, admit_legacy_after_read, configuration::Files, generated, open_call,
-    open_reads,
+    Context, HookReason, HookReply, Wording, admit_after_read,
+    budget::{FALLBACK_RESERVE, Resolution, ScanBudget, ScanLimits},
+    evidence::{Evidence, ReadLimits},
+    generated, open_call, open_reads,
+    render::{
+        CitationStyle, FactText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
+    },
 };
 use airk_core::{
     SearchResponse,
-    agent_assist::{hook::Observation, secret_marker, settings::AssistSettings},
+    agent_assist::{
+        hook::Observation,
+        secret_marker,
+        session::{TaskKind, TaskPayload},
+        settings::AssistSettings,
+    },
     identity::framed_digest,
     service::ControlResponse,
 };
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeSet,
     path::{Path, PathBuf},
-    sync::atomic::{AtomicBool, Ordering},
 };
 use syntax::{Arm, Label, Language, Source};
 use tokio::time::Instant;
@@ -35,16 +44,15 @@ const POLICY_CUES: [&str; 5] = [
     "older peers",
 ];
 
-struct Budget<'a> {
-    cancel: &'a AtomicBool,
-    deadline: std::time::Instant,
-}
-
-impl Budget<'_> {
-    fn live(&self) -> bool {
-        !self.cancel.load(Ordering::Relaxed) && std::time::Instant::now() < self.deadline
-    }
-}
+const READ_LIMITS: ReadLimits = ReadLimits {
+    files: MAX_FIXTURE_FILES + MAX_POLICY_FILES + 2,
+    file_bytes: 128 * 1024,
+    total_bytes: 512 * 1024,
+};
+const SCAN_LIMITS: ScanLimits = ScanLimits {
+    matches: 160_000,
+    bytes: READ_LIMITS.total_bytes as usize + 8192,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum Direction {
@@ -166,8 +174,8 @@ fn code_value(
     source: &Source<'_>,
     label: Label<'_>,
     path: &str,
-    files: &mut Files<'_>,
-    budget: &Budget<'_>,
+    files: &mut Evidence<'_>,
+    budget: &ScanBudget<'_>,
 ) -> Option<(u8, Option<(String, String)>)> {
     if let Some(code) = syntax::byte(label.name) {
         return Some((code, None));
@@ -200,7 +208,7 @@ fn prepare(
     root: &Path,
     returned: &[Observation],
     names: &[String],
-    budget: &Budget<'_>,
+    budget: &ScanBudget<'_>,
 ) -> Option<Candidate> {
     let mut paths = returned
         .iter()
@@ -210,7 +218,7 @@ fn prepare(
         return None;
     }
     let lang = Language::of(path)?;
-    let mut files = Files::open(root, budget.cancel).ok()?;
+    let mut files = Evidence::open(root, budget.token(), READ_LIMITS).ok()?;
     let text = files.load(path).ok()??;
     let observations: Vec<_> = returned
         .iter()
@@ -257,11 +265,10 @@ fn prepare(
     };
     if !(public_name(tag) || syntax::byte(tag).is_some())
         || !decode.iter().chain(&encode).all(|name| public_name(name))
-        || !budget.live()
+        || budget.token().checkpoint().is_err()
     {
         return None;
     }
-    files.verified_worktree(root)?;
     Some(Candidate {
         path: path.clone(),
         lang,
@@ -318,9 +325,11 @@ fn paths(
     reply: &SearchResponse,
     allowed: impl Fn(&str) -> bool,
     limit: usize,
+    budget: &ScanBudget<'_>,
 ) -> Option<Vec<IndexedFile>> {
     let mut out: Vec<IndexedFile> = Vec::new();
-    for hit in &reply.hits {
+    for hit in budget.iter(&reply.hits) {
+        let hit = hit.ok()?;
         let path = &hit.citation.path;
         if !allowed(path) || !public_path(path) {
             continue;
@@ -338,6 +347,7 @@ fn paths(
         if out.len() == limit {
             break;
         }
+        budget.charge_matches(1).ok()?;
         out.push(IndexedFile {
             path: path.clone(),
             hash: hash.clone(),
@@ -400,16 +410,15 @@ struct Policy {
     retired: Vec<u32>,
 }
 
-fn policy(text: &str, format: &str, budget: &Budget<'_>) -> Option<Policy> {
+fn policy(text: &str, format: &str, budget: &ScanBudget<'_>) -> Option<Policy> {
     let format = format.to_ascii_lowercase();
     let mut policy = Policy::default();
     let mut headings: Vec<(usize, bool)> = Vec::new();
     let mut fence = None;
     let mut comment = false;
-    for (i, line) in text.lines().enumerate() {
-        if !budget.live() {
-            return None;
-        }
+    for item in budget.iter(text.lines().enumerate()) {
+        let (i, line) = item.ok()?;
+        let indented = line.starts_with('\t') || line.starts_with("    ");
         let line = line.trim_start();
         if let Some(marker) = fence {
             if line.starts_with(marker) {
@@ -428,7 +437,7 @@ fn policy(text: &str, format: &str, budget: &Budget<'_>) -> Option<Policy> {
             comment = !line.contains("-->");
             continue;
         }
-        if line.starts_with('>') {
+        if indented || line.starts_with('>') {
             continue;
         }
         let line = line.to_ascii_lowercase();
@@ -449,23 +458,8 @@ fn policy(text: &str, format: &str, budget: &Budget<'_>) -> Option<Policy> {
             line.contains("this format") && headings.last().is_some_and(|(_, selected)| *selected);
         let line_no = u32::try_from(i + 1).ok()?;
         let words = line.replace(['\x60', '*'], "");
-        if direct
-            && ["retired", "removed", "no longer supported"]
-                .into_iter()
-                .any(|state| {
-                    [
-                        format!("format {format} is {state}"),
-                        format!("{format} format is {state}"),
-                        format!("{format} is {state}"),
-                    ]
-                    .into_iter()
-                    .any(|phrase| {
-                        words.strip_prefix(&phrase).is_some_and(|rest| {
-                            rest.is_empty() || rest.starts_with(['.', ',', ';', ' '])
-                        })
-                    })
-                })
-        {
+        if direct && retirement_statement(&words, &format) {
+            budget.charge_matches(1).ok()?;
             policy.retired.push(line_no);
         } else if (direct || contextual)
             && POLICY_CUES.iter().any(|cue| line.contains(cue))
@@ -482,6 +476,7 @@ fn policy(text: &str, format: &str, budget: &Budget<'_>) -> Option<Policy> {
             .iter()
             .any(|cue| line.contains(cue))
         {
+            budget.charge_matches(1).ok()?;
             policy.compatible.push(line_no);
         }
         if policy.compatible.len() + policy.retired.len() > MAX_CITATIONS {
@@ -491,17 +486,30 @@ fn policy(text: &str, format: &str, budget: &Budget<'_>) -> Option<Policy> {
     Some(policy)
 }
 
-struct Prepared {
-    root: PathBuf,
-    text: String,
+/// Only unconditional, standalone statements can waive fixture evidence.
+fn retirement_statement(line: &str, format: &str) -> bool {
+    let line = line.trim();
+    let line = line.strip_suffix('.').unwrap_or(line);
+    let subject = format!("format {format}");
+    if let Some(state) = line
+        .strip_prefix(&subject)
+        .and_then(|rest| rest.strip_prefix(" is "))
+    {
+        return matches!(state, "retired" | "no longer supported");
+    }
+    line == format!("support for {subject} was removed")
 }
 
-fn citation(path: &str, line: u32, wiki: bool) -> String {
-    if wiki {
-        format!("[[{path}]]:{line}")
-    } else {
-        format!("\x60{path}\x60:{line}")
-    }
+fn citation(path: &str, line: u32, style: CitationStyle) -> Option<super::render::Guarded<String>> {
+    render_citation(
+        path,
+        Some(LineAnchor {
+            first: u64::from(line),
+            through: None,
+            outside: true,
+        }),
+        style,
+    )
 }
 
 fn finish(
@@ -509,114 +517,120 @@ fn finish(
     candidate: &Candidate,
     fixture_files: &[IndexedFile],
     policy_files: &[IndexedFile],
-    wiki: bool,
-    budget: &Budget<'_>,
-) -> Option<Prepared> {
+    wording: Wording,
+    budget: &ScanBudget<'_>,
+) -> Option<VerifiedFact> {
     if fixture_files.len() > MAX_FIXTURE_FILES || policy_files.len() > MAX_POLICY_FILES {
         return None;
     }
-    let mut files = Files::open(root, budget.cancel).ok()?;
+    let mut files = Evidence::open(root, budget.token(), READ_LIMITS).ok()?;
     let mut load = |path, hash: &str| {
         let text = files.load(path).ok()??;
+        budget.charge_bytes(text.len()).ok()?;
         (content_hash(&text) == hash).then_some(text)
     };
     load(&candidate.path, &candidate.source_hash)?;
     if let Some((path, hash)) = &candidate.constants {
         load(path, hash)?;
     }
-    let mut policy_sites = BTreeMap::new();
-    let mut retirement = BTreeMap::new();
-    for file in policy_files {
-        if !budget.live() {
-            return None;
-        }
+    let mut policy_sites = BTreeSet::new();
+    let mut retirement = BTreeSet::new();
+    for file in budget.iter(policy_files) {
+        let file = file.ok()?;
         let text = load(&file.path, &file.hash)?;
         let policy = policy(&text, &candidate.format, budget)?;
-        for line in policy.compatible {
-            policy_sites.insert((&file.path, line), ());
-        }
-        for line in policy.retired {
-            retirement.insert((&file.path, line), ());
-        }
+        policy_sites.extend(policy.compatible.into_iter().map(|line| (&file.path, line)));
+        retirement.extend(policy.retired.into_iter().map(|line| (&file.path, line)));
     }
+    let style = if wording.wiki {
+        CitationStyle::Wiki
+    } else {
+        CitationStyle::Code
+    };
+    let mut text = FactText::new(wording.max_bytes);
+    if wording.prefix {
+        text.literal("AIRK facts from the working folder\n")?;
+    }
+    let format = render_token(TokenKind::Value, &candidate.format)?;
     if !retirement.is_empty() {
         if !policy_sites.is_empty() || retirement.len() != 1 {
             return None;
         }
-        let (&(path, line), _) = retirement.first_key_value()?;
-        let text = format!(
-            "format \x60{}\x60 is retired at {}, so it imposes no requirement.",
-            candidate.format,
-            citation(path, line, wiki)
-        );
-        return Some(Prepared {
-            root: files.verified_worktree(root)?,
-            text,
-        });
-    }
-    if policy_sites.is_empty() || policy_sites.len() > MAX_CITATIONS {
-        return None;
-    }
-    let mut fixtures = Vec::new();
-    for file in fixture_files {
-        if !budget.live() {
+        let &(path, line) = retirement.first()?;
+        text.literal("format `")?;
+        text.push(&format)?;
+        text.literal("` is retired at ")?;
+        text.push(&citation(path, line, style)?)?;
+        text.literal(", so it imposes no requirement.")?;
+    } else {
+        if policy_sites.is_empty() || policy_sites.len() > MAX_CITATIONS {
             return None;
         }
-        let text = load(&file.path, &file.hash)?;
-        let source = Source::parse(candidate.lang, &text, budget)?;
-        let matches = source.fixtures(
-            candidate.code,
-            &candidate.decode,
-            &candidate.encode,
-            candidate.owner.as_deref(),
-            &candidate.module,
-            budget,
-        )?;
-        fixtures.extend(
-            matches
-                .into_iter()
-                .map(|(line, direction)| (&file.path, line, direction)),
-        );
-        if fixtures.len() > MAX_CITATIONS {
+        let mut fixtures = Vec::new();
+        for file in budget.iter(fixture_files) {
+            let file = file.ok()?;
+            let source_text = load(&file.path, &file.hash)?;
+            let source = Source::parse(candidate.lang, &source_text, budget)?;
+            let matches = source.fixtures(
+                candidate.code,
+                &candidate.decode,
+                &candidate.encode,
+                candidate.owner.as_deref(),
+                &candidate.module,
+                budget,
+            )?;
+            fixtures.extend(
+                matches
+                    .into_iter()
+                    .map(|(line, direction)| (&file.path, line, direction)),
+            );
+            if fixtures.len() > MAX_CITATIONS {
+                return None;
+            }
+        }
+        if fixtures.is_empty() {
             return None;
         }
-    }
-    if fixtures.is_empty() || !budget.live() {
-        return None;
-    }
-    let mut text = format!(
-        "Old format \x60{}\x60, \x60{}\x60 (0x{:02x}).\n- Decoder arm at {}.",
-        candidate.format,
-        candidate.tag,
-        candidate.code,
-        citation(&candidate.path, candidate.line, wiki)
-    );
-    let mut decoding = false;
-    for (path, line, direction) in fixtures {
-        let role = if direction == Direction::Decode {
-            decoding = true;
-            "decode"
+        let tag_kind = if syntax::byte(&candidate.tag).is_some() {
+            TokenKind::Value
         } else {
-            "encode-only"
+            TokenKind::Identifier
         };
-        text.push_str(&format!(
-            "\n- Golden fixture ({role}) at {}.",
-            citation(path, line, wiki)
-        ));
+        let code = format!("0x{:02x}", candidate.code);
+        text.literal("Old format `")?;
+        text.push(&format)?;
+        text.literal("`, `")?;
+        text.push(&render_token(tag_kind, &candidate.tag)?)?;
+        text.literal("` (")?;
+        text.push(&render_token(TokenKind::Value, &code)?)?;
+        text.literal(").\n- Decoder arm at ")?;
+        text.push(&citation(&candidate.path, candidate.line, style)?)?;
+        text.literal(".")?;
+        let mut decoding = false;
+        for item in budget.iter(fixtures) {
+            let (path, line, direction) = item.ok()?;
+            if direction == Direction::Decode {
+                decoding = true;
+                text.literal("\n- Golden fixture (decode) at ")?;
+            } else {
+                text.literal("\n- Golden fixture (encode-only) at ")?;
+            }
+            text.push(&citation(path, line, style)?)?;
+            text.literal(".")?;
+        }
+        for item in budget.iter(policy_sites) {
+            let (path, line) = item.ok()?;
+            text.literal("\n- Compatibility policy at ")?;
+            text.push(&citation(path, line, style)?)?;
+            text.literal(".")?;
+        }
+        if !decoding {
+            text.literal("\n- Among the inspected golden fixtures, no fixture decodes the old form: add a decode test before changing it.")?;
+        }
     }
-    for (path, line) in policy_sites.into_keys() {
-        text.push_str(&format!(
-            "\n- Compatibility policy at {}.",
-            citation(path, line, wiki)
-        ));
-    }
-    if !decoding {
-        text.push_str("\n- Among the inspected golden fixtures, no fixture decodes the old form: add a decode test before changing it.");
-    }
-    Some(Prepared {
-        root: files.verified_worktree(root)?,
-        text,
-    })
+    let fact = text.finish(files.verify_cited(root)?)?;
+    budget.charge_bytes(fact.text().len()).ok()?;
+    Some(fact)
 }
 
 pub(super) async fn after_read(
@@ -630,105 +644,106 @@ pub(super) async fn after_read(
         return None;
     }
     let ticket = cx.ticket.as_ref()?;
-    let names = {
+    let (slot_id, names) = {
         let hooks = cx.state.agent_hooks.lock().ok()?;
         if hooks.sessions.ticket(cx.key).as_ref() != Some(ticket) {
             return None;
         }
-        hooks.sessions.persisted_scope(cx.key, root)?.to_vec()
+        let slot = hooks
+            .sessions
+            .task_slot(cx.key, TaskKind::PersistedEncoding, root)?;
+        let TaskPayload::PersistedEncoding(names) = slot.payload else {
+            return None;
+        };
+        (slot.id, names.clone())
     };
-    let gate = generated::gate_of(&cx.state.agent_hooks)?;
-    if Instant::now() >= deadline {
-        return Some(Ok(HookReply::nothing(HookReason::Late)));
-    }
-    let root_path = PathBuf::from(root);
-    let prepare_root = root_path.clone();
-    let returned = returned.to_vec();
-    let session = format!("{:?}", cx.key);
-    let candidate = match generated::run(&gate, session.clone(), deadline, move |cancel| {
-        prepare(
-            &prepare_root,
-            &returned,
-            &names,
-            &Budget {
-                cancel,
-                deadline: deadline.into_std(),
+    let reply = async {
+        let gate = generated::gate_of(&cx.state.agent_hooks)?;
+        let mut job =
+            Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE).ok()?;
+        let cutoff = job.deadline();
+        let root_path = PathBuf::from(root);
+        let prepare_root = root_path.clone();
+        let returned = returned.to_vec();
+        let candidate = job
+            .blocking(SCAN_LIMITS, move |budget| {
+                prepare(&prepare_root, &returned, &names, budget)
+            })
+            .await
+            .ok()??;
+        let query = candidate
+            .decode
+            .iter()
+            .chain(&candidate.encode)
+            .map(String::as_str)
+            .collect::<Vec<_>>()
+            .join(" ");
+        let policy_query = format!(
+            "{} byte-identical wire protocol break reads and writes compatible with older peers retired removed no longer supported",
+            candidate.format
+        );
+        let (fixture_reply, policy_reply) = job
+            .search(Box::pin(async {
+                tokio::join!(
+                    search(cx, index, &query, candidate.lang.index_name(), cutoff),
+                    search(cx, index, &policy_query, "markdown", cutoff),
+                )
+            }))
+            .await
+            .ok()?;
+        let (fixtures, policies) = (fixture_reply?, policy_reply?);
+        if fixtures.collection != policies.collection || fixtures.generation != policies.generation {
+            return None;
+        }
+        let wording = cx.wording;
+        let fact = job
+            .blocking(SCAN_LIMITS, move |budget| {
+                let fixture_files = paths(
+                    &fixtures,
+                    |path| path != candidate.path && fixture_path(path, candidate.lang),
+                    MAX_FIXTURE_FILES,
+                    budget,
+                )?;
+                let policy_files = paths(
+                    &policies,
+                    |path| path.ends_with(".md"),
+                    MAX_POLICY_FILES,
+                    budget,
+                )?;
+                finish(
+                    &root_path,
+                    &candidate,
+                    &fixture_files,
+                    &policy_files,
+                    wording,
+                    budget,
+                )
+            })
+            .await
+            .ok()??;
+        let digest = framed_digest(
+            b"persisted-format/1",
+            &[
+                index.as_bytes(),
+                fact.root().as_os_str().as_encoded_bytes(),
+                fact.text().as_bytes(),
+            ],
+        );
+        let reply = admit_after_read(
+            cx,
+            &format!("persisted:{digest}"),
+            fact,
+            cutoff,
+            |sessions| {
+                sessions
+                    .task_slot(cx.key, TaskKind::PersistedEncoding, root)
+                    .is_some_and(|slot| slot.id == slot_id)
             },
-        )
-    })
-    .await
-    {
-        generated::Run::Done(Some(candidate)) => candidate,
-        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
-        _ => return None,
-    };
-    let query = candidate
-        .decode
-        .iter()
-        .chain(&candidate.encode)
-        .map(String::as_str)
-        .collect::<Vec<_>>()
-        .join(" ");
-    let policy_query = format!(
-        "{} byte-identical wire protocol break reads and writes compatible with older peers retired removed no longer supported",
-        candidate.format
-    );
-    let (fixture_reply, policy_reply) = tokio::join!(
-        search(cx, index, &query, candidate.lang.index_name(), deadline),
-        search(cx, index, &policy_query, "markdown", deadline),
-    );
-    let (fixtures, policies) = (fixture_reply?, policy_reply?);
-    if fixtures.collection != policies.collection
-        || fixtures.generation != policies.generation
-        || Instant::now() >= deadline
-    {
-        return None;
+        );
+        (reply.reason != HookReason::Late).then_some(reply)
     }
-    let fixture_files = paths(
-        &fixtures,
-        |path| path != candidate.path && fixture_path(path, candidate.lang),
-        MAX_FIXTURE_FILES,
-    )?;
-    let policy_files = paths(&policies, |path| path.ends_with(".md"), MAX_POLICY_FILES)?;
-    let wiki = cx.wording.wiki;
-    let prefixed = cx.wording.prefix;
-    let prepared = match generated::run(&gate, session, deadline, move |cancel| {
-        finish(
-            &root_path,
-            &candidate,
-            &fixture_files,
-            &policy_files,
-            wiki,
-            &Budget {
-                cancel,
-                deadline: deadline.into_std(),
-            },
-        )
-    })
-    .await
-    {
-        generated::Run::Done(Some(prepared)) => prepared,
-        generated::Run::Late => return Some(Ok(HookReply::nothing(HookReason::Late))),
-        _ => return None,
-    };
-    let digest = framed_digest(
-        b"persisted-format/1",
-        &[
-            index.as_bytes(),
-            prepared.root.as_os_str().as_encoded_bytes(),
-            prepared.text.as_bytes(),
-        ],
-    );
-    let text = if prefixed {
-        format!("AIRK facts from the working folder\n{}", prepared.text)
-    } else {
-        prepared.text
-    };
-    Some(Ok(admit_legacy_after_read(
-        cx,
-        &format!("persisted:{digest}"),
-        text,
-        deadline,
-        |sessions| sessions.persisted_scope(cx.key, root).is_some(),
-    )))
+    .await;
+    Some(Ok(reply.unwrap_or_else(|| {
+        HookReply::nothing(HookReason::NothingToAdd)
+    })))
 }

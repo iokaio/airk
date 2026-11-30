@@ -1706,14 +1706,19 @@ Within inspected fixtures, an encode-only result calls for a decode test.
 Policy references use whole format or version tokens and the closed cues
 `byte-identical`, `wire protocol break`, `reads and writes`,
 `compatible with` and `older peers`. A named heading can supply the token
-for an explicit reference to “this format”. An explicit retirement,
-removal or end of support for the selected format waives the old-fixture
-requirement. Conflicting policy evidence declines delivery. A retirement
-for a different format does not change the selected format’s policy.
+for an explicit reference to “this format”. Waive the old-fixture requirement
+only for a standalone declaration that the selected format is retired, is no
+longer supported or that support for the format was removed. Conditional
+statements and removal of a component or option cannot waive it. Conflicting
+policy evidence declines delivery. A retirement for a different format does
+not change the selected format’s policy.
 
 The hook reports only bounded names, code and citation locations. It
-neither runs fixture tests nor emits payload bytes or policy excerpts. The
-shared after-tool deadline and atomic turn and worktree admission apply.
+neither runs fixture tests nor emits payload bytes or policy excerpts. A64
+binds the intent to the prompt permit and working root. A single resolution
+covers decoder selection, index lookup and follow-up analysis. Admission
+rechecks the task slot and turn after reopening the evidence and finishing
+the guarded fact.
 
 ## Decision A35: independent sources before an expectation is rewritten (Bearing C8)
 

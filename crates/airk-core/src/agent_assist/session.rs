@@ -99,8 +99,6 @@ pub struct Working {
     release_readiness: Option<(String, PromptClues)>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
-    persisted_scope: Option<(String, Vec<String>)>,
-    persisted_closed: Option<std::time::Instant>,
     /// N11's literal field and stable tag, bound to the pre-edit working root.
     api_declaration: Option<(String, String, Option<String>)>,
 }
@@ -182,6 +180,8 @@ pub enum TaskKind {
     Definition,
     ProposalCheck,
     ProseEdit,
+    /// C5 (A34): an explicit request to change a persisted encoding.
+    PersistedEncoding,
 }
 
 /// N40 (A38): the numeric source accepted earlier in this turn, as the exact returned lines.
@@ -215,6 +215,7 @@ pub enum TaskPayload {
     DataHandling(String),
     /// N3's explicit request to review a change against its requirement.
     AcceptanceReview,
+    PersistedEncoding(Vec<String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -254,6 +255,7 @@ impl TaskPayload {
             Self::Definition(_) => TaskKind::Definition,
             Self::ProposalCheck => TaskKind::ProposalCheck,
             Self::ProseEdit(_) => TaskKind::ProseEdit,
+            Self::PersistedEncoding(_) => TaskKind::PersistedEncoding,
         }
     }
 }
@@ -829,44 +831,6 @@ impl Sessions {
         }
     }
 
-    /// Retain encoding clues for the current worktree, unless an edit closed the prompt
-    /// while its worktree lookup was pending.
-    pub fn set_persisted_scope(
-        &mut self,
-        key: &SessionKey,
-        root: &str,
-        clues: &PromptClues,
-        started: std::time::Instant,
-    ) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut())
-            && working
-                .persisted_closed
-                .is_none_or(|closed| closed < started)
-        {
-            working.persisted_scope = clues
-                .changes_encoding()
-                .then(|| (root.to_owned(), clues.identifiers.clone()));
-        }
-    }
-
-    pub fn persisted_scope(&self, key: &SessionKey, root: &str) -> Option<&[String]> {
-        let (worktree, names) = self
-            .records
-            .get(key)?
-            .working
-            .as_ref()?
-            .persisted_scope
-            .as_ref()?;
-        (worktree == root).then_some(names)
-    }
-
-    pub fn close_persisted_scope(&mut self, key: &SessionKey) {
-        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
-            working.persisted_scope = None;
-            working.persisted_closed = Some(std::time::Instant::now());
-        }
-    }
-
     pub fn set_api_declaration(&mut self, key: &SessionKey, root: &str, clues: &PromptClues) {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.api_declaration = clues
@@ -898,7 +862,6 @@ impl Sessions {
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = &mut record.working {
                 working.receipt_test = None;
-                working.persisted_scope = None;
             }
         }
         self.close_configuration_launch(key);
@@ -1276,27 +1239,6 @@ mod admission_tests {
         sessions.observe(policy, key, "/work", 100);
         sessions.prompt(key);
         sessions.ticket(key).unwrap()
-    }
-
-    #[test]
-    fn persisted_scope_is_root_bound_and_an_edit_fences_pending_prompts() {
-        let mut sessions = Sessions::default();
-        let key = key("encoding");
-        started(&Policy::default(), &mut sessions, &key);
-        let (_, clues) =
-            crate::agent_assist::prompt::extract_prompt_with_detectors(
-                "Change the WallTime encoding.", &[crate::agent_assist::prompt::PromptDetector::Encoding],
-            );
-        let opening = std::time::Instant::now();
-        sessions.set_persisted_scope(&key, "/work", &clues, opening);
-        assert_eq!(
-            sessions.persisted_scope(&key, "/work"),
-            Some(&["WallTime".to_owned()][..])
-        );
-        assert!(sessions.persisted_scope(&key, "/other").is_none());
-        sessions.close_persisted_scope(&key);
-        sessions.set_persisted_scope(&key, "/work", &clues, opening);
-        assert!(sessions.persisted_scope(&key, "/work").is_none());
     }
 
     #[test]
