@@ -84,15 +84,26 @@ fn tutorial_powershell_cites_release_declarations_and_head_only_spellings() {
     for line in [
         "Release parameters for tag v2.1.0 (PowerShell param)",
         "Guide command at \x60docs/start.md\x60:3",
-        "- -Format at \x60tools/check.ps1\x60:5",
-        "- -Legacy at \x60tools/check.ps1\x60:4",
-        "- -Local at \x60tools/check.ps1\x60:3",
+        "- -Format at line 5 of v2.1.0 (\x60tools/check.ps1\x60)",
+        "- -Legacy at line 4 of v2.1.0 (\x60tools/check.ps1\x60)",
+        "- -Local at line 3 of v2.1.0 (\x60tools/check.ps1\x60)",
         "Added after v2.1.0\n- -Output at \x60tools/check.ps1\x60:3\n- -Report at \x60tools/check.ps1\x60:3",
-        "Removed after v2.1.0\n- -Legacy at \x60tools/check.ps1\x60:4",
+        "Removed after v2.1.0\n- -Legacy at line 4 of v2.1.0 (\x60tools/check.ps1\x60)",
         "- \x60docs/start.md\x60:4 names -Output outside the declarations for v2.1.0.",
     ] {
         assert!(rendered.contains(line), "{line}\n{rendered}");
     }
+    let script_anchors: Vec<_> = rendered
+        .lines()
+        .filter(|line| line.contains("\x60tools/check.ps1\x60:"))
+        .collect();
+    assert_eq!(
+        script_anchors,
+        [
+            "- -Output at \x60tools/check.ps1\x60:3",
+            "- -Report at \x60tools/check.ps1\x60:3",
+        ]
+    );
     for absent in [
         "Synthetic",
         "FixtureCanary",

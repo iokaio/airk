@@ -257,6 +257,15 @@ fn render(
         )
     };
     let tag = render_token(TokenKind::Value, tag)?;
+    let historical = |out: &mut FactText, line: u32| -> Option<()> {
+        out.literal(" at line ")?;
+        out.push(&render_token(TokenKind::Value, &line.to_string())?)?;
+        out.literal(" of ")?;
+        out.push(&tag)?;
+        out.literal(" (")?;
+        out.push(&render_citation(script, None, style)?)?;
+        out.literal(")")
+    };
     out.literal("Release parameters for tag ")?;
     out.push(&tag)?;
     out.literal(" (")?;
@@ -273,13 +282,12 @@ fn render(
             let entry = entry.ok()?;
             out.literal("\n- ")?;
             out.push(&render_token(TokenKind::Value, &entry.name)?)?;
-            out.literal(" at ")?;
-            out.push(&cite(script, entry.line)?)?;
+            historical(&mut out, entry.line)?;
         }
     }
-    for (heading, want, other) in [
-        ("\nAdded after ", at_head, at_tag),
-        ("\nRemoved after ", at_tag, at_head),
+    for (heading, want, other, at_release) in [
+        ("\nAdded after ", at_head, at_tag, false),
+        ("\nRemoved after ", at_tag, at_head, true),
     ] {
         let mut any = false;
         for entry in scan.iter(want.values()) {
@@ -294,8 +302,12 @@ fn render(
             }
             out.literal("\n- ")?;
             out.push(&render_token(TokenKind::Value, &entry.name)?)?;
-            out.literal(" at ")?;
-            out.push(&cite(script, entry.line)?)?;
+            if at_release {
+                historical(&mut out, entry.line)?;
+            } else {
+                out.literal(" at ")?;
+                out.push(&cite(script, entry.line)?)?;
+            }
         }
     }
     for item in scan.iter(&examples.unsupported) {

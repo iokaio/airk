@@ -1822,7 +1822,9 @@ straight-line Python argparse options, literal shell getopts options and Rust
 clap derive fields and linked unit subcommands. Compiled Rust binary names
 do not bind a source entry under the guide grammar. A fact identifies the
 tag and observed paths and gives declaration lines at the tag, spellings
-added after it, and spellings removed after it. The Git object IDs bind
+added after it, and spellings removed after it. Positions from the tag name
+the line and tag as guarded values and cite only the file path. Live line
+anchors cite verified HEAD or guide bytes. The Git object IDs bind
 deduplication internally. Up to eight unmatched guide flags are cited, with
 an omission notice when there are more. The fact reports observed declarations
 and commands. Execution and prerequisites require separate evidence.
