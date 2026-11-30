@@ -120,6 +120,7 @@ const INTENTS: &[&str] = &[
     AUDIT_REQUIREMENT_INTENT,
     DIAGNOSE_INTENT,
     ENCODING_INTENT,
+    DOCUMENT_API_INTENT,
 ];
 
 pub type ChangeHandoff<'a> = (&'a str, &'a str, Option<&'a str>, &'a [String]);
@@ -130,6 +131,7 @@ const CONTENTION_INTENT: &str = "fix_contended_write";
 const REVIEW_CHANGE_INTENT: &str = "review_change";
 const RELEASE_READINESS_INTENT: &str = "assess_release_readiness";
 const ENCODING_INTENT: &str = "change_encoding";
+const DOCUMENT_API_INTENT: &str = "document_api";
 const BEHAVIOR_INTENT: &str = "explain_behavior";
 const BEHAVIOR_VALUE: &str = "mode_value.";
 const BEHAVIOR_REVISION: &str = "mode_revision.";
@@ -174,7 +176,7 @@ impl PromptClues {
             .iter()
             .filter(|_| !matches!(
                 self.intent.as_deref(),
-                Some(CHANGE_HANDOFF_INTENT | RELEASE_NOTES_INTENT | REVIEW_CHANGE_INTENT | RELEASE_READINESS_INTENT)
+                Some(CHANGE_HANDOFF_INTENT | RELEASE_NOTES_INTENT | REVIEW_CHANGE_INTENT | RELEASE_READINESS_INTENT | DOCUMENT_API_INTENT)
             ))
             .chain(&self.errors)
             .chain(&self.symptoms)
@@ -340,6 +342,18 @@ impl PromptClues {
         }
     }
 
+    /// A literal field, optionally qualified by its owner, and an optional stable tag.
+    pub fn api_declaration(&self) -> Option<(&str, Option<&str>)> {
+        if self.intent.as_deref() != Some(DOCUMENT_API_INTENT) {
+            return None;
+        }
+        match self.identifiers.as_slice() {
+            [field] if api_field(field) => Some((field, None)),
+            [field, tag] if api_field(field) && api_tag(tag) => Some((field, Some(tag))),
+            _ => None,
+        }
+    }
+
     /// An explicit request to diagnose one failure, with no extracted secret text.
     pub fn diagnoses(&self) -> bool {
         self.intent.as_deref() == Some(DIAGNOSE_INTENT)
@@ -360,6 +374,11 @@ impl PromptClues {
             } else if self.intent.as_deref() == Some(RELEASE_READINESS_INTENT) {
                 self.release_readiness().is_some()
                     && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
+            } else if self.intent.as_deref() == Some(DOCUMENT_API_INTENT) {
+                self.api_declaration().is_some()
+                    && self.errors.is_empty()
+                    && self.symptoms.is_empty()
+                    && self.constraints.is_empty()
             } else if self.intent.as_deref() == Some(RELEASE_NOTES_INTENT) {
                 self.release_notes().is_some()
                     && self.errors.is_empty() && self.symptoms.is_empty() && self.constraints.is_empty()
@@ -1350,6 +1369,107 @@ fn code_literal(token: &str) -> &str {
         .unwrap_or(token)
 }
 
+fn api_field(field: &str) -> bool {
+    (1..=72).contains(&field.len())
+        && !secret_marker(field)
+        && field.split('.').count() <= 2
+        && field.split('.').all(|part| {
+            part.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+                && part
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b"_-".contains(&c))
+                && part.bytes().filter(u8::is_ascii_digit).count() <= 4
+        })
+}
+
+fn api_tag(tag: &str) -> bool {
+    valid_release_tag(tag) && version_tag(tag) && !tag.contains('-') && tag.split('.').count() == 3
+}
+
+fn document_api_request(prompt: &str) -> Option<Vec<String>> {
+    let raw = prompt.trim();
+    let mut words = raw
+        .trim_end_matches(['.', '!', '?'])
+        .split_whitespace()
+        .collect::<Vec<_>>();
+    if words
+        .first()
+        .is_some_and(|word| word.eq_ignore_ascii_case("please"))
+    {
+        words.remove(0);
+    }
+    let leading = words
+        .iter()
+        .take(3)
+        .map(|word| word.to_ascii_lowercase())
+        .collect::<Vec<_>>();
+    let command = match leading.as_slice() {
+        [first, ..] if first == "document" => 1,
+        [first, second, third]
+            if matches!(first.as_str(), "write" | "add")
+                && second == "documentation"
+                && third == "for" =>
+        {
+            3
+        }
+        _ => return None,
+    };
+    let mut words = &words[command..];
+    if words
+        .first()
+        .is_some_and(|word| word.eq_ignore_ascii_case("the"))
+    {
+        words = &words[1..];
+    }
+    let release = words
+        .last()
+        .map(|word| code_literal(word))
+        .filter(|word| api_tag(word));
+    if release.is_some() {
+        let mut end = words.len() - 1;
+        if end > 0
+            && matches!(
+                words[end - 1].to_ascii_lowercase().as_str(),
+                "release" | "tag" | "version"
+            )
+        {
+            end -= 1;
+        }
+        if end == 0
+            || !matches!(
+                words[end - 1].to_ascii_lowercase().as_str(),
+                "at" | "for" | "in"
+            )
+        {
+            return None;
+        }
+        words = &words[..end - 1];
+    }
+    let noun = |word: &str| matches!(word.to_ascii_lowercase().as_str(), "field" | "setting");
+    let selected = match words {
+        [word] if word.starts_with('`') || word.contains(['.', '_']) => {
+            code_literal(word).to_owned()
+        }
+        [field, label] if noun(label) => code_literal(field).to_owned(),
+        [label, field] if noun(label) => code_literal(field).to_owned(),
+        [field, label, relation, owner]
+            if noun(label)
+                && matches!(relation.to_ascii_lowercase().as_str(), "of" | "on" | "in")
+                && !code_literal(field).contains('.')
+                && !code_literal(owner).contains('.') =>
+        {
+            format!("{}.{}", code_literal(owner), code_literal(field))
+        }
+        _ => return None,
+    };
+    if !api_field(&selected) {
+        return None;
+    }
+    let mut selectors = vec![selected];
+    selectors.extend(release.map(str::to_owned));
+    Some(selectors)
+}
+
 fn contention_request(normalized: &str) -> bool {
     let words: Vec<_> = normalized.split_whitespace().collect();
     let mut first = words.iter().copied();
@@ -1604,6 +1724,16 @@ pub fn extract_prompt(prompt: &str) -> (Vec<String>, PromptClues) {
             intent: Some(RELEASE_READINESS_INTENT.to_owned()),
             ..PromptClues::default()
         });
+    }
+    if let Some(identifiers) = document_api_request(prompt) {
+        return (
+            names,
+            PromptClues {
+                identifiers,
+                intent: Some(DOCUMENT_API_INTENT.to_owned()),
+                ..PromptClues::default()
+            },
+        );
     }
     if let Some(identifiers) = release_notes_request(prompt) {
         return (names, PromptClues {
@@ -2073,6 +2203,37 @@ mod tests {
                 clues.intent.as_deref(),
                 Some("change_configuration"),
                 "{prompt}"
+            );
+        }
+    }
+
+    #[test]
+    fn document_api_intent_requires_a_named_field_and_optional_stable_tag() {
+        for (prompt, field, tag) in [
+            (
+                "Document the `routing_mode` field of `JobRequest`.",
+                "JobRequest.routing_mode",
+                None,
+            ),
+            (
+                "Write documentation for setting retry_limit at v1.0.0.",
+                "retry_limit",
+                Some("v1.0.0"),
+            ),
+            (
+                "Add documentation for the field `Filter.value` at release v2.10.0.",
+                "Filter.value",
+                Some("v2.10.0"),
+            ),
+            ("Document some ordinary behavior.", "", None),
+            ("Do not document `route_mode`.", "", None),
+            ("Document `mode` and `name`.", "", None),
+        ] {
+            let clues = extract_prompt(prompt).1;
+            assert!(clues.valid());
+            assert_eq!(
+                clues.api_declaration(),
+                (!field.is_empty()).then_some((field, tag))
             );
         }
     }

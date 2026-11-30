@@ -276,5 +276,159 @@ pub(super) async fn readiness_after_read(
     }))
 }
 
+/// Historical evidence for a declaration at a verified source revision.
+pub(super) struct DeclarationRevision {
+    pub(super) commit: String,
+    pub(super) tag: Option<String>,
+    pub(super) introduction: DeclarationIntroduction,
+}
+
+pub(super) enum DeclarationIntroduction {
+    Present { tag: String, line: u32 },
+    AbsentAtLatest(String),
+    Unknown,
+}
+
+const DECLARATION_SOURCE_BYTES: usize = 192 * 1024;
+const DECLARATION_TAG_PROBES: usize = 8;
+
+fn stable_version(tag: &str) -> Option<[u32; 3]> {
+    let mut parts = tag.strip_prefix(['v', 'V']).unwrap_or(tag).split('.');
+    let mut version = [0; 3];
+    for number in &mut version {
+        let part = parts.next()?;
+        if part.is_empty()
+            || part.len() > 9
+            || part.len() > 1 && part.starts_with('0')
+            || !part.bytes().all(|b| b.is_ascii_digit())
+        {
+            return None;
+        }
+        *number = part.parse().ok()?;
+    }
+    parts.next().is_none().then_some(version)
+}
+
+fn declaration_introduction(
+    tags: &[(&str, [u32; 3])],
+    selected: Option<(&str, u32)>,
+    mut probe: impl FnMut(&str) -> Option<Option<u32>>,
+) -> DeclarationIntroduction {
+    use DeclarationIntroduction::{AbsentAtLatest, Present, Unknown};
+    let mut remaining = DECLARATION_TAG_PROBES - usize::from(selected.is_some());
+    let latest = if let Some((tag, line)) = selected {
+        (tag, line)
+    } else {
+        let Some(&(tag, _)) = tags.last() else {
+            return Unknown;
+        };
+        remaining -= 1;
+        match probe(tag) {
+            Some(Some(line)) => (tag, line),
+            Some(None) => return AbsentAtLatest(tag.to_owned()),
+            None => return Unknown,
+        }
+    };
+    for &(tag, _) in tags {
+        if tag == latest.0 {
+            return Present {
+                tag: tag.to_owned(),
+                line: latest.1,
+            };
+        }
+        if remaining == 0 {
+            break;
+        }
+        remaining -= 1;
+        match probe(tag) {
+            Some(Some(line)) => {
+                return Present {
+                    tag: tag.to_owned(),
+                    line,
+                };
+            }
+            Some(None) => (),
+            None => return Unknown,
+        }
+    }
+    Unknown
+}
+
+/// Check the live declaration's single path against HEAD or the requested
+/// release. Use the A22 reader for both the source check and the tag probes.
+pub(super) fn declaration_history<T>(
+    root: &Path,
+    path: &str,
+    requested: Option<&str>,
+    cancel: &std::sync::atomic::AtomicBool,
+    cutoff: Instant,
+    inspect: impl FnOnce(&str) -> Option<T>,
+    declaration_line: impl Fn(&str, &T) -> Option<Option<u32>>,
+) -> Option<(T, DeclarationRevision)> {
+    let mut store = store::Store::open(root, cancel, cutoff).ok()?;
+    let tag_map = store.tags().ok()?;
+    let head = store.resolve("HEAD").ok()?;
+    let selected = match requested {
+        Some(tag) => store.release_tag(tag, &tag_map).ok()?,
+        None => head.clone(),
+    };
+    let live = store.source(path).ok()??;
+    let original = store.handoff_blob(selected.commit, path).ok()??;
+    if live.len() > DECLARATION_SOURCE_BYTES || original.len() > DECLARATION_SOURCE_BYTES {
+        return None;
+    }
+    let text = recognizers::normalized(&live)?;
+    if recognizers::normalized(&original)? != text {
+        return None;
+    }
+    let facts = inspect(&text)?;
+
+    let selected_version = requested
+        .map(stable_version)
+        .unwrap_or(Some([u32::MAX; 3]))?;
+    let mut tags = tag_map
+        .keys()
+        .filter_map(|tag| {
+            let version = stable_version(tag)?;
+            (version <= selected_version).then_some((tag.as_str(), version))
+        })
+        .collect::<Vec<_>>();
+    tags.sort_by_key(|(_, version)| *version);
+    let selected_line = match requested {
+        Some(tag) => Some((tag, declaration_line(&text, &facts)??)),
+        None => None,
+    };
+    let introduction = if tags.windows(2).any(|pair| pair[0].1 == pair[1].1) {
+        DeclarationIntroduction::Unknown
+    } else {
+        declaration_introduction(&tags, selected_line, |tag| {
+            let reference = store.release_tag(tag, &tag_map).ok()?;
+            let Some(blob) = store.handoff_blob(reference.commit, path).ok()? else {
+                return Some(None);
+            };
+            if blob.len() > DECLARATION_SOURCE_BYTES {
+                return None;
+            }
+            declaration_line(&recognizers::normalized(&blob)?, &facts)
+        })
+    };
+    if !store.same_root(root).ok()?
+        || store.source(path).ok()?? != live
+        || store.resolve("HEAD").ok()? != head
+        || store.tags().ok()? != tag_map
+    {
+        return None;
+    }
+    store.tick().ok()?;
+    Some((
+        facts,
+        DeclarationRevision {
+            commit: store::hex(selected.commit),
+            tag: requested.map(str::to_owned),
+            introduction,
+        },
+    ))
+}
+
 #[cfg(test)]
 pub(super) mod tests;

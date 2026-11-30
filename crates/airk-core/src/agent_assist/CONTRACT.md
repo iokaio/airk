@@ -577,7 +577,7 @@ unknown profile is reported in `problems` and the default is used. The file
 is read again when its size or modification time changes, so a hand edit
 takes effect on the next call.
 
-**The catalog.** 147 keys in 19 groups as of A34. Text from A16 to A27 said 22 groups, but the settings macro has 19.
+**The catalog.** 148 keys in 19 groups as of A34. Text from A16 to A27 said 22 groups, but the settings macro has 19.
 128 keys in 19 groups when this decision was recorded. Each key has a description, kind
 (`boolean`, `integer`, `number`, `choice`, `text`, `words`), default and hard
 limit; every default was the value built before this decision, so an absent
@@ -1472,6 +1472,34 @@ atomic admission under the session lock.
 
 Recorded exception: exceptions phrased outside the closed cue list are not
 found, and a definition that exists only in Git history is out of scope.
+
+## Decision A32: cite a versioned API declaration (Bearing N11)
+
+An explicit request to document one Rust field or setting adds the closed
+A14 intent `document_api`. It carries one field or `Owner.field` and an
+optional stable version tag in the bounded identifier list. An older service
+rejects the intent and the adapter fails open without retry. The hook stores
+a transient, root-bound slot independently of prompt ranking and clears it
+on the first edit, new prompt or compaction.
+
+A completed, fingerprinted read of a supported declaration triggers the fact.
+The A22 reader verifies live text against HEAD or the explicitly named tag.
+The first slice reads one Rust path within 192 KiB and probes the same path
+at up to eight stable version tags. It can cite its earliest verified
+release, absence at the latest stable tag, or unavailable introduction
+evidence. Renames, moves and nonstable tags are outside this history slice.
+
+The output cites the type, `Option`, recognized Serde attributes, literal
+or built-in defaults, enum labels and any fallback, and mechanically
+determined omission, null and empty behavior. Custom decoding or an
+unresolved default is labeled as undetermined. It withholds arbitrary
+literal values and source excerpts. Transport behavior depends on the
+transport's own evidence. The hook uses the shared deadline, atomic delivery,
+turn ticket and worktree-qualified deduplication, with ordinary handling
+available when the read or revision cannot be verified.
+
+`hooks.facts.apiDeclarations` defaults off and enters the A14 settings digest.
+The hook event and reply fields and persisted session format are unchanged.
 
 ## Decision A33: bind an obligation to its exception, expiry and evidence (Bearing N34)
 

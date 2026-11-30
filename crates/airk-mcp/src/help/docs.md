@@ -708,6 +708,7 @@ Each of these switches defaults off and enters the settings digest.
 - hooks.facts.contentionSiblings cites a protected Rust SQL writer for the same key and its contention test.
 - hooks.facts.unitBoundaries: on a unit-fix request, a Rust read cites a field's units on each side.
 - hooks.facts.persistedFormats cites the old decoder arm, golden fixtures and compatibility policy after a verified codec read for an encoding change.
+- hooks.facts.apiDeclarations cites a requested Rust field at HEAD or a named release, with Serde defaults, enum values and available tag history.
 
 ## settings-hook-release-facts
 title: Which release and history hook facts can I turn on?

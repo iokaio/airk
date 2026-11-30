@@ -10,6 +10,7 @@
 //! and an `airk_covering_tests` reply are the same facts. Nothing here runs a
 //! test, writes into a repository or denies a tool. Every failure answers
 //! "nothing", which the adapter turns into an empty hook output.
+mod api_docs;
 mod behavior;
 mod covering;
 mod configuration;
@@ -421,6 +422,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         hooks.sessions.close_release_readiness(&key);
         hooks.sessions.close_diagnose_root(&key);
         hooks.sessions.close_persisted_scope(&key);
+        hooks.sessions.close_api_declaration(&key);
     }
     let prompt_folder = if is_prompt {
         hook_folder(state, &event.cwd).await.ok().flatten()
@@ -555,6 +557,11 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     hooks
                         .sessions
                         .set_persisted_scope(&key, root, clues, started.into_std());
+                }
+                if current_prompt && s.fact_api_declarations
+                    && let Some((_, root)) = &prompt_folder
+                {
+                    hooks.sessions.set_api_declaration(&key, root, clues);
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
@@ -1073,6 +1080,16 @@ async fn after_tool(
             }
             if tool == ToolKind::Read && s.fact_caller_regressions && !read_inside.is_empty()
                 && let Some(outcome) = regression::after_read(
+                    cx, &folder.index, &folder.root, &read_inside, deadline,
+                ).await
+            {
+                window_shared = true;
+                if generated::ends_event(&outcome) {
+                    return outcome;
+                }
+            }
+            if tool == ToolKind::Read && s.fact_api_declarations && !read_inside.is_empty()
+                && let Some(outcome) = api_docs::after_read(
                     cx, &folder.index, &folder.root, &read_inside, deadline,
                 ).await
             {

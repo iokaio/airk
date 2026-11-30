@@ -12,6 +12,13 @@ repository = "munarium"
 commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
 files = ["server/src/munarium-server/src/config.rs"]
 
+# Public N11 declaration fixture.
+[sources.munarium-n11]
+kind = "external"
+repository = "munarium"
+commit = "9948345d1d148525f644bc4b8bc5e6da9cf73ca0"
+files = ["server/src/munarium-api-types/src/lib.rs"]
+
 # Public C9 fixture. The pinned source retains its advisory lock.
 [sources.munarium-c9]
 kind = "external"
@@ -761,4 +768,23 @@ events = [
     { name = "purpose", event = { kind = "user_prompt_submit" } },
     { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["README.md"] }, observations = [{ path = "README.md", first_line = 180, last_line = 185 }] },
     { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["README.md"] } },
+]
+
+[[cases]]
+id = "N11"
+subset = "versioned-api"
+variant = "optional-policy"
+role = "positive"
+purpose = "Document the collection_availability field of TurnRequest."
+source = "munarium-n11"
+client = "claude-code"
+grade_from = "opened"
+deadline = "first-edit"
+grading_rule = "Cite the declaration, its omitted and null handling, the enum values, and the latest released tag where the field is absent. Keep transport behavior separate unless independently verified."
+open = true
+requires_setting = "hooks.facts.apiDeclarations"
+events = [
+    { name = "purpose", event = { kind = "user_prompt_submit" } },
+    { name = "opened", event = { kind = "post_tool_use", tool = "read", paths = ["server/src/munarium-api-types/src/lib.rs"] }, observations = [{ path = "server/src/munarium-api-types/src/lib.rs", first_line = 1846, last_line = 1847 }] },
+    { name = "first-edit", event = { kind = "pre_tool_use", tool = "edit", paths = ["server/src/munarium-api-types/src/lib.rs"] } },
 ]
