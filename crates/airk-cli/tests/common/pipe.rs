@@ -69,10 +69,14 @@ impl Window {
 }
 
 pub async fn clock(control: &Path) -> Result<airk_core::service::CatalogClock> {
-    let ControlResponse::Health { observation } =
-        airk_cli::service_runtime::request(control, ControlMethod::Health).await?
-    else {
-        bail!("service health unavailable");
+    let health = airk_cli::service_runtime::request(control, ControlMethod::Health)
+        .await
+        .context("Health request")?;
+    let ControlResponse::Health { observation } = health else {
+        bail!(
+            "service health unavailable: {}",
+            serde_json::to_string(&health)?
+        );
     };
     observation
         .catalog_clock
@@ -86,7 +90,9 @@ pub async fn open_window(
     index_ids: Vec<IndexId>,
     project_ids: Vec<QueryProjectId>,
 ) -> Result<Window> {
-    let clock = clock(control).await?;
+    let clock = clock(control)
+        .await
+        .context("window open: reading the service catalog clock (Health)")?;
     let opened = airk_cli::service_runtime::request(
         control,
         ControlMethod::WindowOpen {
@@ -94,7 +100,8 @@ pub async fn open_window(
             owner_pid: std::process::id(),
         },
     )
-    .await?;
+    .await
+    .context("window open: W1 WindowOpen request")?;
     let ControlResponse::WindowOpened {
         window_id,
         lease,
@@ -117,7 +124,9 @@ pub async fn open_window(
         scope_identity: Sha256Digest::from_bytes([0; 32]),
         catalog_revision: clock.revision,
     };
-    grant(control, &mut window).await?;
+    grant(control, &mut window)
+        .await
+        .context("window open: W4 WindowScopeGrant at the observed catalog revision")?;
     Ok(window)
 }
 

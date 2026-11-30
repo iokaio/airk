@@ -459,14 +459,22 @@ impl Service {
         let control = self.control.clone();
         let mut cached = self.window.lock().unwrap();
         let previous = cached.clone();
+        let started = Instant::now();
         let window = block_on(async move {
-            if let Some(mut window) = previous
-                && pipe::renew(&control, &window).await.is_ok()
-            {
-                if let Err(error) = pipe::regrant(&control, &mut window).await {
-                    eprintln!("reviewed fixture window keeps its previous grant: {error:#}");
+            // Diagnostic seam: a failed renewal is kept so a later open failure names both.
+            let mut renewal = None;
+            if let Some(mut window) = previous {
+                match pipe::renew(&control, &window).await {
+                    Ok(()) => {
+                        if let Err(error) = pipe::regrant(&control, &mut window).await {
+                            eprintln!(
+                                "reviewed fixture window keeps its previous grant: {error:#}"
+                            );
+                        }
+                        return Ok(window);
+                    }
+                    Err(error) => renewal = Some(format!("{error:#}")),
                 }
-                return Ok(window);
             }
             pipe::open_window(
                 &control,
@@ -475,6 +483,14 @@ impl Service {
                 vec![scope.project_id],
             )
             .await
+            .with_context(|| {
+                format!(
+                    "reviewed fixture window open failed after {:?} (control {}, previous window renewal: {})",
+                    started.elapsed(),
+                    control.display(),
+                    renewal.as_deref().unwrap_or("none cached"),
+                )
+            })
         })?;
         *cached = Some(window.clone());
         Ok(window)
@@ -1442,7 +1458,7 @@ pub fn scoped_command(root: &Path, data: &Path, collection: &str) -> ctl::Ctl {
     // its Index and Project, the `airkctl session` route.
     let window = service
         .window()
-        .expect("reviewed fixture window selection failed");
+        .unwrap_or_else(|error| panic!("reviewed fixture window selection failed: {error:#}"));
     let mut command = ctl::Ctl::new();
     command
         .window(window)
