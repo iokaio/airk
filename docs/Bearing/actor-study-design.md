@@ -22,6 +22,8 @@ The concrete task texts and their answer keys are sealed outside the checkout, i
 | **S0: ordinary AIRK** | Installed candidate, AIRK MCP server and ordinary hooks, all Bearing fact switches off | Same in both arms: model, client version, pinned checkout, tool roster, permissions, hook preferences, prompt |
 | **S1: integrated Bearing** | The same installed candidate with the frozen Bearing switch profile on | |
 
+Both arms enable summary tracing (`trace.level` and `trace.label`) so that delivery can be checked. Those two keys enter the settings digest, so S0's digest differs from the compiled default. The study tooling (`scripts/bearing-study/bearing_arms.py`) enforces that S0 differs from the defaults only in those two trace keys, and S1 only in those keys plus the frozen Bearing switches.
+
 Before the first counted session, verify each arm's effective settings digest and record both digests. The S0 digest must equal the candidate's default digest. Each session starts in a fresh actor session on a fresh private copy of the pinned checkout, so nothing carries over between arms. The installed candidate comes from the installed-journey runbook; this study cannot start before that journey has passed.
 
 ## Task sample
