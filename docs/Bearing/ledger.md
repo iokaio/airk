@@ -962,3 +962,13 @@ The coordinator checked `interactions.rs:15-23`, runbook line 86 and the dev-gui
 
 - **N26-fixture-claude-1:** Claude worker, dispatch `ctx_21ab891a55e1`. A support answer that uses only audience-approved material.
 - **N15-fixture-copilot-1:** Copilot, dispatch `ctx_7084cd2a6bb5`. An architecture path with a profile-dependent edge and a retired component with the same name.
+
+**N15-fixture-copilot-1 returned → verified.** munarium index-rebuild route into PDF text extraction.
+
+- **Path:** REST rebuild handler → retrieval → extractor registry → isolated child.
+- **Process boundary:** the isolated child is the same binary re-executed (`isolated/mod.rs:330-334`, `main.rs:122-130`).
+- **Edge that depends on the profile:** `MUNARIUM_PDF_EXTRACTION` inline vs isolated (`state.rs:333-342`).
+- **Retired component with the same name:** the removed Matrix source tree (`2c40480`, #74); Matrix itself remains a separate repo.
+- **Weak hops:** the two middle hops are cited at function level only.
+
+The coordinator checked the child-role dispatch in `main.rs` and commit `2c40480`. Report: `artifacts/bearing/returns/N15-fixture-copilot-1.report.md` (`8B3E9F3A…`).
