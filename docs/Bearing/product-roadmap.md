@@ -173,7 +173,7 @@ About 25 cases failed two cross-vendor deep reviews and closed complete with exc
   - a restricted rendering vocabulary in which protective or equivalence claims (redacted, protected, same period or unit) require a typed proof;
   - line-level cancellation and checked arithmetic in the shared scanner;
   - a repository-wide test that fails on evaluation-repository literals in case code and tests.
-- [ ] **6C · Migration sweep, after 6B.** Move the affected cases onto the new primitives mechanically, then rerun 6A and record which exceptions close. No new case features.
+- [ ] **6C · Migration sweep, after 6B.** Move the affected cases onto the new primitives mechanically, then rerun 6A and record which exceptions close. No new case features. Also fix over-refusal: every case's 6A positive control must fire. On 30 November C5, C8 and N5 declined their minimal positives; C5, for example, treats excerpt truncation as result truncation. A case that cannot fire on any realistic positive goes to 6D as a retire candidate.
 - [ ] **6D · Per-case decision (deferred).** After the graded replay and the integrated actor comparison, rank the cases closed with exceptions by measured value. For each, the user chooses one of three: rebuild on the 6B primitives with one more review; keep it default-off with recorded exceptions; or retire it, removing its code and switch. Retiring a case changes the settings catalog, so it needs the user's decision.
 - [ ] **6E · Process lessons review (deferred to the same review point).** Decide which lessons become standing rules:
   - review against the checklist before integration;
