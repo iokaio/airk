@@ -447,14 +447,20 @@ fn cancellation_inside_every_stage_stops_the_resolution() {
 
 // Item 8: the index search runs inside the one admission; a waiter that times out during the
 // search cancels it, and the session's gate slot is released.
-#[tokio::test]
+//
+// The waiter's clock is paused: Tokio does not auto-advance it while the blocking resolution
+// runs, so the deadline passes only when the test advances the clock after the search has
+// signalled that it started. A wall-clock deadline here let a loaded machine time the waiter
+// out before the resolution reached the search, which then never ran.
+#[tokio::test(start_paused = true)]
 async fn a_timeout_during_the_search_releases_the_gate_slot() {
     let tree = worktree();
-    let (started, searching) = std::sync::mpsc::channel();
-    let (done, finished) = std::sync::mpsc::channel();
+    let (started, searching) = tokio::sync::oneshot::channel();
+    let (done, finished) = tokio::sync::oneshot::channel();
     let mut job = job(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow());
     job.search = Box::new(move |_, cancel: &AtomicBool| {
         started.send(()).unwrap();
+        // Bounded only so a broken cancellation fails the test instead of hanging it.
         let until = std::time::Instant::now() + Duration::from_secs(10);
         while !cancel.load(Ordering::Relaxed) && std::time::Instant::now() < until {
             std::thread::yield_now();
@@ -463,19 +469,28 @@ async fn a_timeout_during_the_search_releases_the_gate_slot() {
     });
     let gate = std::sync::Arc::new(generated::Gate::default());
     let deadline = Instant::now() + Duration::from_millis(150);
-    let outcome = generated::run(&gate, "session".into(), deadline, move |cancel| {
-        let prepared = resolve(job, cancel);
-        done.send(prepared.is_none()).unwrap();
-    })
-    .await;
-    assert_eq!(outcome, generated::Run::Late);
-    searching.recv_timeout(Duration::from_secs(10)).unwrap();
-    assert!(finished.recv_timeout(Duration::from_secs(10)).unwrap());
-    let until = Instant::now() + Duration::from_secs(10);
+    let waiter = tokio::spawn({
+        let gate = std::sync::Arc::clone(&gate);
+        async move {
+            generated::run(&gate, "session".into(), deadline, move |cancel| {
+                let prepared = resolve(job, cancel);
+                let _ = done.send(prepared.is_none());
+            })
+            .await
+        }
+    });
+    // A dropped sender means the resolution ended before its search: the scenario did not occur.
+    searching.await.expect("the resolution reached its index search");
+    tokio::time::advance(Duration::from_millis(200)).await;
+    assert_eq!(waiter.await.unwrap(), generated::Run::Late);
+    assert!(finished.await.unwrap(), "a cancelled search delivers nothing");
+    // The slot is held until the blocking worker exits, just after it reports.
+    let until = std::time::Instant::now() + Duration::from_secs(10);
+    let probe = Instant::now() + Duration::from_secs(10);
     loop {
-        match generated::run(&gate, "session".into(), until, |_| 1).await {
+        match generated::run(&gate, "session".into(), probe, |_| 1).await {
             generated::Run::Done(1) => break,
-            generated::Run::Busy if Instant::now() < until => tokio::task::yield_now().await,
+            generated::Run::Busy if std::time::Instant::now() < until => tokio::task::yield_now().await,
             other => panic!("slot not released: {other:?}"),
         }
     }
