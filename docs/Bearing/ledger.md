@@ -2003,3 +2003,4 @@ C2 and C3 are migrated.
 - Held: M3 (C5, Grok2), M7 and M10 (N8/N19, N6) and M15 (N29), which use pre-`35a15166` `Prose`/`Role` calls (Claude2 is adapting them).
 - N41 waits on C4's migration (Codex2, next). Codex4 is doing N18 first.
 - Known gap: N37's verbatim public prompt does not activate, because A14's secret guard drops the clues on "shared-credential" (recorded in A53; the guard is unchanged).
+- **Pattern follow-up (A14):** the verbatim public prompts for N37 and N42 do not activate. Each mentions a credential ("shared-credential", "API key"), and A14's secret guard then drops every clue from the prompt. The guard is unchanged. For the replay grading report: decide whether a mention of a credential, as opposed to a credential value, should drop only the matching span. That is a contract change to A14 and needs a recorded decision; it is not a per-case fix.
