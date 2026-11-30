@@ -15,6 +15,7 @@ mod admission;
 mod budget;
 mod demo;
 mod evidence;
+mod frontmatter;
 mod render;
 #[cfg_attr(not(test), allow(dead_code, reason = "Phase 6C installs the consumers"))]
 mod search;

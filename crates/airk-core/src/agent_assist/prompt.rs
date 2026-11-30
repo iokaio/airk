@@ -6,6 +6,7 @@ use super::{
 };
 use serde::{Deserialize, Serialize};
 
+mod cue;
 mod request;
 use request::RequestView;
 
