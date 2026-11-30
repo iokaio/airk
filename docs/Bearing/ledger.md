@@ -919,3 +919,12 @@ The coordinator checked `README.md:103`. Report: `artifacts/bearing/returns/N40-
 The coordinator checked `server/CHANGELOG.md` monetary-accounting text at 126-128. The keys are in the sealed Grok history. The register marks N12, N13, N29, N35 and C5 ready. Keys still pending: N11, N32, N33 and N40, and later N5 and N18 once their fixtures return.
 
 **Dispatch — keys-grok-4.** Grok, dispatch `ctx_629edeb5787c`. It seals held-out keys for N11, N32, N33 and N40.
+
+**N18-fixture-copilot-1 returned → verified.** munarium documentation entry point.
+
+- **Broken link:** `docs/README.md:5` links `clients/README.md#documentation`. That anchor has never existed (wrong since `84ec4f6`); the correct target is `#guides` (`clients/README.md:305`).
+- **Working alias:** the `compat-t5` anchor id at `server/docs/design/README.md:52`.
+- **Release-root trap:** `README.md:31` points at the v1.4.0 release, while the tree is the unreleased 1.5.0 candidate.
+- **Limitation:** no real file move was found.
+
+The coordinator checked the broken link and the `## Guides` heading. Report: `artifacts/bearing/returns/N18-fixture-copilot-1.report.md` (`552D9E40…`).
