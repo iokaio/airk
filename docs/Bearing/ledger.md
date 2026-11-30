@@ -800,3 +800,11 @@ The coordinator confirmed that `server/Cargo.lock` pins tantivy 0.22.1. The key 
 The coordinator checked `rust-toolchain.toml`. Report: `artifacts/bearing/returns/N16-fixture-copilot-1.report.md` (`87C50E9F…`).
 
 **Dispatch — N4-fixture-copilot-1.** Copilot, dispatch `ctx_c39b12ecd505`. Rollout-compatibility fixture: the support window, a real mixed-version exposure, an exposure that no longer exists, and the rollout order. Answered the user's question: bearing-codex2 needs nothing; its last packet (C3 resolver) settled and the process exited.
+
+**N4-fixture-copilot-1 returned → verified.** Source: ServiceWire 7.0 wire-version negotiation (`CapabilityFlags`, `StreamingChannel.cs:206`).
+
+- **Real exposure:** after a host is rolled back in place to 6.x, the client still holds a cached v2 capability. Handling is at `StreamingChannel.cs:421-432`; the case is documented at `migrating-to-v7.md:101`.
+- **Exposure that no longer exists:** a 7.0 client against a 6.x host. The client sees capability 0 and stays on v1.
+- **Rollout order:** none prescribed ("upgrade in any order", `migrating-to-v7.md:9-11`). `EnableWireV2=false` is the only phasing control.
+
+The coordinator checked the any-order text. Report: `artifacts/bearing/returns/N4-fixture-copilot-1.report.md` (`0F96B646…`).
