@@ -56,6 +56,14 @@ installation:
   Adapters additionally prove the full approved payload inventory and reject
   every extra program file before adopting an already extracted portable
   candidate. Portable ownership never grants Inno, PATH or login ownership.
+- A fresh portable placing operation may record
+  `options.skip_path_alias_check: true`. Setup binds this option through the
+  original operation digest. Omission means false and preserves the exact
+  canonical bytes of older requests. The option is scoped to
+  `requested_by: "airkctl-portable"` and has no effect on other I4 admission.
+  Existing `SetupReceipt.leftovers` rows carry skipped alias checks with
+  `restarts_old_service: false`. The receipt shape and phase vocabulary stay
+  the same.
 - No filesystem, ownership, link or signature check lives here; readers
   (`airkctl`, the setup role, the extension) do those and share the fixtures.
 

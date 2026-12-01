@@ -16,6 +16,12 @@ After native completion and the PATH update, Windows invokes the native `--seal-
 
 Each of the four supported native targets has a separate portable ZIP. Its `runtime/` is the unchanged canonical C7 native candidate, preserving its complete roster. Root README.txt, manual.html and payload-inventory.json explain `airkctl service setup --portable --program <absolute runtime>` and existing service start/status/stop/uninstall. A strict portable manifest binds every packaged file except itself. The original native ZIP remains unchanged. The native CLI verifies the C7 pair, signatures and actual image bytes and passes the bounded inventory to the existing native setup owner. Portable setup does not add PATH, login startup or certificate trust.
 
+A fresh portable setup accepts `--skip-path-alias-check` to record an
+explicit CLI alias probe opt-out in the native setup receipt. Portable setup
+already omits installed alias selection by default. The flag applies only to
+the original operation and cannot be supplied with `--resume`. All existing
+payload, location, upgrade, and recovery checks still apply.
+
 From 1.9.0, portable recovery is `airkctl service setup --resume <absolute retained operation-request.json> --portable`. It uses the original request, roots and ownership; users must not edit its JSON, add location overrides, use a PID as authority or replay private native roles. Recovery preserves the original receipt on an unknown outcome. Native NTFS admission refuses extra alternate streams; wrappers do not implicitly strip streams or unblock files.
 
 All wrappers require both empty native location-problem and blocker lists before preparation/placement. Headless macOS explicitly skips login startup; the service starts once, and startup after a later login remains an explicit supported/manual action. Windows and Linux retain user-level login startup defaults, which do not request OS consent. Optional native startup support is not inferred from a placed app bundle.
