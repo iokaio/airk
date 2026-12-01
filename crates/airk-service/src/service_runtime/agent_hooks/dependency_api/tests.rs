@@ -358,6 +358,68 @@ fn local_imports_can_shadow_the_dependency_in_both_request_modes() {
 }
 
 #[test]
+fn c4_liveness_cfg_dead_use_is_silent() {
+    let source = "#[cfg(any())]\nfn receive() {\n    wire::Response::bounded();\n}\n";
+    assert!(c4_liveness_fact(source, 3, "wire").is_none());
+}
+
+#[test]
+fn c4_liveness_cfg_macro_use_is_silent() {
+    let source = "fn receive() {\n    if cfg!(any()) {\n        wire::Response::bounded();\n    }\n}\n";
+    assert!(c4_liveness_fact(source, 3, "wire").is_none());
+}
+
+#[test]
+fn c4_liveness_raw_module_shadow_refuses_dependency_binding() {
+    let source = "mod r#wire {\n    pub struct Response;\n    impl Response { pub fn bounded() {} }\n}\nfn receive() {\n    wire::Response::bounded();\n}\n";
+    assert!(c4_liveness_fact(source, 6, "wire").is_none());
+}
+
+#[test]
+fn c4_liveness_destructured_receiver_refuses_dependency_binding() {
+    let source = "fn receive(response: wire::Response) {\n    let (response,) = (LocalShim,);\n    response.chunk();\n}\n";
+    assert!(c4_liveness_fact(source, 3, "chunk").is_none());
+}
+
+#[test]
+fn c4_liveness_reassigned_receiver_refuses_dependency_binding() {
+    for assignment in ["response = LocalShim;", "(response,) = (LocalShim,);"] {
+        let source = format!("fn receive(mut response: wire::Response) {{\n    {assignment}\n    response.chunk();\n}}\n");
+        assert!(c4_liveness_fact(&source, 3, "chunk").is_none(), "{assignment}");
+    }
+}
+
+#[test]
+fn c4_liveness_generic_parameter_refuses_dependency_binding() {
+    let source = "fn receive<wire: Trait>() {\n    wire::Response::bounded();\n}\n";
+    assert!(c4_liveness_fact(source, 2, "wire").is_none());
+}
+
+#[test]
+fn c4_liveness_live_use_still_supplies_the_consumer() {
+    let source = "fn receive() {\n    wire::Response::bounded();\n}\n";
+    let fact = c4_liveness_fact(source, 2, "wire").unwrap();
+    assert!(fact.contains("In-crate use apps/reader/src/handler.rs:2: bounded."));
+}
+
+fn c4_liveness_fact(source: &str, at: u32, selector: &str) -> Option<String> {
+    let dir = tempfile::tempdir().unwrap();
+    tree(dir.path());
+    put(dir.path(), TARGET, source);
+    let request = Request { selector, package: Some("reader"), file: Some("handler.rs") };
+    prepare(
+        dir.path(),
+        &[observed(TARGET, source, at)],
+        &request,
+        &[],
+        &[],
+        &scan(&AtomicBool::new(false)),
+        wording(),
+    )
+    .map(VerifiedFact::into_text)
+}
+
+#[test]
 fn a_hidden_gap_never_joins_one_use_site() {
     let cancel = AtomicBool::new(false);
     let sites = |source: &str| {

@@ -325,6 +325,15 @@ struct Site {
     derived: bool,
 }
 
+fn unconditional_tokens<'a>(source: &'a str, scan: &ScanBudget<'_>) -> Option<Vec<syntax::Token<'a>>> {
+    // The consumer path can be resolved from a diagnostic without a use site.
+    // Do not let that fallback deliver a fact for a conditional read.
+    if !syntax::rust_conditional_ranges(source, scan)?.is_empty() {
+        return None;
+    }
+    syntax::lex_live(source, scan)
+}
+
 fn use_sites(
     files: &mut Evidence<'_>,
     main: &str,
@@ -368,7 +377,7 @@ fn use_sites(
             && let Some(text) = files.load(path).ok()?
         {
             scan.charge_bytes(text.len()).ok()?;
-            let tokens = syntax::lex_live(&text, scan)?;
+            let tokens = unconditional_tokens(&text, scan)?;
             if let Some(uses) = rust_uses::uses(&tokens, &alias, scan) {
                 for site in uses.into_iter().take(2) {
                     add(path, site);
@@ -406,7 +415,7 @@ fn prepare(
     let rust = files.load(path).ok()??;
     scan.charge_bytes(rust.len()).ok()?;
     let lines = generated::observed_lines(&rust, &observed)?;
-    let tokens = syntax::lex_live(&rust, scan)?;
+    let tokens = unconditional_tokens(&rust, scan)?;
     let consumer = manifest(&mut files, parent(path), scan)??;
     let name = &consumer.value.package.as_ref()?.name;
     if !atom(name) || request.package.is_some_and(|selected| selected != name) {

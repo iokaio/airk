@@ -110,7 +110,12 @@ fn parameters<'a>(tokens: &[Token<'a>], start: usize, alias: &str, bindings: &mu
     }
 }
 
-fn local<'a>(tokens: &[Token<'a>], start: usize, alias: &str, bindings: &mut Bindings<'a>) {
+fn local<'a>(
+    tokens: &[Token<'a>],
+    start: usize,
+    alias: &str,
+    bindings: &mut Bindings<'a>,
+) -> Option<()> {
     let mut variable = start + 1;
     if tokens
         .get(variable)
@@ -118,11 +123,10 @@ fn local<'a>(tokens: &[Token<'a>], start: usize, alias: &str, bindings: &mut Bin
     {
         variable += 1;
     }
-    let Some([name, marker]) = tokens.get(variable..variable + 2) else {
-        return;
-    };
-    if !word(name) {
-        return;
+    let [name, marker] = tokens.get(variable..variable + 2)? else { return None };
+    // A non-simple pattern can replace the receiver without preserving its origin.
+    if !word(name) || !matches!(marker.text, ":" | "=" | ";") {
+        return None;
     }
     let scope = tokens[start].parent;
     let origin = match marker.text {
@@ -143,12 +147,33 @@ fn local<'a>(tokens: &[Token<'a>], start: usize, alias: &str, bindings: &mut Bin
         _ => Origin::Unknown,
     };
     bindings.insert((scope, name.text), origin);
+    Some(())
 }
 
 fn word_shadow(tokens: &[Token<'_>], alias: &str, scan: &ScanBudget<'_>) -> Option<bool> {
     for item in scan.iter(tokens.iter().enumerate()) {
         let (i, token) = item.ok()?;
-        if token.opaque || token.kind != Kind::Word {
+        if matches!(token.text, ")" | "]" | "}")
+            && !tokens[token.close].opaque
+            && tokens.get(i + 1).is_some_and(|next| next.text == "=" && !next.opaque)
+        {
+            // A destructuring assignment can change more than one receiver.
+            return Some(true);
+        }
+        if token.opaque {
+            continue;
+        }
+        // The lexer normalizes the spelling and keeps the raw origin.
+        if token.kind == Kind::Word && token.raw.starts_with("r#") {
+            return Some(true);
+        }
+        if matches!(token.text, "<" | ",")
+            && tokens.get(i + 1).is_some_and(|next| next.text == alias)
+            && tokens.get(i + 2).is_some_and(|next| matches!(next.text, ":" | "=" | ">" | ","))
+        {
+            return Some(true);
+        }
+        if token.kind != Kind::Word {
             continue;
         }
         if matches!(
@@ -192,8 +217,14 @@ pub(super) fn uses<'a>(
         }
         match token.text {
             "fn" => parameters(tokens, i, alias, &mut bindings),
-            "let" => local(tokens, i, alias, &mut bindings),
+            "let" => local(tokens, i, alias, &mut bindings)?,
             _ => (),
+        }
+        if tokens.get(i + 1).is_some_and(|next| next.text == "=")
+            && i > 0
+            && !matches!(tokens[i - 1].text, "let" | "mut" | "." | "::")
+        {
+            bindings.insert((token.parent, token.text), Origin::Unknown);
         }
         if token.text == alias
             && (i == 0 || !matches!(tokens[i - 1].text, "::" | "." | "fn"))
