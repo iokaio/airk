@@ -2374,3 +2374,13 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
 - **Antigravity reviewers restarted** (user asked why Antigravity was not reviewing; the coordinator had released both seats at the study's agent reset and did not bring them back). Two Antigravity seats (`bearing-ag-review-1`, `-2`; packet `antigravity-widen-review-1.md`) run adversarial probes through the real hook path, in addition to the two Codex reviewers. Seat 1 covers widen-2 and widen-1. Seat 2 covers the shared intent and evidence layers, widen-4 and widen-5. Neither may read the sealed tasks or the measurer's runtime folders.
 - **Grok reviewer added** (user: 'Grok could do some of it too'). Seat `bearing-grok-review` (grok-4.6) runs the Antigravity adversarial packet. It is excluded from the cases whose keys it sealed: N3, N7, N17, N19, N25, N29, N30, N34, N35, C1, C10. It owns N37, N26 and N4 when widen-6 and widen-3 report, and gives a second probe pass on C2, N24, C4, N42, N10 and N39.
 - **Coverage, widen-4** (measurer, replay at `db101875`): S1 exposed **2 of 34** tasks with 5 Bearing additions (demoCheckpoints 4, on a task not designed for it; termDefinitions 1). S0 0. Budget refusals: S1 170, S0 155. widen-2 measured 1 of 34. Still far below the decision gate of half the tasks. The decline-reason analysis is pending.
+- **Decline-reason analysis** (measurer, on the widen-2 stack; one designed case per task, plus a second case for F3 and F4; no task text). For every designed pair, the recorded actor did read or search relevant evidence (34 of 34), so **the tasks are not the problem**. Decline stages:
+
+  | Stage | Pairs |
+  |---|---:|
+  | H: the designed case's switch is off in S1 | 18 |
+  | I: intent not recognized | 13 |
+  | V: evidence verification failed | 2 (D2/N29, D3/N30) |
+  | A: fact added | 1 (C5/N19) |
+
+  **Coordinator finding:** the 18 H pairs target cases excluded from S1 at the freeze: the 6D deferrals, the liveness switch-offs and the never-landed cases. The 34-task book was written for the full case set and was not re-checked against the 22-switch profile. That was a freeze error. With every I and V pair fixed, coverage would still be at most 16 of 34, below the gate. Reaching the gate needs some of the excluded cases fixed and enabled.
