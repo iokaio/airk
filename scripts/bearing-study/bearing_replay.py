@@ -216,6 +216,15 @@ def private_settings(control: Path):
         lock.unlink()
 
 
+def summarize(reports: dict, arm: str) -> dict:
+    measured = [task[arm] for task in reports.values() if not task[arm].get("unavailable")]
+    return {"tasks": len(reports), "measured_tasks": len(measured),
+            "unavailable_tasks": len(reports) - len(measured),
+            "exposed_tasks": sum(result["bearing"] > 0 for result in measured),
+            "bearing": sum(result["bearing"] for result in measured),
+            "cases": {key: sum(result["cases"][key] for result in measured) for key in SWITCHES}}
+
+
 def run(args: argparse.Namespace) -> dict:
     control = args.private_control.resolve(strict=True)
     cli = args.airkctl.resolve(strict=True)
@@ -261,13 +270,9 @@ def run(args: argparse.Namespace) -> dict:
                     reports[task.task_id][arm] = replay(task, cli, control, arm, pinned[arm], rules)
                 except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError) as error:
                     message = str(error) if isinstance(error, ReplayError) else "invalid private hook response or process failure"
-                    raise ReplayError(f"{task.task_id} {arm}: {message}") from None
-    totals = {
-        arm: {"tasks": len(tasks), "exposed_tasks": sum(result[arm]["bearing"] > 0 for result in reports.values()),
-              "bearing": sum(result[arm]["bearing"] for result in reports.values()),
-              "cases": {key: sum(result[arm]["cases"][key] for result in reports.values()) for key in SWITCHES}}
-        for arm in PROFILES
-    }
+                    print(f"Replay unavailable for {task.task_id} {arm}: {message}", file=sys.stderr)
+                    reports[task.task_id][arm] = {"unavailable": 1}
+    totals = {arm: summarize(reports, arm) for arm in PROFILES}
     return {"schema": "airk.bearing.replay/1", "tasks": reports, "totals": totals}
 
 
@@ -281,13 +286,13 @@ def main() -> int:
         with args.output.open("x", encoding="utf-8", newline="\n") as output:
             json.dump(report, output, indent=2, sort_keys=True)
             output.write("\n")
+        return int(any(arm["unavailable_tasks"] for arm in report["totals"].values()))
     except ReplayError as error:
         print(f"Replay refused: {error}", file=sys.stderr)
         return 1
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
         print("Replay refused: private input format, scope, or runtime verification failed", file=sys.stderr)
         return 1
-    return 0
 
 
 if __name__ == "__main__":

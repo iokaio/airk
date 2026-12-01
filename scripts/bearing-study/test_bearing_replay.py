@@ -112,6 +112,17 @@ class BearingReplayTests(unittest.TestCase):
         self.assertEqual(sorted(replay.read_json(replay.S1_SWITCHES)), replay.SWITCHES)
         self.assertEqual(len(set(replay.CASE_SWITCH.values())), len(replay.CASE_SWITCH))
 
+    def test_unavailable_sessions_do_not_join_the_measured_denominator(self):
+        cases = dict.fromkeys(replay.SWITCHES, 0)
+        cases["hooks.facts.termDefinitions"] = 1
+        report = replay.summarize({
+            "A1": {"S1": {"bearing": 1, "cases": cases}},
+            "A2": {"S1": {"unavailable": 1}},
+        }, "S1")
+        self.assertEqual((report["tasks"], report["measured_tasks"], report["unavailable_tasks"]), (2, 1, 1))
+        self.assertEqual(report["exposed_tasks"], 1)
+        self.assertEqual(report["cases"]["hooks.facts.termDefinitions"], 1)
+
 
 if __name__ == "__main__":
     unittest.main()

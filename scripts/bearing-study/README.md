@@ -80,13 +80,22 @@ The tool submits every recorded hook invocation in source order, including
 ordinary hooks, through `airkctl hook claude-code`. It preserves the prompt
 and session budget boundaries. The native service allocates both the budget
 ordinary context consumed and the budget available to Bearing. `budget_spent`
-counts measure these refusals. Replay runs serially, placing PreToolUse at the
+counts measure these refusals. A task with a failed or incomplete replay is
+marked unavailable, outside the measured denominator. The command writes the
+remaining counts and exits with status 1 when any task is unavailable.
+Replay runs serially, placing PreToolUse at the
 recorded tool request and successful PostToolUse at the recorded result. It
 checks those counts against the original native session receipt. Parallel
 live arrival timing can differ. Replay executes only hooks and uses the
 already retained source files. It exercises no actor, judge, tool command
 or edit. Treat the report as exposure on recorded actions, while a new actor
 study measures how the actions and outcomes change with exposure.
+
+Keep the number of indexes per control root fixed when comparing candidates.
+The prompt detector probe has a native deadline and large catalogs can consume
+it before the detectors are returned. For a small-catalog experiment, use
+disjoint index maps in separate private controls and combine counts by task.
+Record the catalog layout with the experiment.
 
 ## Tests
 
