@@ -2459,3 +2459,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   - the base check (Clippy, scoped tests, UI, native) is running.
 
   **History finding:** feat/bearing was pushed to origin at `f4a9b81c` (by the user) before the squash. The private munarium path and phrase are therefore already in pushed history (commit `1500caaf`; generalized in `73e6dc6d`). Removing them now needs a history rewrite and force push, which needs the user's explicit approval.
+- **Orca restart during phase 0.** The base check was interrupted during Clippy and has been restarted; no agent work was lost (all seats had been released, and Fable's last dispatch had completed). Packets for phases 1, 2, the phase 4 capture and the Grok audit are prepared (`rp-*.md`). They launch when the base check passes.
