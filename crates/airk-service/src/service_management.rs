@@ -1132,6 +1132,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::AgentHookCapabilities {}
         | ControlMethod::AgentHookPromptContext { .. }
         | ControlMethod::AgentHook { .. }
+        | ControlMethod::AgentHookReceipt { .. }
         | ControlMethod::AgentSessions { .. }
         | ControlMethod::AgentSettings { .. }
         | ControlMethod::AgentSettingsApply { .. }

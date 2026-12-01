@@ -70,6 +70,26 @@ pub fn discover() -> Discovery {
     }
 }
 
+/// Resolve receipt compatibility from the verified installed executable pair.
+pub(crate) fn hook_receipt_service(
+    verified: &Verified,
+    control: &Path,
+    executable: &Path,
+    version: &str,
+) -> Option<airk_core::identity::Sha256Digest> {
+    if !cfg!(windows)
+        || verified.record.version != version
+        || executable.canonicalize().ok()? != verified.airkctl.canonicalize().ok()?
+        || control.canonicalize().ok()?
+            != Path::new(&verified.record.locations.state)
+                .canonicalize()
+                .ok()?
+    {
+        return None;
+    }
+    Some(verified.record.executables.airk.sha256)
+}
+
 #[cfg(any(test, feature = "test-support"))]
 type FixtureDiscovery = Box<dyn FnMut() -> Discovery>;
 #[cfg(any(test, feature = "test-support"))]

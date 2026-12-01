@@ -1,13 +1,15 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Negotiate a switch-aware prompt without sending prompt text in the probe.
 
-use super::command_result::{HOOK_BUDGET, PROBE_BUDGET, request_hook};
+use super::command_result::{HOOK_BUDGET, request_hook};
 use airk_core::{
     agent_assist::hook::{HookEvent, HookEventKind, HookReply, PreparedPrompt, prepare_prompt},
     service::{ControlMethod, ControlResponse},
 };
-use std::path::Path;
+use std::{path::Path, time::Duration};
 use tokio::time::Instant;
+
+const PROBE_BUDGET: Duration = Duration::from_millis(50);
 
 pub(super) fn request(
     control: &Path,
@@ -32,10 +34,10 @@ fn request_with_runtime(
     let deadline = Instant::now() + HOOK_BUDGET;
     let prepared = prepare_prompt(prompt);
     if !prepared.has_candidates() {
-        return request_hook(control, event, version);
+        return request_hook(control, event, version, None);
     }
     let Ok(runtime) = build_runtime() else {
-        return request_hook(control, event, version);
+        return request_hook(control, event, version, None);
     };
     match runtime.block_on(request_before(control, event, version, prepared, deadline))? {
         ControlResponse::AgentHook { reply } => Some(reply),

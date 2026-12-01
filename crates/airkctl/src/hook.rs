@@ -378,13 +378,37 @@ pub(crate) fn run(
         return 0;
     };
     neutral.profile = profile_from_env();
+    let installation = if control.is_none() || neutral.command_result.is_some() {
+        match crate::install::discover() {
+            crate::install::Discovery::Verified(verified) => Some(verified),
+            _ => None,
+        }
+    } else {
+        None
+    };
+    let control = control.or_else(|| {
+        installation
+            .as_ref()
+            .map(|verified| std::path::PathBuf::from(&verified.record.locations.state))
+    });
     let Some(control) = control else { return 0 };
     let reply = if matches!(neutral.event, HookEventKind::UserPromptSubmit { .. })
         && let Some(prompt) = input.get("prompt").and_then(Value::as_str)
     {
         prompt_context::request(&control, neutral, version, prompt)
     } else {
-        command_result::request_hook(&control, neutral, version)
+        let receipt_service = installation
+            .as_deref()
+            .filter(|_| neutral.command_result.is_some())
+            .and_then(|verified| {
+                crate::install::hook_receipt_service(
+                    verified,
+                    &control,
+                    &std::env::current_exe().ok()?,
+                    version,
+                )
+            });
+        command_result::request_hook(&control, neutral, version, receipt_service)
     };
     let Some(reply) = reply else { return 0 };
     if let Some(output) = render(client, event, &input, &reply) {

@@ -544,6 +544,30 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     }
                 }
             }
+            ControlMethod::AgentHookReceipt {
+                service_sha256,
+                mut event,
+            } => {
+                if service_sha256.to_string() != state.executable_sha256 {
+                    ControlResponse::Failure {
+                        code: "agent_hook_service_image_changed".into(),
+                    }
+                } else if !cfg!(windows)
+                    || event.client != airk_core::agent_assist::hook::HookClient::ClaudeCode
+                    || event.command_result.is_none()
+                {
+                    ControlResponse::Failure {
+                        code: "agent_hook_receipt_unsupported".into(),
+                    }
+                } else {
+                    if !agent_hooks::command_receipts_enabled() {
+                        event.command_result = None;
+                    }
+                    ControlResponse::AgentHook {
+                        reply: agent_hooks::event(&state, event).await,
+                    }
+                }
+            }
             mut method => {
                 if request.expected_instance.is_none()
                     && let ControlMethod::AgentHook { event } = &mut method
@@ -1309,6 +1333,9 @@ fn canonical_control(
             // Client hook events (agent_assist decision A4): answered in the service, never failed.
             ControlMethod::AgentHook { event } => ControlResponse::AgentHook {
                 reply: agent_hooks::event(&state, event).await,
+            },
+            ControlMethod::AgentHookReceipt { .. } => ControlResponse::Failure {
+                code: "console_method_not_reviewed".into(),
             },
             ControlMethod::AgentSessions {
                 clear,

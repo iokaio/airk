@@ -3351,19 +3351,10 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
         }
         Command::Hook { client, event } => {
             // Silent by design: a hook prints only the client's output, or nothing.
-            let control = selection
-                .control
-                .clone()
-                .or_else(|| match crate::install::discover() {
-                    crate::install::Discovery::Verified(verified) => {
-                        Some(PathBuf::from(&verified.record.locations.state))
-                    }
-                    _ => None,
-                });
             crate::hook::run(
                 &client,
                 event.as_deref(),
-                control,
+                selection.control,
                 VERSION,
                 cx.io.stdin,
                 cx.io.stdout,

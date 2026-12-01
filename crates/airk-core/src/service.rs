@@ -601,6 +601,11 @@ pub enum ControlMethod {
     AgentHook {
         event: crate::agent_assist::hook::HookEvent,
     },
+    /// One hook with a receipt from an adapter bound to the verified installed service image.
+    AgentHookReceipt {
+        service_sha256: Sha256Digest,
+        event: crate::agent_assist::hook::HookEvent,
+    },
     /// `airkctl agents sessions`: the tracked client sessions, after clearing one session
     /// (`client` and `session`) or, with `clear` and neither, every session.
     AgentSessions {
@@ -772,6 +777,7 @@ impl ControlMethod {
             | Self::AgentHookCapabilities {}
             | Self::AgentHookPromptContext { .. }
             | Self::AgentHook { .. }
+            | Self::AgentHookReceipt { .. }
             | Self::AgentSessions { .. }
             | Self::AgentSettings { .. }
             | Self::AgentSettingsApply { .. } => {
@@ -1748,7 +1754,7 @@ pub enum ControlResponse {
         instance: Incarnation,
         detectors: Vec<crate::agent_assist::hook::PromptDetector>,
     },
-    /// The answer to [`ControlMethod::AgentHook`].
+    /// The answer to [`ControlMethod::AgentHook`] or [`ControlMethod::AgentHookReceipt`].
     AgentHook {
         reply: crate::agent_assist::hook::HookReply,
     },

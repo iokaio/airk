@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Windows Claude Code's bounded Bash result and its opt-in I1 exchange.
+//! Windows Claude Code's bounded Bash result and its installed I1 exchange.
 use airk_core::agent_assist::{
     hook::{HookClient, HookEvent, HookReply},
     receipt::{
@@ -7,8 +7,8 @@ use airk_core::agent_assist::{
         parse_cargo_hook_capture,
     },
 };
-use airk_core::identity::Incarnation;
-use airk_core::service::{ControlMethod, ControlRequest, ControlResponse, PROTOCOL_VERSION};
+use airk_core::identity::Sha256Digest;
+use airk_core::service::{ControlMethod, ControlResponse};
 use serde_json::Value;
 use std::{path::Path, time::Duration};
 use tokio::time::Instant;
@@ -16,7 +16,6 @@ use tokio::time::Instant;
 #[cfg(test)]
 mod tests;
 
-pub(super) const PROBE_BUDGET: Duration = Duration::from_millis(50);
 pub(super) const HOOK_BUDGET: Duration = Duration::from_secs(5);
 const MAX_COMMAND_BYTES: usize = 4_096;
 
@@ -124,15 +123,27 @@ fn plain_cargo_test(command: &str) -> Option<Vec<&str>> {
     matches!(argv.as_slice(), ["cargo" | "cargo.exe", "test", ..]).then_some(argv)
 }
 
-pub(super) fn request_hook(control: &Path, event: HookEvent, version: &str) -> Option<HookReply> {
-    let reply = if event.command_result.is_some() {
+pub(super) fn request_hook(
+    control: &Path,
+    mut event: HookEvent,
+    version: &str,
+    receipt_service: Option<Sha256Digest>,
+) -> Option<HookReply> {
+    let reply = if let Some(service_sha256) = receipt_service {
         let deadline = Instant::now() + HOOK_BUDGET;
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .ok()?;
-        runtime.block_on(request_with_capability(control, event, version, deadline))
+        runtime.block_on(request_receipt(
+            control,
+            event,
+            version,
+            service_sha256,
+            deadline,
+        ))
     } else {
+        event.command_result = None;
         crate::service::request(control, ControlMethod::AgentHook { event }, version).ok()
     };
     match reply? {
@@ -141,76 +152,20 @@ pub(super) fn request_hook(control: &Path, event: HookEvent, version: &str) -> O
     }
 }
 
-/// The extension and any permitted fallback share the original deadline.
-pub(super) async fn request_with_capability(
+/// A failed reply is ambiguous about admission. Send the original event once.
+async fn request_receipt(
     control: &Path,
     event: HookEvent,
     version: &str,
+    service_sha256: Sha256Digest,
     deadline: Instant,
 ) -> Option<ControlResponse> {
-    request_with_probe(control, event, version, deadline, async |probe_deadline| {
-        let response = airk_ipc::control::request_once_before(
-            control,
-            ControlMethod::AgentHookCapabilities {},
-            version,
-            None,
-            probe_deadline,
-        )
-        .await;
-        match response {
-            Ok(ControlResponse::AgentHookCapabilities {
-                instance,
-                command_result: true,
-            }) => Some((instance, Instant::now())),
-            _ => None,
-        }
-    })
-    .await
-}
-
-/// Negotiate the fence using the probe's observed completion time.
-async fn request_with_probe(
-    control: &Path,
-    mut event: HookEvent,
-    version: &str,
-    deadline: Instant,
-    probe: impl AsyncFnOnce(Instant) -> Option<(Incarnation, Instant)>,
-) -> Option<ControlResponse> {
-    let extension = event.command_result.take()?;
-    let probe_deadline = deadline.min(Instant::now() + PROBE_BUDGET);
-    if let Some((instance, observed_at)) = probe(probe_deadline).await
-        && observed_at < probe_deadline
-    {
-        let mut extended = event.clone();
-        extended.command_result = Some(extension);
-        let request = ControlRequest {
-            protocol: PROTOCOL_VERSION,
-            expected_instance: Some(instance),
-            method: ControlMethod::AgentHook { event: extended },
-        };
-        if serde_json::to_vec(&request)
-            .is_ok_and(|bytes| bytes.len() <= request.method.request_frame_budget())
-        {
-            let response = airk_ipc::control::request_once_before(
-                control,
-                request.method,
-                version,
-                request.expected_instance,
-                deadline,
-            )
-            .await;
-            // A disconnected or timed-out send can have been admitted. Replay
-            // only the service's exact, typed pre-admission fence refusal.
-            match response {
-                Ok(ControlResponse::Failure { code }) if code == "service_instance_changed" => {}
-                other => return other.ok(),
-            }
-        }
-    }
-
     airk_ipc::control::request_once_before(
         control,
-        ControlMethod::AgentHook { event },
+        ControlMethod::AgentHookReceipt {
+            service_sha256,
+            event,
+        },
         version,
         None,
         deadline,

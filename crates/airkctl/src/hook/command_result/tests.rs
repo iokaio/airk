@@ -4,7 +4,6 @@ use airk_core::agent_assist::{
     hook::{HOOK_SCHEMA, HookEventKind, HookReason, ToolKind},
     receipt::{CommandResultObservation, Completion, Coverage, IgnoreMode, Selection, TestOutcome},
 };
-use airk_core::identity::Incarnation;
 use airk_ipc::endpoint::{Listener, Stream, endpoint, prepare_root, read_message, write_message};
 use serde_json::json;
 
@@ -301,43 +300,44 @@ fn assert_ordinary(request: &Value) {
 }
 
 #[tokio::test]
-async fn hook_adapter_old_service_disconnect_gets_one_ordinary_request() -> anyhow::Result<()> {
+async fn hook_adapter_without_verified_pair_sends_one_ordinary_request() -> anyhow::Result<()> {
     let (_temporary, root, mut listener) = test_endpoint()?;
     let serve = async {
-        let (probe, request) = receive(&mut listener).await?;
-        assert_eq!(request["method"], json!({"agent_hook_capabilities":{}}));
-        assert!(request.get("expected_instance").is_none());
-        drop(probe);
         let (mut stream, request) = receive(&mut listener).await?;
         assert_ordinary(&request);
         write_message(&mut stream, &ordinary_reply(), TEST_WAIT).await?;
         Ok::<_, anyhow::Error>(())
     };
+    let call =
+        tokio::task::spawn_blocking(move || request_hook(&root, eligible_event(), VERSION, None));
+    let (reply, served) = tokio::join!(call, serve);
+    served?;
+    assert!(reply?.is_some());
+    Ok(())
+}
+
+#[tokio::test]
+async fn delayed_service_receives_the_original_receipt_on_the_first_request() -> anyhow::Result<()>
+{
+    let (_temporary, root, mut listener) = test_endpoint()?;
     let mut event = eligible_event();
     event.command_result = extract(HookClient::ClaudeCode, &failure_result(), true);
-    let call = request_with_capability(&root, event, VERSION, Instant::now() + TEST_WAIT);
-    let (reply, served) = tokio::join!(call, serve);
-    served?;
-    assert!(matches!(reply, Some(ControlResponse::AgentHook { .. })));
-    Ok(())
-}
-
-#[tokio::test]
-async fn hook_adapter_probe_reply_at_deadline_gets_one_ordinary_request() -> anyhow::Result<()> {
-    let (_temporary, root, mut listener) = test_endpoint()?;
+    let service = Sha256Digest::from_bytes([8; 32]);
+    let expected = serde_json::to_value(&event)?;
     let serve = async {
         let (mut stream, request) = receive(&mut listener).await?;
-        assert_ordinary(&request);
+        assert!(request.get("expected_instance").is_none());
+        assert_eq!(
+            request["method"],
+            json!({"agent_hook_receipt": {
+                "service_sha256": service, "event": expected,
+            }})
+        );
+        tokio::time::sleep(Duration::from_millis(150)).await;
         write_message(&mut stream, &ordinary_reply(), TEST_WAIT).await?;
         Ok::<_, anyhow::Error>(())
     };
-    let call = request_with_probe(
-        &root,
-        eligible_event(),
-        VERSION,
-        Instant::now() + TEST_WAIT,
-        async |cutoff| Some((Incarnation::from_bytes([8; 16]), cutoff)),
-    );
+    let call = request_receipt(&root, event, VERSION, service, Instant::now() + TEST_WAIT);
     let (reply, served) = tokio::join!(call, serve);
     served?;
     assert!(matches!(reply, Some(ControlResponse::AgentHook { .. })));
@@ -345,55 +345,45 @@ async fn hook_adapter_probe_reply_at_deadline_gets_one_ordinary_request() -> any
 }
 
 #[tokio::test]
-async fn hook_adapter_instance_refusal_retries_but_uncertain_send_does_not() -> anyhow::Result<()> {
-    for definite_refusal in [true, false] {
+async fn hook_adapter_never_resends_a_receipt_event_after_failure() -> anyhow::Result<()> {
+    for refusal in [
+        None,
+        Some("agent_hook_service_image_changed"),
+        Some("service_instance_changed"),
+    ] {
         let (_temporary, root, mut listener) = test_endpoint()?;
-        let instance = Incarnation::from_bytes([8; 16]);
+        let service = Sha256Digest::from_bytes([8; 32]);
         let (finished, completion) = tokio::sync::oneshot::channel();
         let serve = async {
             let (mut stream, request) = receive(&mut listener).await?;
-            assert_eq!(
-                request["expected_instance"],
-                serde_json::to_value(instance)?
-            );
-            let extension = &request["method"]["agent_hook"]["event"]["command_result"];
+            let extension = &request["method"]["agent_hook_receipt"]["event"]["command_result"];
             assert_eq!(extension["termination"], json!({"kind":"unknown"}));
-            // Respawned service refuses before admission; a lost reply does
-            // not prove that, so only the former may cause another call.
-            if definite_refusal {
+            if let Some(code) = refusal {
                 write_message(
                     &mut stream,
-                    &ControlResponse::Failure {
-                        code: "service_instance_changed".into(),
-                    },
+                    &ControlResponse::Failure { code: code.into() },
                     TEST_WAIT,
                 )
                 .await?;
             }
             drop(stream);
-            if definite_refusal {
-                let (mut stream, request) = receive(&mut listener).await?;
-                assert_ordinary(&request);
-                write_message(&mut stream, &ordinary_reply(), TEST_WAIT).await?;
-            } else {
-                tokio::select! {
-                    biased;
-                    second = listener.accept() => {
-                        second?;
-                        anyhow::bail!("an uncertain extended send must not produce a second hook");
-                    }
-                    done = completion => done?,
+            tokio::select! {
+                biased;
+                second = listener.accept() => {
+                    second?;
+                    anyhow::bail!("a failed receipt exchange must not produce a second hook");
                 }
+                done = completion => done?,
             }
             Ok::<_, anyhow::Error>(())
         };
         let call = async {
-            let reply = request_with_probe(
+            let reply = request_receipt(
                 &root,
                 eligible_event(),
                 VERSION,
+                service,
                 Instant::now() + TEST_WAIT,
-                async |cutoff| Some((instance, cutoff - Duration::from_millis(1))),
             )
             .await;
             let _ = finished.send(());
@@ -401,10 +391,11 @@ async fn hook_adapter_instance_refusal_retries_but_uncertain_send_does_not() -> 
         };
         let (reply, served) = tokio::join!(call, serve);
         served?;
-        if definite_refusal {
-            assert!(matches!(reply, Some(ControlResponse::AgentHook { .. })));
-        } else {
-            assert!(reply.is_none());
+        match refusal {
+            Some(expected) => assert!(
+                matches!(reply, Some(ControlResponse::Failure { code }) if code == expected)
+            ),
+            None => assert!(reply.is_none()),
         }
     }
     Ok(())

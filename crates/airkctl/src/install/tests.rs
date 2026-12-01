@@ -227,6 +227,35 @@ fn installed_claude_registrar_writes_the_verified_absolute_adapter_path() {
     }
 }
 
+#[cfg(windows)]
+#[test]
+fn receipt_route_requires_the_verified_adapter_version_and_control_root() {
+    let installed = fixture(windows_signing());
+    let Discovery::Verified(verified) = read(&installed.pointer, accept) else {
+        panic!("expected a verified installation");
+    };
+    let control = Path::new(&verified.record.locations.state);
+    airk_ipc::endpoint::prepare_root(control).unwrap();
+    let version = &verified.record.version;
+    let executable = &verified.airkctl;
+    assert_eq!(
+        hook_receipt_service(&verified, control, executable, version),
+        Some(verified.record.executables.airk.sha256)
+    );
+    assert_eq!(
+        hook_receipt_service(&verified, control, executable, "0.0.0"),
+        None
+    );
+    assert_eq!(
+        hook_receipt_service(&verified, control, &verified.airk, version),
+        None
+    );
+    assert_eq!(
+        hook_receipt_service(&verified, &installed.program, executable, version),
+        None
+    );
+}
+
 #[test]
 fn unsigned_images_are_refused_and_linux_rests_on_the_digest() {
     // The fixture images are not signed: a record naming the C10 Windows

@@ -1443,7 +1443,7 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
         },
         settings::{SettingChange, SettingsApply},
     };
-    use airk_core::identity::Incarnation;
+    use airk_core::identity::{Incarnation, Sha256Digest};
 
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
@@ -1461,6 +1461,10 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     };
     let (instance, enabled) = caps()?;
     assert!(!enabled);
+    let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
+        anyhow::bail!("missing service health reply");
+    };
+    let service_sha256: Sha256Digest = observation.executable_sha256.parse()?;
 
     let capture = |id, stdout| {
         let versions = ToolVersions { cargo: "1.98.0".into(), rust: "1.98.0".into(), harness: "1.98.0".into() };
@@ -1499,8 +1503,32 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     };
     const ZERO: &str = "\nrunning 0 tests\n\ntest result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n";
     const GOOD: &str = "\nrunning 1 test\ntest tests::reopens ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n";
+    let paired = |sha, session: &str, working_dir: &str| {
+        let ControlMethod::AgentHook { mut event } = event(working_dir, other()) else {
+            unreachable!()
+        };
+        event.session = session.into();
+        event.command_result = Some(capture(session, ZERO));
+        ControlMethod::AgentHookReceipt {
+            service_sha256: sha,
+            event,
+        }
+    };
     assert!(send("disabled", prompt(), None, false)?.add.is_none());
     assert!(send("disabled", other(), Some(capture("disabled", ZERO)), true)?.add.is_none());
+    let disabled = paired(service_sha256, "paired-disabled", &cwd);
+    assert_eq!(
+        disabled.metadata_relay_refusal(),
+        Some("console_method_not_reviewed")
+    );
+    let disabled = service.request(disabled);
+    if cfg!(windows) {
+        assert!(reply(disabled)?.add.is_none());
+    } else {
+        assert!(
+            matches!(disabled, ControlResponse::Failure { code } if code == "agent_hook_receipt_unsupported")
+        );
+    }
 
     let ControlResponse::AgentSettings { document } =
         service.request(ControlMethod::AgentSettings { section: String::new() })
@@ -1525,13 +1553,35 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     assert_eq!(send("zero", prompt(), None, false)?.reason, HookReason::Observed);
     assert_eq!(send("zero", other(), None, false)?.reason, HookReason::NothingToAdd);
     assert!(send("zero", other(), Some(capture("unfenced", ZERO)), false)?.add.is_none());
-    let receipt = send("zero", other(), Some(capture("zero", ZERO)), true)?
-        .add.context("a fenced zero receipt")?;
+    let legacy_reply = send("zero", other(), Some(capture("zero", ZERO)), true)?;
+    let receipt = legacy_reply.add.as_ref().context("a fenced zero receipt")?;
     assert!(receipt.contains("0 selected, 0 executed, 0 ignored"));
     assert!(receipt.contains("Execution of tests::reopens is unverified."));
     assert!(send("zero", other(), Some(capture("zero", ZERO)), true)?.add.is_none());
     assert!(send("zero", prompt(), None, false)?.add.is_none());
     assert!(send("sibling-session", prompt(), None, false)?.add.is_none());
+    let wrong_image = paired(Sha256Digest::from_bytes([0; 32]), "wrong-image", &cwd);
+    assert!(
+        matches!(service.request(wrong_image), ControlResponse::Failure { code } if code == "agent_hook_service_image_changed")
+    );
+    let stale = common::block_on(airk_cli::service_runtime::request_for_instance(
+        &service.control,
+        paired(service_sha256, "wrong-instance", &cwd),
+        Incarnation::from_bytes([0; 16]),
+    ))?;
+    assert!(matches!(stale, ControlResponse::Failure { code } if code == "service_instance_changed"));
+    if cfg!(windows) {
+        assert_eq!(
+            reply(service.request(paired(service_sha256, "outside", &folder(state.path())?)))?
+                .reason,
+            HookReason::NotIndexed,
+        );
+        send("paired", prompt(), None, false)?;
+        let installed = paired(service_sha256, "paired", &cwd);
+        assert_eq!(reply(service.request(installed))?, legacy_reply);
+        let repeated = paired(service_sha256, "paired", &cwd);
+        assert!(reply(service.request(repeated))?.add.is_none());
+    }
 
     // This actor first asks about the invocation after changing the source.
     assert!(send("edited", other(), Some(capture("previous", GOOD)), true)?.add.is_none());
