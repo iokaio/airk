@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: Apache-2.0
 # Same-human fixture admission and Edit/Write ownership checks for a Windows cost session.
-param([ValidateSet('Prepare','Audit','BeforeTool','AfterTool','StageSkill','CopySnapshot','PrepareGatherReceipts','PrepareVerification','BeforeVerification','AfterVerification','BeforeReceipt','AfterReceipt')][string]$Mode,
-      [Parameter(Mandatory)][string]$Session, [string]$Snapshot, [int]$Call, [string[]]$ExcludeExact = @())
+param([ValidateSet('Prepare','Audit','BeforeRead','BeforeTool','AfterTool','StageSkill','CopySnapshot','PrepareGatherReceipts','PrepareVerification','BeforeVerification','AfterVerification','BeforeReceipt','AfterReceipt')][string]$Mode,
+      [Parameter(Mandatory)][string]$Session, [string]$Snapshot, [int]$Call, [string[]]$ExcludeExact = @(),
+      [string]$OutputRoot = $env:AIRK_COST_OUTPUT_ROOT)
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../..'))
 . (Join-Path $root 'scripts/dev/assert-human-execution.ps1')
@@ -9,7 +10,8 @@ $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value
 $identity = Assert-AirkHumanExecution $sid
 $sessionPath = [IO.Path]::GetFullPath($Session)
 $work = Join-Path $sessionPath 'work'
-function Parent($p) { $null = Assert-AirkOutputPathObservation $p $root $identity }
+$approved = if ($OutputRoot) { Get-AirkCheckedPath $OutputRoot $OutputRoot } else { $root }
+function Parent($p) { $null = Assert-AirkOutputPathObservation $p $approved $identity }
 function Owned($p) {
     $item = Get-Item -Force -LiteralPath $p
     if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw "Unexpected link $p" }
@@ -17,7 +19,7 @@ function Owned($p) {
 }
 function NewDirectory($p) { Parent $p; $null = New-Item -ItemType Directory -Path $p; Owned $p }
 if ($Mode -in 'BeforeReceipt','AfterReceipt') {
-    $private = Join-Path $root 'artifacts'
+    $private = if ($OutputRoot) { $approved } else { Join-Path $root 'artifacts' }
     $null = Get-AirkCheckedPath $sessionPath $private
     $null = Assert-AirkOutputPathObservation $sessionPath $private $identity
     if ($Mode -eq 'AfterReceipt') { Owned $sessionPath }
@@ -71,9 +73,24 @@ if ($Mode -eq 'StageSkill') {
     Owned $file
     exit 0
 }
-if ($Mode -in @('BeforeTool','AfterTool')) {
+if ($Mode -in @('BeforeRead','BeforeTool','AfterTool')) {
     try {
         $hook = [Console]::In.ReadToEnd() | ConvertFrom-Json
+        if ($Mode -eq 'BeforeRead') {
+            $target = switch ($hook.tool_name) {
+                'Read' { $hook.tool_input.file_path }
+                'Grep' { $hook.tool_input.path }
+                'Glob' { $hook.tool_input.path }
+                default { throw 'Unexpected tool in study read guard' }
+            }
+            if (-not $target -and $hook.tool_name -eq 'Read') { throw 'Read file path is missing' }
+            if ($target -match '^~') { throw 'Use a path within the working copy' }
+            $target = if ($target) { [IO.Path]::GetFullPath([string]$target, $work) } else { $work }
+            $null = Get-AirkCheckedPath $target $work
+            $glob = if ($hook.tool_name -eq 'Glob') { $hook.tool_input.pattern } else { $hook.tool_input.glob }
+            if ($glob -and ($glob -match '(^[\\/]|:|\.\.)')) { throw 'Study glob must stay within the selected folder' }
+            exit 0
+        }
         $p = [IO.Path]::GetFullPath([string]$hook.tool_input.file_path, $work)
         $null = Get-AirkCheckedPath $p $work
         if ($Mode -eq 'BeforeTool') {

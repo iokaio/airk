@@ -37,6 +37,7 @@ import common  # noqa: E402
 
 SCHEMA = "airk.private.answer-eval-prompts-freeze/1"
 CODEX_SCHEMA = "airk.private.answer-eval-codex-freeze/1"
+BEARING_SCHEMA = "airk.private.bearing-prompts-freeze/1"
 CEILING_PURPOSE = "windows-stage-a-complete-evidence"
 CODEX_PURPOSES = {"windows-stage-a": "gpt-6.2-sol", "windows-stage-a-capable-panel": "gpt-6.2-astra",
                   CEILING_PURPOSE: "gpt-6.2-sol"}
@@ -56,6 +57,40 @@ HARNESS_FILES = ("common.py", "coverage.py", "cs_replay.py", "depth.py", "eviden
                  "run_baseline.py", "run_pass.py", "run_plan.py", "run_session.py", "search_replay.py", "settled.py",
                  "verify_restart.py")
 SCENARIO_FREEZE = common.DEFAULT_R / "scenario-freeze.json"
+BEARING_HARNESS_FILES = (
+    "arbiter-answer-eval/agent_cost_run.py", "arbiter-answer-eval/checked_cost_fixture.ps1",
+    "arbiter-answer-eval/common.py", "arbiter-answer-eval/heron_hook_text.py", "arbiter-answer-eval/judge.py",
+    "arbiter-answer-eval/mcp_wrapper.py", "arbiter-answer-eval/product_skill_http.py", "http_fixture.py",
+    "arbiter-answer-eval/grade.py", "arbiter-answer-eval/prompts_freeze.py", "arbiter-answer-eval/session_verify.py",
+    "arbiter-answer-eval/study_series.py", "arbiter-answer-eval/study_task_check.py", "arbiter-answer-eval/tool_names.py",
+    "bearing-study/bearing_arms.py", "bearing-study/bearing_exposure.py", "bearing-study/bearing_harms.py",
+    "bearing-study/bearing_judge.py", "bearing-study/bearing_mcp.py", "bearing-study/bearing_tasks.py",
+    "dev/assert-human-execution.ps1",
+)
+
+
+def bearing_current() -> dict:
+    import agent_cost_run
+
+    sys.path.insert(0, str(HERE.parent / "bearing-study"))
+    import bearing_judge
+
+    executable = Path(common.find_claude()).resolve(strict=True)
+    return {"agent_model": bearing_judge.MODEL, "agent_effort": "default",
+            "agent_prompt": agent_cost_run.SYSTEM_PROMPT,
+            "agent_client": {"path": str(executable), "version": common.claude_version(str(executable)),
+                             "sha256": common.sha256_file(executable)},
+            "judge_model": bearing_judge.MODEL, "judge_effort": common.JUDGE_EFFORT,
+            "judge_prompt": bearing_judge.SYSTEM_PROMPT, "judge_schema": bearing_judge.SCHEMA,
+            "admission_cap_usd": str(bearing_judge.ADMISSION_USD), "ceiling_usd": str(bearing_judge.CEILING_USD),
+            "files": {name: common.sha256_file(HERE.parent / name) for name in BEARING_HARNESS_FILES}}
+
+
+def write_bearing(path: Path) -> dict:
+    record = {"schema": BEARING_SCHEMA, "frozen_at": common.now_iso(), **bearing_current()}
+    with path.open("x", encoding="utf-8", newline="\n") as output:
+        output.write(json.dumps(record, indent=2) + "\n")
+    return record
 
 
 def current() -> dict:
@@ -322,6 +357,10 @@ def verify(path: Path) -> dict:
     frozen = common.read_json(path)
     if frozen.get("schema") == CODEX_SCHEMA:
         verify_codex(frozen)
+    elif frozen.get("schema") == BEARING_SCHEMA:
+        current_values = bearing_current()
+        common.require({key: value for key, value in frozen.items() if key not in ("schema", "frozen_at")} == current_values,
+                       f"actor, judge or harness differs from the Bearing prompts freeze {path}")
     else:
         common.require(frozen.get("schema") == SCHEMA, f"{path} is not a prompts freeze")
         diff = differences(frozen, current())
@@ -333,6 +372,7 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--write", type=Path)
+    group.add_argument("--write-bearing", type=Path, help="freeze the Sonnet actor, blind judge and Bearing harness")
     group.add_argument("--verify", type=Path)
     group.add_argument("--write-codex", type=Path, help="write a new Windows Stage A freeze")
     parser.add_argument("--codex-inputs", type=Path, help="Stage A purpose and preapproved input pins")
@@ -344,6 +384,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.write_codex:
         write_codex(args.write_codex, common.read_json(args.codex_inputs))
         print(json.dumps(verify(args.write_codex)))
+    elif args.write_bearing:
+        write_bearing(args.write_bearing)
+        print(json.dumps(verify(args.write_bearing)))
     elif args.refreeze:
         print(json.dumps(refreeze(args.refreeze, args.reason), indent=1))
     elif args.write:

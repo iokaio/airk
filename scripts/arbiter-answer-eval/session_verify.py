@@ -199,11 +199,13 @@ def unresolved_calls(folder, verification):
     return []
 
 
-def guard(mode, session, number=None):
+def guard(mode, session, number=None, *, output_root=None):
     argv = ["pwsh", "-NoProfile", "-File", str(HERE / "checked_cost_fixture.ps1"),
             "-Mode", mode, "-Session", str(session)]
     if number is not None:
         argv += ["-Call", str(number)]
+    if output_root is not None:
+        argv += ["-OutputRoot", str(output_root)]
     subprocess.run(argv, stdin=subprocess.DEVNULL, stdout=sys.stderr, check=True)
 
 

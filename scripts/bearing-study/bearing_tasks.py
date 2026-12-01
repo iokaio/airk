@@ -149,7 +149,7 @@ def schedule(manifest: dict, seed: int) -> dict:
 
 
 def freeze(book: Path, keys: Path, manifest_path: Path, schedule_path: Path, arms: Path,
-           prompts_freeze: Path | None) -> dict:
+           prompts_freeze: Path | None, checks: Path | None = None) -> dict:
     """Hashes of every frozen input; every main and reserve task must have a key file (read only to hash)."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if common.sha256_file(book) != manifest["book_sha256"]:
@@ -164,9 +164,38 @@ def freeze(book: Path, keys: Path, manifest_path: Path, schedule_path: Path, arm
     files = {"book": book, "manifest": manifest_path, "schedule": schedule_path, "arms": arms}
     if prompts_freeze:
         files["prompts_freeze"] = prompts_freeze
+    proofs = {}
+    if checks is not None:
+        for task in manifest["tasks"]:
+            if task["set"] != "main":
+                continue
+            task_id = task["id"]
+            check = checks / f"{task_id}.py"
+            if task["category"] != "A" and not check.is_file():
+                continue
+            path = keys / f"{task_id}.check-proof.json"
+            if not path.is_file():
+                raise ValueError(f"missing hidden-check proof: {path}")
+            proof = common.read_json(path)
+            if (proof.get("schema") != "airk.private.study-task-proof/1" or proof.get("task") != task_id
+                    or proof.get("sound") is not True):
+                raise ValueError(f"invalid hidden-check proof: {path}")
+            if proof.get("kind") != "mutation" and (proof.get("base", {}).get("passed") is not False
+                                                     or proof.get("solution", {}).get("passed") is not True):
+                raise ValueError(f"proof does not show a failing base and passing solution: {path}")
+            proofs[task_id] = {"path": str(path), "sha256": common.sha256_file(path)}
+            if check.is_file():
+                digest = common.sha256_file(check)
+                if proof.get("kind") != "mutation" and not all(
+                    any(entry.get("sha256") == digest for entry in proof[side].get("overlay", []))
+                    for side in ("base", "solution")
+                ):
+                    raise ValueError(f"proof does not cover the sealed check: {path}")
+                proofs[task_id]["check_sha256"] = digest
     return {"schema": "airk.bearing.study-freeze/1", "at": common.now_iso(),
             "files": {name: {"path": str(path), "sha256": common.sha256_file(path)} for name, path in files.items()},
             "keys": {task_id: common.sha256_file(keys / f"{task_id}.md") for task_id in needed},
+            "hidden_check_proofs": proofs,
             "counts": {name: sum(t["set"] == name for t in manifest["tasks"]) for name in ("main", "reserve", "shakedown")}}
 
 
@@ -184,6 +213,7 @@ def main(argv: list[str] | None = None) -> int:
     for name in ("book", "keys", "manifest", "schedule", "arms", "output"):
         p.add_argument(f"--{name}", required=True, type=Path)
     p.add_argument("--prompts-freeze", type=Path)
+    p.add_argument("--checks", type=Path, help="hash hidden checks and require sound proof receipts beside the keys")
     args = parser.parse_args(argv)
 
     if args.command == "tasks":
@@ -195,7 +225,7 @@ def main(argv: list[str] | None = None) -> int:
         plan = schedule(json.loads(args.manifest.read_text(encoding="utf-8")), args.seed)
         value = plan
     else:
-        value = freeze(args.book, args.keys, args.manifest, args.schedule, args.arms, args.prompts_freeze)
+        value = freeze(args.book, args.keys, args.manifest, args.schedule, args.arms, args.prompts_freeze, args.checks)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8", newline="\n") as file:
         file.write(json.dumps(value, indent=2) + "\n")

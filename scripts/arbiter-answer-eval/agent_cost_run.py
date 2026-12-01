@@ -280,6 +280,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-budget-usd", type=positive_dollars, help="hard USD cap passed to this actor invocation")
     parser.add_argument("--timeout", type=float, default=2400.0)
     parser.add_argument("--checked-windows", action="store_true", help="preflight and audit Windows session outputs")
+    parser.add_argument("--output-root", type=Path, help="approved private parent for checked session outputs")
+    parser.add_argument("--native-mcp-index", help="installed MCP index limited to the private session work folder")
     parser.add_argument("--skill-mode", choices=("explicit", "natural"))
     parser.add_argument("--product-tools", action="store_true", help="offer the native seven-tool catalog and use the shipping skill source")
     parser.add_argument("--product-http", action="store_true", help="use the fixture MCP endpoint for both discovery and native calls")
@@ -297,6 +299,14 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--finalist-freeze", type=Path, help="selected policy source and prompt/frame parity freeze")
     parser.add_argument("--companion-admission", type=Path, help="lifetime and native dispatch proof for the finalist")
     args = parser.parse_args(argv)
+    if args.output_root and not (args.checked_windows and args.output_root.is_absolute()):
+        parser.error("--output-root needs --checked-windows and an absolute approved path")
+    if args.native_mcp_index and not (args.arm == "plain" and args.output_root and args.prepared_work
+                                      and args.product_hooks and args.max_budget_usd and not args.skill_mode):
+        parser.error("native MCP comparison needs plain, checked private prepared work, product hooks and a budget cap")
+    native = args.native_mcp_index
+    product = common.read_json(args.product_hooks) if args.product_hooks else None
+    guard_scope = ["-OutputRoot", str(args.output_root)] if args.output_root else []
     if args.live_layout == "qwen-finalist" and not (args.arm == "live" and args.product_http and args.product_tools and args.prepared_work and args.skill_mode == "natural" and args.companion_admission and args.finalist_freeze and not args.live_decline and args.dose == 0):
         parser.error("finalist requires natural shipping skill, live prepared work and pure scoped HTTP companion surface")
     if args.research_frozen_index and not (args.checked_windows and args.prepared_work and args.product_http and
@@ -364,11 +374,12 @@ def main(argv: list[str] | None = None) -> int:
     if args.prepared_work:
         common.require(not any((args.output / name).exists() for name in ("stream.jsonl", "mcp-config.json", "session.json")),
                        "prepared session already contains a model run")
-        subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "Audit", "-Session", str(args.output)], check=True)
+        subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "Audit", "-Session", str(args.output),
+                        *guard_scope], check=True)
         common.require(not changes(snapshot, work)[1], "prepared checkout differs from immutable snapshot before the session")
     elif args.checked_windows:
         subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "Prepare",
-                        "-Session", str(args.output), "-Snapshot", str(snapshot)], check=True)
+                        "-Session", str(args.output), "-Snapshot", str(snapshot), *guard_scope], check=True)
     else:
         args.output.mkdir(parents=True)
         shutil.copytree(snapshot, work)
@@ -430,18 +441,39 @@ def main(argv: list[str] | None = None) -> int:
         elif args.product_tools:
             server.append("--product-tools")
         servers[SERVER] = {"command": server[0], "args": server[1:]}
+    if native:
+        from contextlib import closing
+        bearing = HERE.parent / "bearing-study"
+        sys.path.insert(0, str(bearing))
+        import bearing_mcp
+
+        control = Path(product["control"])
+        bearing_mcp.verify_sources(Path(product["airkctl"]), control, native, work)
+        surface_file = args.output / "native-surface.json"
+        with closing(bearing_mcp.Client(control, native)) as client:
+            surface = bearing_mcp.read_surface(client)
+        with surface_file.open("x", encoding="utf-8") as output:
+            json.dump(surface, output)
+        servers[SERVER] = {"command": sys.executable, "args": ["-I", "-B", str(bearing / "bearing_mcp.py"),
+                                                               str(control), native, str(surface_file)]}
     if test_profile:
-        session_verify.guard("PrepareVerification", args.output)
+        session_verify.guard("PrepareVerification", args.output, output_root=args.output_root)
         frozen_profile = args.output / "verification-profile.json"
         frozen_profile.write_text(json.dumps(test_profile, indent=2), encoding="utf-8")
         servers["verification"] = {"command": sys.executable, "args": ["-B", str(HERE / "session_verify.py"),
                                    "--session", str(args.output), "--profile", str(frozen_profile)]}
     mcp_config = args.output / "mcp-config.json"
     mcp_config.write_text(json.dumps({"mcpServers": servers}, indent=2) + "\n", encoding="utf-8", newline="\n")
-    argv_out = command(common.find_claude(), args.model, args.arm, mcp_config, args.max_round_trips, bool(args.skill_mode), args.product_tools, bool(test_profile))
+    product_roster = args.product_tools or native is not None
+    argv_out = command(common.find_claude(), args.model, args.arm, mcp_config, args.max_round_trips,
+                       bool(args.skill_mode), product_roster, bool(test_profile))
     if args.max_budget_usd is not None:
         argv_out.extend(["--max-budget-usd", args.max_budget_usd])
     env = common.clean_child_env()
+    if native:
+        env.pop("CLAUDE_CODE_EFFORT_LEVEL", None)
+    if args.output_root:
+        env["AIRK_COST_OUTPUT_ROOT"] = str(args.output_root)
     env.pop("AIRK_ASSIST_PROFILE", None)
     settings = {}
     if args.skill_mode:
@@ -454,9 +486,14 @@ def main(argv: list[str] | None = None) -> int:
         env["CLAUDE_CODE_GIT_BASH_PATH"] = str(bash)
         argv_out.append("--include-hook-events")
         hooks = {}
-        for event, mode in (("PreToolUse", "BeforeTool"), ("PostToolUse", "AfterTool")):
-            cmd = shlex.join(["pwsh", "-NoProfile", "-File", hook_path(guard), "-Mode", mode, "-Session", hook_path(args.output.resolve())])
-            hooks[event] = [{"matcher": "Edit|Write", "hooks": [{"type": "command", "command": cmd}]}]
+        policies = [("PreToolUse", "BeforeTool", "Edit|Write"), ("PostToolUse", "AfterTool", "Edit|Write")]
+        if native:
+            policies.append(("PreToolUse", "BeforeRead", "Read|Grep|Glob"))
+        for event, mode, matcher in policies:
+            cmd = shlex.join(["pwsh", "-NoProfile", "-File", hook_path(guard), "-Mode", mode,
+                              "-Session", hook_path(args.output.resolve()),
+                              *(["-OutputRoot", hook_path(args.output_root)] if args.output_root else [])])
+            hooks.setdefault(event, []).append({"matcher": matcher, "hooks": [{"type": "command", "command": cmd}]})
         settings["hooks"] = hooks
         env.update({name: str(args.output / "tmp") for name in ("TEMP", "TMP", "TMPDIR", "CLAUDE_CODE_TMPDIR")})
     if args.study_hooks:
@@ -470,7 +507,6 @@ def main(argv: list[str] | None = None) -> int:
                                                     "hooks": [{"type": "command", "command": hook, "timeout": 10}]})
     if args.product_hooks:
         # The product's own entries (contract decision A7), pointed at the series' private service.
-        product = json.loads(args.product_hooks.read_text(encoding="utf-8"))
         if product.get("profile"):
             env["AIRK_ASSIST_PROFILE"] = product["profile"]
         hook = product_hook_command(product)
@@ -511,7 +547,8 @@ def main(argv: list[str] | None = None) -> int:
             process.wait()
     wall = round(time.monotonic() - started, 3)
     if args.checked_windows:
-        subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "Audit", "-Session", str(args.output)], check=True)
+        subprocess.run(["pwsh", "-NoProfile", "-File", str(guard), "-Mode", "Audit", "-Session", str(args.output),
+                        *guard_scope], check=True)
     actor_events = common.read_jsonl(args.output / "stream.jsonl")
     summary = summarize(actor_events)
     answer = summary.pop("final_message")
@@ -544,7 +581,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.product_http:
         session["native_mcp"] = {"surface_sha256": common.sha256_file(surface_file), "index": index,
                                  "fixture": str(handle.path), "handle_sha256": handle.sha256}
-    expected_mcp = set(mcp_names(args.arm, args.product_tools, bool(test_profile)))
+    if native:
+        session["native_mcp"] = {"surface_sha256": common.sha256_file(surface_file), "index": native}
+    expected_mcp = set(mcp_names(args.arm, product_roster, bool(test_profile)))
     offered_mcp = {name for name in session["tools_offered"] or [] if name.startswith("mcp__")}
     if guidance:
         session["guidance"] = guidance
@@ -609,7 +648,7 @@ def main(argv: list[str] | None = None) -> int:
           f"round_trips={session['round_trips']} cost=${session['cost_usd']} gather_calls={len(calls)} "
           f"changed={len(changed)} wall={wall}s", flush=True)
     if args.checked_windows:
-        session_verify.guard("Audit", args.output)
+        session_verify.guard("Audit", args.output, output_root=args.output_root)
     if args.product_tools or test_profile or args.prepared_work or args.max_budget_usd:
         valid = (offered_mcp == expected_mcp and session.get("product_surface_valid", True)
                  and session.get("hook_delivery", {}).get("valid", True))

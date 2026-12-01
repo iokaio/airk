@@ -118,6 +118,25 @@ class TaskTests(unittest.TestCase):
                                   root / "arms.json", None)
             self.assertEqual(frozen["counts"], {"main": 6, "reserve": 1, "shakedown": 2})
             self.assertEqual(sorted(frozen["keys"]), ["A1", "A2", "A3", "B1", "B2", "B3", "R1"])
+            checks = root / "checks"
+            checks.mkdir()
+            (checks / "A1.py").write_bytes(b"offline check")
+            (checks / "R1.py").write_bytes(b"reserve check")
+            freeze_inputs = (book, keys, root / "tasks" / "manifest.json", root / "schedule.json", root / "arms.json", None)
+            with self.assertRaisesRegex(ValueError, "missing hidden-check proof"):
+                tasks.freeze(*freeze_inputs, checks)
+            overlay = [{"sha256": tasks.common.sha256_file(checks / "A1.py")}]
+            for task_id in ("A1", "A2", "A3"):
+                proof = {"schema": "airk.private.study-task-proof/1", "task": task_id, "sound": True,
+                         "base": {"passed": False, "overlay": overlay}, "solution": {"passed": True, "overlay": overlay}}
+                (keys / f"{task_id}.check-proof.json").write_text(json.dumps(proof), encoding="utf-8")
+            frozen = tasks.freeze(*freeze_inputs, checks)["hidden_check_proofs"]
+            self.assertEqual(set(frozen), {"A1", "A2", "A3"})
+            self.assertEqual(frozen["A1"]["sha256"], tasks.common.sha256_file(keys / "A1.check-proof.json"))
+            self.assertEqual(frozen["A1"]["check_sha256"], tasks.common.sha256_file(checks / "A1.py"))
+            (checks / "A1.py").write_bytes(b"changed offline check")
+            with self.assertRaisesRegex(ValueError, "proof does not cover the sealed check"):
+                tasks.freeze(*freeze_inputs, checks)
             book.write_text(BOOK + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "book changed"):
                 tasks.freeze(book, keys, root / "tasks" / "manifest.json", root / "schedule.json", root / "arms.json", None)
