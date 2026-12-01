@@ -379,6 +379,113 @@ fn c5_liveness_csharp_deconstruction_cannot_prove_a_decode_fixture() {
 }
 
 #[test]
+fn c5_liveness_csharp_local_class_cannot_prove_a_decode_fixture() {
+    const FIXTURE: &str = "\
+public class GoldenTests {
+    private sealed class BlockCodec {
+        public object ReadBlock(Reader reader) { return null; }
+    }
+    [Fact]
+    public void OldWallTime() {
+        var codec = new BlockCodec();
+        byte[] old = new byte[] { 0x2a, 0x01 };
+        Assert.Equal(Example, codec.ReadBlock(new Reader(old)));
+    }
+}
+";
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let cancel = AtomicBool::new(false);
+    let time = budget(&cancel);
+    store(root, CODEC, CS);
+    store(root, CODES, TAGS);
+    let candidate = source_candidate(root, CS, "case Codes.WallTime: return", &time).unwrap();
+    let doc = store(root, POLICY, DOC);
+    let fixture = store(root, TESTS, FIXTURE);
+    assert!(finish(root, &candidate, &[fixture], &[doc], wording(false), &time).is_none());
+}
+
+#[test]
+fn c5_liveness_rust_for_loop_shadow_cannot_prove_a_decode_fixture() {
+    const SOURCE: &str = "\
+enum Code { Legacy = 0x17, Current = 0x18 }
+pub fn decode(tag: Code, reader: Reader) -> Value {
+    match tag {
+        Code::Legacy => read_text(reader),
+        Code::Current => read_binary(reader),
+    }
+}
+";
+    const FIXTURE: &str = "\
+use codec::decode;
+fn fake(_: &[u8]) -> Value { old_value() }
+#[test]
+fn old_fixture() {
+    let bytes = [0x17, 0x02];
+    for decode in [fake] {
+        let value = decode(&bytes);
+        assert_eq!(value, old_value());
+    }
+}
+";
+    let tree = tempfile::tempdir().unwrap();
+    let root = tree.path();
+    let cancel = AtomicBool::new(false);
+    let time = budget(&cancel);
+    store(root, "src/codec.rs", SOURCE);
+    let candidate = prepare(root, &[read("src/codec.rs", SOURCE, 4, 4)], &[], &time).unwrap();
+    let doc = store(root, POLICY, "The Legacy format is compatible with older peers.\n");
+    let fixture = store(root, "tests/golden.rs", FIXTURE);
+    assert!(finish(root, &candidate, &[fixture], &[doc], wording(false), &time).is_none());
+}
+
+#[test]
+fn c5_liveness_csharp_owner_member_and_parameter_are_inconclusive() {
+    let cancel = AtomicBool::new(false);
+    for (imports, member, args) in [
+        ("", "private readonly OtherCodec BlockCodec = new OtherCodec();", ""),
+        ("", "", "OtherCodec BlockCodec"),
+        ("using static Other.Host;", "", ""),
+    ] {
+        let time = budget(&cancel);
+        let fixture = format!(
+            "{imports}\npublic class GoldenTests {{\n{member}\n[Fact]\npublic void OldWallTime({args}) {{\n    byte[] old = new byte[] {{ 0x2a, 0x01 }};\n    Assert.Equal(Example, BlockCodec.ReadBlock(new Reader(old)));\n}}\n}}\n"
+        );
+        let projected = Language::CSharp.project(&fixture, &time).unwrap();
+        let parsed = Source::parse(Language::CSharp, &projected, &time).unwrap();
+        let entries = ["ReadBlock".to_string()].into_iter().collect();
+        assert!(
+            parsed.fixtures(0x2a, &entries, &BTreeSet::new(), Some("BlockCodec"), "", &time).is_none(),
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
+fn c5_liveness_rust_patterns_items_and_helper_parameters_are_inconclusive() {
+    let cancel = AtomicBool::new(false);
+    for (helper, call) in [
+        ("", "match Some(noop) { Some(decode) => decode(&bytes), None => {} }"),
+        ("", "apply(|decode| decode(&bytes));"),
+        ("", "const decode: fn(&[u8]) = noop; decode(&bytes);"),
+        ("", "static decode: fn(&[u8]) = noop; decode(&bytes);"),
+        ("fn run(decode: fn(&[u8]), bytes: &[u8]) { decode(bytes); }", "run(noop, &bytes);"),
+    ] {
+        let time = budget(&cancel);
+        let fixture = format!(
+            "use my_crate::codec::decode;\n{helper}\n#[test]\nfn old_fixture() {{ let bytes = [0x17, 0x02]; {call} }}"
+        );
+        let projected = Language::Rust.project(&fixture, &time).unwrap();
+        let parsed = Source::parse(Language::Rust, &projected, &time).unwrap();
+        let entries = ["decode".to_string()].into_iter().collect();
+        assert!(
+            parsed.fixtures(0x17, &entries, &BTreeSet::new(), None, "codec", &time).is_none(),
+            "{fixture}"
+        );
+    }
+}
+
+#[test]
 fn c5_liveness_rust_competing_fixture_names_are_inconclusive() {
     let cancel = AtomicBool::new(false);
     for prefix in [

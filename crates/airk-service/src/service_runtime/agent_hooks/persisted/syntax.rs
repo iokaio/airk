@@ -3,7 +3,7 @@ use super::{Direction, ScanBudget, identifier};
 use crate::service_runtime::agent_hooks::{
     behavior::syntax::{self as rust, Kind},
     budget::checked_u64,
-    text::{CodeProjection, TextFormat, code_projection},
+    text::{CodeProjection, TextFormat, code_projection, span_range},
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
@@ -263,6 +263,7 @@ struct Call<'a> {
 
 pub(super) struct Source<'a> {
     lang: Language,
+    text: &'a str,
     tokens: Vec<Token<'a>>,
     types: BTreeMap<usize, &'a str>,
     methods: Vec<Method<'a>>,
@@ -283,6 +284,7 @@ impl<'a> Source<'a> {
         }
         let mut source = Self {
             lang,
+            text: text.as_str(),
             tokens,
             types: BTreeMap::new(),
             methods: Vec::new(),
@@ -748,52 +750,70 @@ impl<'a> Source<'a> {
         Some(false)
     }
 
-    // A possible competing name makes the fixture search inconclusive. Accept only
-    // explicit imports and simple binding evidence, without resolving Rust scopes.
-    fn rust_entry_is_unambiguous(
+    fn rust_entry_import(
         &self,
         module: &str,
         entry: &str,
         budget: &ScanBudget<'_>,
+    ) -> Option<Option<usize>> {
+        self.find(0..self.tokens.len(), budget, |i| {
+            self.at(i) == entry
+                && self.tokens[i].parent.is_none()
+                && self.at(i + 1) == ";"
+                && self.before(i) == "::"
+                && self.at(i.wrapping_sub(2)) == module
+                && (self.at(i.wrapping_sub(3)) == "use"
+                    || self.at(i.wrapping_sub(3)) == "::"
+                        && identifier(self.at(i.wrapping_sub(4)))
+                        && self.at(i.wrapping_sub(5)) == "use")
+        })
+    }
+
+    fn rust_entry_is_unambiguous(
+        &self,
+        module: &str,
+        entry: &str,
+        import: Option<usize>,
+        budget: &ScanBudget<'_>,
     ) -> Option<bool> {
-        let relevant = |name| name == module || name == entry;
-        for item in budget.iter(0..self.tokens.len()) {
-            let at = item.ok()?;
-            let word = self.at(at);
-            let next = self.at(at + 1);
-            if matches!(word, "mod" | "type" | "struct" | "enum" | "trait" | "union" | "fn" | "as")
-                && relevant(next)
-                || matches!(word, "<" | ",") && relevant(next)
-                    && matches!(self.at(at + 2), ":" | "=" | ">" | ",")
-            {
-                return Some(false);
-            }
-            if word == "use" {
-                for part in budget.iter(at + 1..self.tokens.len()) {
-                    let part = part.ok()?;
-                    if self.at(part) == ";" {
-                        break;
-                    }
-                    if matches!(self.at(part), "{" | "*")
-                        || self.at(part) == module && self.at(part + 1) == ";"
-                    {
-                        return Some(false);
-                    }
-                }
-            }
-            if word == "let" {
-                for part in budget.iter(at + 1..self.tokens.len()) {
-                    let part = part.ok()?;
-                    if matches!(self.at(part), "=" | ";" | "}") {
-                        break;
-                    }
-                    if relevant(self.at(part)) {
-                        return Some(false);
-                    }
-                }
-            }
+        if rust::name_shadowed(self.text, module, budget)? {
+            return Some(false);
         }
-        Some(true)
+        let Some(import) = import else {
+            return rust::name_shadowed(self.text, entry, budget).map(|shadowed| !shadowed);
+        };
+        // This one explicit import is the proven entry binding. Keep every
+        // other spelling visible to the shared shadow check.
+        let span = span_range(self.text, self.at(import))?;
+        let mut masked = self.text.as_bytes().to_vec();
+        masked[span].fill(b' ');
+        let text = std::str::from_utf8(&masked).ok()?;
+        rust::name_shadowed(text, entry, budget).map(|shadowed| !shadowed)
+    }
+
+    fn csharp_owner_is_unambiguous(&self, owner: &str, budget: &ScanBudget<'_>) -> Option<bool> {
+        // Constructor, static call and explicitly typed receiver uses are the
+        // only references needed for the fixture proof. Any other occurrence
+        // could declare a competing type, member or local somewhere in the file.
+        let ambiguous = self.find(0..self.tokens.len(), budget, |i| {
+            if self.at(i) == "using" && self.at(i + 1) == "static" {
+                return true;
+            }
+            if self.at(i) != owner {
+                return false;
+            }
+            let previous = self.before(i);
+            let next = self.at(i + 1);
+            let constructor = previous == "new" && next == "(";
+            let static_access = !matches!(previous, "." | "::" | "namespace") && next == ".";
+            let typed_receiver = identifier(next)
+                && self.at(i + 2) == "="
+                && self.at(i + 3) == "new"
+                && self.at(i + 4) == owner
+                && self.at(i + 5) == "(";
+            !(constructor || static_access || typed_receiver)
+        })?;
+        Some(ambiguous.is_none())
     }
 
     fn calls_entry(
@@ -817,11 +837,6 @@ impl<'a> Source<'a> {
                 let receiver = self.at(receiver_at);
                 if !identifier(receiver) {
                     continue;
-                }
-                if self.find(0..self.tokens.len(), budget, |i| {
-                    self.at(i) == "using" && self.at(i + 1) == owner && self.at(i + 2) == "="
-                })?.is_some() {
-                    return None;
                 }
                 let start = self.methods[method].body.start;
                 if receiver == owner {
@@ -849,7 +864,8 @@ impl<'a> Source<'a> {
                 }
                 continue;
             }
-            if !self.rust_entry_is_unambiguous(module, call.name, budget)? {
+            let import = self.rust_entry_import(module, call.name, budget)?;
+            if !self.rust_entry_is_unambiguous(module, call.name, import, budget)? {
                 return None;
             }
             if self.before(call.at) == "::" {
@@ -866,14 +882,8 @@ impl<'a> Source<'a> {
             {
                 continue;
             }
-            // A bare Rust call must have a single explicit import from the selected module.
-            let import = |i| self.at(i) == call.name && self.at(i + 1) == ";" && self.before(i) == "::";
-            if let Some(i) = self.find(0..self.tokens.len(), budget, import)?
-                && self.at(i.wrapping_sub(2)) == module
-                && (self.at(i.wrapping_sub(3)) == "use"
-                    || self.at(i.wrapping_sub(3)) == "::" && self.at(i.wrapping_sub(5)) == "use")
-                && self.find(i + 1..self.tokens.len(), budget, import)?.is_none()
-            {
+            // Competing imports have already been rejected by the shared check.
+            if import.is_some() {
                 return Some(true);
             }
         }
@@ -889,6 +899,11 @@ impl<'a> Source<'a> {
         module: &str,
         budget: &ScanBudget<'_>,
     ) -> Option<Vec<(u32, Direction)>> {
+        if let Some(owner) = owner
+            && !self.csharp_owner_is_unambiguous(owner, budget)?
+        {
+            return None;
+        }
         let mut sites = Vec::new();
         for item in budget.iter(self.methods.iter().enumerate()) {
             let (id, method) = item.ok()?;
