@@ -1100,8 +1100,11 @@ toolchain versions, package identity and the effective executable
 roster remain unobserved. The Cargo reader admits one reconciled
 failed unit-test suite after Cargo's observed status 101 and failure
 footer. The one row carries a redacted executable label and the roster
-stays partial. A success-shaped result cannot establish a pass or an
-invocation-wide zero without further evidence.
+stays partial. An explicit Cargo library invocation can carry the optional
+`cargo_lib_rebuild` witness from A73. The witness identifies the reported
+build package and a directory digest. The suite row still carries the
+redacted executable label and an unknown package. A success-shaped result
+cannot establish a pass or an invocation-wide zero without further evidence.
 
 The adapter parses command output once. For Cargo, the service revalidates
 the typed observation and pin, then binds the command selection,
@@ -3446,7 +3449,7 @@ owns its prompt-driven summaries under its own switch.
    this actor invalidates the pending command proof.
 2. Prove the reported test maps to one definition in that exact target and
    the cited reference resolves to the edited symbol. The covering view
-   provides candidate reference positions. For a conventional Cargo
+   provides candidate reference positions. For a dependency-free Cargo
    library in the command directory, the manifest and module declarations
    bind the reported library target and the external test module. Traverse
    the complete namespace along the qualified libtest name. Require one
@@ -3462,14 +3465,21 @@ owns its prompt-driven summaries under its own switch.
 3. Establish the proof before the command against the current publication
    and live hashes. Match the canonical reply's named scope to the
    authorized index before decoding its covering evidence. At completion
-   match only attributable failed target/name pairs from the same
-   invocation. Recheck the publication,
-   edited file, test, manifest, module declarations, file identities and
-   absence dependencies before rendering. Decline when the actor has
-   already seen all witness lines, the fact was already admitted, or work
-   exceeds a bound or misses the delivery deadline.
+   require a reported rebuild of that package in the command directory
+   during the explicit `--lib` invocation. The receipt records a typed
+   package and directory digest from the qualified build prelude. Cached
+   executables and commands with multiple possible build units leave the
+   target's source binding unavailable. Match only attributable failed
+   target/name pairs from the same invocation, and require the package
+   in a qualified rerun footer to match the selection. Before rendering,
+   recheck the publication and absence dependencies. Reopen the edited
+   file, test, manifest and module declarations to verify their hashes,
+   identities and change timestamps. Decline when the actor has already
+   seen all witness lines, the fact was already admitted, or work exceeds
+   a bound or misses the delivery deadline.
 
-The initial reader accepts qualified Cargo/libtest library failures.
+The initial reader accepts qualified Cargo/libtest library failures from
+the rebuilt target.
 Receipt readers project positive target/name pairs to the join. The
 source proof currently covers a conventional Rust library with a
 covering link to an out-of-line test module.

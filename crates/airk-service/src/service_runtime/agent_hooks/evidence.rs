@@ -34,17 +34,58 @@ struct Stamp {
     identity: ObjectIdentity,
     size: u64,
     modified: SystemTime,
+    changed: Option<(i64, i64)>,
 }
 
 impl Stamp {
-    fn of(file: &File) -> io::Result<Self> {
+    fn of(file: &File, track_changes: bool) -> io::Result<Self> {
         let meta = file.metadata()?;
         Ok(Self {
             identity: identity(file)?,
             size: meta.len(),
             modified: meta.modified()?,
+            changed: track_changes.then(|| change_stamp(file)).transpose()?,
         })
     }
+}
+
+#[cfg(windows)]
+fn change_stamp(file: &File) -> io::Result<(i64, i64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_BASIC_INFO, FileBasicInfo, GetFileInformationByHandleEx,
+    };
+    let mut info = std::mem::MaybeUninit::<FILE_BASIC_INFO>::uninit();
+    // The open handle and fixed-size output buffer remain live through the call.
+    let success = unsafe {
+        GetFileInformationByHandleEx(
+            file.as_raw_handle(),
+            FileBasicInfo,
+            info.as_mut_ptr().cast(),
+            std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+        )
+    };
+    if success == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // A successful FileBasicInfo query initializes the whole record.
+    let time = unsafe { info.assume_init() }.ChangeTime;
+    if time == 0 {
+        return Err(io::ErrorKind::Unsupported.into());
+    }
+    Ok((time, 0))
+}
+
+#[cfg(unix)]
+fn change_stamp(file: &File) -> io::Result<(i64, i64)> {
+    use std::os::unix::fs::MetadataExt;
+    let metadata = file.metadata()?;
+    Ok((metadata.ctime(), metadata.ctime_nsec()))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn change_stamp(_: &File) -> io::Result<(i64, i64)> {
+    Err(io::ErrorKind::Unsupported.into())
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -75,6 +116,7 @@ pub(super) struct VerifiedInvocationRoot(());
 #[derive(Clone)]
 pub(super) struct Snapshot {
     identity: ObjectIdentity,
+    track_changes: bool,
     dependencies: BTreeMap<String, Option<ReadStamp>>,
 }
 
@@ -87,12 +129,20 @@ impl Snapshot {
     }
 
     pub(super) fn recheck(&self, root: &Path, scan: &ScanBudget<'_>) -> Option<VerifiedEvidence> {
-        let mut evidence = Evidence::open(root, scan.token(), ReadLimits {
-            files: 0, file_bytes: 0, total_bytes: 0,
-        }).ok()?;
+        let mut evidence = Evidence::open(
+            root,
+            scan.token(),
+            ReadLimits {
+                files: 0,
+                file_bytes: 0,
+                total_bytes: 0,
+            },
+        )
+        .ok()?;
         if evidence.root_identity().ok()? != self.identity {
             return None;
         }
+        evidence.track_changes = self.track_changes;
         evidence.dependencies.clone_from(&self.dependencies);
         evidence.verify_cited_charged(root, scan)
     }
@@ -112,6 +162,7 @@ pub(super) struct Evidence<'a> {
     limits: ReadLimits,
     bytes: u64,
     attempts: usize,
+    track_changes: bool,
     dependencies: BTreeMap<String, Option<ReadStamp>>,
 }
 
@@ -124,8 +175,19 @@ impl<'a> Evidence<'a> {
             limits,
             bytes: 0,
             attempts: 0,
+            track_changes: false,
             dependencies: BTreeMap::new(),
         })
+    }
+
+    pub(super) fn open_for_rebuild(
+        root: &Path,
+        token: StopToken<'a>,
+        limits: ReadLimits,
+    ) -> io::Result<Self> {
+        let mut evidence = Self::open(root, token, limits)?;
+        evidence.track_changes = true;
+        Ok(evidence)
     }
 
     pub(super) fn root(&self) -> &Path {
@@ -139,6 +201,7 @@ impl<'a> Evidence<'a> {
     pub(super) fn snapshot(&self) -> Option<Snapshot> {
         Some(Snapshot {
             identity: self.root_identity().ok()?,
+            track_changes: self.track_changes,
             dependencies: self.dependencies.clone(),
         })
     }
@@ -256,7 +319,8 @@ impl<'a> Evidence<'a> {
         self.attempts += 1;
         let (text, stamp) = match Self::open_from(&self.root, path) {
             Ok(file) => {
-                let before = Stamp::of(&file).map_err(|_| ReadFailure::Unusable)?;
+                let before =
+                    Stamp::of(&file, self.track_changes).map_err(|_| ReadFailure::Unusable)?;
                 if before.size > self.limits.file_bytes {
                     return Err(ReadFailure::PerFile);
                 }
@@ -275,7 +339,7 @@ impl<'a> Evidence<'a> {
                 let (read, bytes) = read_bounded(&file, before.size);
                 self.bytes = self.bytes.saturating_add(read);
                 self.token.checkpoint().map_err(|_| ReadFailure::Stopped)?;
-                if Stamp::of(&file).ok().as_ref() != Some(&before) {
+                if Stamp::of(&file, self.track_changes).ok().as_ref() != Some(&before) {
                     return Err(ReadFailure::Unusable);
                 }
                 let bytes = bytes
@@ -344,13 +408,15 @@ impl<'a> Evidence<'a> {
             match (Self::open_from(&fresh, path), expected) {
                 (Err(error), None) if error.kind() == io::ErrorKind::NotFound => (),
                 (Ok(file), Some(expected)) => {
-                    if Stamp::of(&file).ok()? != expected.file {
+                    if Stamp::of(&file, self.track_changes).ok()? != expected.file {
                         return None;
                     }
                     let (_, bytes) = read_bounded(&file, expected.file.size);
                     let bytes = bytes.filter(|value| value.len() as u64 == expected.file.size)?;
                     let digest: [u8; 32] = Sha256::digest(bytes).into();
-                    if digest != expected.digest || Stamp::of(&file).ok()? != expected.file {
+                    if digest != expected.digest
+                        || Stamp::of(&file, self.track_changes).ok()? != expected.file
+                    {
                         return None;
                     }
                 }

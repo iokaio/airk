@@ -28,7 +28,8 @@ selected IDs and scenarios.
 The Windows failure-link replay uses the same private service and sends
 Claude Code edit, command-start and result events through the native adapter.
 It checks the visible fact, the shadow trace, the off mode and four
-misleading fixtures.
+misleading fixtures. A second replay runs Cargo and checks both forms of the
+rerun footer, a cached executable from an earlier revision and genuine rebuilds.
 
 ```text
 cargo nextest run --profile ci -p airk-cli --no-default-features --features local-inference --locked --test bearing_failure_link

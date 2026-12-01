@@ -21,6 +21,7 @@ use airk_core::{
             failure_link::{EditedRange, FailureLinkEvidence},
         },
         locate::{self, Located},
+        receipt::build_directory_digest,
         session::{Admission, Policy, SessionKey, Ticket},
     },
     identity::{Sha256Digest, framed_digest},
@@ -333,7 +334,7 @@ fn install_edit(
     ranges: Vec<EditedRange>,
     scan: &ScanBudget<'_>,
 ) -> Option<Edit> {
-    let mut evidence = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
+    let mut evidence = Evidence::open_for_rebuild(root, scan.token(), READ_LIMITS).ok()?;
     let text = evidence.load_charged(&path, scan).ok()??;
     for range in &ranges {
         let mut lines = text.lines().skip(range.first_line as usize - 1);
@@ -419,11 +420,15 @@ struct Project {
 
 fn project(text: &str) -> Option<Project> {
     let manifest = text.parse::<toml::Table>().ok()?;
-    if manifest.keys().any(|key| {
-        !matches!(
-            key.as_str(),
-            "package" | "lib" | "dependencies" | "dev-dependencies"
-        )
+    if manifest.iter().any(|(key, value)| {
+        match key.as_str() {
+            "package" | "lib" => false,
+            // Dependencies can also build this package as a supporting unit.
+            "dependencies" | "dev-dependencies" => {
+                !value.as_table().is_some_and(toml::Table::is_empty)
+            }
+            _ => true,
+        }
     }) {
         return None;
     }
@@ -505,7 +510,7 @@ fn prepare(inputs: Inputs<'_>, scan: &ScanBudget<'_>) -> Option<Prepared> {
         edit,
         root,
     } = inputs;
-    let mut evidence = Evidence::open(root, scan.token(), READ_LIMITS).ok()?;
+    let mut evidence = Evidence::open_for_rebuild(root, scan.token(), READ_LIMITS).ok()?;
     let project = project(&evidence.load_charged("Cargo.toml", scan).ok()??)?;
     for forbidden in ["build.rs", ".cargo/config", ".cargo/config.toml"] {
         if evidence.load_charged(forbidden, scan).ok()?.is_some() {
@@ -762,13 +767,15 @@ pub(super) async fn record_start(
 
 fn join<'a>(
     project: &Project,
+    root: &str,
     candidates: &'a [Candidate],
     failed: &[receipts::FailedTest<'_>],
 ) -> Option<&'a Candidate> {
+    let directory = build_directory_digest(root);
     candidates.iter().find(|candidate| {
         failed.iter().any(|test| {
-            test.package
-                .is_none_or(|package| package == project.package)
+            test.build_directory == directory
+                && test.package == project.package
                 && test.target == project.target
                 && test.name == candidate.proof.test
         })
@@ -872,7 +879,7 @@ pub(super) async fn finish(
     {
         return Err(Reason::Late);
     }
-    let candidate = join(&run.project, &run.links, &failed)
+    let candidate = join(&run.project, &folder.root, &run.links, &failed)
         .cloned()
         .ok_or(Reason::ProofFailed)?;
     if candidate.already_seen {

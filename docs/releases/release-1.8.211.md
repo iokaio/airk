@@ -39,7 +39,7 @@ qualification for these readers is pending.
 See the [console receipt contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#console-failure-lists).
 
 The phase 3 source adds a failure link for a witnessed Cargo library test
-failure after an edit. The switch defaults off. Shadow mode records the
-proof and admission decision while ordinary hook delivery continues. The
-60-fact manual audit is pending.
+failure after an edit and a rebuild of the selected target. The switch
+defaults off. Shadow mode records the proof and admission decision while
+ordinary hook delivery continues. The 60-fact manual audit is pending.
 [Failure-link decision](../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a73-prove-a-failure-link-from-a-reported-test-to-a-session-edit)

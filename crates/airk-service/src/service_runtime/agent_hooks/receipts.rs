@@ -357,16 +357,16 @@ pub(super) fn observed(extension: &CommandResultExtension) -> Option<&CommandRes
     .then_some(result)
 }
 
-/// Exact positive observations for the failure-link join. An absent package
-/// means the qualified runner attributed the target to the command directory.
+/// Exact positive observations bound to a target rebuilt in the same command.
 pub(super) struct FailedTest<'a> {
-    pub(super) package: Option<&'a str>,
+    pub(super) package: &'a str,
     pub(super) target: &'a str,
     pub(super) name: &'a str,
+    pub(super) build_directory: Sha256Digest,
 }
 
 pub(super) fn failed_tests(result: &CommandResultObservation) -> Option<Vec<FailedTest<'_>>> {
-    let Selection::Known(selection) = &result.selection else { return None };
+    let build = result.cargo_lib_rebuild.as_ref()?;
     if result.completion != Completion::FinishedTests
         || result.execution_dir != ExecutionDirectory::HookCwd
         || !matches!(result.termination, Termination::Exit { code } if code != 0)
@@ -375,23 +375,12 @@ pub(super) fn failed_tests(result: &CommandResultObservation) -> Option<Vec<Fail
     }
     let mut failed = Vec::new();
     for row in result.targets.iter().filter(|row| row.coverage == Coverage::Complete) {
-        let hook = !result.is_pinned_cargo_libtest() && row.identity.executable.starts_with("reported/");
-        // The hook parser already verified the library source and --lib
-        // failure footer. Pinned split-stream results need an explicit kind.
-        if selection.targets.as_slice() != [CargoTargetSelector::Lib]
-            && !(hook && selection.targets.is_empty())
-        {
+        if row.identity.package != "unknown" || !row.identity.executable.starts_with("reported/") {
             continue;
         }
-        let package = match (row.identity.package.as_str(), selection.packages.as_slice()) {
-            ("unknown", []) if hook => None,
-            ("unknown", [package]) if hook => Some(package.as_str()),
-            (seen, []) if seen != "unknown" => Some(seen),
-            (seen, [package]) if seen == package => Some(seen),
-            _ => continue,
-        };
         failed.extend(row.named.iter().filter(|test| test.outcome == TestOutcome::Failed).map(|test| FailedTest {
-            package, target: &row.identity.target, name: &test.name,
+            package: &build.package, target: &row.identity.target, name: &test.name,
+            build_directory: build.directory_sha256,
         }));
     }
     Some(failed)

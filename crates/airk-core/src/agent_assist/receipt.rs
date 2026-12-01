@@ -376,6 +376,22 @@ pub struct CommandResultObservation {
     pub target_coverage: Coverage,
     pub targets: Vec<TargetRow>,
     pub execution_witness: Option<ExecutionWitness>,
+    /// A bounded build marker from the same qualified Cargo library invocation.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cargo_lib_rebuild: Option<CargoLibRebuild>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CargoLibRebuild {
+    pub package: String,
+    pub directory_sha256: Sha256Digest,
+}
+
+/// Match a local Windows build directory without retaining the runner's raw path.
+pub fn build_directory_digest(path: &str) -> Sha256Digest {
+    let normalized = super::locate::normalize(path, true);
+    framed_digest(b"airk.command.build-directory/1", &[normalized.as_bytes()])
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -551,6 +567,12 @@ impl CommandResultObservation {
                     && self.execution_dir == ExecutionDirectory::HookCwd
                     && self.capture.state != CaptureState::Complete
                     && (hook_failure || self.completion != Completion::FinishedTests)))
+            && self.cargo_lib_rebuild.as_ref().is_none_or(|build| {
+                hook_failure && code_token(&build.package, MAX_NAME)
+                    && matches!(&self.selection, Selection::Known(selection)
+                        if selection.targets.as_slice() == [CargoTargetSelector::Lib]
+                            && (selection.packages.is_empty() || selection.packages.as_slice() == [build.package.as_str()]))
+            })
             && self.targets.len() <= MAX_TARGETS
             && unique.len() == self.targets.len()
             && named <= MAX_NAMED
@@ -619,6 +641,7 @@ pub fn parse_command_result(input: CommandResultInput<'_>) -> CommandResult {
         target_coverage: Coverage::Unknown,
         targets: Vec::new(),
         execution_witness: input.execution_witness.cloned(),
+        cargo_lib_rebuild: None,
     };
     match input.termination {
         Termination::Signal { .. } | Termination::Cancellation | Termination::Timeout => {
@@ -669,7 +692,8 @@ pub fn parse_cargo_hook_capture(input: CargoHookCapture<'_>) -> CommandResult {
         && selection.action == CargoAction::Test
     {
         match cargo::hook_failed_suite(input.merged_output, selection) {
-            Ok(row) => {
+            Ok((row, rebuild)) => {
+                result.cargo_lib_rebuild = rebuild;
                 result.targets.push(row);
                 result.target_coverage = Coverage::Partial;
                 result.completion = Completion::FinishedTests;
@@ -743,6 +767,7 @@ fn hook_observation(
         target_coverage: Coverage::Unknown,
         targets: Vec::new(),
         execution_witness: None,
+        cargo_lib_rebuild: None,
     }
 }
 

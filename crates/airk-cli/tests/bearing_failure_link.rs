@@ -10,7 +10,12 @@ use airk_core::{
 };
 use anyhow::{Context, Result, ensure};
 use serde_json::{Value, json};
-use std::{fs, path::Path};
+use std::{
+    fs::{self, File, FileTimes},
+    path::Path,
+    process::{Command, Stdio},
+    time::SystemTime,
+};
 
 mod common;
 
@@ -63,7 +68,18 @@ struct Replay<'a> {
     service_digest: Sha256Digest,
 }
 
-impl Replay<'_> {
+impl<'a> Replay<'a> {
+    fn new(service: &'a common::Service, cwd: &'a str) -> Result<Self> {
+        let ControlResponse::Health { observation } = service.request(ControlMethod::Health) else {
+            anyhow::bail!("missing paired service identity");
+        };
+        Ok(Self {
+            service,
+            cwd,
+            service_digest: observation.executable_sha256.parse()?,
+        })
+    }
+
     fn send(&self, session: &str, event: &str, tool: &str, extra: Value) -> Result<Option<String>> {
         let mut input = json!({
             "session_id": session, "cwd": self.cwd, "hook_event_name": event,
@@ -73,7 +89,9 @@ impl Replay<'_> {
             .as_object_mut()
             .unwrap()
             .extend(extra.as_object().unwrap().clone());
-        let Some(output) = airkctl::replay_paired_hook_fixture(&self.service.control, &input, self.service_digest) else {
+        let Some(output) =
+            airkctl::replay_paired_hook_fixture(&self.service.control, &input, self.service_digest)
+        else {
             return Ok(None);
         };
         let output: Value = serde_json::from_str(&output)?;
@@ -107,14 +125,15 @@ impl Replay<'_> {
         let stream = format!(
             concat!(
                 "Exit code 101\n",
+                "   Compiling fixture v0.1.0 ({})\n",
                 "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.01s\n",
                 "     Running unittests src\\lib.rs (target\\debug\\deps\\{}-8a20b7c369d35d20.exe)\n",
                 "\nrunning 1 test\ntest {} ... FAILED\n\nfailures:\n\n",
                 "---- {} stdout ----\nassertion failed\n\nfailures:\n    {}\n",
                 "\ntest result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 1 filtered out; finished in 0.00s\n",
-                "error: test failed, to rerun pass `--lib`\n"
+                "error: test failed, to rerun pass `-p fixture --lib`\n"
             ),
-            target, test, test, test
+            self.cwd, target, test, test, test
         );
         self.send(
             session,
@@ -127,12 +146,66 @@ impl Replay<'_> {
         )
     }
 
+    fn execute(
+        &self,
+        root: &Path,
+        target: &Path,
+        session: &str,
+        id: &str,
+        command: &str,
+    ) -> Result<(String, Option<String>)> {
+        ensure!(
+            self.send(
+                session,
+                "PreToolUse",
+                "Bash",
+                json!({
+                    "tool_use_id": id, "tool_input": {"command": command}
+                })
+            )?
+            .is_none()
+        );
+        let output = cargo_output(root, target, command)?;
+        let fact = self.send(
+            session,
+            "PostToolUseFailure",
+            "Bash",
+            json!({
+                "tool_use_id": id, "tool_input": {"command": command}, "is_interrupt": false,
+                "error": format!("Exit code 101\n{output}"),
+            }),
+        )?;
+        Ok((output, fact))
+    }
+
     fn trace(&self) -> Result<Vec<Value>> {
         fs::read_to_string(self.service.control.join("failure-link-trace.jsonl"))?
             .lines()
             .map(|line| serde_json::from_str(line).context("trace row"))
             .collect()
     }
+}
+
+fn cargo_output(root: &Path, target: &Path, command: &str) -> Result<String> {
+    use std::os::windows::process::CommandExt;
+    let capture = tempfile::NamedTempFile::new()?;
+    let output = File::create(capture.path())?;
+    let exit = Command::new("cargo")
+        .args(command.split_ascii_whitespace().skip(1))
+        .current_dir(root)
+        .env("CARGO_TARGET_DIR", target)
+        .env("CARGO_TERM_COLOR", "never")
+        .env("CARGO_NET_OFFLINE", "true")
+        .creation_flags(0x08000000)
+        // Two handles to the same open file preserve merged write order.
+        .stdout(Stdio::from(output.try_clone()?))
+        .stderr(Stdio::from(output))
+        .status()?;
+    ensure!(
+        exit.code() == Some(101),
+        "Cargo did not report a failing test"
+    );
+    Ok(fs::read_to_string(capture.path())?)
 }
 
 #[test]
@@ -169,14 +242,7 @@ fn failure_link_native_replay() -> Result<()> {
     common::call(root.path(), state.path(), "default", &["index"])?;
     let canonical = root.path().canonicalize()?.to_string_lossy().into_owned();
     let cwd = canonical.strip_prefix(r"\\?\").unwrap_or(&canonical);
-    let replay = Replay {
-        service: &service,
-        cwd,
-        service_digest: match service.request(ControlMethod::Health) {
-            ControlResponse::Health { observation } => observation.executable_sha256.parse()?,
-            _ => anyhow::bail!("missing paired service identity"),
-        },
-    };
+    let replay = Replay::new(&service, cwd)?;
 
     settings(&service, "shadow")?;
     let path = "src/calculator.rs";
@@ -259,6 +325,113 @@ fn failure_link_native_replay() -> Result<()> {
         replay
             .trace()?
             .iter()
+            .filter(|row| row["reason"] == "rendered")
+            .count(),
+        2
+    );
+    Ok(())
+}
+
+#[test]
+fn failure_link_native_replay_proves_a_rebuild_and_rejects_cached_code() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    let target = tempfile::tempdir()?;
+    let dir = root.path();
+    let target = target.path();
+    let path = "src/calculator.rs";
+    let source = dir.join(path);
+    let test_path = "src/calculator_tests.rs";
+    let test = dir.join(test_path);
+    let plain = "cargo test --lib calculator_tests::fails -- --exact";
+    let qualified = "cargo test -p fixture --lib calculator_tests::fails -- --exact";
+    write(
+        dir,
+        "Cargo.toml",
+        "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    )?;
+    write(
+        dir,
+        "src/lib.rs",
+        "pub mod calculator;\n#[cfg(test)]\nmod calculator_tests;\n",
+    )?;
+    write(dir, path, "pub fn calculate_total() -> i32 {\n    1\n}\n")?;
+    write(
+        dir,
+        test_path,
+        "#[test]\nfn fails() {\n    panic!(\"original body without a reference\");\n}\n",
+    )?;
+    let source_time = fs::metadata(&source)?.modified()?;
+    let test_time = fs::metadata(&test)?.modified()?;
+    assert!(cargo_output(dir, target, plain)?.contains("original body without a reference"));
+
+    write(
+        dir,
+        test_path,
+        "#[test]\nfn fails() {\n    let result = crate::calculator::calculate_total();\n    assert_eq!(result, 1, \"replacement body\");\n}\n",
+    )?;
+    write(dir, path, &SOURCE.replace("pub(crate)", "pub"))?;
+    for (path, original) in [(&test, test_time), (&source, source_time)] {
+        File::options()
+            .write(true)
+            .open(path)?
+            .set_times(FileTimes::new().set_modified(original))?;
+    }
+
+    let service = common::Service::reviewed(dir, state.path(), "default");
+    common::call(dir, state.path(), "default", &["index"])?;
+    let canonical = dir.canonicalize()?.to_string_lossy().into_owned();
+    let cwd = canonical.strip_prefix(r"\\?\").unwrap_or(&canonical);
+    let replay = Replay::new(&service, cwd)?;
+    settings(&service, "on")?;
+
+    replay.edit("stale-binary", path, "    1", "    2")?;
+    let (stale, fact) = replay.execute(dir, target, "stale-binary", "cached-old", plain)?;
+    assert!(
+        stale.contains("original body without a reference") && !stale.contains("Compiling fixture")
+    );
+    assert!(fact.is_none(), "cached binary supplied a fact");
+
+    for (session, command, footer, old, new) in [
+        ("rebuilt-unqualified", plain, "rerun pass `--lib`", 2, 3),
+        (
+            "rebuilt-qualified",
+            qualified,
+            "rerun pass `-p fixture --lib`",
+            3,
+            4,
+        ),
+    ] {
+        write(
+            dir,
+            path,
+            &format!("pub fn calculate_total() -> i32 {{\n    {new}\n}}\n"),
+        )?;
+        File::options()
+            .write(true)
+            .open(&source)?
+            .set_times(FileTimes::new().set_modified(SystemTime::now()))?;
+        common::call(dir, state.path(), "default", &["index"])?;
+        replay.edit(session, path, &format!("    {old}"), &format!("    {new}"))?;
+        let (rebuilt, fact) = replay.execute(dir, target, session, "rebuilt", command)?;
+        assert!(rebuilt.contains("replacement body") && rebuilt.contains("Compiling fixture"));
+        assert!(rebuilt.contains(footer), "wrong Cargo rerun footer");
+        assert_eq!(
+            fact.as_deref(),
+            Some(
+                "The runner reported test calculator_tests::fails failed in target fixture. calculator_tests::fails's definition at `src/calculator_tests.rs`:2 contains a reference to calculate_total, which this session changed at `src/calculator.rs`:2."
+            )
+        );
+        let (cached, fact) = replay.execute(dir, target, session, "cached-current", command)?;
+        assert!(cached.contains("replacement body") && !cached.contains("Compiling fixture"));
+        assert!(
+            fact.is_none(),
+            "a cached invocation lacks a rebuilt target witness"
+        );
+    }
+    let rows = replay.trace()?;
+    assert_eq!(
+        rows.iter()
             .filter(|row| row["reason"] == "rendered")
             .count(),
         2

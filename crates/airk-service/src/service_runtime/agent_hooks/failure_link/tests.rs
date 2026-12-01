@@ -158,22 +158,66 @@ fn failure_link_joins_only_exact_target_and_test() {
         &scan,
     )
     .unwrap();
+    let directory = build_directory_digest("C:/fixture");
     let receipt = |package, target, name| receipts::FailedTest {
         package,
         target,
         name,
+        build_directory: directory,
     };
     let test = "calculator_tests::fails";
-    let selected = |failure| join(&prepared.project, &prepared.candidates, &[failure]).is_some();
-    assert!(selected(receipt(Some("fixture"), "fixture", test)));
-    assert!(!selected(receipt(Some("fixture"), "other_target", test)));
-    assert!(!selected(receipt(Some("other_package"), "fixture", test)));
+    let selected = |failure| {
+        join(
+            &prepared.project,
+            "c:/fixture",
+            &prepared.candidates,
+            &[failure],
+        )
+        .is_some()
+    };
+    assert!(selected(receipt("fixture", "fixture", test)));
+    assert!(!selected(receipt("fixture", "other_target", test)));
+    assert!(!selected(receipt("other_package", "fixture", test)));
     assert!(!selected(receipt(
-        Some("fixture"),
+        "fixture",
         "fixture",
         "other_tests::fails"
     )));
-    assert!(join(&prepared.project, &prepared.candidates, &[]).is_none());
+    assert!(!selected(receipts::FailedTest {
+        build_directory: build_directory_digest("C:/other"),
+        ..receipt("fixture", "fixture", test)
+    }));
+    assert!(join(&prepared.project, "C:/fixture", &prepared.candidates, &[]).is_none());
+}
+
+#[cfg(any(unix, windows))]
+#[test]
+fn failure_link_detects_source_rewrites_with_restored_bytes_and_modified_time() {
+    use std::fs::{File, FileTimes};
+    let root = fixture();
+    let stop = AtomicBool::new(false);
+    let scan = || ScanBudget::new(StopToken::new(&stop, None), SCAN_LIMITS);
+    let edit = edit(root.path(), &scan());
+    let prepared = prepare(
+        Inputs {
+            publication: &coverage(SOURCE),
+            edit: &edit,
+            root: root.path(),
+        },
+        &scan(),
+    )
+    .unwrap();
+    let path = root.path().join(TEST_PATH);
+    let earlier = fs::metadata(&path).unwrap().modified().unwrap();
+    fs::write(&path, TEST.replace("calculate_total", "other")).unwrap();
+    fs::write(&path, TEST).unwrap();
+    File::options()
+        .write(true)
+        .open(path)
+        .unwrap()
+        .set_times(FileTimes::new().set_modified(earlier))
+        .unwrap();
+    assert!(prepared.snapshot.recheck(root.path(), &scan()).is_none());
 }
 
 #[test]

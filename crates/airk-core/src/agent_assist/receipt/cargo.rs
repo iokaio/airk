@@ -245,17 +245,16 @@ pub(super) fn parse(
 }
 
 /// Read the one failed unit-test suite framed by the pinned merged Cargo
-/// result. It does not establish what other executables were planned.
+/// result and the rebuild marker, if the prelude identifies one build unit.
+/// This does not establish what other executables were planned.
 pub(super) fn hook_failed_suite(
     output: &str,
     selection: &CargoSelection,
-) -> Result<TargetRow, ParseError> {
+) -> Result<(TargetRow, Option<CargoLibRebuild>), ParseError> {
     let invalid = || ParseError::Unknown(UnknownReason::MalformedOutput);
     let mut lines = records(output);
     let profile = format!("Finished \x60{}\x60 profile [", selection.profile);
-    let finished = lines
-        .find(|line| !hook_build_prelude(line))
-        .ok_or_else(invalid)?;
+    let (finished, rebuild) = hook_build_prelude(&mut lines, selection).ok_or_else(invalid)?;
     if !finished.starts_with(&profile) || !finished.contains("] target(s) in ") {
         return Err(invalid());
     }
@@ -291,35 +290,73 @@ pub(super) fn hook_failed_suite(
     let (row, failed) = parse_suite(&identity, &mut lines, &mut remaining)?;
     if !failed
         || matches!(&selection.filter, TestFilter::Exact { name } if row.named[0].name != *name)
-        || lines.next() != Some("error: test failed, to rerun pass \x60--lib\x60")
+        || !lines
+            .next()
+            .is_some_and(|footer| hook_lib_footer(footer, selection))
         || lines.next().is_some()
     {
         return Err(invalid());
     }
-    Ok(row)
+    Ok((row, rebuild))
 }
 
-fn hook_build_prelude(line: &str) -> bool {
-    if line == "Blocking waiting for file lock on build directory" {
+fn hook_lib_footer(line: &str, selection: &CargoSelection) -> bool {
+    let rerun = line
+        .strip_prefix("error: test failed, to rerun pass `")
+        .and_then(|line| line.strip_suffix('`'));
+    if rerun == Some("--lib") {
         return true;
     }
-    let Some((package, descriptor)) = line
-        .strip_prefix("Compiling ")
-        .and_then(|line| line.split_once(' '))
-    else {
-        return false;
+    matches!(selection.packages.as_slice(), [package]
+        if rerun.and_then(|value| value.strip_prefix("-p "))
+            .and_then(|value| value.strip_suffix(" --lib")) == Some(package.as_str()))
+}
+
+fn hook_build_prelude<'a>(
+    lines: &mut impl Iterator<Item = &'a str>,
+    selection: &CargoSelection,
+) -> Option<(&'a str, Option<CargoLibRebuild>)> {
+    let mut compilation_count = 0;
+    let mut rebuild = None;
+    for line in lines {
+        if line == "Blocking waiting for file lock on build directory" {
+            continue;
+        }
+        let Some((package, directory)) = hook_compiling(line) else {
+            return Some((line, rebuild.filter(|_| compilation_count == 1)));
+        };
+        compilation_count += 1;
+        if compilation_count == 1
+            && selection.targets.as_slice() == [CargoTargetSelector::Lib]
+            && (selection.packages.is_empty() || selection.packages.as_slice() == [package])
+            && let Some(directory) = directory
+        {
+            let normalized = super::super::locate::normalize(directory, false);
+            if matches!(normalized.as_bytes(), [drive, b':', b'/', ..] if drive.is_ascii_alphabetic())
+            {
+                rebuild = Some(CargoLibRebuild {
+                    package: package.to_owned(),
+                    directory_sha256: build_directory_digest(directory),
+                });
+            }
+        }
+    }
+    None
+}
+
+fn hook_compiling(line: &str) -> Option<(&str, Option<&str>)> {
+    let (package, descriptor) = line.strip_prefix("Compiling ")?.split_once(' ')?;
+    let (version, directory) = match descriptor.split_once(' ') {
+        Some((version, path)) => (version, Some(path.strip_prefix('(')?.strip_suffix(')')?)),
+        None => (descriptor, None),
     };
-    let (version, path) = descriptor
-        .split_once(' ')
-        .map_or((descriptor, None), |(version, path)| (version, Some(path)));
-    code_token(package, MAX_NAME)
-        && version.strip_prefix('v').is_some_and(|version| {
-            version.as_bytes().first().is_some_and(u8::is_ascii_digit)
-                && version
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b".-+".contains(&byte))
-        })
-        && path.is_none_or(|path| path.starts_with('(') && path.ends_with(')'))
+    let version = version.strip_prefix('v')?;
+    (code_token(package, MAX_NAME)
+        && version.as_bytes().first().is_some_and(u8::is_ascii_digit)
+        && version
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b".-+".contains(&byte)))
+    .then_some((package, directory))
 }
 
 fn hook_crate_name(filename: &str) -> Option<&str> {
@@ -501,8 +538,15 @@ mod hook_capture_tests {
          error: test failed, to rerun pass `--lib`\n";
 
     fn capture(output: &str) -> CommandResultObservation {
+        capture_args(
+            output,
+            &["cargo", "test", "--lib", "tests::opens", "--", "--exact"],
+        )
+    }
+
+    fn capture_args(output: &str, argv: &[&str]) -> CommandResultObservation {
         let result = parse_cargo_hook_capture(CargoHookCapture {
-            argv: &["cargo", "test", "--lib", "tests::opens", "--", "--exact"],
+            argv,
             session_id: "fixture-session",
             tool_use_id: "fixture-tool",
             termination: Termination::Exit { code: 101 },
@@ -519,13 +563,64 @@ mod hook_capture_tests {
     fn hook_failure_keeps_the_same_receipt_after_a_build_wait_and_compilation() {
         let baseline = capture(FAILED_SUITE);
         assert_eq!(baseline.completion, Completion::FinishedTests);
-        for prelude in [
-            "    Blocking waiting for file lock on build directory\r\n",
-            "   Compiling fixture v0.1.0 (C:\\fixture path)\n",
-            "    Blocking waiting for file lock on build directory\n   Compiling dependency v0.2.0\n   Compiling fixture v0.1.0-alpha.1 (C:\\fixture path)\n",
+        assert!(baseline.cargo_lib_rebuild.is_none());
+        for (prelude, witnessed) in [
+            (
+                "    Blocking waiting for file lock on build directory\r\n",
+                false,
+            ),
+            ("   Compiling fixture v0.1.0 (C:\\fixture path)\n", true),
+            (
+                "    Blocking waiting for file lock on build directory\n   Compiling dependency v0.2.0\n   Compiling fixture v0.1.0-alpha.1 (C:\\fixture path)\n",
+                false,
+            ),
+            (
+                "   Compiling fixture v0.1.0 (C:\\fixture path)\n   Compiling fixture v0.1.0 (C:\\fixture path)\n",
+                false,
+            ),
+            ("   Compiling fixture v0.1.0\n", false),
         ] {
-            assert_eq!(capture(&format!("{prelude}{FAILED_SUITE}")), baseline);
+            let mut observed = capture(&format!("{prelude}{FAILED_SUITE}"));
+            let build = observed.cargo_lib_rebuild.take();
+            assert_eq!(observed, baseline);
+            if witnessed {
+                assert_eq!(
+                    build,
+                    Some(CargoLibRebuild {
+                        package: "fixture".into(),
+                        directory_sha256: build_directory_digest("c:/fixture path"),
+                    })
+                );
+            } else {
+                assert!(build.is_none());
+            }
         }
+    }
+
+    #[test]
+    fn hook_failure_requires_the_selected_package_in_a_qualified_footer() {
+        let argv = [
+            "cargo",
+            "test",
+            "-p",
+            "fixture",
+            "--lib",
+            "tests::opens",
+            "--",
+            "--exact",
+        ];
+        let qualified = FAILED_SUITE.replace("pass `--lib`", "pass `-p fixture --lib`");
+        let compiled = format!("   Compiling fixture v0.1.0 (C:\\fixture path)\n{qualified}");
+        let observation = capture_args(&compiled, &argv);
+        assert_eq!(observation.completion, Completion::FinishedTests);
+        assert!(observation.cargo_lib_rebuild.is_some());
+        let wrong_build = compiled.replace("Compiling fixture", "Compiling other");
+        let observation = capture_args(&wrong_build, &argv);
+        assert_eq!(observation.completion, Completion::FinishedTests);
+        assert!(observation.cargo_lib_rebuild.is_none());
+        assert_eq!(capture(&qualified).completion, Completion::Unknown);
+        let other = qualified.replace("pass `-p fixture", "pass `-p other");
+        assert_eq!(capture_args(&other, &argv).completion, Completion::Unknown);
     }
 
     #[test]
