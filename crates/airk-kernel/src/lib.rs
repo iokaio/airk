@@ -12,6 +12,7 @@ pub use airk_store::current::CurrentGateContention;
 mod agent_assist;
 /// Agent assistance settings for one read (decision A14): `with_assist(resolved, caller, || ...)`.
 pub use agent_assist::{Caller as AssistCaller, with_assist};
+pub use airk_ingest::syntax::rust_failure_link;
 pub mod analysis;
 pub mod changes;
 pub mod combined_reads;

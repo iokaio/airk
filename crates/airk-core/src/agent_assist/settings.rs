@@ -143,11 +143,11 @@ fn words(items: &[&str]) -> Vec<String> {
 }
 
 macro_rules! settings {
-    ($( $field:ident : $ty:ty = $default:expr, $key:literal, $group:literal, $limit:expr, $global:literal, $doc:literal; )*) => {
+    ($( $(#[$attr:meta])* $field:ident : $ty:ty = $default:expr, $key:literal, $group:literal, $limit:expr, $global:literal, $doc:literal; )*) => {
         /// Every agent assistance setting, resolved for one use.
         #[derive(Clone, Debug, PartialEq, Serialize)]
         pub struct AssistSettings {
-            $( pub $field: $ty, )*
+            $( $(#[$attr])* pub $field: $ty, )*
         }
 
         impl Default for AssistSettings {
@@ -200,6 +200,10 @@ const INSTRUCTIONS: &[&str] = &["default", "code", "tests", "trace"];
 const ORDERS: &[&str] = &["replace", "blend"];
 const LIVE_CHECKS: &[&str] = &["on", "sampled", "off"];
 
+fn failure_link_off(value: &str) -> bool {
+    value == "off"
+}
+
 settings! {
     profile_active: String = String::new(), "profile.active", "Settings", Limit::Text(64), true,
         "The profile applied when a session names none. Empty: no profile.";
@@ -237,6 +241,8 @@ settings! {
     fact_diagnostic_branches: bool = false, "hooks.facts.diagnosticBranches", "Hook facts", Limit::Flag, false, "After a completed search or read for an explicit diagnosis, name the reachable branches that raise one shared message and the observation that distinguishes them, without choosing a cause from the message.";
     fact_claim_sources: bool = false, "hooks.facts.claimSources", "Hook facts", Limit::Flag, false, "After an explicit fact-check request and a read of prose, name the source line that contradicts a stated default or version, keeping the claim's qualifiers.";
     fact_command_receipts: bool = false, "hooks.facts.commandReceipts", "Hook facts", Limit::Flag, true, "Offer an attributable Cargo invocation summary for an explicitly named test. Candidate revision needs independent evidence.";
+    #[serde(skip_serializing_if = "failure_link_off")]
+    failure_link: String = "off".to_owned(), "hooks.facts.failureLink", "Hook facts", Limit::OneOf(&["off", "shadow", "on"]), true, "Verify and trace links from reported test failures to same-session edits. Shadow records admission without showing the fact.";
     fact_term_definitions: bool = false, "hooks.facts.termDefinitions", "Hook facts", Limit::Flag, false, "After an explicit request to define a quoted term and a read of a Markdown document, list where the document and up to six other indexed Markdown files define it, with each site's status marker.";
     fact_proposal_decisions: bool = false, "hooks.facts.proposalDecisions", "Hook facts", Limit::Flag, false, "After an explicit request to review a design proposal and a read of a Markdown document, list up to six cited decisions with their status, superseding records and exceptions, and the implementation that an accepted invariant names.";
     fact_prose_invariants: bool = false, "hooks.facts.proseInvariants", "Hook facts", Limit::Flag, false, "After an explicit request to shorten or reword prose and a read of a Markdown span, list the defined terms, exception clauses, placeholders and normative keywords inside the span, so a rewrite keeps them.";
@@ -1775,6 +1781,21 @@ mod tests {
         assert_eq!(baseline.digest(), "594c4a5759f0fc3d");
         assert_eq!(enabled.digest(), "e5472f9317401d7d");
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn failure_link_has_three_modes_and_preserves_the_off_digest() {
+        let mut settings = AssistSettings::default();
+        assert_eq!(settings.failure_link, "off");
+        assert!(spec_of("hooks.facts.failureLink").unwrap().global_only);
+        let off = settings.digest();
+        assert_eq!(off, "594c4a5759f0fc3d");
+        settings.set("hooks.facts.failureLink", &serde_json::json!("shadow")).unwrap();
+        let shadow = settings.digest();
+        assert_ne!(shadow, off);
+        settings.set("hooks.facts.failureLink", &serde_json::json!("on")).unwrap();
+        assert_ne!(settings.digest(), shadow);
+        assert!(settings.set("hooks.facts.failureLink", &serde_json::json!("enabled")).is_err());
     }
 
     #[test]

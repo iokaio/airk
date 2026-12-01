@@ -46,6 +46,7 @@ mod prose;
 mod diagnostic;
 mod persisted;
 mod generated;
+mod failure_link;
 mod receipts;
 mod repro;
 mod reconcile;
@@ -97,6 +98,7 @@ pub(super) struct Hooks {
     /// After-read resolution gate (decisions A16 and A17), shared by C2 and C3.
     generated: Arc<generated::Gate>,
     receipts: receipts::Cache,
+    failure_link: failure_link::Cache,
 }
 
 fn seconds() -> u64 {
@@ -232,7 +234,8 @@ pub(super) async fn event(state: &Arc<State>, event: HookEvent) -> HookReply {
     let started = std::time::Instant::now();
     let profile = event.profile.clone();
     let traced = event.clone();
-    let mut outcome = match answer(state, event).await {
+    let mut failure = failure_link::Note::default();
+    let mut outcome = match answer(state, event, &mut failure).await {
         Ok(outcome) => outcome,
         Err(_) => Outcome::plain(HookReply::nothing(HookReason::Failed)),
     };
@@ -241,6 +244,7 @@ pub(super) async fn event(state: &Arc<State>, event: HookEvent) -> HookReply {
         .take()
         .unwrap_or_else(|| settings::resolve(profile.as_deref(), None));
     outcome.reply.settings = Some(SettingsStamp::of(&resolved));
+    failure.trace(&state.control_root, &traced, &resolved.settings.failure_link, resolved.settings.shadow);
     trace(&state.control_root, &resolved, &traced, &outcome, started.elapsed());
     outcome.reply
 }
@@ -309,16 +313,22 @@ pub(super) const TRACE_FILE: &str = "agent-trace.jsonl";
 const MAX_TRACE_BYTES: u64 = 16 * 1024 * 1024;
 
 fn append_trace(control: &Path, line: &str) {
+    append_private_trace(control, TRACE_FILE, "agent-trace.1.jsonl", line);
+}
+
+fn append_private_trace(control: &Path, name: &str, older: &str, line: &str) {
     use std::io::Write;
-    let path = control.join(TRACE_FILE);
+    static TRACE_WRITE: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let Ok(_write) = TRACE_WRITE.lock() else { return };
+    let path = control.join(name);
     match std::fs::symlink_metadata(&path) {
         Ok(meta) => {
             if !meta.file_type().is_file() || airk_ipc::private_record::private_file(&path).is_err() {
                 return;
             }
             if meta.len() > MAX_TRACE_BYTES {
-                let _ = std::fs::rename(&path, control.join("agent-trace.1.jsonl"));
-                let _ = airk_ipc::private_record::write_private(control, TRACE_FILE, line.as_bytes(), line.len(), false);
+                let _ = std::fs::rename(&path, control.join(older));
+                let _ = airk_ipc::private_record::write_private(control, name, line.as_bytes(), line.len(), false);
                 return;
             }
             if let Ok(mut file) = std::fs::OpenOptions::new().append(true).open(&path) {
@@ -326,7 +336,7 @@ fn append_trace(control: &Path, line: &str) {
             }
         }
         Err(_) => {
-            let _ = airk_ipc::private_record::write_private(control, TRACE_FILE, line.as_bytes(), line.len(), false);
+            let _ = airk_ipc::private_record::write_private(control, name, line.as_bytes(), line.len(), false);
         }
     }
 }
@@ -447,10 +457,15 @@ pub(super) async fn prompt_context(
 }
 
 pub(super) fn command_receipts_enabled() -> bool {
-    settings::resolve(None, None).settings.fact_command_receipts
+    let settings = settings::resolve(None, None).settings;
+    settings.fact_command_receipts || settings.failure_link != "off"
 }
 
-async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome> {
+pub(super) fn failure_link_enabled() -> bool {
+    settings::resolve(None, None).settings.failure_link != "off"
+}
+
+async fn answer(state: &Arc<State>, event: HookEvent, failure: &mut failure_link::Note) -> anyhow::Result<Outcome> {
     let started = tokio::time::Instant::now();
     event.validate()?;
     let control = state.control_root.clone();
@@ -458,6 +473,10 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     let now = seconds();
     let profile = event.profile.as_deref();
     let is_prompt = matches!(&event.event, HookEventKind::UserPromptSubmit { .. });
+    let link_enabled = failure_link_enabled();
+    if let Ok(mut hooks) = state.agent_hooks.lock() {
+        failure.epoch = hooks.failure_link.intake(&key, &event, link_enabled);
+    }
     // Observe edit and lifetime boundaries even when their ordinary reply is disabled.
     if matches!(
         event.event,
@@ -553,7 +572,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         return plain(HookReply::nothing(HookReason::Disabled));
     }
     // The turn a read's generated-file hint belongs to, taken before any lookup (decision A16).
-    let mut ticket = None;
+    let ticket;
     // Session bookkeeping that needs no index: prompts, compaction and the end of a session.
     {
         let mut hooks = state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
@@ -916,12 +935,14 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             }
             HookEventKind::PreToolUse { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
-                if !s.prefetch {
+                if !s.prefetch && (!link_enabled || failure_link::start_id(&event).is_none()) {
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
+                ticket = hooks.sessions.ticket(&key).filter(|_| link_enabled);
             }
             HookEventKind::SessionStart { source } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
+                ticket = hooks.sessions.ticket(&key).filter(|_| link_enabled);
                 if matches!(
                     source,
                     airk_core::agent_assist::hook::StartSource::Compact
@@ -932,6 +953,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             }
             HookEventKind::SubagentStart { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
+                ticket = hooks.sessions.ticket(&key).filter(|_| link_enabled);
             }
             HookEventKind::PostToolUse { .. } => {
                 hooks.sessions.observe(&policy, &key, &event.cwd, now);
@@ -941,6 +963,9 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     }
     if prompt_silenced || (!is_prompt && in_silenced_folder(&control, &event.cwd)) {
         clear_receipts_at_ticket(state, &key, ticket.as_ref());
+        if let Ok(mut hooks) = state.agent_hooks.lock() {
+            hooks.failure_link.lose_scope(&key, failure);
+        }
         return plain(HookReply::nothing(HookReason::Silenced));
     }
     let located = if is_prompt {
@@ -950,6 +975,9 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     };
     let Some((folder, working_root, source)) = located else {
         clear_receipts_at_ticket(state, &key, ticket.as_ref());
+        if let Ok(mut hooks) = state.agent_hooks.lock() {
+            hooks.failure_link.lose_scope(&key, failure);
+        }
         return plain(HookReply::nothing(HookReason::NotIndexed));
     };
     // The settings of this repository (its `[repository:PATH]` section) for the facts themselves.
@@ -996,10 +1024,19 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         }
         HookEventKind::PreToolUse { tool, paths } => {
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
-            prefetch(&cx, *tool, &folder.index, &inside);
-            if (*tool == ToolKind::Edit || (*tool == ToolKind::Read && s.covering_on_read)) && s.fact_covering
-                && let Some(target) = inside.first() {
-                covering::prefetch_ranking(&cx, &folder.index, &working_root, target);
+            if s.prefetch {
+                prefetch(&cx, *tool, &folder.index, &inside);
+                if (*tool == ToolKind::Edit || (*tool == ToolKind::Read && s.covering_on_read)) && s.fact_covering
+                    && let Some(target) = inside.first() {
+                    covering::prefetch_ranking(&cx, &folder.index, &working_root, target);
+                }
+            }
+            if link_enabled && s.failure_link != "off"
+                && let Some(id) = failure_link::start_id(&event)
+            {
+                let working = locate::Located { root: working_root, ..folder };
+                failure.reason = Box::pin(failure_link::record_start(&cx, &working, id, failure, receipt_deadline))
+                    .await.err().unwrap_or(failure_link::Reason::NoCandidate);
             }
             HookReply::nothing(HookReason::Observed)
         }
@@ -1050,7 +1087,21 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 }
             }
             let folder = locate::Located { root: working_root, ..folder };
-            if let Some(result) = &event.command_result
+            let mut link_reply = None;
+            if link_enabled && s.failure_link != "off" {
+                if let Some(airk_core::agent_assist::hook::failure_link::FailureLinkEvidence::Edit { ranges }) = &event.failure_link {
+                    failure.reason = Box::pin(failure_link::record_edit(&cx, &folder, ranges, failure, receipt_deadline))
+                        .await.err().unwrap_or(failure_link::Reason::NoCandidate);
+                } else if *tool == ToolKind::Other {
+                    match Box::pin(failure_link::finish(&cx, &folder, &event, failure, receipt_deadline)).await {
+                        Ok(reply) => link_reply = reply,
+                        Err(reason) => failure.reason = reason,
+                    }
+                }
+            }
+            if let Some(reply) = link_reply {
+                reply
+            } else if let Some(result) = &event.command_result
                 && let Some(reply) = Box::pin(receipts::after_event(&cx, &folder, Some(result), receipt_deadline)).await
             {
                 reply
@@ -1060,6 +1111,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
         }
         _ => HookReply::nothing(HookReason::Observed),
     };
+    failure_link::shadow_ordinary(&cx, failure, &reply);
     let ranking = cx.ranking.into_inner().unwrap_or_default();
     // Shadow mode: everything was decided and recorded, but nothing reaches the session.
     if s.shadow && reply.reason == HookReason::Added {
@@ -1898,16 +1950,14 @@ async fn related_after_read(cx: &Context<'_>, folder: &locate::Located, paths: &
             &|id| hooks.sessions.decide(&policy, cx.key, id) == Decision::Supply,
             &options,
         );
-        if let Some((text, ids)) = rendered {
+        if let Some((text, mut ids)) = rendered {
             drop(hooks);
             if !fits_prompt_bytes(cx, &text) {
                 return Ok(HookReply::nothing(HookReason::BudgetSpent));
             }
             let mut hooks = cx.state.agent_hooks.lock().map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-            hooks.sessions.supplied(&policy, cx.key, &fact, cx.now);
-            for id in &ids {
-                hooks.sessions.supplied(&policy, cx.key, id, cx.now);
-            }
+            ids.insert(0, fact);
+            hooks.sessions.supplied_batch(&policy, cx.key, &ids, cx.now);
             hooks.sessions.add_bytes(cx.key, text.len());
             hooks.save(cx.control);
             return Ok(HookReply::added(text));
@@ -2050,11 +2100,13 @@ pub(super) fn sessions(state: &Arc<State>, clear: Option<Option<(String, String)
         None => 0,
         Some(None) => {
             hooks.receipts.clear(None);
+            hooks.failure_link.clear(None);
             hooks.sessions.clear(None)
         },
         Some(Some((client, session))) => {
             let client = airk_core::agent_assist::hook::HookClient::parse(&client).ok_or_else(|| anyhow::anyhow!("unknown hook client"))?;
             hooks.receipts.clear(Some((client, &session)));
+            hooks.failure_link.clear(Some((client, &session)));
             hooks.sessions.clear(Some((&client, &session)))
         }
     };

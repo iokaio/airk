@@ -452,6 +452,7 @@ fn send(service: &common::Service, cwd: &str, session: &str, kind: HookEventKind
         profile: None,
         observations,
         tool_evidence: None,
+        failure_link: None,
         command_result: None,
     };
     send_event(service, event, None)
@@ -531,6 +532,7 @@ fn run(switch: &str, scenario: &Scenario) -> Result<Option<String>> {
                 profile: None,
                 observations: Vec::new(),
                 tool_evidence: None,
+                failure_link: None,
                 command_result: Some(receipt(step, &format!("{session}-{}", replies.len()))?),
             };
             replies.push(send_event(&service, event, Some(instance))?);

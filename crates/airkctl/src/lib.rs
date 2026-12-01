@@ -23,6 +23,8 @@ pub mod evidence;
 pub(crate) mod hook;
 #[cfg(feature = "test-support")]
 pub use hook::indexed_result::project_indexed_result;
+#[cfg(feature = "test-support")]
+pub use hook::replay_paired_hook_fixture;
 pub mod service;
 pub(crate) mod setup_receipt;
 pub mod start;

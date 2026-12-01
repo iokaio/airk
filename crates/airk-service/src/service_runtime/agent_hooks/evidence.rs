@@ -29,7 +29,7 @@ pub(super) enum ReadFailure {
     Unusable,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct Stamp {
     identity: ObjectIdentity,
     size: u64,
@@ -47,7 +47,7 @@ impl Stamp {
     }
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 struct ReadStamp {
     file: Stamp,
     digest: [u8; 32],
@@ -71,6 +71,32 @@ impl VerifiedEvidence {
 
 /// Proof of rechecking an invocation's worktree and command directory.
 pub(super) struct VerifiedInvocationRoot(());
+
+#[derive(Clone)]
+pub(super) struct Snapshot {
+    identity: ObjectIdentity,
+    dependencies: BTreeMap<String, Option<ReadStamp>>,
+}
+
+impl Snapshot {
+    pub(super) fn same_file(&self, other: &Self, path: &str) -> bool {
+        self.identity == other.identity
+            && self.dependencies.get(path).and_then(Option::as_ref).is_some_and(|stamp| {
+                other.dependencies.get(path).and_then(Option::as_ref) == Some(stamp)
+            })
+    }
+
+    pub(super) fn recheck(&self, root: &Path, scan: &ScanBudget<'_>) -> Option<VerifiedEvidence> {
+        let mut evidence = Evidence::open(root, scan.token(), ReadLimits {
+            files: 0, file_bytes: 0, total_bytes: 0,
+        }).ok()?;
+        if evidence.root_identity().ok()? != self.identity {
+            return None;
+        }
+        evidence.dependencies.clone_from(&self.dependencies);
+        evidence.verify_cited_charged(root, scan)
+    }
+}
 
 pub(super) fn valid_relative_path(path: &str) -> bool {
     path.len() <= 512
@@ -108,6 +134,13 @@ impl<'a> Evidence<'a> {
 
     pub(super) fn root_identity(&self) -> io::Result<ObjectIdentity> {
         self.root.identity()
+    }
+
+    pub(super) fn snapshot(&self) -> Option<Snapshot> {
+        Some(Snapshot {
+            identity: self.root_identity().ok()?,
+            dependencies: self.dependencies.clone(),
+        })
     }
 
     pub(super) fn matches_root(&self, root: &Path) -> io::Result<bool> {

@@ -37,6 +37,7 @@ fn event(cwd: &str, kind: HookEventKind) -> ControlMethod {
             profile: None,
             observations: Vec::new(),
             tool_evidence: None,
+            failure_link: None,
             command_result: None,
         },
     }

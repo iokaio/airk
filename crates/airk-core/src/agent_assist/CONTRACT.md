@@ -3411,17 +3411,73 @@ supply a partial fact.
 ## Decision A73: prove a failure link from a reported test to a session edit
 
 A failure link connects one reported failing test in an attributed target to
-one definition edited by this actor. The syntax proof for a conventional Rust
-library traverses the complete namespace along the qualified libtest name and
-requires one built-in test declaration. It accepts a direct `crate::` call to
-one free function reached through the library's declared module tree. A
-call used as an ordinary argument can qualify. Decline a test when body
-attributes leave the active form of an inspected call unproved. A
-covering-test name match is candidate evidence.
-Require one byte revision for each named module. Check whole-line definition
-boundaries, test signatures and the callee visibility and arity. The join requires the
-target binding, unique test definition, resolved call and edited range to
-hold at the event and survive a delivery-time recheck.
+one definition edited by this actor. It uses one template with typed values
+and guarded file locations.
+
+> The runner reported test T failed in target X. T's definition at L contains a reference to S, which this session changed at M.
+
+`hooks.facts.failureLink` is global. `off` is the default. `shadow` computes
+the fact with its own budget and delivery history. `on` admits a visible fact
+against the ordinary hook budget. The failure link and generated-file
+ownership (C2) take precedence over ordinary additions on their events.
+Charge a delivered message once even when it records multiple fact IDs.
+
+### A4 amendment for failure-link witnesses
+
+`HookEvent.failure_link` is an optional extension. A completed edit can
+carry `edit` with up to eight inclusive one-based ranges on reported paths.
+Each range contains the first line and a SHA-256 per inserted or replaced
+line. The stock adapter projects a Claude Code Edit response's structured
+patch and omits unknown shapes and deletion-only hunks. The service reopens
+the reported path and verifies each line. A `command_start` extension on a
+pre-tool event carries the invocation digest used by the receipt reader.
+These records contain no command or patch text. Carry the extension on
+the verified installed pair's `AgentHookReceipt` request. Without a paired
+service image the adapter sends the ordinary event. The failure-link
+switch also enables receipt transport. A21 still
+owns its prompt-driven summaries under its own switch.
+
+### Join and delivery
+
+1. Associate a witnessed edit with the current actor, session generation,
+   authorized index and physical root. Only the current edit witness can
+   start a proof. A command start and its receipt must share the invocation
+   digest, actor, turn and working folder. An intervening hook action by
+   this actor invalidates the pending command proof.
+2. Prove the reported test maps to one definition in that exact target and
+   the cited reference resolves to the edited symbol. The covering view
+   provides candidate reference positions. For a conventional Cargo
+   library in the command directory, the manifest and module declarations
+   bind the reported library target and the external test module. Traverse
+   the complete namespace along the qualified libtest name. Require one
+   built-in test and a direct `crate::` call to a free function reached
+   through that library's module tree. An ordinary call argument can
+   qualify. Unknown attributes on the inspected body, imports that change
+   namespace binding and macro-generated definitions leave the proof
+   unavailable. Verify the test declaration shape, callee visibility and
+   argument count. Require one byte revision when the declaration and test
+   use the same module. Refuse a definition whose boundary lines include
+   other syntax, and require the edited range to lie strictly between the
+   opening and closing lines of the resolved function.
+3. Establish the proof before the command against the current publication
+   and live hashes. At completion match only attributable failed
+   target/name pairs from the same invocation. Recheck the publication,
+   edited file, test, manifest, module declarations, file identities and
+   absence dependencies before rendering. Decline when the actor has
+   already seen all witness lines, the fact was already admitted, or work
+   exceeds a bound or misses the delivery deadline.
+
+The initial reader accepts qualified Cargo/libtest library failures.
+Receipt readers project positive target/name pairs to the join. The
+source proof currently covers a conventional Rust library with a
+covering link to an out-of-line test module.
+
+Each hook event has a bounded reason in the rotating owner-private
+`failure-link-trace.jsonl` file. Rows use `unsupported`, `no_candidate`,
+`proof_failed`, `duplicate`, `late`, `budget` or `rendered`. A rendered
+row carries the invocation digest, index, publication and typed locations
+needed to audit the fact. The trace carries no command, source lines or
+rendered text. Quiet failures leave the ordinary hook path available.
 
 ## Shared Bearing activation
 

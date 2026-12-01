@@ -1,0 +1,186 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{super::budget::StopToken, *};
+use airk_core::agent_assist::{Confidence, FileRole, TestLink, TestWitness, TestsTarget};
+use std::{fs, sync::atomic::AtomicBool};
+
+const SOURCE: &str = "pub(crate) fn calculate_total() -> i32 {\n    2\n}\n";
+const TEST: &str = "#[test]\nfn fails() {\n    let result = crate::calculator::calculate_total();\n    assert_eq!(result, 1);\n}\n";
+const EDIT: &str = "src/calculator.rs";
+const TEST_PATH: &str = "src/calculator_tests.rs";
+
+fn digest(text: &str) -> Sha256Digest {
+    Sha256Digest::from_bytes(Sha256::digest(text.as_bytes()).into())
+}
+
+fn coverage(source: &str) -> CoveringTests {
+    CoveringTests {
+        schema: TESTS_SCHEMA.into(),
+        target: TestsTarget {
+            path: EDIT.into(),
+            symbol: None,
+        },
+        target_hash: Some(digest(source).to_string()),
+        hook_publication: Some("fixture-publication".into()),
+        hook_ranking: None,
+        role: FileRole::Source,
+        language: "rust".into(),
+        catalog_entry: "rust".into(),
+        symbols: vec!["calculate_total".into()],
+        links: vec![TestLink {
+            path: TEST_PATH.into(),
+            evidence: LinkEvidence::Reference,
+            confidence: Confidence::High,
+            uses: vec!["calculate_total".into()],
+            tests: vec!["fails".into()],
+            witnesses: vec![TestWitness {
+                test: "fails".into(),
+                symbol: "calculate_total".into(),
+                line: 3,
+            }],
+            verified_references: Vec::new(),
+            content_hash: Some(digest(TEST).to_string()),
+            framework: Some("builtin".into()),
+        }],
+        more_links: 0,
+        commands: Vec::new(),
+        note: None,
+        examined: 1,
+        examination_truncated: false,
+        settings: None,
+    }
+}
+
+fn fixture() -> tempfile::TempDir {
+    let root = tempfile::tempdir().unwrap();
+    fs::create_dir(root.path().join("src")).unwrap();
+    for (path, text) in [
+        (
+            "Cargo.toml",
+            "[package]\nname = \"fixture\"\nversion = \"0.1.0\"\n",
+        ),
+        (
+            "src/lib.rs",
+            "mod calculator;\n#[cfg(test)]\nmod calculator_tests;\n",
+        ),
+        (EDIT, SOURCE),
+        (TEST_PATH, TEST),
+    ] {
+        fs::write(root.path().join(path), text).unwrap();
+    }
+    root
+}
+
+fn edit(root: &Path, scan: &ScanBudget<'_>) -> Edit {
+    install_edit(
+        root,
+        Located {
+            index: "fixture".into(),
+            root: root.display().to_string(),
+            relative: String::new(),
+        },
+        1,
+        EDIT.into(),
+        vec![EditedRange {
+            path: EDIT.into(),
+            first_line: 2,
+            line_sha256: vec![digest("    2")],
+        }],
+        scan,
+    )
+    .unwrap()
+}
+
+#[test]
+fn failure_link_proves_one_edit_and_rejects_stale_index_and_live_replacement() {
+    let root = fixture();
+    let stop = AtomicBool::new(false);
+    let scan = || ScanBudget::new(StopToken::new(&stop, None), SCAN_LIMITS);
+    let edit = edit(root.path(), &scan());
+    let possible = |publication: &CoveringTests| {
+        prepare(
+            Inputs {
+                publication,
+                edit: &edit,
+                root: root.path(),
+            },
+            &scan(),
+        )
+    };
+
+    let prepared = possible(&coverage(SOURCE)).unwrap();
+    let [candidate] = prepared.candidates.as_slice() else {
+        panic!("expected one link")
+    };
+    assert_eq!(candidate.proof.test, "calculator_tests::fails");
+    assert_eq!(candidate.proof.test_line, 2);
+    assert_eq!(candidate.proof.reference_line, 3);
+    assert_eq!((candidate.edit_first, candidate.edit_last), (2, 2));
+    assert!(prepared.snapshot.recheck(root.path(), &scan()).is_some());
+
+    let stale = SOURCE.replace("    2", "    9");
+    assert!(possible(&coverage(&stale)).is_none());
+    fs::write(root.path().join(EDIT), &stale).unwrap();
+    assert!(prepared.snapshot.recheck(root.path(), &scan()).is_none());
+    assert!(
+        possible(&coverage(&stale)).is_none(),
+        "matching index still cannot attest the earlier edit"
+    );
+}
+
+#[test]
+fn failure_link_joins_only_exact_target_and_test() {
+    let root = fixture();
+    let stop = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&stop, None), SCAN_LIMITS);
+    let edit = edit(root.path(), &scan);
+    let prepared = prepare(
+        Inputs {
+            publication: &coverage(SOURCE),
+            edit: &edit,
+            root: root.path(),
+        },
+        &scan,
+    )
+    .unwrap();
+    let receipt = |package, target, name| receipts::FailedTest {
+        package,
+        target,
+        name,
+    };
+    let test = "calculator_tests::fails";
+    let selected = |failure| join(&prepared.project, &prepared.candidates, &[failure]).is_some();
+    assert!(selected(receipt(Some("fixture"), "fixture", test)));
+    assert!(!selected(receipt(Some("fixture"), "other_target", test)));
+    assert!(!selected(receipt(Some("other_package"), "fixture", test)));
+    assert!(!selected(receipt(
+        Some("fixture"),
+        "fixture",
+        "other_tests::fails"
+    )));
+    assert!(join(&prepared.project, &prepared.candidates, &[]).is_none());
+}
+
+#[test]
+fn failure_link_shadow_budget_counts_messages_once() {
+    let policy = Policy {
+        request_budget: 1,
+        session_budget: 2,
+        ..Policy::default()
+    };
+    let mut shadow = ShadowBudget::default();
+    let mut ticket = Ticket {
+        generation: 1,
+        turn: 1,
+        cwd: "fixture".into(),
+    };
+    assert!(!shadow.charge(&policy, &ticket, 101, 100));
+    assert!(shadow.charge(&policy, &ticket, 100, 100));
+    assert!(!shadow.charge(&policy, &ticket, 1, 100));
+    ticket.turn += 1;
+    assert!(shadow.charge(&policy, &ticket, 1, 100));
+    ticket.turn += 1;
+    assert!(!shadow.charge(&policy, &ticket, 1, 100));
+    ticket.generation += 1;
+    assert!(shadow.charge(&policy, &ticket, 1, 100));
+}

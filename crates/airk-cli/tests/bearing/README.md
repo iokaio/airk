@@ -25,6 +25,15 @@ or full scenario keys such as `N2.covering-test-link.repeat-edit`.
 Unknown selectors and empty selections fail. A filtered run reports the
 selected IDs and scenarios.
 
+The Windows failure-link replay uses the same private service and sends
+Claude Code edit, command-start and result events through the native adapter.
+It checks the visible fact, the shadow trace, the off mode and four
+misleading fixtures.
+
+```text
+cargo nextest run --profile ci -p airk-cli --no-default-features --features local-inference --locked --test bearing_failure_link
+```
+
 | Status | Meaning |
 | --- | --- |
 | `pass` | The scenario met its rule within the recorded window. An ID's status covers the selected scenarios for that ID. |

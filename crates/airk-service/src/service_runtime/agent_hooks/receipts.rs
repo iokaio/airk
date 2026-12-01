@@ -14,7 +14,7 @@ use airk_core::{
         locate::{self, Located},
         receipt::{
             CaptureState, CargoTargetSelector, CommandResultExtension, CommandResultObservation, Completion, Coverage,
-            ExecutionDirectory, Selection, TargetRow, TestOutcome,
+            ExecutionDirectory, Selection, TargetRow, Termination, TestOutcome,
         },
         session::{SessionKey, Sessions, TaskId, TaskKind, TaskPayload, Ticket},
     },
@@ -347,7 +347,7 @@ pub(super) fn repro_scope(index: &str, root: &Path, cwd: &Path) -> Option<Scope>
     resolve_scope(index.to_owned(), root, cwd, None).map(|(scope, _)| scope)
 }
 
-fn observed(extension: &CommandResultExtension) -> Option<&CommandResultObservation> {
+pub(super) fn observed(extension: &CommandResultExtension) -> Option<&CommandResultObservation> {
     let CommandResultExtension::Observed(result) = extension else {
         return None;
     };
@@ -355,6 +355,46 @@ fn observed(extension: &CommandResultExtension) -> Option<&CommandResultObservat
         && matches!(result.selection, Selection::Known(_))
         && result.validate().is_ok())
     .then_some(result)
+}
+
+/// Exact positive observations for the failure-link join. An absent package
+/// means the qualified runner attributed the target to the command directory.
+pub(super) struct FailedTest<'a> {
+    pub(super) package: Option<&'a str>,
+    pub(super) target: &'a str,
+    pub(super) name: &'a str,
+}
+
+pub(super) fn failed_tests(result: &CommandResultObservation) -> Option<Vec<FailedTest<'_>>> {
+    let Selection::Known(selection) = &result.selection else { return None };
+    if result.completion != Completion::FinishedTests
+        || result.execution_dir != ExecutionDirectory::HookCwd
+        || !matches!(result.termination, Termination::Exit { code } if code != 0)
+    {
+        return None;
+    }
+    let mut failed = Vec::new();
+    for row in result.targets.iter().filter(|row| row.coverage == Coverage::Complete) {
+        let hook = !result.is_pinned_cargo_libtest() && row.identity.executable.starts_with("reported/");
+        // The hook parser already verified the library source and --lib
+        // failure footer. Pinned split-stream results need an explicit kind.
+        if selection.targets.as_slice() != [CargoTargetSelector::Lib]
+            && !(hook && selection.targets.is_empty())
+        {
+            continue;
+        }
+        let package = match (row.identity.package.as_str(), selection.packages.as_slice()) {
+            ("unknown", []) if hook => None,
+            ("unknown", [package]) if hook => Some(package.as_str()),
+            (seen, []) if seen != "unknown" => Some(seen),
+            (seen, [package]) if seen == package => Some(seen),
+            _ => continue,
+        };
+        failed.extend(row.named.iter().filter(|test| test.outcome == TestOutcome::Failed).map(|test| FailedTest {
+            package, target: &row.identity.target, name: &test.name,
+        }));
+    }
+    Some(failed)
 }
 
 fn exact_in(row: &TargetRow, name: &str) -> Option<TestOutcome> {

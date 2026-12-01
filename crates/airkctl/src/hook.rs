@@ -23,6 +23,7 @@ use airk_core::agent_assist::hook::{
 use serde_json::{Value, json};
 
 mod command_result;
+mod edits;
 pub(crate) mod indexed_result;
 mod prompt_context;
 mod observations;
@@ -167,6 +168,8 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         _ => return None,
     };
     let (observations, tool_evidence) = observations::capture(client, &event, input);
+    let failure_link = edits::capture(client, &event, input)
+        .or_else(|| command_result::start(client, input, cfg!(windows)));
     Some(HookEvent {
         schema: HOOK_SCHEMA.into(),
         client,
@@ -175,6 +178,7 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         cwd,
         observations,
         tool_evidence,
+        failure_link,
         command_result,
         event,
         profile: None,
@@ -250,6 +254,7 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
         cwd,
         observations,
         tool_evidence,
+        failure_link: None,
         command_result: None,
         event: kind,
         profile: None,
@@ -378,7 +383,8 @@ pub(crate) fn run(
         return 0;
     };
     neutral.profile = profile_from_env();
-    let installation = if control.is_none() || neutral.command_result.is_some() {
+    let has_witness = neutral.command_result.is_some() || neutral.failure_link.is_some();
+    let installation = if control.is_none() || has_witness {
         match crate::install::discover() {
             crate::install::Discovery::Verified(verified) => Some(verified),
             _ => None,
@@ -399,7 +405,7 @@ pub(crate) fn run(
     } else {
         let receipt_service = installation
             .as_deref()
-            .filter(|_| neutral.command_result.is_some())
+            .filter(|_| has_witness)
             .and_then(|verified| {
                 crate::install::hook_receipt_service(
                     verified,
@@ -420,3 +426,15 @@ pub(crate) fn run(
 
 #[cfg(test)]
 mod tests;
+
+/// Exercise the adapter with a digest from a private native test fixture.
+#[cfg(feature = "test-support")]
+pub fn replay_paired_hook_fixture(
+    control: &std::path::Path,
+    input: &Value,
+    service_digest: airk_core::identity::Sha256Digest,
+) -> Option<String> {
+    let event = translate_snake(HookClient::ClaudeCode, input)?;
+    let reply = command_result::request_hook(control, event, env!("CARGO_PKG_VERSION"), Some(service_digest))?;
+    render_claude(input, &reply)
+}

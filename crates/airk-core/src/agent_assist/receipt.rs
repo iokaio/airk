@@ -753,6 +753,14 @@ fn observed_hook_result(result: CommandResultObservation) -> CommandResult {
     }
 }
 
+/// Correlate the start and result from the same host tool call without retaining its ID.
+pub fn cargo_hook_invocation_id(session_id: &str, tool_use_id: &str) -> Sha256Digest {
+    framed_digest(
+        b"airk.claude.bash-invocation/1",
+        &[session_id.as_bytes(), tool_use_id.as_bytes()],
+    )
+}
+
 fn output_overflow(stdout: &str, stderr: &str) -> Overflow {
     let mut overflow = Overflow::default();
     if stdout.len().saturating_add(stderr.len()) > MAX_OUTPUT_BYTES {

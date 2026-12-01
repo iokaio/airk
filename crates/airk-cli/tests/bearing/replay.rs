@@ -532,6 +532,7 @@ impl Fixture {
                 event,
                 observations,
                 tool_evidence: None,
+                failure_link: None,
                 command_result: None,
                 profile: None,
             };

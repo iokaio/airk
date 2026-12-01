@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Windows Claude Code's bounded Bash result and its installed I1 exchange.
 use airk_core::agent_assist::{
-    hook::{HookClient, HookEvent, HookReply},
+    hook::{HookClient, HookEvent, HookReply, failure_link::FailureLinkEvidence},
     receipt::{
-        BashHookCapture, CaptureState, CommandResultExtension, Termination, console_test_command,
-        parse_bash_hook_capture,
+        BashHookCapture, CaptureState, CommandResultExtension, Termination,
+        cargo_hook_invocation_id, console_test_command, parse_bash_hook_capture,
     },
 };
 use airk_core::identity::Sha256Digest;
@@ -18,6 +18,26 @@ mod tests;
 
 pub(super) const HOOK_BUDGET: Duration = Duration::from_secs(5);
 const MAX_COMMAND_BYTES: usize = 4_096;
+
+pub(super) fn start(client: HookClient, input: &Value, windows: bool) -> Option<FailureLinkEvidence> {
+    if !windows || client != HookClient::ClaudeCode
+        || input.get("hook_event_name")?.as_str()? != "PreToolUse"
+        || input.get("tool_name")?.as_str()? != "Bash"
+    {
+        return None;
+    }
+    let args = input.get("tool_input")?;
+    plain_cargo_test(args.get("command")?.as_str()?)?;
+    if !matches!(args.get("run_in_background"), None | Some(Value::Bool(false))) {
+        return None;
+    }
+    let id = |key| input.get(key)?.as_str().filter(|s| {
+        !s.is_empty() && s.len() <= 256 && !s.chars().any(char::is_control)
+    });
+    Some(FailureLinkEvidence::CommandStart {
+        invocation_id: cargo_hook_invocation_id(id("session_id")?, id("tool_use_id")?),
+    })
+}
 
 pub(super) fn extract(
     client: HookClient,
@@ -193,6 +213,7 @@ pub(super) fn request_hook(
         ))
     } else {
         event.command_result = None;
+        event.failure_link = None;
         crate::service::request(control, ControlMethod::AgentHook { event }, version).ok()
     };
     match reply? {

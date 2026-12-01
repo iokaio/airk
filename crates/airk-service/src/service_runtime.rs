@@ -554,7 +554,7 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     }
                 } else if !cfg!(windows)
                     || event.client != airk_core::agent_assist::hook::HookClient::ClaudeCode
-                    || event.command_result.is_none()
+                        || (event.command_result.is_none() && event.failure_link.is_none())
                 {
                     ControlResponse::Failure {
                         code: "agent_hook_receipt_unsupported".into(),
@@ -563,16 +563,20 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     if !agent_hooks::command_receipts_enabled() {
                         event.command_result = None;
                     }
+                    if !agent_hooks::failure_link_enabled() {
+                        event.failure_link = None;
+                    }
                     ControlResponse::AgentHook {
                         reply: agent_hooks::event(&state, event).await,
                     }
                 }
             }
             mut method => {
-                if request.expected_instance.is_none()
-                    && let ControlMethod::AgentHook { event } = &mut method
-                {
-                    event.command_result = None;
+                if let ControlMethod::AgentHook { event } = &mut method {
+                    if request.expected_instance.is_none() {
+                        event.command_result = None;
+                    }
+                    event.failure_link = None;
                 }
                 let (response, requested_shutdown) =
                     canonical_control(state.clone(), method, None, delivery_context.clone())

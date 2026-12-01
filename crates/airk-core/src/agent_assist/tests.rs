@@ -364,6 +364,7 @@ mod hook_session_locate {
             },
             observations: Vec::new(),
             tool_evidence: None,
+            failure_link: None,
             command_result: None,
             profile: None,
         };

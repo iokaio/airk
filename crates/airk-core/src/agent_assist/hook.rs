@@ -12,6 +12,7 @@ pub use super::prompt::{
 };
 pub use super::prompt::intent;
 mod evidence;
+pub mod failure_link;
 pub use evidence::{EvidenceCandidate, EvidenceSource, IndexedObservation, IndexedRevision, ToolEvidence};
 
 pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
@@ -169,6 +170,8 @@ pub struct HookEvent {
     pub observations: Vec<Observation>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub tool_evidence: Option<ToolEvidence>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub failure_link: Option<failure_link::FailureLinkEvidence>,
     /// A parsed command result, independent of the read/search observations.
     #[serde(
         default,
@@ -302,6 +305,9 @@ impl HookEvent {
                 ) && command_result.validate().is_ok(),
                 "invalid hook command result"
             );
+        }
+        if let Some(evidence) = &self.failure_link {
+            anyhow::ensure!(evidence.valid(&self.event), "invalid failure link evidence");
         }
         if let Some(evidence) = &self.tool_evidence {
             anyhow::ensure!(
