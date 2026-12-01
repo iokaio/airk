@@ -2384,3 +2384,12 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   | A: fact added | 1 (C5/N19) |
 
   **Coordinator finding:** the 18 H pairs target cases excluded from S1 at the freeze: the 6D deferrals, the liveness switch-offs and the never-landed cases. The 34-task book was written for the full case set and was not re-checked against the 22-switch profile. That was a freeze error. With every I and V pair fixed, coverage would still be at most 16 of 34, below the gate. Reaching the gate needs some of the excluded cases fixed and enabled.
+- **Fix and enable the switched-off cases** (user decision, 1 December 2026, after the decline analysis). Five fresh Codex seats (packet `fix-enable-1.md`, base `2ac27da7`) each close the recorded release blockers of their cases, adopt the shared layers, widen activation and pass the adversarial, liveness and HTML-block suites:
+  - fix-1: C5, C7, C8;
+  - fix-2: N5, N6, N8;
+  - fix-3: N11, N12, N13;
+  - fix-4: N20, N27, N32;
+  - fix-5: N33, N40, N41.
+
+  A case that cannot be made safe stays off, with its reason.
+- **Second Codex review of nine widened cases:** C2, N24, N25, N29, N42, C4, N7, N19 and N30 all need changes, including a surviving inline-code Setext escape in N19. 88 native adversarial scenarios and the liveness and HTML tests pass. The findings are routed to widen-2, widen-4 and widen-6.
