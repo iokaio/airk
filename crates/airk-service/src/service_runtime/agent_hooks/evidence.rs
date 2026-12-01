@@ -288,6 +288,19 @@ impl<'a> Evidence<'a> {
                 })
     }
 
+    /// Resolve a Windows path spelling to the on-disk indexed name. Confirm
+    /// both spellings through the rooted, no-reparse file reader.
+    pub(super) fn indexed_spelling(&self, path: &str) -> Option<String> {
+        if !cfg!(windows) {
+            return Some(path.to_owned());
+        }
+        let root = self.original.canonicalize().ok()?;
+        let file = self.original.join(path).canonicalize().ok()?;
+        let relative = file.strip_prefix(&root).ok()?.to_str()?.replace('\\', "/");
+        (super::locate::same_path(path, &relative, true) && self.same_file(path, &relative))
+            .then_some(relative)
+    }
+
     /// Reads and retains every dependency, including absence. A repeated load must yield the same
     /// bytes and identity. Cases should cache parsed data within a resolution.
     pub(super) fn load(&mut self, path: &str) -> Result<Option<String>, ReadFailure> {

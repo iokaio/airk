@@ -335,6 +335,7 @@ fn install_edit(
     scan: &ScanBudget<'_>,
 ) -> Option<Edit> {
     let mut evidence = Evidence::open_for_rebuild(root, scan.token(), READ_LIMITS).ok()?;
+    let path = evidence.indexed_spelling(&path)?;
     let text = evidence.load_charged(&path, scan).ok()??;
     for range in &ranges {
         let mut lines = text.lines().skip(range.first_line as usize - 1);
@@ -371,11 +372,16 @@ pub(super) async fn record_edit(
         &folder.index,
         &folder.root,
     )
-    .filter(|path| path.ends_with(".rs"))
+    .filter(|path| {
+        Path::new(path)
+            .extension()
+            .and_then(|ext| ext.to_str())
+            .is_some_and(|ext| ext == "rs" || cfg!(windows) && ext.eq_ignore_ascii_case("rs"))
+    })
     .ok_or(Reason::Unsupported)?;
     if ranges.iter().any(|range| {
-        observed_relative(&range.path, &ticket.cwd, &folder.index, &folder.root).as_ref()
-            != Some(&path)
+        observed_relative(&range.path, &ticket.cwd, &folder.index, &folder.root)
+            .is_none_or(|relative| !locate::same_path(&relative, &path, cfg!(windows)))
     }) {
         return Err(Reason::Unsupported);
     }
@@ -656,9 +662,7 @@ pub(super) async fn record_start(
     deadline: Instant,
 ) -> Result<(), Reason> {
     let ticket = cx.ticket.as_ref().ok_or(Reason::Late)?;
-    if locate::normalize(&ticket.cwd, case_insensitive())
-        != locate::normalize(&folder.root, case_insensitive())
-    {
+    if !locate::same_path(&ticket.cwd, &folder.root, case_insensitive()) {
         return Err(Reason::Unsupported);
     }
     let (edit, gate) = {
@@ -770,16 +774,44 @@ fn join<'a>(
     root: &str,
     candidates: &'a [Candidate],
     failed: &[receipts::FailedTest<'_>],
-) -> Option<&'a Candidate> {
+    unshown: impl Fn(&Candidate) -> bool,
+) -> Result<&'a Candidate, Reason> {
     let directory = build_directory_digest(root);
-    candidates.iter().find(|candidate| {
-        failed.iter().any(|test| {
-            test.build_directory == directory
-                && test.package == project.package
-                && test.target == project.target
-                && test.name == candidate.proof.test
+    let mut matches = candidates
+        .iter()
+        .filter(|candidate| {
+            failed.iter().any(|test| {
+                test.build_directory == directory
+                    && test.package == project.package
+                    && test.target == project.target
+                    && test.name == candidate.proof.test
+            })
         })
-    })
+        .peekable();
+    if matches.peek().is_none() {
+        return Err(Reason::ProofFailed);
+    }
+    matches
+        .find(|candidate| !candidate.already_seen && unshown(candidate))
+        .ok_or(Reason::Duplicate)
+}
+
+fn fact_id(run: &Run, candidate: &Candidate) -> Sha256Digest {
+    framed_digest(
+        b"airk.failure-link.fact/1",
+        &[
+            run.folder.index.as_bytes(),
+            run.folder.root.as_bytes(),
+            run.project.target.as_bytes(),
+            candidate.proof.test.as_bytes(),
+            candidate.test_path.as_bytes(),
+            &candidate.proof.test_line.to_be_bytes(),
+            run.edit_path.as_bytes(),
+            candidate.proof.symbol.as_bytes(),
+            &candidate.edit_first.to_be_bytes(),
+            &candidate.edit_last.to_be_bytes(),
+        ],
+    )
 }
 
 fn render(
@@ -847,7 +879,8 @@ pub(super) async fn finish(
         return Err(Reason::NoCandidate);
     }
     let ticket = cx.ticket.as_ref().ok_or(Reason::Late)?;
-    let (run, gate) = {
+    let shadow = cx.s.failure_link == "shadow" || cx.s.shadow;
+    let (run, gate, candidate, id) = {
         let mut hooks = cx
             .state
             .agent_hooks
@@ -870,21 +903,25 @@ pub(super) async fn finish(
             }
             None => return Err(Reason::NoCandidate),
         };
-        (run, hooks.generated.clone())
+        if run.invocation != result.invocation_id
+            || &run.ticket != ticket
+            || &run.folder != folder
+            || run.started.elapsed() >= RUN_TTL
+        {
+            return Err(Reason::Late);
+        }
+        let shown = if shadow {
+            &actor.shadow_shown
+        } else {
+            &actor.shown
+        };
+        let candidate = join(&run.project, &folder.root, &run.links, &failed, |candidate| {
+            !shown.contains(&fact_id(&run, candidate))
+        })?
+        .clone();
+        let id = fact_id(&run, &candidate);
+        (run, hooks.generated.clone(), candidate, id)
     };
-    if run.invocation != result.invocation_id
-        || &run.ticket != ticket
-        || &run.folder != folder
-        || run.started.elapsed() >= RUN_TTL
-    {
-        return Err(Reason::Late);
-    }
-    let candidate = join(&run.project, &folder.root, &run.links, &failed)
-        .cloned()
-        .ok_or(Reason::ProofFailed)?;
-    if candidate.already_seen {
-        return Err(Reason::Duplicate);
-    }
     let mut work = Resolution::begin(&gate, format!("{:?}", cx.key), deadline, FALLBACK_RESERVE)?;
     let current = covering(cx, folder, &run.edit_path, &mut work).await?;
     if current.hook_publication != run.coverage.hook_publication
@@ -903,24 +940,8 @@ pub(super) async fn finish(
         .ok_or(Reason::ProofFailed)?;
     let text = render(&run, &candidate, cx.wording, verified).ok_or(Reason::Budget)?;
     let publication = current.hook_publication.ok_or(Reason::ProofFailed)?;
-    let id = framed_digest(
-        b"airk.failure-link.fact/1",
-        &[
-            folder.index.as_bytes(),
-            folder.root.as_bytes(),
-            run.project.target.as_bytes(),
-            candidate.proof.test.as_bytes(),
-            candidate.test_path.as_bytes(),
-            &candidate.proof.test_line.to_be_bytes(),
-            run.edit_path.as_bytes(),
-            candidate.proof.symbol.as_bytes(),
-            &candidate.edit_first.to_be_bytes(),
-            &candidate.edit_last.to_be_bytes(),
-        ],
-    );
     let policy = Policy::from(cx.s);
     let max_bytes = airk_core::agent_assist::settings::usize_of(cx.s.addition_max_bytes_per_prompt);
-    let shadow = cx.s.failure_link == "shadow" || cx.s.shadow;
     let mut hooks = cx
         .state
         .agent_hooks

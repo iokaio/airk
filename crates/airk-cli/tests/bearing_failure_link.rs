@@ -301,9 +301,11 @@ fn failure_link_native_replay() -> Result<()> {
     );
 
     settings(&service, "on")?;
-    replay.edit("on", path, "    1", "    2")?;
+    replay.edit("on", "SRC/CALCULATOR.RS", "    1", "    2")?;
     replay.start("on", TEST)?;
-    let fact = replay
+    let other_cwd = cwd.replace('\\', "/").to_ascii_uppercase();
+    let other_spelling = Replay::new(&service, &other_cwd)?;
+    let fact = other_spelling
         .failed("on", "fixture", TEST)?
         .context("missing visible fact")?;
     assert!(fact.starts_with("The runner reported test calculator_tests::fails failed in target fixture. calculator_tests::fails's definition at "), "{fact}");
@@ -334,10 +336,11 @@ fn failure_link_native_replay() -> Result<()> {
 
 #[test]
 fn failure_link_native_replay_proves_a_rebuild_and_rejects_cached_code() -> Result<()> {
-    let root = tempfile::tempdir()?;
+    let outer = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
     let target = tempfile::tempdir()?;
-    let dir = root.path();
+    let dir = &outer.path().join("fixture");
+    fs::create_dir(dir)?;
     let target = target.path();
     let path = "src/calculator.rs";
     let source = dir.join(path);
@@ -429,6 +432,11 @@ fn failure_link_native_replay_proves_a_rebuild_and_rejects_cached_code() -> Resu
             "a cached invocation lacks a rebuilt target witness"
         );
     }
+    replay.edit("ancestor-config", path, "    3", "    4")?;
+    replay.start("ancestor-config", TEST)?;
+    write(outer.path(), ".cargo/config.toml", "[build]\njobs = 1\n")?;
+    assert!(replay.failed("ancestor-config", "fixture", TEST)?.is_none());
+
     let rows = replay.trace()?;
     assert_eq!(
         rows.iter()

@@ -3431,8 +3431,10 @@ Charge a delivered message once even when it records multiple fact IDs.
 carry `edit` with up to eight inclusive one-based ranges on reported paths.
 Each range contains the first line and a SHA-256 per inserted or replaced
 line. The stock adapter projects a Claude Code Edit response's structured
-patch and omits unknown shapes and deletion-only hunks. The service reopens
-the reported path and verifies each line. A `command_start` extension on a
+patch and omits unknown shapes, shared lines in a replacement block and
+deletion-only hunks. On Windows equivalent path spellings identify the
+same file only after the service resolves the indexed spelling and verifies
+both rooted file identities. It reopens the file and verifies each line. A `command_start` extension on a
 pre-tool event carries the invocation digest used by the receipt reader.
 These records contain no command or patch text. Carry the extension on
 the verified installed pair's `AgentHookReceipt` request. Without a paired
@@ -3443,8 +3445,9 @@ owns its prompt-driven summaries under its own switch.
 ### Join and delivery
 
 1. Associate a witnessed edit with the current actor, session generation,
-   authorized index and physical root. Only the current edit witness can
-   start a proof. A command start and its receipt must share the invocation
+   authorized index and physical root. On Windows, equivalent working-folder
+   spellings retain the same session ticket and known live range observations.
+   Only the current edit witness can start a proof. A command start and its receipt must share the invocation
    digest, actor, turn and working folder. An intervening hook action by
    this actor invalidates the pending command proof.
 2. Prove the reported test maps to one definition in that exact target and
@@ -3466,17 +3469,24 @@ owns its prompt-driven summaries under its own switch.
    and live hashes. Match the canonical reply's named scope to the
    authorized index before decoding its covering evidence. At completion
    require a reported rebuild of that package in the command directory
-   during the explicit `--lib` invocation. The receipt records a typed
-   package and directory digest from the qualified build prelude. Cached
+   during the explicit `--lib` invocation. The Windows adapter checks for
+   Cargo configuration in the command directory, its ancestors and the
+   adapter's effective Cargo home at start and completion. A discovered
+   config file, inherited workspace manifest, compiler or runner override
+   in the adapter environment, or inaccessible check leaves the link
+   unproven. The ordinary invocation receipt remains available. The receipt
+   records a typed package and directory digest from the qualified build
+   prelude. Cached
    executables and commands with multiple possible build units leave the
    target's source binding unavailable. Match only attributable failed
    target/name pairs from the same invocation, and require the package
    in a qualified rerun footer to match the selection. Before rendering,
    recheck the publication and absence dependencies. Reopen the edited
    file, test, manifest and module declarations to verify their hashes,
-   identities and change timestamps. Decline when the actor has already
-   seen all witness lines, the fact was already admitted, or work exceeds
-   a bound or misses the delivery deadline.
+   identities and change timestamps. When more than one failure matches,
+   select the first whose witnesses have not all been seen and whose fact
+   was not already admitted. Decline when no candidate qualifies or work
+   exceeds a bound or misses the delivery deadline.
 
 The initial reader accepts qualified Cargo/libtest library failures from
 the rebuilt target.

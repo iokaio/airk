@@ -10,7 +10,7 @@ use airk_core::agent_assist::{
 use airk_core::identity::Sha256Digest;
 use airk_core::service::{ControlMethod, ControlResponse};
 use serde_json::Value;
-use std::{path::Path, time::Duration};
+use std::{env, fs, io, path::Path, time::Duration};
 use tokio::time::Instant;
 
 #[cfg(test)]
@@ -28,7 +28,9 @@ pub(super) fn start(client: HookClient, input: &Value, windows: bool) -> Option<
     }
     let args = input.get("tool_input")?;
     plain_cargo_test(args.get("command")?.as_str()?)?;
-    if !matches!(args.get("run_in_background"), None | Some(Value::Bool(false))) {
+    if !matches!(args.get("run_in_background"), None | Some(Value::Bool(false)))
+        || !cargo_link_context(input)
+    {
         return None;
     }
     let id = |key| input.get(key)?.as_str().filter(|s| {
@@ -75,17 +77,73 @@ pub(super) fn extract(
     } else {
         termination
     };
-    Some(
-        parse_bash_hook_capture(BashHookCapture {
-            argv: &argv,
-            session_id,
-            tool_use_id,
-            termination,
-            capture,
-            merged_output,
+    let mut receipt: CommandResultExtension = parse_bash_hook_capture(BashHookCapture {
+        argv: &argv,
+        session_id,
+        tool_use_id,
+        termination,
+        capture,
+        merged_output,
+    })
+    .into();
+    if let CommandResultExtension::Observed(observation) = &mut receipt
+        && observation.cargo_lib_rebuild.is_some()
+        && !cargo_link_context(input)
+    {
+        observation.cargo_lib_rebuild = None;
+    }
+    Some(receipt)
+}
+
+// A compiler, wrapper or runner selected by ambient configuration can break
+// the link between a Cargo prelude and the test code that actually ran.
+fn cargo_link_context(input: &Value) -> bool {
+    let Some(cwd) = input.get("cwd").and_then(Value::as_str).map(Path::new) else {
+        return false;
+    };
+    if !cwd.is_absolute()
+        || env::vars_os().any(|(key, _)| {
+            let key = key.to_string_lossy().to_ascii_uppercase();
+            matches!(
+                key.as_str(),
+                "RUSTC"
+                    | "RUSTC_WRAPPER"
+                    | "RUSTC_WORKSPACE_WRAPPER"
+                    | "CARGO_BUILD_RUSTC"
+                    | "CARGO_BUILD_RUSTC_WRAPPER"
+                    | "CARGO_BUILD_RUSTC_WORKSPACE_WRAPPER"
+            ) || (key.starts_with("CARGO_TARGET_") && key.ends_with("_RUNNER"))
         })
-        .into(),
-    )
+    {
+        return false;
+    }
+    let cargo_home = match env::var_os("CARGO_HOME") {
+        Some(path) if !path.is_empty() => Some(cwd.join(path)),
+        _ => env::home_dir().map(|home| home.join(".cargo")),
+    };
+    cargo_home.is_some_and(|home| cargo_config_absent(cwd, &home))
+}
+
+fn cargo_config_absent(cwd: &Path, cargo_home: &Path) -> bool {
+    fn missing(path: &Path) -> bool {
+        fs::symlink_metadata(path).is_err_and(|error| error.kind() == io::ErrorKind::NotFound)
+    }
+    fn no_config(directory: &Path) -> bool {
+        missing(&directory.join("config")) && missing(&directory.join("config.toml"))
+    }
+    fn standalone(cwd: &Path) -> bool {
+        const MAX_ANCESTORS: usize = 64;
+        cwd.ancestors().enumerate().all(|(depth, path)| {
+            depth < MAX_ANCESTORS
+                && no_config(&path.join(".cargo"))
+                && (depth == 0 || missing(&path.join("Cargo.toml")))
+        })
+    }
+    // Check both the path reported by the shell and the resolved directory.
+    cargo_home.is_absolute()
+        && no_config(cargo_home)
+        && standalone(cwd)
+        && cwd.canonicalize().is_ok_and(|path| standalone(&path))
 }
 
 fn bash_result(response: &Value) -> Option<(&str, Termination, CaptureState)> {

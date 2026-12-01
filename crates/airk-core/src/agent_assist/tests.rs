@@ -141,6 +141,31 @@ mod hook_session_locate {
         }
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn failure_link_observations_and_tickets_match_equivalent_windows_paths() {
+        let key = key(None);
+        let policy = Policy::default();
+        let mut sessions = Sessions::default();
+        sessions.observe(&policy, &key, r"C:\Checkout", 1);
+        let first = sessions.ticket(&key).unwrap();
+        sessions.observe(&policy, &key, "c:/CHECKOUT/", 2);
+        assert_eq!(sessions.ticket(&key).unwrap(), first);
+
+        for (path, line, text) in [("src/Example.rs", 2, "b"), ("SRC/example.RS", 3, "c")] {
+            sessions.note_observation(&policy, &key, r"C:\Checkout", crate::agent_assist::hook::Observation {
+                path: path.into(),
+                first_line: Some(line),
+                last_line: Some(line),
+                line_sha256: vec![crate::agent_assist::hook::line_sha256(text)],
+            });
+        }
+        assert!(sessions.observed_live_range(&key, "c:/checkout", "src/example.rs", 2, 3, "a\nb\nc"));
+        assert!(!sessions.observed_live_range(&key, "c:/other", "src/example.rs", 2, 3, "a\nb\nc"));
+        sessions.forget_edited_ranges("C:/checkout", &["Src/example.rs".into()]);
+        assert!(!sessions.observed_live_range(&key, "c:/checkout", "src/example.rs", 2, 3, "a\nb\nc"));
+    }
+
     #[test]
     fn observed_ranges_require_matching_live_lines_and_are_transient_and_bounded() {
         use crate::agent_assist::hook::Observation;

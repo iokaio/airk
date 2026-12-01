@@ -67,6 +67,27 @@ fn eligible_event() -> HookEvent {
 }
 
 #[test]
+fn failure_link_declines_cargo_configuration_and_parent_workspaces() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("cargo-home");
+    let fixture = root.path().join("outer/fixture");
+    fs::create_dir_all(&fixture).unwrap();
+    fs::create_dir_all(&home).unwrap();
+    let ancestor_cargo = fixture.parent().unwrap().join(".cargo");
+    fs::create_dir(&ancestor_cargo).unwrap();
+    assert!(cargo_config_absent(&fixture, &home));
+    for config in [
+        ancestor_cargo.join("config.toml"),
+        home.join("config"),
+        fixture.parent().unwrap().join("Cargo.toml"),
+    ] {
+        fs::write(&config, "[target.x86_64-pc-windows-msvc]").unwrap();
+        assert!(!cargo_config_absent(&fixture, &home));
+        fs::remove_file(config).unwrap();
+    }
+}
+
+#[test]
 fn command_result_merged_success_has_no_observed_exit_or_pass() {
     let mut input = bash_result("cargo test opens", &format!("{FINISHED}{RUNNING}{PASS}"));
     // These are not observed Bash fields and cannot authenticate an exit.

@@ -398,8 +398,14 @@ fn command_result_console_rejects_shell_operations_and_unqualified_reporters() {
 
 #[test]
 fn command_result_console_wire_refuses_unproved_claims() {
-    let result = observation(&XUNIT_FAIL.envelope());
+    let mut result = observation(&XUNIT_FAIL.envelope());
     let wire = serde_json::to_value(&result).unwrap();
+    result.cargo_lib_rebuild = Some(airk_core::agent_assist::receipt::CargoLibRebuild {
+        package: "fixture".into(),
+        directory_sha256: Sha256Digest::from_bytes([6; 32]),
+    });
+    assert!(result.validate().is_err());
+
     for (path, value) in [
         ("/termination", json!({"kind":"unknown"})),
         ("/capture/state", json!("truncated")),

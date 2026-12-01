@@ -40,6 +40,11 @@ pub fn normalize(path: &str, case_insensitive: bool) -> String {
     }
 }
 
+/// Compare path spellings using the caller's filesystem case policy.
+pub fn same_path(left: &str, right: &str, case_insensitive: bool) -> bool {
+    left == right || normalize(left, case_insensitive) == normalize(right, case_insensitive)
+}
+
 /// The index whose root contains `path`, the longest root winning. A root contains a path when the
 /// path equals it or continues it after a separator, so `C:/a/b` never contains `C:/a/bc`.
 pub fn locate(roots: &[IndexRoot], path: &str, case_insensitive: bool) -> Option<Located> {

@@ -172,8 +172,9 @@ fn failure_link_joins_only_exact_target_and_test() {
             "c:/fixture",
             &prepared.candidates,
             &[failure],
+            |_| true,
         )
-        .is_some()
+        .is_ok()
     };
     assert!(selected(receipt("fixture", "fixture", test)));
     assert!(!selected(receipt("fixture", "other_target", test)));
@@ -187,7 +188,32 @@ fn failure_link_joins_only_exact_target_and_test() {
         build_directory: build_directory_digest("C:/other"),
         ..receipt("fixture", "fixture", test)
     }));
-    assert!(join(&prepared.project, "C:/fixture", &prepared.candidates, &[]).is_none());
+    let mut first = prepared.candidates[0].clone();
+    let mut second = first.clone();
+    second.proof.test = "calculator_tests::also_fails".into();
+    let failed = [
+        receipt("fixture", "fixture", test),
+        receipt("fixture", "fixture", &second.proof.test),
+    ];
+    let pick = |candidates: &[Candidate], unshown: fn(&Candidate) -> bool| {
+        join(&prepared.project, "C:/fixture", candidates, &failed, unshown)
+            .map(|candidate| candidate.proof.test.clone())
+    };
+    assert_eq!(
+        pick(&[first.clone(), second.clone()], |candidate| {
+            candidate.proof.test.ends_with("also_fails")
+        }).unwrap(),
+        second.proof.test
+    );
+    first.already_seen = true;
+    assert_eq!(
+        pick(&[first, second.clone()], |_| true).unwrap(),
+        second.proof.test
+    );
+    assert!(matches!(
+        join(&prepared.project, "C:/fixture", &prepared.candidates, &[], |_| true),
+        Err(Reason::ProofFailed)
+    ));
 }
 
 #[cfg(any(unix, windows))]

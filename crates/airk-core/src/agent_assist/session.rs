@@ -23,6 +23,10 @@ mod foundation_tests;
 
 pub const STATE_SCHEMA: &str = "airk.agent.sessions/1";
 
+fn same_session_path(left: &str, right: &str) -> bool {
+    left == right || cfg!(windows) && super::locate::same_path(left, right, true)
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Policy {
     pub working_seconds: u64,
@@ -567,7 +571,7 @@ impl Sessions {
             None => self
                 .records
                 .get(key)
-                .is_none_or(|record| record.turn == 0 && record.cwd == pending.cwd),
+                .is_none_or(|record| record.turn == 0 && same_session_path(&record.cwd, &pending.cwd)),
         };
         if !same || update.now.saturating_sub(pending.received) >= update.policy.working_seconds {
             return PromptFinish::Stale;
@@ -704,7 +708,7 @@ impl Sessions {
         if self
             .pending_prompts
             .get(key)
-            .is_some_and(|pending| pending.cwd != cwd)
+            .is_some_and(|pending| !same_session_path(&pending.cwd, cwd))
         {
             self.pending_prompts.remove(key);
         }
@@ -736,12 +740,12 @@ impl Sessions {
             generation,
         });
         record.last_event = record.last_event.max(now);
-        if record.cwd != cwd
-            && let Some(working) = &mut record.working
-        {
-            working.tasks.clear();
+        if !same_session_path(&record.cwd, cwd) {
+            if let Some(working) = &mut record.working {
+                working.tasks.clear();
+            }
+            record.cwd = cwd.to_owned();
         }
-        record.cwd = cwd.to_owned();
         record.working.get_or_insert_with(Working::default);
         record
     }
@@ -833,24 +837,28 @@ impl Sessions {
         if first == 0 || last < first {
             return false;
         }
-        let Some(lines) = self
-            .records
-            .get(key)
-            .and_then(|r| r.working.as_ref())
-            .and_then(|w| w.observations.get(&(root.to_owned(), path.to_owned())))
-        else {
+        let Some(working) = self.records.get(key).and_then(|r| r.working.as_ref()) else {
             return false;
         };
+        let observations: Vec<_> = working
+            .observations
+            .iter()
+            .filter_map(|((folder, observed), lines)| {
+                (same_session_path(folder, root) && same_session_path(observed, path))
+                    .then_some(lines)
+            })
+            .collect();
         let count = (last - first) as usize + 1;
-        if count > lines.len() {
+        if count > observations.iter().map(|lines| lines.len()).sum::<usize>() {
             return false;
         }
         let mut source = source.split('\n').skip(first as usize - 1);
         (first..=last).all(|line| {
-            lines.get(&line).is_some_and(|digest| {
-                source
-                    .next()
-                    .is_some_and(|text| digest.digest == super::hook::line_sha256(text))
+            source.next().is_some_and(|text| {
+                let expected = super::hook::line_sha256(text);
+                observations.iter().any(|lines| {
+                    lines.get(&line).is_some_and(|item| item.digest == expected)
+                })
             })
         })
     }
@@ -1018,13 +1026,17 @@ impl Sessions {
                         || folder != root
                         || !paths.contains(&item.observation.path)
                 });
-                for path in paths {
-                    if let Some(lines) = working
-                        .observations
-                        .remove(&(root.to_owned(), path.clone()))
-                    {
-                        working.observation_lines -= lines.len();
-                    }
+                if !paths.is_empty() {
+                    working.observations.retain(|(folder, path), lines| {
+                        let edited = same_session_path(folder, root)
+                            && paths
+                                .iter()
+                                .any(|candidate| same_session_path(candidate, path));
+                        if edited {
+                            working.observation_lines -= lines.len();
+                        }
+                        !edited
+                    });
                 }
             }
         }
