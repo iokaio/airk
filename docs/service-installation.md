@@ -79,6 +79,18 @@ pre-split installer flow described in the rest of this page
   `/ACKNOWLEDGE-RESET` (required when an earlier installation will be
   removed); silent installs need no trust consent. Locations must be
   printable ASCII.
+- **Skip the optional CLI alias check on Windows.** Run the signed setup EXE
+  with `/SKIPPATHALIASCHECK` to skip the search for a short CLI command. An
+  in-place upgrade keeps any existing CLI shortcut. For a silent upgrade, run:
+
+  ```powershell
+  .\airk-service-installer.exe /VERYSILENT /SUPPRESSMSGBOXES /SKIPPATHALIASCHECK
+  ```
+
+  Use the downloaded installer's filename. The usual upgrade and keep-data
+  checks apply. After setup, `airkctl service setup-receipt --output json`
+  reports `cli_alias_path_check_skipped`. Use the switch by itself among
+  alias options. Recovery with `/AIRKOPERATION` uses the original choice.
 - **Recovering from a failed install (from 1.8.204).** A later installer no
   longer needs hand edits after an earlier setup failed or was interrupted.
   It takes over an earlier setup that recorded a failure or whose operation

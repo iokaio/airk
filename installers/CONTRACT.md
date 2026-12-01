@@ -127,3 +127,13 @@ commands. The native airkctl-aliases.txt note records the chosen name. Inno pass
 the original PATH and choice only during initial prepare; recovery forbids option
 overrides and uses the native operation-bound intent. No alias enters Inno's
 tracked uninstall list: the native receipt owner creates and removes it.
+
+The bare `/SKIPPATHALIASCHECK` parameter applies to new Windows setup
+operations in both interactive and silent mode. Inno binds the explicit
+choice as `options.skip_path_alias_check: true` and sends the canonical
+operation to the existing signed native setup role. The switch skips alias
+selection and preserves any existing shortcut in place. Named selection,
+automatic selection, and `/NOCLIALIAS=1` are separate choices and conflict
+with the switch. `/AIRKOPERATION` recovery reuses the original option. The
+standard plan, acknowledgement, wrapper lease, native transaction, and
+receipt checks still apply.

@@ -670,3 +670,13 @@ no installed alias by default. An explicit opt-out disables the alias
 probe for that operation and leaves the ordinary plan, payload, custody,
 compatibility, and recovery checks in force. Resume uses the original
 choice.
+
+The signed Windows installer accepts `/SKIPPATHALIASCHECK` for a new
+placing operation, including a silent upgrade. Inno writes the same I4
+option and sends the original request to the signed native setup role on
+its existing plan, prepare, complete, and seal route. It omits the alias
+page and alias selection arguments. Native setup refuses combined alias
+selection, records `cli_alias_path_check_skipped` in the original receipt,
+and leaves existing alias files alone during an in-place upgrade. Current
+ownership, compatibility, payload, root, and recovery checks still apply.
+Resume reads the original request and refuses a new opt-out switch.
