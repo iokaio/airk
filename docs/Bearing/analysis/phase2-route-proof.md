@@ -54,3 +54,68 @@ The corrected pair has not been installed. The Windows stock adapter and service
 - The six harness regression tests cover bounded native framing, the fixed-note switch, admission of the intended failure, transcript and request order, and sibling exclusion. Windows observations cover the pinned client and installed binaries above.
 
 All 35 Bearing Python tests, fixture formatting and the staged whitespace check passed. Workspace formatting reported existing Rust formatting differences. All-feature Clippy and workspace tests stopped at the missing pinned FP16 model manifest. Repository and archive checks reported existing missing historical artifact links, and the boundary check reported orphan modules and cycles outside this change. The broader Python suite ran 2,361 tests with 13 failures, 28 errors and 42 skips. No release qualification was run.
+
+## Signed 1.8.212 upgrade attempt, 1 December 2026
+
+The signed Windows x64 installer built from version commit
+`6af748d166801aec3a686dffc20b53ee00bec765`, based on
+`267e3ba9526d6ebf4baa2201c9da533b7048434e`. The build used
+`pwsh -NoProfile -File scripts/build-local-service-installer.ps1 -ForceBuild`
+with Rust 1.98.0, Node 24.15.0, npm 11.12.1, the verified MiniLM FP16 profile,
+and static ONNX Runtime 1.30.0. The receipt records a clean source tree, the
+embedded model smoke check, and valid Ioka LLC signatures for the installer,
+uninstaller, service, and adapter.
+
+- Installer SHA-256 `6af5ff2bce8a2b7dd2a8c93095ee5f5b20a4ce99cb57bbfc3523b9823ac5f554`.
+- Signed service SHA-256 `86f7fbed44104422fe9b8a7e9e12557ac6b489074b592002350fefc639b3f282`.
+- Signed adapter SHA-256 `d64c6b4843949ccbd09b7c2726ea00d3ff38d730b5b3c85f5594b8b347b6ce1b`.
+- Build output is `artifacts/local-service-installer/20261201-145624/`.
+  Its `receipt.json` has SHA-256
+  `066bb94931685c0e72030e4d66fe614b7350c7d85c28e7cbb9440a90a8fac626`.
+
+The in-place upgrade used the installer's keep-data operation with
+`/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-` and an explicit log
+path. Setup exited 1 before payload placement. One retained `--plan`
+response listed no location problems or blockers. Another plan request for
+the same five locations failed with Windows error 448, which reports an
+untrusted mount point. The native error file gives no path. Setup left the
+live 1.8.211 adapter and service hashes, installation ID, running process and
+instance, catalog namespace and revision, 76 project registrations, global
+hook settings, and Claude settings bytes unchanged. The operation stopped
+without a reset, a purge, or a retry.
+
+| Installed check | Switch on | Switch off | Claude Code cost |
+| --- | --- | --- | --- |
+| Phase 2, Cargo | 0 of 20 attempted | 0 of 1 attempted | USD 0.00 |
+| Phase 4, `dotnet test` | 0 of 20 attempted | 0 of 1 attempted | USD 0.00 |
+
+Absolute stock registration and both delivery gates await a successful
+upgrade. Claude Code 2.1.330 was present. The xUnit and NUnit fixture projects
+both built with .NET SDK 10.0.204 and each exited 1 through Git Bash with two
+failures, two passes, and one skip. These were fixture preflights without a
+Claude session. The frozen source also limits A21's service admission to
+Cargo libtest and its prompt selector to Rust-qualified test names. The .NET
+reader parses the console output in the adapter. Installed .NET delivery
+remains unmeasured. [Receipt service](../../../crates/airk-service/src/service_runtime/agent_hooks/receipts.rs) · [Prompt selector](../../../crates/airk-core/src/agent_assist/prompt.rs)
+
+Private run evidence is in `evidence/gates-212/` under the route runtime
+root listed above. The Inno log `live-upgrade-inno.log` has SHA-256
+`d903d13dd380e5c048d55cc975bd00b6d96f4fa46df9e08a2aad8f1305c8deca`.
+The before-and-after receipt `live-upgrade.json` has SHA-256
+`0c7862416c3b0ae6d5de835473381995258590eb035df47e143e1a23dc06b4ca`.
+The installer retained the failing plan in
+`<HOME>/AppData/Local/airk-setup-recovery-3d2f4646ec8798c39c93d711f02e415d/airk-setup-1629d5cf7d927f9d13cf8490192c638b/`.
+Its `error.txt` has SHA-256
+`bde7f54e97f891d7b2b51b2a940ff4c7154bb8b53328c87cf1f613b4c7faaf29`.
+
+Version agreement, the four targeted native Help and UI projection tests,
+the pinned extension compile and Admin bundle checks, and 16 installer and
+signing script tests passed. The worktree's repository check stopped at the
+existing missing historical artifact linked from
+`docs/arbiter/back-to-rust.md`. The release-local Cargo build used the
+route runtime's `target` directory with 24 jobs and incremental compilation
+enabled. Cargo took 8m 53s, and the signed installer wrapper took 11m 57s.
+The Cargo timing report is
+`target/cargo-timings/cargo-timing-20261201T215647619Z-f66f9ffd61c435fa.html`
+relative to the route runtime root. C: free space was 2,079,614,017,536 bytes
+before build and 2,059,023,511,552 bytes afterward.
