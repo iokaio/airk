@@ -1,8 +1,8 @@
 {
   "schema": "airk.help.manifest/1",
   "catalogVersion": 1,
-  "productVersion": "1.8.210",
-  "extensionVersion": "1.8.210",
+  "productVersion": "1.8.211",
+  "extensionVersion": "1.8.211",
   "channel": null,
   "topics": [
     {
@@ -18507,6 +18507,6 @@
         "title": "What does the local model need, and what is not promised?"
       }
     ],
-    "version": "1.8.210"
+    "version": "1.8.211"
   }
 }
