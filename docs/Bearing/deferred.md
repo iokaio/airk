@@ -101,3 +101,4 @@ These cases landed, and their liveness fixes landed too, but a fresh probe still
 | C9 | `hooks.facts.contentionSiblings` | A destructured JoinSet witness receiver; a local `macro_rules!` replacing `assert_eq`. | `target-codex4/reviews/liveness-C9.md` |
 
 Shared gap to sweep in 6D: the shared declaration test in `behavior/syntax/liveness.rs:110-129` misses `macro_rules! name`, so a local macro can shadow a standard one.
+| An old registry layout (schema 13) makes the service exit 1 before logging, with no message (`first_start::ensure_catalog`). The user chose a reset and index rebuild instead of a migration. The product should at least name the reset path. | Deferred | Needs an owner |
