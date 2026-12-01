@@ -8,6 +8,8 @@ setup receipt records the opt-out. Upgrade checks for retained indexes and
 settings still apply.
 
 The candidate carries the absolute Claude Code hook registration and typed Cargo,
-.NET and pytest receipts from [1.8.212](release-1.8.212.md). The signed build,
-keep-data upgrade, and installed Cargo and .NET delivery gates are pending.
-[Phase 2 route proof](../Bearing/analysis/phase2-route-proof.md)
+.NET and pytest receipts from [1.8.212](release-1.8.212.md). The signed installer upgraded the live 1.8.211 installation in silent mode
+with the default alias check. The catalog and settings were preserved. The
+stock Claude Code registrar wrote eight absolute hook commands. The installed
+Cargo and .NET delivery gates are pending.
+[Signed build and keep-data upgrade](../Bearing/analysis/phase2-route-proof.md#signed-18213-build-and-keep-data-upgrade-1-december-2026)

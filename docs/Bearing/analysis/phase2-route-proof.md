@@ -119,3 +119,75 @@ The Cargo timing report is
 `target/cargo-timings/cargo-timing-20261201T215647619Z-f66f9ffd61c435fa.html`
 relative to the route runtime root. C: free space was 2,079,614,017,536 bytes
 before build and 2,059,023,511,552 bytes afterward.
+
+## Signed 1.8.213 build and keep-data upgrade, 1 December 2026
+
+The Windows x64 installer built from clean version commit
+`1b4fc6d9a90c146c6fc2fe4b2a5cffd8ac337fc7` using
+`pwsh -NoProfile -File scripts/build-local-service-installer.ps1 -ForceBuild`.
+The installer, uninstaller, service and adapter have valid Ioka LLC
+Authenticode signatures. The qualified service ran the pinned MiniLM FP16
+profile twice with equal results. The restored ONNX Runtime 1.30 aggregate
+matched its recorded SHA-256.
+
+- Installer SHA-256 `a83db37093573699fa350dc0a92dc18544ad800620d32ab07b5b943454fdc19d`.
+- Service SHA-256 `c00425363182e91e40cc296f90fe8372b2390bb38a0400e575c6c204b613957d`.
+- Adapter SHA-256 `745874c612f9b97cb5f99790f0779041ebf3deaf8ba6f30da05e8cdedf261717`.
+- Output `artifacts/local-service-installer/20261201-162433/`. Build receipt
+  SHA-256 `25687825d7dbd71e783359d6afd90414ebc41296c16334e10b02beceb84867f4`.
+
+The in-place upgrade used `/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SP-`
+and a private `/LOG` path. It exited 0 after 56.75 seconds on the first
+attempt with the default alias check enabled. The native setup receipt
+closed successfully, and the live service and adapter match the signed
+payload. Installation ID, the five storage locations, catalog namespace and
+revision 154, all 76 project registrations, and the Claude settings file
+matched the preflight snapshot. The AIRK hook settings file was absent
+before and after setup.
+
+The existing Claude user configuration had no AIRK registrations. The
+installed registrar wrote all eight commands in a fresh private profile as
+`"<HOME>/AppData/Local/AIRK Service/program/bin/airkctl.exe" hook claude-code`.
+Git Bash launched that exact command from the Cargo fixture directory and
+returned 0.
+
+Private receipts are under
+`<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/evidence/gates-213/`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `upgrade-inno.log` | `e782dca902ddbc16c539318a2d71192b458bdcfb40d4b45383bb5c08bd18277e` |
+| `upgrade.json` | `632d464569c2c2b7fdd44043916bcafddd0ec4a175df950fb4564b9c72e2dc` |
+| `setup-receipt.json` | `acca721d6ea7bcfef81dc4587a1aff17be72ca81476103e57d9e370258368676` |
+| `registration.json` | `c070fcf4b5612bd897dfdc7305f327d08a56bddbb77cb668b4538c3b6462579c` |
+
+Version agreement, the Admin asset check, and all nine installer source
+tests passed. The repository check stopped at the pre-existing missing
+historical artifact linked from `docs/arbiter/back-to-rust.md`. Cargo used
+the route runtime's `target`, 24 jobs, incremental compilation, and
+`--timings`. Cargo took 8m 33s, and the signed installer command took
+12m 8s. The timing report is
+`target/cargo-timings/cargo-timing-20261201T232511205Z-f66f9ffd61c435fa.html`.
+The build started with 2,037,116,010,496 bytes free on C: and ended with
+2,023,073,460,224 bytes free.
+
+### Installed gate preflight
+
+The earlier private relay used a different control directory so it could
+substitute the fixed note without touching the live installation. The current
+stock adapter attaches the typed receipt only when the requested directory is
+the one in the verified installation record. Pointing it at the old relay
+suppresses the typed receipt before the service sees the request. The old
+relay also only recognizes the previous hook request shape. The stock service's
+A21 receipt producer accepts Cargo libtest. The .NET reader can construct a typed
+observation, and the corresponding stock note producer remains to be proved.
+[Adapter compatibility](../../../crates/airkctl/src/install.rs) · [Service receipt admission](../../../crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
+
+| Installed gate | Switch on | Switch off | Claude Code cost |
+| --- | --- | --- | --- |
+| Phase 2, Cargo | 0 of 20 attempted | 0 of 1 attempted | USD 0.00 |
+| Phase 4, `dotnet test` | 0 of 20 attempted | 0 of 1 attempted | USD 0.00 |
+
+The reruns await a test route that preserves the installed-pair check and the
+live settings. The private Claude registration profile also needs authentication
+before it can run paid actors.
