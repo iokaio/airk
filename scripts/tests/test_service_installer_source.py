@@ -73,8 +73,9 @@ class ServiceInstallerSource(unittest.TestCase):
         flags = text[text.index("function AliasFlags"):text.index("function ProbeAlias")]
         self.assertLess(flags.index("if SkipPathAliasCheck then"), flags.index("if WizardSilent then"))
         self.assertIn("Result := '';\n    Exit;", flags)
-        self.assertIn("SkipPathAliasCheck and (PageID = AliasPage.ID)", text)
-        self.assertLess(text.index("if SkipPathAliasCheck or (Trim"), text.index("Text := ProbeAlias(AliasFlags);"))
+        self.assertIn("(WizardSilent or SkipPathAliasCheck) and (PageID = AliasPage.ID)", text)
+        self.assertLess(text.index("if WizardSilent or SkipPathAliasCheck or (Trim"),
+                        text.index("Text := ProbeAlias(AliasFlags);"))
         prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
         self.assertLess(prepare.index("if not LoadPlan"), prepare.index("AliasArguments := AliasFlags;"))
         self.assertIn("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);", prepare)

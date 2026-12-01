@@ -154,10 +154,12 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
     (work / "compile.log").write_bytes(result.stdout + result.stderr)
     if result.returncode: raise RuntimeError((work / "compile.log").read_text(errors="replace"))
     program = work / "program \u00e9 \u65e5\u672c\u8a9e \U0001f431"
-    command = [work / "fixture.exe", "--silent", "/LOG="+str(work / "relay.log"), "/DIR="+str(program),
+    silent_flags = (
+        ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/SKIPPATHALIASCHECK"]
+        if name == "skip-path-alias-check" else ["--silent"]
+    )
+    command = [work / "fixture.exe", *silent_flags, "/DIR="+str(program),
                "/DATA="+str(work / "data \u00e9"), "/CACHE="+str(work / "cache \u65e5\u672c\u8a9e"), "/LOG="+str(work / "setup.log")]
-    if name == "skip-path-alias-check":
-        command[1:2] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/SKIPPATHALIASCHECK"]
     result = run(command)
     expected = 11 if native_exit or path_failure or name=="seal-failure" else 0
     if result.returncode != expected:
@@ -177,6 +179,9 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
             if prepared.read_bytes()!=completed.read_bytes(): raise AssertionError("operation changed between prepare and completion")
             pairs+=1
     if pairs!=1: raise AssertionError("missing original operation phase continuity")
+    phase_events = "\n".join(p.read_text() for p in (work / "private").rglob("phase-events.txt"))
+    if "--probe-cli-alias" in phase_events:
+        raise AssertionError("silent setup ran the interactive alias preview")
     if name == "skip-path-alias-check":
         prepared = next((work / "private").rglob("observed-prepare.json"))
         request = json.loads(prepared.read_bytes())
@@ -185,13 +190,12 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
             "skip_path_alias_check": True,
         }:
             raise AssertionError("silent setup did not bind the alias opt-out to the original request")
-        events = "\n".join(p.read_text() for p in (work / "private").rglob("phase-events.txt"))
-        if any(argument in events for argument in (
-            "--probe-cli-alias", "--auto-cli-alias", "--no-cli-alias", "--cli-alias ",
+        if any(argument in phase_events for argument in (
+            "--auto-cli-alias", "--no-cli-alias", "--cli-alias ",
             "--cli-alias-search-path",
         )):
             raise AssertionError("silent opt-out still passed an alias action to native setup")
-        if "--plan" not in events or "--prepare" not in events or "--seal-inno" not in events:
+        if any(phase not in phase_events for phase in ("--plan", "--prepare", "--seal-inno")):
             raise AssertionError("silent opt-out skipped an upgrade phase")
     if name in ("resume-placement", "resume-finalization", "resume-native-completion"):
         operations=list((work / "private").rglob("observed-complete.json"))
@@ -253,7 +257,12 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
     if not images or any(digest(image) != digest(payload / "service/airk.exe") for image in images):
         raise AssertionError("verified recovery image missing or changed")
     if source_path.read_bytes()!=source_bytes: raise AssertionError("wrapper source changed during fixture execution")
-    logs=[work / "setup.log",work / "setup.log.headless.log"]
+    logs = [work / "setup.log"]
+    relay_log = work / "setup.log.headless.log"
+    if "--silent" in silent_flags:
+        logs.append(relay_log)
+    elif relay_log.exists():
+        raise AssertionError("direct silent setup unexpectedly used the headless relay")
     for log in logs:
         text=log.read_text(encoding="utf-8",errors="strict")
         if "Setup version: Inno Setup version 6.7.1" not in text: raise AssertionError("wrong Inno runtime version")

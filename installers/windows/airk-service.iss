@@ -786,7 +786,7 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (SkipPathAliasCheck and (PageID = AliasPage.ID)) or
+  Result := ((WizardSilent or SkipPathAliasCheck) and (PageID = AliasPage.ID)) or
     ((RecoveryOperation <> '') and
      ((PageID = wpSelectDir) or (PageID = DataPage.ID) or (PageID = AliasPage.ID) or (PageID = DisclosurePage.ID)));
 end;
@@ -921,7 +921,8 @@ var
 begin
   Result := True;
   if CurPageID = AliasPage.ID then begin
-    if SkipPathAliasCheck or (Trim(AliasPage.Values[0]) = '') then Exit;
+    { Silent setup selects in Prepare; the preview below is interactive. }
+    if WizardSilent or SkipPathAliasCheck or (Trim(AliasPage.Values[0]) = '') then Exit;
     try
       Text := ProbeAlias(AliasFlags);
       if Text = 'collision' then begin

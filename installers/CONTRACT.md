@@ -120,7 +120,8 @@ quoting rules; it is not a shell-independent native executable entry point.
 Windows interactive setup offers a shortcut name (default rk) or an empty choice
 for no alias. The native installation probe checks PATH and destination ownership;
 a collision offers the first available numbered name for review. Silent setup
-uses automatic rk, rk1, rk2 selection unless /CLIALIAS=name or /NOCLIALIAS=1
+skips the interactive probe and selects the alias during native Prepare.
+It uses automatic rk, rk1, rk2 selection unless /CLIALIAS=name or /NOCLIALIAS=1
 is supplied; /AUTOCLIALIAS=1 selects that default explicitly. These choices are
 mutually exclusive. Explicit conflicting names fail without replacing foreign
 commands. The native airkctl-aliases.txt note records the chosen name. Inno passes
