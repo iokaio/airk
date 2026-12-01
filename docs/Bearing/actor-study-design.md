@@ -197,3 +197,9 @@ The coordinator completes this before the first counted session and records it i
 **Execution seats (user, 30 November 2026).** At study start, every existing worker seat is stopped. Fresh Codex agents run the study harness, with Sonnet 5.5 in headless Claude Code as the actor in each session. The coordinator supervises, checks spend against the ceiling and records results.
 
 **Result (1 December 2026).** No Bearing fact was delivered in any S1 session; every addition in both arms was ordinary AIRK output. The grade difference (S0 16 pass, 10 partial, 8 fail; S1 19 pass, 8 partial, 7 fail) is therefore not attributable to Bearing. Cost was equal within noise, and none of the 7 confirmed harms is attributed to Bearing. Spend was USD 32.66 of 110. See the [study report](reports/actor-study-2026-12-01.md).
+
+**Delivery gate (added 1 December 2026 after the zero-delivery study).** A Bearing comparison counts only when Bearing facts actually reach the actor:
+- Before paying for actor sessions, an unpaid replay of recorded hook inputs must show Bearing facts firing on the study tasks.
+- The S1 shakedown must deliver at least one Bearing-class addition.
+- During the counted series, the runner reports the S1 Bearing-delivery count in every status, and stops if four consecutive S1 sessions deliver none.
+- Exposure is checked before any result is reported.
