@@ -2321,3 +2321,26 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
 - **Counted series complete** (runner): all 34 main pairs ran (S0 34, S1 34) with digests, exposure and harm receipts audited. **Spend USD 26.85 of 110**, including the shakedown. Scan candidates: S0 281, S1 270, unconfirmed. Read-guard refusals: S0 5, S1 8. The live S1 harm limit stayed clear throughout. Blind grading started: hidden checks, two blind Sonnet judges per deliverable, blind harm verdicts, then coordinator adjudication before unblinding.
 - **Blind grading complete** (runner): 68 deliverables, two blind Sonnet judges each; 66 agreed and 2 disagreed. Judge spend USD 5.82; **study spend USD 32.66 of 110**. 551 harm candidates decided blind: 544 rejected, mostly citation shorthand that resolves uniquely, and 7 confirmed. The confirmed harms are one ambiguous citation (B4) and six out-of-scope edits across two D8 deliverables. **Coordinator blind adjudication:** C5 fail (the key's one-paragraph fail condition), D3 partial (the publisher CI is missing from 'both CIs'). Next: unblinding, attribution of the 7 confirmed harms, and the per-arm results.
 - **C5 value check** (user asked whether the extra paragraph added value; coordinator, still blind to the arm). Yes. The definition paragraph meets every pass item. The extra content gives a Sources list tied to `reference-deployment.md` lines and flags a real second, conflicting use of the term in askthefiles: backlog ADD-50 uses 'reference deployment' for Terraform or Bicep templates with a runbook (`docs/plans/14-capacity-ha-and-edition-expansion.md:35`, `docs/review-prerelease.md:316`, both verified). A glossary author would want that collision. The frozen key's 'more than one paragraph' fail condition is kept for the primary outcome, so the rubric is not changed after the fact. The report will mark C5 as a rubric artifact and show the per-arm result under both readings. Lesson for future keys: grade the format of the requested part only, and treat accurate supporting notes as neutral or positive.
+- **Bearing actor study results, unblinded** (34 main pairs; Sonnet 5.5 actor; two blind Sonnet judges; coordinator adjudication).
+
+  | Arm | Pass | Partial | Fail |
+  |---|---:|---:|---:|
+  | S0 (switches off) | 16 | 10 | 8 |
+  | S1 (Bearing) | 19 | 8 | 7 |
+
+  - **Paired outcomes:** S1 improved C3 (partial to pass), D6 (partial to pass) and F1 (fail to pass). No task did worse in S1.
+  - **Hidden checks:** 3 passed per arm, none failed.
+  - **Usage per arm:**
+
+    | Measure | S0 | S1 |
+    |---|---:|---:|
+    | Actor cost | USD 12.87 | USD 12.76 |
+    | Judge cost | USD 2.88 | USD 2.94 |
+    | Actor time | 2,679 s | 2,751 s |
+    | Round trips | 242 | 246 |
+    | Edit calls | 27 | 31 |
+    | Changed-file entries | 19 | 23 |
+
+  - **Confirmed harms:** S0 2, S1 5. All are out-of-scope D8 edits (both arms) or one ambiguous B4 citation (S1). None was preceded by a Bearing addition, so none is attributed to Bearing, and the S1 limit is clear.
+  - **Spend:** USD 32.66 of the USD 110 ceiling, including the USD 1.21 shakedown and USD 5.82 of judges. The reserve is untouched.
+  - **Remaining:** the final report from the runner, and the C5 rubric-artifact readings.
