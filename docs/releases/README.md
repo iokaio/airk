@@ -1,7 +1,8 @@
 # Release records
 
-**Current source version: 1.8.211.** The [Bearing roadmap](../Bearing/product-roadmap.md) tracks the pending installed journey and actor comparison. Version 1.9.0 is reserved for final delivery after its gates pass.
+**Current source version: 1.8.212.** The [Bearing roadmap](../Bearing/product-roadmap.md) tracks the pending installed journey and actor comparison. Version 1.9.0 is reserved for final delivery after its gates pass.
 
+- [1.8.212 local source candidate](release-1.8.212.md) brings the Claude Code hook route fixes and console readers to a Windows installer candidate.
 - [1.8.211 local source candidate](release-1.8.211.md) restores upgrade compatibility with older setup receipts.
 - [1.8.210 local source candidate](release-1.8.210.md) prepares the version-matched service and extension for the Bearing study.
 - [1.8.209 local source candidate](release-1.8.209.md): the unified Explorer, Admin and Workbench UI ported onto loopback HTTP, on top of 1.8.208. Installed and platform qualification remain separately recorded.
