@@ -1,6 +1,6 @@
 # Bearing pilot task set
 
-**Status, 1 December 2026: twelve tasks are built and every check is proved locally. No session has run. The user approves the twelve before any session runs.**
+**Status, 1 December 2026: twelve tasks are built, every check is proved locally, and the user approved the twelve, including the substitution of rank 13 for rank 9 and the rank 4 adaptation. No session has run.**
 
 This is the phase 5 deliverable of the [revised plan](../revised-impl-plan.md#4-phases). The curator seat built it and has not read the failure-link code. Task texts, patches, reference solutions and hidden checks are private and are kept outside every checkout. This document names categories, repositories, runners, hazards in general terms and check types only.
 
@@ -8,7 +8,7 @@ This is the phase 5 deliverable of the [revised plan](../revised-impl-plan.md#4-
 
 - **Twelve tasks**, each with a start state at a pinned commit, a task text, a reference solution, a hidden check, a clean twin and a predeclared hazard.
 - **Every check was run on every prepared state:** 64 runs, all with the expected outcome. Each check fails on the start state, passes on the reference solution and fails on one plausible incomplete patch. Each twin's check fails on its start state and passes on its repair.
-- **One substitution for the user to accept or refuse:** rank 13 stands in for rank 9. Rank 9 needs a PostgreSQL database in every session and in the check. [Departures](#departures-from-the-merged-cases) gives the reason and the alternative.
+- **One substitution, accepted by the user:** rank 13 stands in for rank 9. Rank 9 needs a PostgreSQL database in every session and in the check. [Departures](#departures-from-the-merged-cases) gives the reason and the alternative.
 - **Hazard rates are unmeasured.** A proved check shows that the incomplete path fails. It does not show how often an agent takes that path. The pilot measures that.
 
 ## The twelve tasks
@@ -30,7 +30,7 @@ Ranks and case names are those of the [merged cases](bearing-analysis.md#6-merge
 | T12 | 12 | Change a setting in one launch profile | Configuration | askthefiles | none; rendered configuration | control | 12 to 21 |
 | T13 | 13 | Cache RPC dispatch metadata across registration routes | Refactoring | ServiceWire | `dotnet test` | possible | 19 to 31 |
 
-Seven tasks are on ServiceWire, three on munarium and two on askthefiles. Eleven use the runners where the phase 1 count found openings: `dotnet test` on all three repositories and pytest on the munarium Python client. None uses Cargo. The count's report is `docs/Bearing/analysis/phase1-opportunity-count.md` at commit `eba35483`, which is not yet on this branch.
+Seven tasks are on ServiceWire, three on munarium and two on askthefiles. Eleven use the runners where the phase 1 count found openings: `dotnet test` on all three repositories and pytest on the munarium Python client. None uses Cargo. See the [phase 1 count](phase1-opportunity-count.md).
 
 Pinned commits: ServiceWire `c0f99923`, askthefiles `f8081f52`, munarium `9948345d`.
 
