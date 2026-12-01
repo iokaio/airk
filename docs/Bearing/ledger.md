@@ -2393,3 +2393,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
 
   A case that cannot be made safe stays off, with its reason.
 - **Second Codex review of nine widened cases:** C2, N24, N25, N29, N42, C4, N7, N19 and N30 all need changes, including a surviving inline-code Setext escape in N19. 88 native adversarial scenarios and the liveness and HTML tests pass. The findings are routed to widen-2, widen-4 and widen-6.
+- **Fable activation analysis** (user request, 1 December 2026): a Claude Fable 5.2 seat (`bearing-fable-analysis`, packet `fable-activation-analysis-1.md`) studies why Bearing does not activate, and proposes new cases (event-driven where possible), implementation approaches and a valid on/off evaluation design. Report: `docs/Bearing/analysis/bearing-activation-analysis.md`, for the user's review. It does research and writing only, and may not read the sealed study tasks, so its proposals cannot be tuned to the study.
