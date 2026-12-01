@@ -74,7 +74,7 @@ When a review finds a flaw in a shared helper or a repeated pattern, every other
 
 | Item | State | Owner |
 |---|---|---|
-| Registry saved-reader deadline after the open: `status_scope`, HTTP catalog-state and pending-fence queries, the checkpoint transaction, and `scope_grant::check`'s fixed 2 s wait. The release fix covers only the open. | Not a regression from the release fix. Codex was working on it at wrap-up. It lands only if it is ready and reviewed before the freeze. | Codex |
+| Registry saved-reader deadline after the open: `status_scope`, HTTP catalog-state and pending-fence queries, the checkpoint transaction, and `scope_grant::check`'s fixed 2 s wait. The release fix covers only the open. | Closed in the release: Codex's `7b39034d`, reviewed adopt-ok by Antigravity and added to the final landing set. | Codex |
 | A second statement reader: `definitions::statement_lines` (N19) duplicates `text::strict_markdown_statements`. The switch was dropped because the shared adapter adds a 4,096-line cutoff. | Deferred consolidation. | Codex3 |
 | 156 `airk-store` test failures from legacy current-index fixtures left by the plain-store rewrite (`target-codex4/reviews/store-installer-triage.md`). | Pre-Bearing; not a Bearing regression. | Needs a user decision |
 | Three UI tests: generated Admin Help expects installation help, the compact Plus menu omits Agent facts, and Explorer Help needs its bundle built. | Pre-Bearing; fail on the Bearing base too. | Needs an owner |
