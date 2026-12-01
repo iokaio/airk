@@ -129,3 +129,5 @@ The user approved this plan on 29 November 2026. The working configuration has c
 
 
 **Grok2 seat stopped (30 November 2026).** It repeatedly did not act on follow-up instructions sent to its dispatch, and twice took reassigned cases. Its open 6C work moved to Codex4. Grok (seat 1) remains in use.
+
+**Seat mix, 30 November 2026 (user):** prefer Codex seats over Claude workers. Claude workers finish their in-flight final rounds and then stop. New implementation, diagnosis and review work goes to Codex seats, with Antigravity as an extra reviewer. Codex still reviews any Claude code.
