@@ -84,6 +84,7 @@ When a review finds a flaw in a shared helper or a repeated pattern, every other
 | The adversarial fixture window-selection failure, seen once under 13 parallel binaries. A diagnostic seam is in the landing set. | Not reproduced in six runs. Most likely the registry busy wait under load. | Watch |
 | The cold-start probe: the first prompt on a freshly started service gets no Bearing intent (fail-open). | 6D or 6E decision; the installed journey carries a caveat. | User decision |
 | N6's leading-newline cue item. | Dropped with N6's migration. | With N6 |
+| An old registry layout (schema 13) makes the service exit 1 before logging, with no message (`first_start::ensure_catalog`). The user chose a reset and index rebuild instead of a migration. The product should at least name the reset path. | Deferred | Needs an owner |
 
 ## Switched off in the study profile after the liveness fixes
 
@@ -101,4 +102,3 @@ These cases landed, and their liveness fixes landed too, but a fresh probe still
 | C9 | `hooks.facts.contentionSiblings` | A destructured JoinSet witness receiver; a local `macro_rules!` replacing `assert_eq`. | `target-codex4/reviews/liveness-C9.md` |
 
 Shared gap to sweep in 6D: the shared declaration test in `behavior/syntax/liveness.rs:110-129` misses `macro_rules! name`, so a local macro can shadow a standard one.
-| An old registry layout (schema 13) makes the service exit 1 before logging, with no message (`first_start::ensure_catalog`). The user chose a reset and index rebuild instead of a migration. The product should at least name the reset path. | Deferred | Needs an owner |
