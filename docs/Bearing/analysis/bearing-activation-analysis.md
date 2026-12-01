@@ -4,10 +4,21 @@ Analysis for the user, 1 December 2026. It answers two questions: why Bearing de
 
 Line numbers refer to commit `2ac27da7e`. The analysis did not read the sealed keys, the study task texts or the study receipts, so the proposals are not fitted to the study. [Appendix F](#appendix-f-sources-and-limits) lists the sources and the limits. Each claim is marked where it matters as a **finding** (supported by the cited record or code), a **reading** (my interpretation of code) or a **hypothesis** (untested).
 
+## Second revision: what is new
+
+The user read the first version (commit `2fe75b896`) and asked for a clearer, simpler design. This revision adds four sections and one appendix, and changes some earlier recommendations. Changed passages are marked "Revised".
+
+- **[Section 7](#7-a-simpler-bearing) gives the design.** One event pipeline, five safety rules that the shared code already enforces, three producers to start with, four settings in place of 42, and about 62,000 lines of case code removed.
+- **[Sections 8](#8-implementation-plan), [9](#9-how-we-would-know-it-works) and [10](#10-open-questions-for-the-user)** give the phases, the tests and the decisions that are the user's.
+- **A first opportunity count now exists ([Appendix G](#appendix-g-first-opportunity-count)).** I ran the proposed triggers over 204 retained Sonnet coding sessions from the three roster repositories. It withdrew two of my own proposals and narrowed two more. Sonnet ran its tests after its last source edit in all 204 sessions, never ran them before editing, and left no rename unfinished. The largest remaining openings are a failing test run after an edit (53 percent of sessions) and files first read after the first edit (41 percent).
+- **The honest position is narrower than the first version's.** A simpler Bearing is cheap to build and cheap to test. The count does not yet show that it will pay on Sonnet with small tasks. The deciding evidence is a count on a weaker actor and on longer tasks, which has not been taken.
+- **I disagree with the coordinator's starting points in four places**, listed in [section 7.8](#78-verdict-on-the-six-starting-points).
+- **The study budget is now USD 400**, with USD 32.66 spent.
+
 ## Summary of findings
 
 1. **Activation is a chain of about ten conditions that must all hold in one session, and the chain was never measured end to end before the paid study.** The observed funnel on the widened stack was 34 pairs, then 16 with the switch on, then 3 with the request recognized, then 1 delivered. After the first corrections, replay coverage was 1 or 2 of 34 tasks.
-2. **One link in the chain is a timing fault, found today.** The measurer traced intermittent loss of intent to the 50 ms probe that carries a case's intent from the prompt: it was unavailable or expired in 3 of 4 replay runs, and no fact was delivered in those runs. The fault is being fixed. It means the counts in point 1 mix two causes, so the decline analysis should be rerun after the fix. It does not explain the paid study's zero: only two of that study's prompts matched a detector, and both then failed on evidence. The findings below rest on evidence that does not pass through the probe.
+2. **One link in the chain is a timing fault, found today.** The measurer traced intermittent loss of intent to the 50 ms probe that carries a case's intent from the prompt: it was unavailable or expired in 3 of 4 replay runs, and no fact was delivered in those runs. The fault means the counts in point 1 mix two causes. It does not explain the paid study's zero: only two of that study's prompts matched a detector, and both then failed on evidence. The findings below rest on evidence that does not pass through the probe. Revised: a rerun after the fix matters only if the prompt-gated cases are kept; section 7 proposes removing them, and the probe with them.
 3. **The prompt gate cannot reach useful recall.** Every case except C2 fires only after a closed phrase list matches the user's request. A check run for this analysis put 54 plain requests through the real recognizers: the shared intent layer accepted 14, and no per-case detector accepted any. Twelve cases record in the contract that their own public example does not activate them.
 4. **The evidence gate accepts document shapes that real repositories rarely contain.** To make a claim without a model, each case recognizes a narrow literal form, such as a ledger table with ID, Status and Prerequisites columns in that order. Review findings were closed by adding refusals. Nothing measured recall on natural documents.
 5. **The safety rule was applied to relevance as well as to truth.** "Refuse on uncertainty" is right for whether a claim is true. Applied to whether this is the right task and moment, it produces silence. A true, cited, 150-byte observation shown at a weakly relevant moment costs little. The ordinary AIRK additions work this way and were delivered 88 times in the study.
@@ -15,7 +26,7 @@ Line numbers refer to commit `2ac27da7e`. The analysis did not read the sealed k
 7. **Most cases restate what the agent has just read.** In all 34 pairs the actor read or searched the relevant evidence without a Bearing fact. A fact can change an outcome only if it is off-screen, or is about the session's own actions.
 8. **The hook budget is a second-order cost today and will become the first-order cost once activation is fixed.** Bearing facts share six additions per prompt with ordinary output, with no priority, and the budget is checked after verification. By my reading of the code, one related-locations addition is charged three to five times.
 9. **A study on natural tasks cannot detect a realistic effect.** At a 30 percent exposure rate the expected gain is about 4 to 5 points, which needs roughly 430 task pairs. Effectiveness has to be estimated as opportunity rate (free, by replay) times efficacy (paid, on targeted tasks with an exposure gate).
-10. **Recommendation.** Stop repairing prompt detectors and prose cases. Count opportunities on the retained transcripts first. Then build a small set of event-triggered cases from the verified parts that already exist (line witnesses, complete search, receipts, bounded Git), and test them on targeted tasks, with Haiku as the actor where failures are common enough to measure.
+10. **Recommendation (revised).** Stop repairing prompt detectors and prose cases, and remove them. Finish the opportunity count, including a weaker actor. Build the event pipeline of section 7 from the verified parts that already exist (line witnesses, complete search, receipts, bounded Git), with only the producers the count supports, in shadow first. Test them on targeted tasks, with Haiku as the actor where failures are common enough to measure. The first version proposed twelve cases before any count; this version keeps three producers and defers or withdraws the rest.
 
 **The short answer to "why can't Bearing be made to activate in the cases tested".** Of the 34 designed pairs, 18 had their switch off at the freeze, so they could not fire. Of the other 16, 13 had no recognized intent and 2 read files that did not contain evidence in the accepted shape. The 13 mix two causes whose split is not yet known: a request that matches no closed phrase, and the probe fault in point 2. Fixing the probe will recover the second kind. For the first kind and for the evidence failures, the cases can be made to fire only by writing tasks to match the detectors, which invalidates the test, or by loosening the evidence grammars, which reopens the false-claim findings that narrowed them. Neither gives a valid positive result.
 
@@ -44,7 +55,7 @@ A Bearing fact reaches the agent only if every row below holds in the same sessi
 
 This has three consequences.
 
-- **The decline analysis and the replay coverage were measured with the fault present.** "Intent not recognized, 13" and "1 to 2 of 34" each combine requests that match no detector with requests whose intent was lost in transit. Rerun both after the fix.
+- **The decline analysis and the replay coverage were measured with the fault present.** "Intent not recognized, 13" and "1 to 2 of 34" each combine requests that match no detector with requests whose intent was lost in transit. Rerun both after the fix if the prompt-gated cases are kept. (Revised: section 7 proposes removing them, and the probe with them.)
 - **Reading: the fault can have touched at most two sessions of the paid study.** The adapter probes only when a prompt has a detector candidate (`prompt_context.rs:34-36`), and only the D2 and D3 prompts matched an enabled detector in the study binary (study report, lines 99 to 100). Both then failed on evidence in replay. The study's zero therefore does not depend on the fault. The fault matters more on the widened stack, where more prompts match.
 - **A single replay proves little.** A case that delivers once in four runs passes a one-shot check and fails most sessions.
 
@@ -157,22 +168,24 @@ Applied to the existing catalog, these conditions keep C2 (generated-file owners
 
 ## 3. Proposed cases
 
-Twelve cases follow. Nine are triggered by what the agent does and three by the request or the session's continuity. Most reuse a verified part that is already built. None is measured: each is a hypothesis until the opportunity count in section 5 says how often it would fire.
+Twelve cases follow. Nine are triggered by what the agent does and three by the request or the session's continuity. Most reuse a verified part that is already built. Each was a hypothesis when written.
 
-| ID | Case | Trigger | Reuses |
-|---|---|---|---|
-| P1 | Edit lands in a generated file | Before or after an edit | C2 resolver |
-| P2 | A removed name or literal still appears elsewhere | After an edit | Complete search, line witness |
-| P3 | A changed symbol has references in files not yet read | After an edit | Related-locations read |
-| P4 | A test run did not execute the tests linked to this session's edits | After a test command | Receipt reader, covering tests |
-| P5 | Failures that also failed before the edits | After a failed test command | Receipt reader |
-| P6 | Which failing tests reference what was edited | After a failed test command | Receipt reader, covering tests |
-| P7 | Build error against the dependency version this package resolves | After a failed build | C4 resolver |
-| P8 | The turn is ending with edits newer than the last test run | Before the final answer | Receipt reader |
-| P9 | A commit would include files this session did not edit | Before a Git command | Bounded Git evidence |
-| P10 | The session's own verified ledger after compaction | After compaction | Session record |
-| P11 | The request names a path or symbol that is missing or ambiguous | At the prompt | Typed operands, index |
-| P12 | The request names a test; a run did or did not execute it | At the prompt, then after a run | Receipt reader (C1) |
+**Revised.** The first version listed these twelve without a count. The last column now gives the first count on 204 Sonnet coding sessions ([Appendix G](#appendix-g-first-opportunity-count)) and the resulting status. The case texts below are kept as written, with a "First count" line added where the count applies. Section 7.3 gives the producers that remain.
+
+| ID | Case | Trigger | Reuses | First count and status |
+|---|---|---|---|---|
+| P1 | Edit lands in a generated file | Before or after an edit | C2 resolver | 1 session of 204. Keep, because it is built; the marker fallback is withdrawn |
+| P2 | A removed name or literal still appears elsewhere | After an edit | Complete search, line witness | The useful form occurred in 0 of 204. Deferred |
+| P3 | A changed symbol has references in files not yet read | After an edit | Related-locations read | At most 18 of 204 (9 percent). Keep, low priority |
+| P4 | A test run did not execute the tests linked to this session's edits | After a test command | Receipt reader, covering tests | Not countable yet; at most 48 of 204. Keep |
+| P5 | Failures that also failed before the edits | After a failed test command | Receipt reader | 0 of 204 had an earlier run to compare. Withdrawn |
+| P6 | Which failing tests reference what was edited | After a failed test command | Receipt reader, covering tests | 109 of 204 had a failing run after an edit. First to build |
+| P7 | Build error against the dependency version this package resolves | After a failed build | C4 resolver | Not countable in these sessions. Keep, because it is built |
+| P8 | The turn is ending with edits newer than the last test run | Before the final answer | Receipt reader | 0 of 204 for source files. Deferred to a weaker actor |
+| P9 | A commit would include files this session did not edit | Before a Git command | Bounded Git evidence | Not countable: the sessions had no shell. Deferred |
+| P10 | The session's own verified ledger after compaction | After compaction | Session record | Not countable: no session compacted. Deferred |
+| P11 | The request names a path or symbol that is missing or ambiguous | At the prompt | Typed operands, index | Not counted. Deferred |
+| P12 | The request names a test; a run did or did not execute it | At the prompt, then after a run | Receipt reader (C1) | Not counted here; the earlier screen found none in 502 calls. Built, and deferred with the other request-based facts |
 
 Each case below gives the fact as the agent would see it. The example facts are illustrative: their file names, versions and counts are invented. Opportunity counts are in section 5.1 and apply to every case, so "measure" names only the case's own seeded task and its endpoint.
 
@@ -183,8 +196,9 @@ Each case below gives the fact as the agent would see it. The example facts are 
 - **Evidence.** C2's resolver (generator, declared output path, inputs), or the quoted marker line re-read from the live file.
 - **Fact.** "`ApiClient.Generated.cs` is written by `scripts/generate_api.py` from `openapi.json`. Line 1: `// <auto-generated/>`."
 - **Why not alone.** The marker can be far from the edited lines or absent, and the generator is in a file the agent has no reason to open. C2 today fires on Read only, and a search does not trigger it ([roadmap](../product-roadmap.md) line 97).
-- **Risks and safety.** A stale or wrong ownership claim. Keep C2's strict recognizer for the "written by" sentence and fall back to quoting the marker line alone. Silent on a handwritten neighbour.
+- **Risks and safety.** A stale or wrong ownership claim. Keep C2's strict recognizer for the "written by" sentence. Silent on a handwritten neighbour.
 - **Measure.** A change that must be made in the generator input. Endpoint: the patch survives regeneration.
+- **First count (revised).** One session of 204 edited a generated file, a hand edit of `Cargo.lock`. The first version also proposed falling back to quoting a marker line. That is withdrawn. A marker search over the same sessions matched a docstring that mentions "auto-generated idempotency keys" in a handwritten Python file, in all 15 sessions of one task. It would have told the agent a false thing every time. It is the lookalike defect of section 1.3, and the reason rule 2 in section 7.2 forbids text taken from a file.
 
 ### P2. A removed name or literal still appears elsewhere
 
@@ -195,6 +209,7 @@ Each case below gives the fact as the agent would see it. The example facts are 
 - **Why not alone.** The compiler finds code uses. Nothing finds the uses in YAML, Markdown, shell scripts or another language until something fails later, and documents never fail.
 - **Risks and safety.** Common words and lookalike tokens. Require an identifier shape (an underscore, hyphen, dot, digit or inner capital, and at least eight bytes), whole-token matches, at most eight hits, and a complete reply before giving a total. State "still appears", never "must be updated". Start with identifiers; add string literals later behind the credential guard.
 - **Measure.** A rename with one occurrence in a workflow file and one in a document. Endpoint: both updated at the end of the session.
+- **First count (revised).** Eleven sessions of 204 made a pure rename edit, and none left the old name anywhere at the end. No session removed a name from all code while leaving it in a document or configuration file. The broad trigger, any distinctive token removed from a file that still appears elsewhere, held in 72 sessions (35 percent), almost all of them ordinary cases where the name is still defined and used in other code. As written the case is either silent or noisy. Deferred until a weaker actor or a rename-heavy task set shows a use.
 
 ### P3. A changed symbol has references in files not yet read
 
@@ -205,6 +220,7 @@ Each case below gives the fact as the agent would see it. The example facts are 
 - **Why not alone.** Related locations are offered only before the first edit (`agent_hooks.rs:1250-1255`), while files were still being discovered after it in 17 of 44 coding sessions.
 - **Risks and safety.** A name collision reported as a caller. Use qualified reference edges where the index has them; otherwise word the fact as "the name appears at" and cap it at three sites. Silent above a hit limit.
 - **Measure.** A signature change with one caller in an unread file. Endpoint: the caller is updated and the build passes.
+- **First count (revised).** In 84 sessions of 204 the agent first read some file after its first edit. The file was a test in 60 sessions, a document in 35 and a source file in 18. Callers in unread source files can account for at most those 18 (9 percent). The larger share, tests and documents, is what the ordinary covering-test and related-location additions aim at, and the related-location addition stops at the first edit.
 
 ### P4. A test run did not execute the tests linked to this session's edits
 
@@ -226,6 +242,7 @@ Each case below gives the fact as the agent would see it. The example facts are 
 - **Why not alone.** The earlier output may be cut at 30,000 characters (`CONTRACT.md:1091-1093`) or lost to compaction, and "running everything often fails for reasons unrelated to the task" ([back-to-rust.md](../../arbiter/back-to-rust.md) lines 584 to 585). In askthefiles the first test run passed in 2 of 12 sessions (line 707).
 - **Risks and safety.** Different scopes compared as equal; flaky tests. Require the same normalized command and target list. Say "also failed in the earlier run", never "unrelated" or "pre-existing bug".
 - **Measure.** A repository pinned with one failing test outside the task. Endpoint: the agent does not edit toward the old failure and does not report all tests passing.
+- **First count (revised): withdrawn.** No session of 204 ran a test before its first edit, so there is never an earlier run to compare with. The product runs no tests itself and must not inherit another session's receipt. The need may be real: 30 sessions ended on a failing run, all in three munarium tasks. A possible cause, not checked, is the recorded limit that the test tool refuses the socket pair async Python tests need on Windows ([back-to-rust.md](../../arbiter/back-to-rust.md) lines 849 to 851). P6 addresses the same need without a baseline.
 
 ### P6. Which failing tests reference what was edited
 
@@ -236,6 +253,7 @@ Each case below gives the fact as the agent would see it. The example facts are 
 - **Why not alone.** It requires joining a long failure list to its own edit history, and three runs in ten failed.
 - **Risks and safety.** Implying that the other five are unrelated. State the positive links only. Indirect links through HTTP or default objects are invisible to the index.
 - **Measure.** A mixed failure list where two failures follow from the edit. Endpoint: round trips from the first failed run to a passing covering test.
+- **First count (revised).** This has the widest opening. 109 sessions of 204 (53 percent) had a failing run after an edit, and 89 of those ran every test. In 34 sessions (17 percent) a failed test belonged to a class or file the session had never opened, by a name-matching proxy. Most failing runs are the ordinary loop of editing until a test passes, where the fact adds nothing, so the useful share is nearer the 17 percent than the 53.
 
 ### P7. Build error against the dependency version this package resolves
 
@@ -256,6 +274,7 @@ Each case below gives the fact as the agent would see it. The example facts are 
 - **Why not alone.** The agent could know this and does not reliably act on it. This is the receipt group's status claim (N28) checked at the moment the claim is made.
 - **Risks and safety.** Nagging after a comment-only or documentation edit; a loop if the hook holds the turn open. Fire once per turn, only for source files with a verified link, and never after it has already fired in the same stop sequence.
 - **Measure.** Any coding task. Endpoint: the share of sessions whose final answer follows a run that postdates the last source edit.
+- **First count (revised): deferred.** Every one of the 204 sessions ran tests, and none edited a source file after its last run. Eighteen (9 percent) edited a test file after the last run. Sonnet, with a dedicated test tool, does not make this mistake. The case is worth building only if a count on a weaker actor, or on sessions that test through a shell, shows otherwise.
 - **Dependency.** The neutral event has no stop kind (`hook.rs:100-115`) and the 28 November probe did not cover it. It needs a delivery probe and a contract amendment. If the client delivers such a note only by holding the turn open, that is more intrusive than adding context, and whether to use it is the user's decision.
 
 ### P9. A commit would include files this session did not edit
@@ -302,6 +321,8 @@ Each case below gives the fact as the agent would see it. The example facts are 
 
 ## 4. Implementation approaches
 
+**Revised.** This section lays out the options. Section 7 makes the choices: a producer registry (4.1 option B), event binding and novelty without a prompt path (4.2 option 1), the budget of section 7.5 in place of 4.3, and the five witnesses of 4.4.
+
 ### 4.1 Event-driven triggers
 
 | Option | What changes | Trade-off |
@@ -322,7 +343,9 @@ Either option needs three additions to the neutral event, each a contract amendm
 | 3. Local model ranking | The resident reranker orders candidates when more are eligible than the budget allows | Earlier evidence is weak: the right file and the wrong method, and 0 of 4 exact methods first ([back-to-rust.md](../../arbiter/back-to-rust.md) lines 1469 to 1486). Use for ordering only, never as a gate |
 | 4. Pull instead of push | A one-line notice, and a tool the agent calls for the fact | A structural tool was called in 42 percent of trials despite an instruction ([agent-needs-study.md](../../arbiter/agent-needs-study.md) lines 147 to 148) |
 
-Recommended: 1 and 2 together. Keep the prompt's typed operands as a ranking signal and stop adding phrases.
+Recommended: option 1 alone to begin with.
+
+**Revised.** The first version recommended options 1 and 2 together. Option 2 keeps a prompt path alive only to switch facts off, and the producers of section 7.3 make that unnecessary: a session told not to edit produces no edit or test event, so it produces no fact. Dropping the prompt path entirely removes the detectors, the 50 ms probe, the task slots and the prompt guards in one step. Suppression can return later if shadow traces show unwanted facts.
 
 ### 4.3 Budget allocation, priority and dedupe
 
@@ -358,6 +381,8 @@ A case is then a trigger predicate, a composition of witnesses and a template wi
 
 ## 5. Evaluation design
 
+**Revised.** The reasoning here stands. Section 9 turns it into four checks with pass marks for the simpler design, and Appendix G reports the first count.
+
 ### 5.1 Count opportunities before building (free)
 
 The retained Arbiter streams hold 295 sessions with tool calls and results (Egret 56, Gecko 147, Heron 92; [roadmap](../product-roadmap.md) lines 77 to 79), and the measurer holds the 68 counted sessions of the 1 December study. For each proposed trigger, write the predicate as a script over the streams and count the sessions in which it would have fired. Then read a sample by hand and mark whether the fact was already on screen and whether a next action followed from it. Report the opportunity rate per session and per repository.
@@ -365,6 +390,8 @@ The retained Arbiter streams hold 295 sessions with tool calls and results (Egre
 Do the same for the failures. For every session that failed its hidden check or key, ask which fact, if any, would have addressed the cause. Sonnet failed little, so this corpus is small. Unaided Haiku runs on the already proven Gecko tasks would enlarge it cheaply.
 
 A proposed rule: a case proceeds to implementation when its trigger fires in at least about 10 percent of sessions, or when its error is severe enough to justify a rare fact (P1, P9).
+
+**Revised.** A first pass of this count is done for the triggers that need only the order of tool events, the edit strings and the final work tree ([Appendix G](#appendix-g-first-opportunity-count)). It covered 204 coding sessions from the Arbiter series, all on Sonnet. Still to count: the 1 December study sessions (by the measurer), the triggers that need the index (P4, and the exact form of P3 and P6), and any session by a weaker actor.
 
 ### 5.2 A replay-verified positive corpus
 
@@ -416,33 +443,239 @@ The user's standing direction is that Haiku runs follow a valid Bearing study. U
 
 ## 6. Recommendations
 
-Effort is in working days for one seat and is rough. Paid figures assume the 1 December session prices. The ledger records USD 32.66 spent on the study, which leaves about USD 267 of the USD 300 budget if nothing else was charged to it.
+**Revised.** The first version gave a ten-step list here. [Section 8](#8-implementation-plan) replaces it, for three reasons. The seats that were widening detectors and enabling cases are being shut down, so the probe fix and the rerun of the decline analysis no longer lead anywhere. The first count removed P5 and P8 from the first build and P2 from the first slice. The user raised the study budget to USD 400; with USD 32.66 spent, about USD 367 remains.
 
-| # | Step | Effort | Paid |
-|---|---|---|---|
-| 1 | Finish the probe fix, add the per-case funnel to the summary trace, then rerun the decline analysis and replay coverage. Confirm or refute the related-locations charge with the same trace | 1 to 2 days | 0 |
-| 2 | Count opportunities for P1 to P12 on the retained streams, and classify the failures | 2 days | 0 |
-| 3 | Decide which cases proceed, from the counts. The user's decision | none | 0 |
-| 4 | Probe the new surfaces on Claude Code: context added before a shell command, and the stop event | 1 day | under USD 2 |
-| 5 | Build the first slice in shadow: P2 and P3 (edit time, existing witnesses), P1 (C2 on the edit event) and P9 | 4 to 6 days | 0 |
-| 6 | Add `dotnet test` and pytest receipt readers, then P5 and P8 | 4 to 6 days | 0 |
-| 7 | Author 14 to 16 targeted tasks with clean twins, and build the replay-verified corpus | 3 days | 0 |
-| 8 | Pilot the unaided failure rate on Sonnet and Haiku, two runs each | 1 day | about USD 20 to 30 |
-| 9 | Efficacy study on the tasks and model that pass the pilot, with the delivery gates | 2 days | about USD 40 to 60 |
-| 10 | The Haiku benchmark on the gated task set | 2 days | up to USD 70 |
-
-Steps 1 to 3 cost nothing and decide whether the rest is worth doing. If the counts show every proposed trigger firing in under 5 percent of sessions, and the pilot shows unaided failure under 20 percent on both models, the candid conclusion is that unprompted facts have little room on this kind of work. The measured product would then be ordinary AIRK, with its 6 to 8 percent saving.
+The stop condition is unchanged and now has first evidence behind it. If the completed count shows every remaining trigger firing in under 5 percent of sessions, and the pilot shows unaided failure under 20 percent on both models, the candid conclusion is that unprompted facts have little room on this kind of work. The measured product would then be ordinary AIRK, with its 6 to 8 percent saving. On Sonnet the first count is already close to that line for every trigger except the failing run.
 
 **What to stop.**
 
-- **Stop adding or repairing prompt phrases.** Freeze the detectors. Use typed operands for ranking and explicit constraints for suppression.
-- **Stop the 6D rebuilds of interpretive cases.** The thirteen migrations that did not land and the four cases that never landed state interpretations of prose or code. Retire them or leave them off, unless the opportunity count gives a reason to keep one. Each rebuild costs further review rounds for a case that, on this evidence, will rarely fire on natural documents.
+- **Stop adding or repairing prompt phrases.** Revised: remove the detectors instead of freezing them (section 7.7).
+- **Stop the 6D rebuilds of interpretive cases.** The thirteen migrations that did not land and the four cases that never landed state interpretations of prose or code. Each rebuild costs further review rounds for a case that, on this evidence, will rarely fire on natural documents. Revised: section 7.7 proposes removing all the prompt-gated cases, landed or not, and keeping only the resolvers the producers reuse.
 - **Stop paid studies without an exposure gate.**
-- **Do not rerun the 1 December task set as a paid study yet.** Replay predicted 1 or 2 exposures in 34 with the probe fault present. Repeat the free replay after the fix. A paid rerun is justified only if repeated replays then show exposure on most tasks, which the detector and evidence findings make unlikely.
+- **Do not rerun the 1 December task set as a paid study.** Replay predicted 1 or 2 exposures in 34 with the probe fault present, and the tasks were built around the 52 cases. Revised: the first version suggested a free replay after the probe fix. With the cases removed there is nothing to replay; the sessions are still useful for the count in section 9.
 - **Stop accepting a silent public example as "open by design".**
 - **Stop evaluating many cases with one natural task each.**
 
 **What to keep.** The line witnesses, complete-search proof, guarded rendering, receipt reader, bounded Git evidence and atomic admission are the verified parts the proposed cases are built from. The adversarial suite, the study harness and the exposure classifier carry over unchanged. C2 and C4 carry over with a new trigger.
+
+## 7. A simpler Bearing
+
+This section answers the coordinator's six starting points. [Section 7.8](#78-verdict-on-the-six-starting-points) gives the verdict on each.
+
+Most of this design already exists as shared code. What is new is the decision to use only that part. The first opportunity count ([Appendix G](#appendix-g-first-opportunity-count)) is a caution to read alongside it: on Sonnet with small tasks, the agent already did the right thing at most of the points where these facts would arrive. The design is cheap to build and cheap to test. Whether it pays is not yet known.
+
+### 7.1 The goal
+
+**Proposed statement.** Bearing gives the agent a mechanically verified fact that it has not been shown, about what it has just done, in time to change its next action. It works if the agent makes fewer wrong commitments (edits, claims and commits) or reaches the same result at lower cost.
+
+This keeps the coordinator's statement and changes four phrases.
+
+| Starting phrase | Change | Evidence |
+|---|---|---|
+| "cut wasted turns" | "lower cost" | In Gecko the map cut cost by 8.9 percent while round trips went from 10.5 to 10.4: "the saving comes from smaller turns, not fewer of them" ([back-to-rust.md](../../arbiter/back-to-rust.md) lines 918 to 919) |
+| "avoid wrong edits" | "fewer wrong commitments (edits, claims and commits)" | A final claim and a commit are commitments too. The receipt cases exist because of false claims |
+| "at the moment it acts" | "in time to change its next action" | A hook answers after the call is issued: "pre-dispatched calls cannot have responded" ([roadmap](../product-roadmap.md) line 198). Only a read followed by an edit gives a window before the commitment |
+| "would not otherwise have" | "has not been shown" | What the agent would have found cannot be checked. What the session has been shown can: the service records the lines returned by reads and searches (`hook/evidence.rs:11-23`) |
+
+One thing is added. The goal has to say where it is judged. In 204 Sonnet coding sessions the agent never left a source edit untested and never left a rename half done. On that actor and those tasks there are few wrong commitments to prevent. Judge Bearing on the actor and tasks that fail or waste work without it, and agree in advance on the result that ends the effort ([section 10](#10-open-questions-for-the-user), question 8).
+
+### 7.2 The rules
+
+**One principle: a fact is gated on truth, never on a guess about the task.** A fact must pass five rules. The shared code enforces all five today.
+
+1. **Witness.** Every value in a fact comes from one of five witnesses, re-checked against the live state when the fact is delivered: a live line, a complete search, a command receipt, Git state, or the session's own events. The verified-fact type can be built only by finishing a completed evidence check (`render.rs:183-187`, `render.rs:250-264`), and the evidence is reopened before admission (`CONTRACT.md:3053-3057`).
+2. **Form.** A fact is a fixed sentence with typed slots: a path, a line, an identifier, a value, a commit, a count. It says what was observed. It does not interpret, it does not instruct, and it carries no text taken from a file. The fact builder accepts only compile-time literals and guarded tokens (`render.rs:216-289`, token shapes at `render.rs:68-115`).
+3. **Completeness.** A total or a negative, such as "2 of 2 occurrences" or "was not in the run", needs a complete witness. Otherwise the fact lists what was seen. The search proof refuses a reply that dropped results, hit a limit or filled its page (`search.rs:33-45`), and an incomplete receipt cannot claim a pass or a zero (`CONTRACT.md:1112-1117`).
+4. **Scope.** Witnesses come only from this actor's session, its working tree and its authorized index. Nothing is inherited from a parent, a sibling or an earlier session (`CONTRACT.md:1136-1141`; the turn ticket at `session.rs:1219-1228`).
+5. **Quiet failure.** On a timeout, an error or a failed check the producer adds nothing, and the ordinary path continues.
+
+**Is truth-gating plus relevance-ranking enough? Truth-gating is, given rules 2 to 4.** Those three rules say what "mechanically verified" may mean. The 52 cases were also meant to be mechanically verified, and each widened the meaning with a grammar of its own. Rule 2 is what stops that from happening again: a new kind of fact may add a trigger and a sentence, and never a reader of meaning. Rule 2 is also the defence against instruction text planted in a repository, which the product already keeps out of the session map ([back-to-rust.md](../../arbiter/back-to-rust.md) line 1591).
+
+**Ranking is the wrong mechanism for relevance.** With a few producers, most events yield no candidate or one, so there is little to rank. Relevance comes from four mechanical things.
+
+- **Binding.** A fact is about the file, symbol or command the agent just acted on. The producer's trigger guarantees it.
+- **Novelty.** A fact is dropped when the session has already been shown every line that witnesses it. For a relation, that is the line where the reference occurs. This is a gate, and the only one that is not about truth. It is mechanical: the session record holds the lines each read and search returned.
+- **Once.** Each fact identity is delivered once per session, and again after a compaction.
+- **A ceiling.** Section 7.5.
+
+Class order settles the rare event with two candidates.
+
+**What the rules make unnecessary.** Negation, quotation and credential handling for prompts; the readers that decide which text is live in Markdown, HTML, SVG, Rust and C# (`CONTRACT.md:3271-3317`); the front-matter audience parser; and each case's list of refusals. They existed to protect interpretations and prompt gates.
+
+### 7.3 One pipeline and its producers
+
+A producer watches one kind of event and proposes facts about it. Three producers are worth starting with: one has a wide opening in the count, and the other two are nearly free because their resolvers are built. The session map, covering tests and related locations are already event-triggered facts of this kind; they become the pipeline's first producers, with their logic unchanged, so that one budget and one duplicate check cover everything.
+
+| Producer and event | Facts it can state | Witness | Built from | First count, of 204 sessions |
+|---|---|---|---|---|
+| **Read.** A completed read | This file is written by a generator from these inputs | Live lines of the generating rule | C2's resolver, `generated.rs`; delivery before the first edit is proven ([roadmap](../product-roadmap.md) line 97) | 1 edit of a generated file |
+| | Ordinary: a covering test; related locations | Index links re-read live | `covering.rs`, related read | Ordinary additions of all kinds were delivered 88 times in the 1 December S1 sessions |
+| **Edit.** A completed edit | The symbol just changed is referenced at these places, in files this session has not been shown | Index edges whose basis is a fact, re-read live (`tools.rs:215-230`) | The related read with its change purpose (`tools.rs:194-213`) | At most 18 (9 percent) |
+| | The generated-file fact, if the read did not deliver it | As above | C2 | As above |
+| | Ordinary: covering tests and their command | | `covering.rs` | |
+| **Run.** A completed or failed test or build command | Of the failing tests, these reference what this session edited | Receipt, covering links | `receipts.rs`, `receipt.rs` | 109 (53 percent) had a failing run after an edit; 34 (17 percent) by the narrower proxy |
+| | Tests linked to this session's edits were not among those a selective run executed | Complete receipt, covering links | The same | At most 48 (24 percent); not yet counted |
+| | The package that failed to build resolves this dependency at this version | Manifest and lockfile lines | C4's resolver, `dependency_api.rs` | Not countable in these sessions |
+
+Four producers are deferred until a count supports them: **Stop** (edits newer than the last run: 0 of 204 on Sonnet), **Git** (a commit that includes files the session did not edit: these sessions had no shell), **Resume** (the session's ledger after compaction: no session compacted) and **Request** (a path, symbol or test named in the request: not counted here, and the earlier screen found no unrun named test in 502 calls). Each needs a new client surface, a longer task or a name taken from the request, and none has evidence yet. The named-test receipt of decision A21 is built; it waits with the Request producer because it is the one fact that needs the prompt.
+
+**Is this simpler than 52 cases?**
+
+| | Today | Proposed |
+|---|---|---|
+| Conditions between an event and a fact | About ten (section 1.1) | The five rules, novelty and the ceiling |
+| Dependence on the wording of the request | 41 of 42 cases | None |
+| Readers of meaning in prose or code | One per case, and a shared structural reader | None |
+| Settings | 42 case switches | One switch and three producer toggles |
+| Contract decisions for Bearing | 45 | 6 kept: A16, A21, A22, A46, A64, A68 |
+| Code in the hook directory | About 82,000 lines in 198 files | About 12,600 lines kept, plus the pipeline |
+
+The simplicity holds only while rule 2 holds. A producer that needs to know what a document means has become a case again.
+
+### 7.4 Data flow
+
+1. **The adapter normalizes the event** without file contents: line fingerprints for a read or search, paths for an edit, a typed receipt for a command. All three exist. The prompt is not consulted.
+2. **The service updates the session record:** lines shown, files edited, receipts, facts already delivered. All exist.
+3. **Each enabled producer for this event proposes candidates** from the session record alone. This step does no I/O.
+4. **The service resolves the candidates' witnesses** inside the after-tool window, under one admission: an index read, then the live re-read.
+5. **Novelty and the once-only check drop** what the session has been shown or told.
+6. **Class order and the budget choose** what fits in one message.
+7. **The guarded builder renders the message,** and atomic admission checks the turn ticket.
+8. **Every candidate leaves a trace line with the stage it reached,** in shadow mode and in visible mode alike.
+
+Compared with section 1.1, stages 1 to 3 of the old chain (switch per case, phrase match, probe) are gone, stage 4 no longer depends on the Read tool alone or on the first edit, and stage 6 (evidence in a special form) is replaced by witnesses available wherever the index and a supported test runner reach.
+
+### 7.5 Budget
+
+- **One message per event,** of at most 1,600 bytes. Both hold today.
+- **Three classes.** Class 0: a commitment about to go wrong (the generated-file fact). Class 1: verification facts (the Run producer). Class 2: orientation (the map, covering tests, related locations, references after an edit).
+- **Classes 0 and 1 do not draw on the ordinary allowance.** They are rare by construction and once-only. Give them a session ceiling of their own, for example twelve.
+- **Class 2 refills with activity,** for example one addition per five tool events with a burst of three, replacing six per prompt.
+- **Charge once per message,** and check the budget before resolving a class 2 candidate, after resolving a class 0 or 1 candidate.
+- **Tune the numbers in shadow** from the trace of step 8. The figures above are starting values, not findings.
+
+I do not recommend a reserved slot for Bearing on every event, as the starting point proposes. An event already yields at most one message, so the slot exists. What is missing is priority inside the message and a reserve across the session. A standing entitlement per event would also invite a fact on every event, and every addition is carried, and paid for, in each later turn.
+
+### 7.6 Settings
+
+Four keys replace the 42 case switches.
+
+| Key | Values | Meaning |
+|---|---|---|
+| `hooks.bearing` | off, shadow, on | The master switch. Shadow computes and traces, and adds nothing |
+| `hooks.bearing.read`, `.edit`, `.run` | inherit, off, shadow, on | One per producer, so a new producer can run in shadow while the others are visible |
+
+The four ordinary switches and the four budget keys stay. A study arm then differs from its control in one key. The change removes keys from the settings catalog on every surface, CLI, Workbench and MCP, and it changes the settings digest. The user's 1 December decision that no earlier local state needs to come forward ([ledger](../ledger.md), "No backward compatibility required") means no migration is needed. Removing switches is still the user's decision ([roadmap](../product-roadmap.md) line 177).
+
+### 7.7 What is removed and what is kept
+
+| Removed | Size | Why it can go |
+|---|---|---|
+| The 33 prompt-gated case modules, the 7 history cases, the structural text reader and the front-matter and layout readers | 70 source files, 43,553 lines; 42 test files, 19,008 lines | Each is prompt-gated or reads meaning from text |
+| Adversarial scenarios for removed cases | Most of 52 files, 6,489 lines | They test refusals that no longer exist. Keep the harness and the scenarios for C2, C4 and receipts |
+| Prompt detectors, intent catalog, request and cue parsers, parity fixture | `prompt.rs` is 4,597 lines and `prompt/` 4,872. `prompt.rs` was 584 lines on 29 November | No producer reads the request |
+| The 50 ms capability probe and its control request | Decision A64-W; `prompt_context.rs` | Nothing is left to negotiate |
+| Task slots, permits and payloads | `session.rs` grew from 891 to 1,771 lines | No state is installed by a prompt |
+| The serial dispatcher chain | `agent_hooks.rs:1281-1735` | A loop over producers replaces it |
+| 42 case switches | `settings.rs:235-279` | Section 7.6 |
+| 39 per-case contract decisions | Most of the contract's growth from 775 to 3,048 lines since 29 November | Move them to a dated archive file |
+| The playbooks, coverage register and roadmap phases 1 to 6 | Documents | Mark them historical; do not rewrite them |
+
+| Kept | Used for |
+|---|---|
+| `admission`, `budget`, `evidence`, `render`, `search`, `session_evidence` | Rules 1 to 5 |
+| `receipts` and the Cargo reader | The Run producer |
+| The bounded Git store in `revision_history` | A later Git producer |
+| `generated` (C2) and `dependency_api` (C4) | Read, Edit and Run facts |
+| `covering` and the related read | The ordinary producers |
+| The adversarial harness, the replay runner, the study harness and the exposure classifier | Sections 8 and 9 |
+
+The kept modules are 20 source files with 8,947 lines, and 3,287 lines of tests.
+
+Two cautions. C4 imports helpers from two case modules (`dependency_api.rs:9-15`), which have to move with it. And the removal should start from a tagged commit, so that the case work stays retrievable.
+
+### 7.8 Verdict on the six starting points
+
+| # | Starting point | Verdict | Where I differ |
+|---|---|---|---|
+| 1 | The goal: cut wasted turns and avoid wrong edits with a true fact the agent would not otherwise have, at the moment it acts | Accept with four changes (7.1) | **Disagree on three words.** Cost, not turns, is what earlier help moved. A hook cannot act at the moment of the action, only before the next one. "Would not otherwise have" cannot be checked; "has not been shown" can. The goal also needs a named place where it is judged |
+| 2 | One rule: show only mechanically verified facts; rank relevance | Accept truth-gating. Refine the rest (7.2) | **Disagree that ranking is the mechanism.** "Mechanically verified" needs rules 2 to 4 or it regrows grammars. Relevance comes from binding, novelty, once-only delivery and a ceiling; novelty is a gate |
+| 3 | Event-first, on edit, test run, build failure, stop or commit | Accept the pipeline. Change the list (7.3) | **Disagree on the event list.** Keep the read event: it is the only window before a wrong edit, and C2's delivery proof is there. The count gives no support yet for stop (0 of 204) and none either way for commit or build. Admit a producer on a count, not on a list |
+| 4 | A reserved slot per event, deduplicated against ordinary output and what was just read | Accept the dedupe. Refine the reserve (7.5) | **Disagree on the unit.** Reserve by class across the session, not per event |
+| 5 | One switch and a few producer toggles | Accept (7.6) | Add a shadow position to each key |
+| 6 | Delete case code, decisions and settings; reuse the verified parts | Accept (7.7) | None on substance. The removal changes the settings catalog, so it is the user's decision, and it should start from a tag |
+
+A point the starting points do not raise: none of this shows that Bearing will achieve its goal. The first count suggests that for Sonnet on small tasks the room is small whatever the design. The plan below is therefore built to find out cheaply and to stop.
+
+## 8. Implementation plan
+
+Each phase ends in something that can be tested. Effort is in working days for one seat and is rough. Phases 0 and 1 are independent and can run together. Nothing is paid before phase 5, apart from the optional Haiku count.
+
+| Phase | What is built | Testable result | Effort | Reuses |
+|---|---|---|---|---|
+| **0. Finish the count** | The triggers that need the index (linked tests in a selective run; exact references after an edit; failing tests linked to edits). The same count on the 1 December sessions, by the measurer. If the user agrees, a count on unaided Haiku sessions | An admission table: for each trigger and actor, the share of sessions with an opportunity, and a hand audit of 20 opportunities for whether the fact was already on screen | 2 days; about USD 15 if Haiku sessions are run | The scripts behind Appendix G; the covering and related reads |
+| **1. Remove** | Section 7.7, from a tagged commit. Move C4's helpers. Archive the decisions | The workspace builds and its tests pass. The ordinary additions replay byte for byte on the retained ServiceWire G1 sequence, as they did before Heron ([back-to-rust.md](../../arbiter/back-to-rust.md) lines 1548 to 1550). The scenarios for C2, C4 and receipts pass. The settings catalog is the same on CLI, Workbench and MCP | 3 to 4 days | Nothing new |
+| **2. Pipeline** | The producer interface, the candidate record (kind, class, identity, witnesses, slots), the trace line per candidate, the class budget. The ordinary additions wrapped as producers | The same byte-for-byte replay. A trace line for every candidate with its stage. One charge per message | 3 to 4 days | `admission`, `budget`, `evidence`, `render`, `session_evidence` |
+| **3. Producers, in shadow** | Read and Edit: the generated-file fact and the reference fact. Run, on Cargo receipts: failing tests linked to edits, linked tests not run, the dependency version | Shadow counts on replayed sessions agree with phase 0. Thirty would-be facts are audited by hand and all are true. Clean twins produce nothing | 5 to 7 days | `generated`, `dependency_api`, `receipts`, the related read, covering links |
+| **4. Runners** | Receipt readers for `dotnet test` and pytest. Two of the three roster repositories are .NET | Fixtures per runner: zero tests, a partial list, a cut output, an interrupted run, a failed run | 4 to 6 days | The shape of `receipt.rs` and its fixtures |
+| **5. Visible delivery** | A delivery probe on Claude Code for each producer. Targeted tasks with clean twins. The replay-verified corpus | Gates 2 and 3 of section 9 | 3 to 4 days; under USD 5 | The study harness and exposure classifier |
+| **6. Efficacy** | The pilot, then the paired study, on the actor and tasks with headroom | Gate 4 of section 9 | 3 days; USD 60 to 90 | The same |
+| **7. Haiku benchmark** | As already designed, on the gated task set | The benchmark's own rule | 2 days; up to USD 70 | [Haiku benchmark design](../haiku-benchmark-design.md) |
+
+Phases 0 to 4, the build before any paid session, come to about 17 to 23 working days. The roadmap's estimate for the 52 cases was 350 to 800 agent-hours ([roadmap](../product-roadmap.md) line 250).
+
+**Stop points.** After phase 0, if no trigger reaches the admission rule on any actor, do phase 1 and stop: the removal is worth doing on its own, and ordinary AIRK remains the product. After phase 3, if shadow counts on real sessions fall well below the scripted count, stop before paid work.
+
+## 9. How we would know it works
+
+Four checks, in order. Each has a pass mark, and the first three cost nothing or almost nothing. [Section 5](#5-evaluation-design) gives the reasoning; this section gives the marks.
+
+**1. The opportunity count.** A trigger is admitted when it fires in at least 10 percent of sessions for some actor on the roster, or when the error it prevents is severe. The first pass, on 204 Sonnet coding sessions, gives this.
+
+| Trigger | Sessions with an opportunity | Verdict |
+|---|---:|---|
+| A failing test run after an edit | 109 (53 percent); 34 (17 percent) include a failed test in a file the session never opened | Admitted |
+| A file first read after the first edit | 84 (41 percent): a test in 60, a document in 35, a source file in 18 | Admitted for the ordinary producers; marginal for references in source |
+| A selective test run after an edit | At most 48 (24 percent) | Count with the index |
+| A pure rename edit | 11 (5 percent); none left unfinished | Not admitted |
+| A test file edited after the last run | 18 (9 percent) | Not admitted |
+| An edit of a generated file | 1 | Admitted on severity only, because it is built |
+| A source file edited after the last run | 0 | Not admitted |
+| A test run before the first edit | 0 | Withdrawn |
+
+Still to count: the index-dependent triggers, the 1 December sessions, and a weaker actor.
+
+**2. The replay-verified corpus.** For each targeted task, two unaided recordings, each replayed three times through the candidate binary, deliver the expected fact six times of six. Each clean twin delivers nothing six times of six. Thirty shadow facts from natural sessions are audited by hand, and all thirty are true. One false fact stops its producer until the cause is found.
+
+**3. The delivery gate.** The shakedown shows at least one producer fact in the treatment arm. After the first eight treatment sessions, exposure is at least 60 percent of targeted tasks, or the study stops. Every candidate has a trace line, so a shortfall can be explained the same day.
+
+**4. The efficacy test.** A pilot runs each targeted task twice without AIRK on Sonnet and on Haiku, and keeps the tasks and the actor whose failure rate on the seeded hazard is at least 40 percent. The paired study then needs about 46 pairs ([Appendix E](#appendix-e-sample-size-arithmetic)). Its primary endpoint is mechanical, for example "a test that references the edit ran before the final answer". Bearing works on that hazard if the endpoint improves at one-sided p of 0.05 or better and the clean twins show no added harm. Cost per correct result is the second endpoint.
+
+**What would count as not working.** No trigger admitted for any actor. Or the pilot shows unaided failure under 20 percent for both actors on every seeded hazard. Or the efficacy endpoint does not move. Each ends the work at that point, with ordinary AIRK unchanged.
+
+**Budget.** USD 400, with USD 32.66 spent and about USD 367 left.
+
+| Use | Estimate |
+|---|---:|
+| Haiku sessions for the count, if agreed | USD 15 |
+| Delivery probes and shakedown | USD 5 |
+| Pilot of the unaided failure rate | USD 20 to 30 |
+| Efficacy study | USD 40 to 60 |
+| Haiku benchmark | up to USD 70 |
+| Unallocated | about USD 185 |
+
+## 10. Open questions for the user
+
+1. **Remove the 42 case switches and their code now?** I recommend yes, from a tagged commit. The cases rarely or never fire on natural requests, and they are more than three quarters of the hook code. The alternative is to leave them switched off, which keeps the maintenance and the review burden.
+2. **Is the goal in section 7.1 accepted?** In particular: cost and wrong commitments as the measures, and judging Bearing where the actor has headroom.
+3. **May unaided Haiku sessions run now, for counting only?** The standing direction is that Haiku runs follow a valid Bearing study. A count needs no Bearing build and about USD 15. Without it, the admission table rests on Sonnet alone, where the first count is discouraging.
+4. **Should the ordinary additions move into the same pipeline and budget?** I recommend yes, wrapped without change and checked by byte-for-byte replay. The alternative keeps two systems that must be deduplicated against each other.
+5. **Is Bearing still a separate product line?** If only three producers survive the count, an honest description is "the next producers of ordinary AIRK". That changes the charter, the settings names and the release claim.
+6. **May a hook hold a turn or a command open?** The Stop and Git producers are stronger if they can, and the charter says a hook supplies evidence and leaves permission with the user and host. I recommend no for now; both producers are deferred anyway.
+7. **May two new content-free fields cross the adapter boundary?** A closed label for a shell command (test, build, staging, commit), and the range an edit changed. Both need a contract amendment.
+8. **What result ends the effort?** Section 9 proposes three. Agreeing them before phase 0 completes keeps the decision from depending on how much has been built.
+9. **Which clients?** I recommend Claude Code alone until one producer shows an effect. Codex reads and searches through the shell, which the adapter does not parse (`crates/airkctl/src/hook.rs:114`).
+10. **Are longer tasks worth building?** The Resume and Stop producers, and most of the argument for weaker actors, need sessions several times longer than the 6 to 10 round trips of the current task sets.
 
 ## Appendix A. Study and decline figures
 
@@ -527,7 +760,9 @@ For reference, 18 discordant pairs with 80 percent favouring treatment give 87 p
 
 **Read.** In `docs/Bearing/`: the [charter](../charter.md), [roadmap](../product-roadmap.md), [coding playbook](../coding-playbook.md), [developer-work playbook](../developer-work-playbook.md) (the recognition design in full, the catalog by its recognition lines), [coverage register](../coverage.md), [deferrals](../deferred.md), [study design](../actor-study-design.md), [study report](../reports/actor-study-2026-12-01.md), [Haiku benchmark design](../haiku-benchmark-design.md) and the [ledger](../ledger.md) by search and its final entries. In `docs/arbiter/`: [back-to-rust.md](../../arbiter/back-to-rust.md) sections 4, 5.7 to 5.12, and [agent-needs-study.md](../../arbiter/agent-needs-study.md). In code: `prompt/intent.rs`, the detectors in `prompt.rs`, `session.rs` admission and task slots, `settings.rs`, `hook.rs`, the [hook contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md) decisions A21, A49 and the activation section, the dispatcher in `agent_hooks.rs`, and `admission.rs`, `budget.rs`, `definitions.rs` and `covering.rs` under `agent_hooks/`.
 
-**Not read.** The sealed keys, the study task texts, the study receipts and the private review reports. The decline analysis, the replay coverage figures and the probe finding are the coordinator's reports of the measurer's work and were not checked against receipts.
+**Read for the second revision.** `render.rs`, `search.rs`, `tools.rs`, `hook/evidence.rs`, the adapter's event translation in `crates/airkctl/src/hook.rs`, contract decisions A7, A64 and A68, and the line counts of the hook directory at this commit and at `3677cef6`. For Appendix G, scripts read the retained Arbiter study streams and final work trees in the main checkout.
+
+**Not read.** The sealed keys, the 1 December study's task texts and receipts, and the private review reports. The decline analysis, the replay coverage figures and the probe finding are the coordinator's reports of the measurer's work and were not checked against receipts.
 
 **Limits.**
 
@@ -537,3 +772,55 @@ For reference, 18 discordant pairs with 80 percent favouring treatment give 87 p
 - The recognizer check is small and its second set is my own.
 - The AIRK tools were not available in this session, so repository search used local tools on the checkout.
 - Most of the 41 case resolvers were not read individually. The prompt gate was confirmed by a search for the task-slot lookup across all resolver modules. The description of the evidence gates rests on the contract and on the cases read in detail (N19, N29, C2 and the receipts decision).
+- The design in section 7 is untested. Its claim that the shared code already enforces the five rules rests on reading that code, not on running it. The line counts for removal classify whole modules and will shift when the shared helpers that C4 needs are separated out.
+- The first opportunity count has the limits listed in Appendix G. It says how often a trigger had something to say. It does not say the agent lacked the fact or would have acted on it.
+
+## Appendix G. First opportunity count
+
+**Why it was run.** Section 5.1 called for this count before any build. The triggers were fixed in the first version (commit `2fe75b896`) before these sessions were read, so the count tests them and was not used to shape them. It was not requested, costs nothing and changed four recommendations.
+
+**Data.** The retained Arbiter study sessions in the main checkout, series Egret, Firefly, Gecko, Heron part 1 (r5 and r6) and Ibis: 261 sessions with a stream from munarium, askthefiles and ServiceWire. Bookbuilder sessions were left out, in line with the roster. Of the 261, 204 edited at least one file that is not a document; these are the coding sessions, covering 30 tasks. 111 are control-arm sessions and 93 had AIRK additions. All used Sonnet 5.5 in Claude Code with Read, Grep, Glob, Edit, Write and a dedicated test tool, and no shell.
+
+**Method.** Scripts read each session's tool calls in order (tool name, path, edit strings, the test tool's exit line and failed test names) and its final work tree, and printed counts. The stream files also contain the Arbiter task prompts; the scripts printed none, and I read none. These are the Arbiter tasks, not the 1 December study's. The scripts are kept, uncommitted, in `C:\Users\tdotn\orca\workspaces\airk\fable-analysis\census\`.
+
+| Measure | All 204 | Control arm, 111 |
+|---|---:|---:|
+| Ran tests at least once | 204 | 111 |
+| Ran a test before the first edit | 0 | 0 |
+| Edited a source file after the last test run | 0 | 0 |
+| Edited a test file after the last test run | 18 | 4 |
+| Had a failing test run after an edit | 109 | 52 |
+| ... where a failing run had selected no tests and so ran all | 89 | 47 |
+| ... where a failing run named three or more failed tests | 32 | 13 |
+| ... where a failed test's class or file was never opened by the session (proxy) | 34 | 18 |
+| Ended on a failing test run | 30 | 13 |
+| Ran all tests at least once after an edit | 156 | 88 |
+| First read some file after the first edit | 84 | 41 |
+| ... a source file | 18 | 10 |
+| ... a test file | 60 | 28 |
+| ... a document | 35 | 14 |
+| Made a pure rename edit | 11 | 5 |
+| ... and left the old name somewhere at the end | 0 | 0 |
+| Removed a distinctive token from a file while it remained elsewhere at the end | 72 | 30 |
+| ... remaining only in documents or configuration | 0 | 0 |
+| Edited a generated file | 1 | 1 |
+| Edited a file that a naive marker search calls generated | 16 | 7 |
+
+The 30 sessions that ended on a failing run are all in three tasks: munarium-G1 (9 of 15 sessions), G2 (13 of 15) and G5 (8 of 15). The median failing run named two failed tests; the largest named 38. The naive marker search matched `clients/python/src/munarium_client/grpc_transport.py`, a handwritten file whose docstring mentions "auto-generated idempotency keys", in all 15 sessions of munarium-G1, and `server/Cargo.lock` in one session of G4. Only the second is a generated file.
+
+**Readings.**
+
+- **Sonnet verifies after its last source edit, every time.** A stop-time reminder has nothing to add for this actor and harness.
+- **There is no earlier run to compare a failure with.** A fact about failures that predate the edits cannot be built from the session.
+- **Failing runs are the common event,** in half the sessions, and four in five of those ran every test. This is where a fact about which failures touch the session's edits has an opening.
+- **Discovery after the first edit is mostly tests and documents,** not unread source files.
+- **Renames are rare and were always finished.**
+- **A quick text rule for "generated" was wrong 15 times and right once.** The same mistake in the product would be a false claim.
+
+**Limits.**
+
+- One model, one client, small tasks with detailed statements, a dedicated test tool and no shell. Nothing here bears on commits, builds, shell test runs, long sessions or a weaker actor.
+- The 204 sessions are 30 tasks repeated across arms and repeats, so they are not independent.
+- An opportunity is not a benefit. The count does not show the fact was new to the agent.
+- Roles come from file paths. "Never opened" compares failed test names with the names of files the session read or edited. Rename detection accepts only an edit that is a pure substitution of one name. Leftovers are measured at the end of the session; a trigger at the time of the edit would fire more often.
+- The triggers that need the index were not counted, and nobody else has checked the scripts.
