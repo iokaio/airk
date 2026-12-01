@@ -2398,3 +2398,13 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
 - **Coverage, widen-5** (replay at `598f3b91`): 0 of 34 in both arms (S1 budget refusals 95, S0 110). The C5/N19 delivery seen on the widen-2 and widen-4 stacks is absent here; the measurer is checking for a regression in a shared path. Per-stack measurement now stops, and the next measurement is the combined reviewed stack.
 - **Nondeterministic activation found** (measurer): the C5/N19 drop at `598f3b91` traces to the shared 50 ms prompt capability probe (A64-W). In replays of identical inputs it was unavailable twice and expired once (INTENT_NOT_PROJECTED, no Bearing fact) and delivered once, with no budget refusals. This is the cold-start probe issue noted earlier. It makes Bearing activation racy and likely depressed delivery in the paid study. The shared seat is fixing it: intent is projected locally in the hook adapter without waiting on the probe, with deterministic N-of-N tests. The finding was forwarded to the Fable analysis.
 - **widen-5 second round** (Codex): the original findings are fixed (N42 fence, N39 assertions restored byte for byte, direct prompts). A shared defect remains: in a coordinated request, a case binds the path that belongs to the other action (N17, N10, N39). The fix goes to the shared intent layer (operands bound to their own clause), and widen-5 then has its final round. widen-3's four cases (N35, N34, C10, N4) are sent back with changes.
+- **Activation analysis landed** (Fable 5.2, `docs/Bearing/analysis/bearing-activation-analysis.md`, commit cherry-picked from `2fe75b89`; for the user's review). Main findings:
+  - activation needs about ten conditions at once;
+  - prompt detectors cannot reach useful recall: of 54 plain requests, 14 were accepted by the shared layer and none by any per-case detector;
+  - evidence grammars accept shapes real repositories rarely contain;
+  - the safety rule was applied to relevance as well as truth;
+  - every Bearing fact comes before any edit, while agents are weakest after the first edit;
+  - most cases restate what the agent just read;
+  - the hook budget becomes the binding limit once activation works;
+  - a natural-task study would need about 430 pairs to detect a realistic effect.
+  It proposes 12 event-triggered cases (P1 to P12). It recommends: finish the probe fix and the per-case funnel trace; count opportunities for P1 to P12 on retained transcripts (free); decide; build event-triggered slices; test on targeted tasks with exposure gates. It recommends **stopping** prompt-phrase repairs and the 6D rebuilds of interpretive cases, and **not** rerunning the 1 December task set as a paid study. Note: its budget figure predates the user's increase to USD 400.
