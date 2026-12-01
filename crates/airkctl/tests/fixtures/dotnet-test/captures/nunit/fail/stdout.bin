@@ -1,0 +1,31 @@
+Test run for <ROOT>\nunit\FixtureTests\bin\Debug\net10.0\FixtureTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+  Skipped Skipped_Test [< 1 ms]
+  Failed Sum_Fails [30 ms]
+  Error Message:
+     Assert.That(2 + 2, Is.EqualTo(5))
+  Expected: 5
+  But was:  4
+
+  Stack Trace:
+     at FixtureTests.BasicTests.Sum_Fails() in <ROOT>\nunit\FixtureTests\UnitTest1.cs:line 11
+
+1)    at FixtureTests.BasicTests.Sum_Fails() in <ROOT>\nunit\FixtureTests\UnitTest1.cs:line 11
+
+
+  Failed Text_Fails [2 ms]
+  Error Message:
+     Assert.That("actual", Is.EqualTo("expected"))
+  Expected string length 8 but was 6. Strings differ at index 0.
+  Expected: "expected"
+  But was:  "actual"
+  -----------^
+
+  Stack Trace:
+     at FixtureTests.BasicTests.Text_Fails() in <ROOT>\nunit\FixtureTests\UnitTest1.cs:line 12
+
+1)    at FixtureTests.BasicTests.Text_Fails() in <ROOT>\nunit\FixtureTests\UnitTest1.cs:line 12
+
+
+
+Failed!  - Failed:     2, Passed:     2, Skipped:     1, Total:     5, Duration: 38 ms - FixtureTests.dll (net10.0)

@@ -1,0 +1,26 @@
+Test run for <ROOT>\xunit\FixtureTests\bin\Debug\net10.0\FixtureTests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.36]     FixtureTests.BasicTests.Skipped_Test [SKIP]
+  Skipped FixtureTests.BasicTests.Skipped_Test [1 ms]
+  Failed FixtureTests.BasicTests.Sum_Fails [1 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 5
+Actual:   4
+  Stack Trace:
+     at FixtureTests.BasicTests.Sum_Fails() in <ROOT>\xunit\FixtureTests\UnitTest1.cs:line 10
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+  Failed FixtureTests.BasicTests.Text_Fails [1 ms]
+  Error Message:
+   Assert.Equal() Failure: Strings differ
+           ↓ (pos 0)
+Expected: "expected"
+Actual:   "actual"
+           ↑ (pos 0)
+  Stack Trace:
+     at FixtureTests.BasicTests.Text_Fails() in <ROOT>\xunit\FixtureTests\UnitTest1.cs:line 11
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Failed!  - Failed:     2, Passed:     2, Skipped:     1, Total:     5, Duration: 116 ms - FixtureTests.dll (net10.0)
