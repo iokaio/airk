@@ -593,35 +593,8 @@ the same scalar to cli-alias-probe.txt beside the private operation. This probe
 does not admit an operation, reserve a name, create an intent or change the
 installation. No-alias needs no probe.
 
-### Windows PATH entries blocked by the OS (1 December 2026)
-
-Windows alias selection skips a caller PATH entry for the current scan when
-its metadata lookup returns `ERROR_ACCESS_DENIED` (5) or
-`ERROR_UNTRUSTED_MOUNT_POINT` (448). Selection continues with the next entry.
-After a refusal, setup makes no further lookup in that entry in the same
-scan. It does not resolve or retry through a junction target. Missing
-candidates, occupied names, other errors, and the checks of the actual
-alias destination and its staging slot retain their existing outcomes.
-
-Prepare seals skipped entry positions and reason codes in the optional
-`skipped_paths` map of the private `cli-alias-intent.json`. Positions are
-zero-based in the captured PATH. Completion rechecks the captured PATH
-from scratch. The main setup receipt reports the skips observed in Prepare
-and completion as bounded, non-restarting leftovers with the PATH entry
-and a `cli_alias_path_skipped` reason. AliasProbe keeps its existing scalar
-output and remains a preview. Older intents without this map decode with
-an empty map.
-
-A fresh `airkctl service setup --portable --skip-path-alias-check` binds an
-explicit opt-out to the original private operation and records
-`cli_alias_path_check_skipped` in the main receipt. Portable setup offers
-no installed alias by default. An explicit opt-out disables the alias
-probe for that operation and leaves the ordinary plan, payload, custody,
-compatibility, and recovery checks in force. Resume uses the original
-choice.
-
-Native Rust owns strict serde JSON serialization of these additive private
-formats; Core I4 operation bytes are unchanged:
+Native Rust owns strict serde JSON serialization of these private alias
+records. Portable setup binds its explicit opt-out through the I4 option below.
 - cli-alias-intent.json beside the original request: airk-cli-alias-intent/1,
   original operation SHA256, selected alias or null, original PATH, its absolute
   lookup directory and Windows extension snapshot. Unix seals this create-only
@@ -669,3 +642,30 @@ modified notes are preserved. Installers display it and conditional manual PATH
 guidance. They do not infer original PATH from the resumed wrapper's restricted
 tool PATH, claim bare commands work when the directory is absent from PATH,
 or edit shell profiles. Shell aliases/functions may still shadow executables.
+
+### Windows PATH entries blocked by the OS (1 December 2026)
+
+Windows alias selection skips a caller PATH entry for the current scan when
+its metadata lookup returns `ERROR_ACCESS_DENIED` (5) or
+`ERROR_UNTRUSTED_MOUNT_POINT` (448). Selection continues with the next entry.
+After a refusal, setup makes no further lookup in that entry in the same
+scan. It does not resolve or retry through a junction target. Missing
+candidates, occupied names, other errors, and the checks of the actual
+alias destination and its staging slot retain their existing outcomes.
+
+Prepare seals skipped entry positions and reason codes in the optional
+`skipped_paths` map of the private `cli-alias-intent.json`. Positions are
+zero-based in the captured PATH. Completion rechecks the captured PATH
+from scratch. The main setup receipt reports the skips observed in Prepare
+and completion as bounded, non-restarting leftovers with the PATH entry
+and a `cli_alias_path_skipped` reason. AliasProbe keeps its existing scalar
+output and remains a preview. Older intents without this map decode with
+an empty map.
+
+A fresh `airkctl service setup --portable --skip-path-alias-check` binds an
+explicit opt-out to the original private operation and records
+`cli_alias_path_check_skipped` in the main receipt. Portable setup offers
+no installed alias by default. An explicit opt-out disables the alias
+probe for that operation and leaves the ordinary plan, payload, custody,
+compatibility, and recovery checks in force. Resume uses the original
+choice.

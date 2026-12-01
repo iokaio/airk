@@ -19,6 +19,7 @@ fn portable_operation_has_explicit_ownership_and_no_os_integration() {
         Incarnation::from_bytes([8; 16]),
         Sha256Digest::from_bytes([9; 32]),
         1000,
+        false,
     );
     assert_eq!(request.requested_by, "airkctl-portable");
     assert!(!request.options.login_startup);
@@ -26,7 +27,30 @@ fn portable_operation_has_explicit_ownership_and_no_os_integration() {
     assert_eq!(request.options.delete_indexes, IndexDeletion::Keep);
     assert!(!request.acknowledgements.index_reset);
     assert!(!request.acknowledgements.predecessor_removal);
-    SetupOperation::decode(&canonical(&request), 1000).unwrap();
+    let ordinary = canonical(&request);
+    assert!(!String::from_utf8_lossy(&ordinary).contains("skip_path_alias_check"));
+    SetupOperation::decode(&ordinary, 1000).unwrap();
+
+    let mut opted_out = operation(
+        request.locations.clone(),
+        request.operation_id,
+        request.payload_inventory_sha256,
+        request.created_unix_ms,
+        true,
+    );
+    let raw = canonical(&opted_out);
+    let decoded = SetupOperation::decode(&raw, 1000).unwrap();
+    assert!(decoded.options.skip_path_alias_check);
+    assert_ne!(digest(&ordinary), digest(&raw));
+    opted_out.options.skip_path_alias_check = false;
+    assert_eq!(canonical(&opted_out), ordinary);
+
+    let mut invalid = decoded.clone();
+    invalid.requested_by = "inno".into();
+    assert!(SetupOperation::decode(&canonical(&invalid), 1000).is_err());
+    let mut invalid = decoded;
+    invalid.options.delete_indexes = IndexDeletion::Purge;
+    assert!(SetupOperation::decode(&canonical(&invalid), 1000).is_err());
 }
 
 #[test]
@@ -66,6 +90,7 @@ fn expired_original_portable_request_requires_the_exact_admitted_key() {
         Incarnation::from_bytes([8; 16]),
         Sha256Digest::from_bytes([9; 32]),
         1000,
+        true,
     );
     let raw = canonical(&request);
     let after = request.expires_unix_ms + 1;

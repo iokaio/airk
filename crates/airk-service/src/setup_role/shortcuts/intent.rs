@@ -4,9 +4,36 @@ use super::*;
 use crate::setup_role::CliAliasSelection;
 use airk_ipc::private_record;
 use airk_process::directory::OpenedDirectory;
-use std::{ffi::OsStr, io::Read};
+use std::{
+    collections::BTreeMap,
+    ffi::OsStr,
+    io::{self, Read},
+};
 
 const INTENT: &str = "cli-alias-intent.json";
+const MAX_PATH_ENTRIES: usize = 256;
+// The existing intent plus one compact entry position and reason per PATH slot.
+const INTENT_LIMIT: usize = LIMIT + 16 * 1024;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(in crate::setup_role) enum PathSkipReason {
+    AccessDenied,
+    UntrustedMountPoint,
+}
+
+impl PathSkipReason {
+    pub(in crate::setup_role) fn receipt_reason(self) -> &'static str {
+        match self {
+            Self::AccessDenied => "cli_alias_path_skipped: Windows access denied (5)",
+            Self::UntrustedMountPoint => {
+                "cli_alias_path_skipped: Windows untrusted mount point (448)"
+            }
+        }
+    }
+}
+
+pub(in crate::setup_role) type PathSkips = BTreeMap<usize, PathSkipReason>;
 
 pub(in crate::setup_role) struct AliasContext {
     pub program: PathBuf,
@@ -26,6 +53,8 @@ pub(in crate::setup_role) struct Intent {
     pub search_path: String,
     pub path_extensions: Vec<String>,
     pub lookup_directory: PathBuf,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub skipped_paths: PathSkips,
 }
 
 pub(in crate::setup_role) fn extensions() -> Result<Vec<String>> {
@@ -59,11 +88,29 @@ pub(in crate::setup_role) fn extensions() -> Result<Vec<String>> {
     }
 }
 
-fn occupied(path: &Path) -> Result<bool> {
+fn occupied(path: &Path) -> io::Result<bool> {
     match std::fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-        Err(error) => Err(error.into()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn path_skip_reason(error: &io::Error) -> Option<PathSkipReason> {
+    #[cfg(windows)]
+    match error.raw_os_error().map(|code| code as u32) {
+        Some(windows_sys::Win32::Foundation::ERROR_ACCESS_DENIED) => {
+            Some(PathSkipReason::AccessDenied)
+        }
+        Some(windows_sys::Win32::Foundation::ERROR_UNTRUSTED_MOUNT_POINT) => {
+            Some(PathSkipReason::UntrustedMountPoint)
+        }
+        _ => None,
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        None
     }
 }
 
@@ -85,6 +132,7 @@ pub(in crate::setup_role) fn probe(
     alias: &str,
     search_path: &str,
     path_extensions: &[String],
+    skipped_paths: &mut PathSkips,
 ) -> Result<&'static str> {
     validate_alias(alias)?;
     ensure!(
@@ -127,20 +175,28 @@ pub(in crate::setup_role) fn probe(
     {
         return Ok("collision");
     }
-    let mut folders: Vec<PathBuf> = std::env::split_paths(OsStr::new(search_path)).collect();
-    ensure!(folders.len() <= 256, "PATH has too many entries");
-    // Check future installation bin too, even before it is put on PATH.
-    folders.push(
-        wanted
-            .launcher_path
-            .parent()
-            .context("alias parent missing")?
-            .to_owned(),
+    let folders: Vec<_> = std::env::split_paths(OsStr::new(search_path)).collect();
+    ensure!(
+        folders.len() <= MAX_PATH_ENTRIES,
+        "PATH has too many entries"
     );
+    // The future alias directory is mandatory even when also on caller PATH.
+    let destination = wanted
+        .launcher_path
+        .parent()
+        .context("alias parent missing")?;
     let mut suffixes = vec![String::new()];
     suffixes.extend_from_slice(path_extensions);
     ensure!(suffixes.len() <= 33, "too many executable extensions");
-    for folder in folders {
+    'folders: for (entry, folder) in folders
+        .into_iter()
+        .enumerate()
+        .map(|(index, folder)| (Some(index), folder))
+        .chain(std::iter::once((None, destination.to_owned())))
+    {
+        if entry.is_some_and(|index| skipped_paths.contains_key(&index)) {
+            continue;
+        }
         let folder = if folder.is_absolute() {
             folder
         } else {
@@ -158,8 +214,16 @@ pub(in crate::setup_role) fn probe(
             if same_path(&path, &wanted.launcher_path) && owned {
                 continue;
             }
-            if occupied(&path)? {
-                return Ok("collision");
+            match occupied(&path) {
+                Ok(true) => return Ok("collision"),
+                Ok(false) => {}
+                Err(error) => {
+                    if let (Some(index), Some(reason)) = (entry, path_skip_reason(&error)) {
+                        skipped_paths.insert(index, reason);
+                        continue 'folders;
+                    }
+                    return Err(error.into());
+                }
             }
         }
     }
@@ -176,11 +240,18 @@ pub(in crate::setup_role) fn select(
     } else {
         extensions()?
     };
+    let mut skipped_paths = PathSkips::new();
     let alias = match choice {
         CliAliasSelection::None => None,
         CliAliasSelection::Named(name) => {
             ensure!(
-                probe(context, name, search_path, &path_extensions)? != "collision",
+                probe(
+                    context,
+                    name,
+                    search_path,
+                    &path_extensions,
+                    &mut skipped_paths
+                )? != "collision",
                 "cli_alias_collision: selected alias is occupied"
             );
             Some(name.clone())
@@ -193,7 +264,14 @@ pub(in crate::setup_role) fn select(
                 } else {
                     format!("rk{index}")
                 };
-                if probe(context, &name, search_path, &path_extensions)? != "collision" {
+                if probe(
+                    context,
+                    &name,
+                    search_path,
+                    &path_extensions,
+                    &mut skipped_paths,
+                )? != "collision"
+                {
                     chosen = Some(name);
                     break;
                 }
@@ -208,6 +286,7 @@ pub(in crate::setup_role) fn select(
         search_path: search_path.into(),
         path_extensions,
         lookup_directory: context.lookup_directory.clone(),
+        skipped_paths,
     })
 }
 
@@ -220,7 +299,7 @@ pub(in crate::setup_role) fn load_intent(
             .parent()
             .context("operation parent missing")?,
     )?;
-    let Some(bytes) = private_record::read_private_at(&root, INTENT, LIMIT)? else {
+    let Some(bytes) = private_record::read_private_at(&root, INTENT, INTENT_LIMIT)? else {
         return Ok(None);
     };
     let saved: Intent = serde_json::from_slice(&bytes)?;
@@ -239,6 +318,11 @@ pub(in crate::setup_role) fn load_intent(
         saved.search_path.len() <= LIMIT && !saved.search_path.contains('\0'),
         "invalid intent PATH"
     );
+    let entries = std::env::split_paths(OsStr::new(&saved.search_path)).count();
+    ensure!(
+        entries <= MAX_PATH_ENTRIES && saved.skipped_paths.keys().all(|index| *index < entries),
+        "invalid skipped PATH entry position"
+    );
     Ok(Some(saved))
 }
 
@@ -249,17 +333,17 @@ pub(in crate::setup_role) fn bind(
     choice: Option<&CliAliasSelection>,
     search_path: Option<&str>,
     admitted: bool,
-) -> Result<()> {
-    if load_intent(operation_path, operation_sha256)?.is_some() {
+) -> Result<Option<Intent>> {
+    if let Some(saved) = load_intent(operation_path, operation_sha256)? {
         ensure!(
             choice.is_none() && search_path.is_none(),
             "CLI alias choice overrides original intent"
         );
-        return Ok(());
+        return Ok(Some(saved));
     }
     let Some(choice) = choice else {
         ensure!(search_path.is_none(), "alias search path without selection");
-        return Ok(()); // Historical operation: no implicit alias.
+        return Ok(None); // Historical operation: no implicit alias.
     };
     ensure!(
         !admitted,
@@ -282,7 +366,14 @@ pub(in crate::setup_role) fn bind(
             .parent()
             .context("operation parent missing")?,
     )?;
-    private_record::write_private_at(&root, INTENT, &serde_json::to_vec(&intent)?, LIMIT, false)
+    private_record::write_private_at(
+        &root,
+        INTENT,
+        &serde_json::to_vec(&intent)?,
+        INTENT_LIMIT,
+        false,
+    )?;
+    Ok(Some(intent))
 }
 
 /// Reopen a receipt through its held protected installation parent.

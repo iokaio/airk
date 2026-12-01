@@ -246,6 +246,9 @@ pub struct SetupOptions {
     pub trust: Option<LegacyTrustChoice>,
     pub start: bool,
     pub delete_indexes: IndexDeletion,
+    /// Explicitly omit alias probing for this portable operation.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub skip_path_alias_check: bool,
 }
 
 /// One owner-private request consumed once by the setup role.
@@ -555,6 +558,9 @@ impl SetupOperation {
             return Err(Refusal::Expired);
         }
         let locations = &operation.locations;
+        if operation.options.skip_path_alias_check && operation.requested_by != "airkctl-portable" {
+            return Err(Refusal::Malformed);
+        }
         if operation.requested_by == "airkctl-portable"
             && (!matches!(
                 operation.kind,

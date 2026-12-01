@@ -13,7 +13,7 @@ mod tests;
 #[cfg(windows)]
 mod windows;
 pub(super) use intent::extensions as executable_extensions;
-pub(super) use intent::{AliasContext, bind, load_intent, probe, select};
+pub(super) use intent::{AliasContext, PathSkips, bind, load_intent, probe, select};
 pub(super) use note::{remove_note, write_note};
 #[cfg(windows)]
 pub(super) use windows::{available, install, remove};

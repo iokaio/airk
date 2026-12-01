@@ -80,8 +80,39 @@ fn operation(kind: OperationKind) -> SetupOperation {
             trust: None,
             start: true,
             delete_indexes: IndexDeletion::Keep,
+            skip_path_alias_check: false,
         },
     }
+}
+
+#[test]
+fn portable_alias_opt_out_keeps_the_upgrade_actions_and_recovery_fence() {
+    use airk_core::install_record::canonical;
+    let mut request = operation(OperationKind::Upgrade);
+    if cfg!(windows) {
+        request.locations = locations(r"C:\Users\fixture");
+    }
+    request.requested_by = "airkctl-portable".into();
+    request.options.login_startup = false;
+    request.options.start = false;
+    let old = request.options.clone();
+    request.options.skip_path_alias_check = true;
+    SetupOperation::decode(&canonical(&request), request.created_unix_ms).unwrap();
+    for mode in [Mode::Prepare, Mode::Complete] {
+        assert_eq!(
+            plan::actions(request.kind, &request.options, mode),
+            plan::actions(request.kind, &old, mode)
+        );
+    }
+    assert_eq!(
+        plan::remaining(
+            request.kind,
+            &request.options,
+            Mode::Complete,
+            &[SetupPhase::Locked]
+        ),
+        plan::remaining(request.kind, &old, Mode::Complete, &[SetupPhase::Locked])
+    );
 }
 
 #[test]

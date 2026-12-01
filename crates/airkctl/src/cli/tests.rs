@@ -516,6 +516,40 @@ fn portable_recovery_parser_accepts_only_original_request_not_pid_or_location_ov
 }
 
 #[test]
+fn portable_setup_records_explicit_alias_opt_out_only_on_a_fresh_request() {
+    let cli = Cli::try_parse_from([
+        "airkctl",
+        "service",
+        "setup",
+        "--portable",
+        "--program",
+        "/private/program",
+        "--skip-path-alias-check",
+    ])
+    .unwrap();
+    assert!(matches!(
+        cli.command,
+        Command::Service {
+            action: ServiceCommand::Setup {
+                skip_path_alias_check: true,
+                ..
+            }
+        }
+    ));
+    assert!(
+        Cli::try_parse_from([
+            "airkctl",
+            "service",
+            "setup",
+            "--resume",
+            "/private/original.json",
+            "--skip-path-alias-check",
+        ])
+        .is_err()
+    );
+}
+
+#[test]
 fn manual_setup_command_accepts_every_supported_client_and_scope_without_edit_flags() {
     for client in ["claude", "codex", "vscode"] {
         for user in [false, true] {

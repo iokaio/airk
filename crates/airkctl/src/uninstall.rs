@@ -84,6 +84,7 @@ pub fn operation(
             } else {
                 IndexDeletion::Keep
             },
+            skip_path_alias_check: false,
         },
     }
 }

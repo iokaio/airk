@@ -291,6 +291,10 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
         });
     }
     if request.mode == SetupMode::AliasProbe {
+        ensure!(
+            !setup.operation.options.skip_path_alias_check,
+            "CLI alias PATH check skipped by original portable operation"
+        );
         let context = setup.alias_context()?;
         let choice = request
             .cli_alias
@@ -304,7 +308,14 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
             CliAliasSelection::Named(name) => {
                 // Named collision is data for the installer choice, not a setup failure.
                 let extensions = shortcuts::executable_extensions()?;
-                shortcuts::probe(&context, name, search, &extensions)?.to_owned()
+                shortcuts::probe(
+                    &context,
+                    name,
+                    search,
+                    &extensions,
+                    &mut shortcuts::PathSkips::new(),
+                )?
+                .to_owned()
             }
             CliAliasSelection::Auto => shortcuts::select(&context, choice, search)?
                 .alias
@@ -1832,25 +1843,51 @@ impl Setup {
         })
     }
 
-    fn bind_alias_intent(&self, request: &SetupRequest) -> Result<()> {
+    fn bind_alias_intent(&mut self, request: &SetupRequest) -> Result<()> {
         if plan::removes(self.operation.kind) || self.operation.requested_by == "airkctl-portable" {
             ensure!(
                 request.cli_alias.is_none() && request.cli_alias_search_path.is_none(),
                 "CLI alias selection is not supported for removal/portable setup"
             );
+            if self.operation.options.skip_path_alias_check {
+                self.leave(
+                    "CLI alias PATH check",
+                    "cli_alias_path_check_skipped: requested by --skip-path-alias-check",
+                    false,
+                );
+            }
             return Ok(());
         }
-        shortcuts::bind(
+        if let Some(intent) = shortcuts::bind(
             &self.operation_path,
             self.receipt.operation_sha256,
             &self.alias_context()?,
             request.cli_alias.as_ref(),
             request.cli_alias_search_path.as_deref(),
             self.owner.is_some() || !self.receipt.steps.is_empty(),
-        )
+        )? {
+            self.record_alias_path_skips(&intent.search_path, &intent.skipped_paths);
+        }
+        Ok(())
+    }
+
+    fn record_alias_path_skips(&mut self, search: &str, skipped: &shortcuts::PathSkips) {
+        for (index, entry) in std::env::split_paths(search).enumerate() {
+            if let Some(reason) = skipped.get(&index) {
+                let item = if entry.as_os_str().is_empty() {
+                    "empty CLI alias PATH entry (original lookup directory)".to_owned()
+                } else {
+                    entry.display().to_string()
+                };
+                self.leave(item, reason.receipt_reason(), false);
+            }
+        }
     }
 
     fn complete_alias(&mut self) -> Result<()> {
+        if self.operation.options.skip_path_alias_check {
+            return Ok(());
+        }
         let Some(intent) =
             shortcuts::load_intent(&self.operation_path, self.receipt.operation_sha256)?
         else {
@@ -1865,13 +1902,17 @@ impl Setup {
             .pinned_root("program")?
             .context("program root missing")?;
         if let Some(alias) = &intent.alias {
+            let mut skipped = shortcuts::PathSkips::new();
+            let result = shortcuts::probe(
+                &context,
+                alias,
+                &intent.search_path,
+                &intent.path_extensions,
+                &mut skipped,
+            );
+            self.record_alias_path_skips(&intent.search_path, &skipped);
             ensure!(
-                shortcuts::probe(
-                    &context,
-                    alias,
-                    &intent.search_path,
-                    &intent.path_extensions
-                )? != "collision",
+                result? != "collision",
                 "cli_alias_collision: chosen alias became occupied after admission"
             );
         }

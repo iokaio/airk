@@ -120,7 +120,7 @@ pub(super) fn exec_script(request: &SetupRequest, clock: Clock) -> Result<()> {
     #[cfg(unix)]
     {
         use std::os::{fd::AsRawFd, unix::process::CommandExt};
-        let setup = recovery::review(request, clock)?;
+        let mut setup = recovery::review(request, clock)?;
         ensure!(
             matches!(setup.operation.requested_by.as_str(), "install-sh" | "dmg")
                 || setup.operation.requested_by == "airkctl" && plan::removes(setup.operation.kind),

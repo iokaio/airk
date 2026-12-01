@@ -30,6 +30,7 @@ pub(crate) struct Options {
     pub state: Option<PathBuf>,
     pub cache: Option<PathBuf>,
     pub logs: Option<PathBuf>,
+    pub skip_path_alias_check: bool,
 }
 
 fn digest(bytes: &[u8]) -> Sha256Digest {
@@ -130,6 +131,7 @@ fn operation(
     id: Incarnation,
     inventory: Sha256Digest,
     now: u64,
+    skip_path_alias_check: bool,
 ) -> SetupOperation {
     SetupOperation {
         schema: SETUP_OPERATION_SCHEMA.into(),
@@ -149,6 +151,7 @@ fn operation(
             trust: None,
             start: false,
             delete_indexes: IndexDeletion::Keep,
+            skip_path_alias_check,
         },
     }
 }
@@ -373,6 +376,10 @@ pub(crate) fn setup(options: Options) -> Result<SetupReceiptObservation, ErrorLi
     let mut original = None;
     let result = (|| -> Result<SetupReceiptObservation> {
         if let Some(path) = &options.resume {
+            ensure!(
+                !options.skip_path_alias_check,
+                "resume uses the original alias probe choice"
+            );
             recovery = Some(path.clone());
             return resume(path, &mut effects_possible, &mut process_id, &mut original);
         }
@@ -423,6 +430,7 @@ pub(crate) fn setup(options: Options) -> Result<SetupReceiptObservation, ErrorLi
             Incarnation::from_bytes(nonce),
             digest(&inventory_bytes),
             now,
+            options.skip_path_alias_check,
         );
         original = Some(request.clone());
         SetupOperation::decode(&canonical(&request), now)

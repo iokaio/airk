@@ -628,8 +628,11 @@ enum ServiceCommand {
         #[arg(long, required_unless_present = "resume")]
         program: Option<PathBuf>,
         /// Reconcile the exact retained original portable operation; never creates a new request.
-        #[arg(long,conflicts_with_all=["program","data","state","cache","logs"])]
+        #[arg(long, conflicts_with_all = ["program", "data", "state", "cache", "logs", "skip_path_alias_check"])]
         resume: Option<PathBuf>,
+        /// Skip only CLI alias probing and record the opt-out in the setup receipt.
+        #[arg(long)]
+        skip_path_alias_check: bool,
         #[arg(long)]
         data: Option<PathBuf>,
         #[arg(long)]
@@ -3105,6 +3108,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
             state,
             cache,
             logs,
+            skip_path_alias_check,
         } => {
             return match crate::portable::setup(crate::portable::Options {
                 program,
@@ -3113,6 +3117,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
                 state,
                 cache,
                 logs,
+                skip_path_alias_check,
             }) {
                 Ok(value) => json_line(cx, &value),
                 Err(line) => fail(cx, &line),
