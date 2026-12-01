@@ -619,6 +619,54 @@ fn behavior_rebound_error_constructor_has_no_verified_error_branch() {
 }
 
 #[test]
+fn behavior_review_probes_cannot_claim_a_live_selector_or_error() {
+    let tree = tempfile::tempdir().unwrap();
+    let request = scope("What happens with DISPLAY_MODE=wide?");
+    let source = r#"fn display() -> Result<Display, Error> {
+    match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
+        "compact" => Ok(Display::Compact),
+        "wide" => Ok(Display::Expanded),
+        other => Err(other.to_owned()),
+    }
+}
+"#;
+    let probes = [
+        source.replacen(
+            "fn display()",
+            "fn display(Err: fn(String) -> Result<Display, Error>)",
+            1,
+        ),
+        source.replacen("    match", "    let (Err,) = (fake_ok,);\n    match", 1),
+        format!("use crate::shim::std::{{{{self}}}};\n\n{source}"),
+        format!("#[core::prelude::v1::cfg(any())]\n{source}"),
+    ];
+    for probe in probes {
+        assert!(
+            explain(
+                tree.path(),
+                &probe,
+                &request,
+                (1, u32::try_from(probe.lines().count()).unwrap()),
+                IndexEvidence::empty(),
+                &ReadLines::new(),
+            )
+            .is_none(),
+            "{probe}"
+        );
+    }
+    let addition = explain(
+        tree.path(),
+        source,
+        &request,
+        (1, 7),
+        IndexEvidence::empty(),
+        &ReadLines::new(),
+    )
+    .unwrap();
+    assert!(addition.contains("Unknown value => error at src/modes.rs:5."));
+}
+
+#[test]
 fn behavior_nominated_definition_must_be_current_unique_and_guarded() {
     let tree = tempfile::tempdir().unwrap();
     let request = scope("How does the display work with the expanded profile?");
