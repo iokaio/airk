@@ -193,3 +193,5 @@ The coordinator completes this before the first counted session and records it i
 - [ ] the prompts freeze;
 - [ ] the ceiling, the admission cap and the confirmed remaining balance;
 - [ ] a passed shakedown, with its cost recorded.
+
+**Execution seats (user, 30 November 2026).** At study start, every existing worker seat is stopped. Fresh Codex agents run the study harness, with Sonnet 5.5 in headless Claude Code as the actor in each session. The coordinator supervises, checks spend against the ceiling and records results.
