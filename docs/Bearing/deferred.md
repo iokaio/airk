@@ -41,6 +41,9 @@ None of these had landed on feat/bearing, so the release contains no code and no
 | N15 | Claude | A `cfg`-disabled later launch can prove a process boundary; a nearer process-module alias bypasses the imported type proof. | `target-codex4/reviews/6c-N15-r3.md` |
 | N21 | Claude3 | Unchecked argument suffixes and borrowed format markers; missed inactive Rust items; active competitors discarded under `cfg`. | `target-codex2/reviews/6c-N21-r3.md` |
 | N22 | Codex | Dated local records without an offset can be reversed across a clock rollback. The midnight case was fixed. | `target-codex4/reviews/6c-N22-r3.md` |
+| N36 | Claude | None. Review-passed (Grok adopt-ok), but it conflicted with the frozen head and was deferred at wrap-up. | `target-grok/reviews/6c-N36.md` |
+| N9 | Codex | None. Review-passed (Codex4 adopt-ok), but it conflicted with the frozen head and was deferred at wrap-up. | `target-codex4/reviews/6c-N9-consolidated.md` |
+| C1, N28, N2 | Claude2 | None. Review-passed (Grok adopt-ok), but the unit conflicted with the frozen head and was deferred at wrap-up. | `target-grok/reviews/6c-C1.md`, `6c-N28.md`, `6c-N2.md` |
 | N41 | Claude | Not decided. The final review was cancelled at wrap-up. The raw-identifier follow-up `14c042c64` is unreviewed. | `target-codex4/reviews/6c-N41-r2.md` (last completed) |
 
 Their branches are kept for 6D:
