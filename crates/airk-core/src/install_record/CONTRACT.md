@@ -56,7 +56,7 @@ installation:
   Adapters additionally prove the full approved payload inventory and reject
   every extra program file before adopting an already extracted portable
   candidate. Portable ownership never grants Inno, PATH or login ownership.
-- A fresh portable placing operation may record
+- A new portable placing operation, including an upgrade, may record
   `options.skip_path_alias_check: true`. Setup binds this option through the
   original operation digest. Omission means false and preserves the exact
   canonical bytes of older requests. The option is scoped to

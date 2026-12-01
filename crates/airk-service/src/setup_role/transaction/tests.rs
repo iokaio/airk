@@ -264,6 +264,136 @@ fn upgrade_admits_after_completed_https_predecessor() -> Result<()> {
 }
 
 #[test]
+fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> Result<()> {
+    use crate::setup_role::{Host, Setup, SetupMode, SetupRequest, VERSION};
+    use airk_core::install_record::{Installer, Leftover, payload_inventory::PayloadInventory};
+
+    let mut f = fixture(false)?;
+    f.original.record.version = "1.8.211".into();
+    f.original.record.installed_by.installer = Installer::Portable;
+    f.original.pointer.version = f.original.record.version.clone();
+    let predecessor = canonical(&f.original.record);
+    f.original.pointer.record_sha256 = files::digest_bytes(&predecessor);
+    let program_record = Path::new(&f.original.record.locations.program).join(RECORD_FILE);
+    write(&program_record, &predecessor)?;
+    write(&f.pointer, &canonical(&f.original.pointer))?;
+    let state = PathBuf::from(&f.operation.locations.state);
+    let index = Path::new(&f.operation.locations.data).join("existing.index");
+    let settings = state.join("agent-settings.json");
+    write(&index, b"index fixture")?;
+    write(&settings, b"settings fixture")?;
+
+    // airkctl submits Install for both portable placement and portable upgrade.
+    // Native admission finds the predecessor and applies its compatibility checks.
+    f.operation.requested_by = "airkctl-portable".into();
+    f.operation.options.login_startup = false;
+    f.operation.options.start = false;
+    f.operation.options.skip_path_alias_check = true;
+    let record = &f.original.record;
+    let service = &record.executables.airk;
+    let client = &record.executables.airkctl;
+    let bytes = serde_json::to_vec(&json!({
+        "schema": "airk-service-payload/1",
+        "version": VERSION,
+        "channel": record.channel,
+        "target": record.target,
+        "executables": { "airk": service.path, "airkctl": client.path },
+        "files": {
+            (&service.path): { "bytes": service.bytes, "sha256": service.sha256 },
+            (&client.path): { "bytes": client.bytes, "sha256": client.sha256 }
+        },
+        "admin_assets": record.admin_assets,
+        "signing": record.signing,
+    }))?;
+    f.operation.payload_inventory_sha256 = files::digest_bytes(&bytes);
+    let inventory = PayloadInventory::decode(&bytes, f.operation.payload_inventory_sha256)?;
+    let request = SetupRequest {
+        operation: f.pointer.with_file_name("operation.json"),
+        mode: SetupMode::Complete,
+        wrapper_script: None,
+        wrapper_silent: false,
+        cli_alias: None,
+        cli_alias_search_path: None,
+    };
+    let original = canonical(&f.operation);
+    write(&request.operation, &original)?;
+    let operation =
+        SetupOperation::decode(&original, f.operation.created_unix_ms).map_err(refusal)?;
+    let digest = files::digest_bytes(&original);
+    let existing = airk_ipc::install_reader::read_metadata(&f.pointer)
+        .map_err(|(code, message)| anyhow::anyhow!("{code}: {message}"))?
+        .context("predecessor metadata must be present")?;
+    let mut setup = Setup {
+        receipt: SetupReceipt {
+            schema: SETUP_RECEIPT_SCHEMA.into(),
+            operation_id: operation.operation_id,
+            operation_sha256: digest,
+            kind: operation.kind,
+            expires_unix_ms: operation.expires_unix_ms,
+            steps: vec![],
+            retired: vec![],
+            leftovers: vec![],
+            failure: None,
+            closed: false,
+        },
+        operation,
+        operation_path: request.operation.clone(),
+        mode: plan::Mode::Complete,
+        inventory,
+        existing: Some(Installed {
+            pointer: existing.pointer,
+            record: existing.record,
+        }),
+        clock: || 1_800_000_000_001,
+        host: Host::current(),
+        readiness: None,
+        owner: None,
+        takeover: None,
+        retained: None,
+    };
+    setup.bind_alias_intent(&request)?;
+    let candidate = setup.candidate_image()?;
+    assert_eq!(candidate.record.locations, f.original.record.locations);
+    assert_eq!(candidate.record.install_id, f.original.record.install_id);
+    assert_eq!(candidate.record.installed_by.installer, Installer::Portable);
+    let prior_state = std::mem::replace(
+        &mut setup.existing.as_mut().unwrap().record.contracts.state,
+        "airk-state/2".into(),
+    );
+    let refusal = setup.compatibility_preflight().unwrap_err();
+    assert!(refusal.to_string().starts_with("state_reset_required:"));
+    setup.existing.as_mut().unwrap().record.contracts.state = prior_state;
+    setup.compatibility_preflight()?;
+    setup.owner = Some(Owner::admit(
+        &f.pointer,
+        &setup.operation,
+        setup.operation.created_unix_ms,
+        setup.existing.as_ref(),
+        Some(candidate),
+        None,
+    )?);
+    setup.lock()?;
+
+    let receipt = files::read_receipt(&state, &setup.operation.operation_id)?
+        .context("native setup must persist the lock receipt")?;
+    assert_eq!(receipt.operation_sha256, digest);
+    assert!(receipt.reached(SetupPhase::Locked));
+    assert_eq!(
+        receipt.leftovers,
+        [Leftover {
+            item: "CLI alias PATH check".into(),
+            reason: "cli_alias_path_check_skipped: requested by --skip-path-alias-check".into(),
+            restarts_old_service: false,
+        }]
+    );
+    assert_eq!(std::fs::read(index)?, b"index fixture");
+    assert_eq!(std::fs::read(settings)?, b"settings fixture");
+    assert_eq!(std::fs::read(program_record)?, predecessor);
+    assert_eq!(std::fs::read(&request.operation)?, original);
+    Ok(())
+}
+
+#[test]
 fn current_receipt_writer_excludes_all_four_historical_trust_phases() -> Result<()> {
     let f = fixture(false)?;
     let bytes = https_predecessor_receipt(&f.operation);

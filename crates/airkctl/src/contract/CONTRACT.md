@@ -227,7 +227,10 @@ cargo test -p airkctl --lib cli::session::tests --locked
 
 `service setup --portable --program <absolute-runtime>` is an explicit offline
 setup operation. Optional `--data`, `--state`, `--cache`, and `--logs` select the
-native operation locations; an existing portable repair retains its four roots.
+native operation locations. A portable repair or upgrade retains the four
+existing data roots and accepts `--skip-path-alias-check` on a new request.
+The native receipt records the explicit choice. The CLI requires an existing
+predecessor to have portable ownership.
 The front door validates the full C7 candidate, current I1/I2 versions, the raw
 outer payload inventory, actual listed files and C10 before running native setup.
 Unlisted program files are refused. Existing canonical I4 metadata can identify a

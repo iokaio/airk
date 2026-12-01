@@ -16,8 +16,9 @@ After native completion and the PATH update, Windows invokes the native `--seal-
 
 Each of the four supported native targets has a separate portable ZIP. Its `runtime/` is the unchanged canonical C7 native candidate, preserving its complete roster. Root README.txt, manual.html and payload-inventory.json explain `airkctl service setup --portable --program <absolute runtime>` and existing service start/status/stop/uninstall. A strict portable manifest binds every packaged file except itself. The original native ZIP remains unchanged. The native CLI verifies the C7 pair, signatures and actual image bytes and passes the bounded inventory to the existing native setup owner. Portable setup does not add PATH, login startup or certificate trust.
 
-A fresh portable setup accepts `--skip-path-alias-check` to record an
-explicit CLI alias probe opt-out in the native setup receipt. Portable setup
+A new portable setup operation accepts `--skip-path-alias-check` to record
+an explicit CLI alias probe opt-out in the native setup receipt. This includes
+upgrading an existing portable installation. Portable setup
 already omits installed alias selection by default. The flag applies only to
 the original operation and cannot be supplied with `--resume`. All existing
 payload, location, upgrade, and recovery checks still apply.

@@ -662,8 +662,9 @@ and a `cli_alias_path_skipped` reason. AliasProbe keeps its existing scalar
 output and remains a preview. Older intents without this map decode with
 an empty map.
 
-A fresh `airkctl service setup --portable --skip-path-alias-check` binds an
-explicit opt-out to the original private operation and records
+A new `airkctl service setup --portable --skip-path-alias-check` operation,
+including an upgrade of an existing portable installation, binds the
+opt-out to the original private operation and records
 `cli_alias_path_check_skipped` in the main receipt. Portable setup offers
 no installed alias by default. An explicit opt-out disables the alias
 probe for that operation and leaves the ordinary plan, payload, custody,
