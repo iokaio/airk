@@ -203,3 +203,5 @@ The coordinator completes this before the first counted session and records it i
 - The S1 shakedown must deliver at least one Bearing-class addition.
 - During the counted series, the runner reports the S1 Bearing-delivery count in every status, and stops if four consecutive S1 sessions deliver none.
 - Exposure is checked before any result is reported.
+
+**Budget for the rerun (1 December 2026).** The user raised the Bearing paid budget to USD 400. The rerun has a fresh USD 110 ceiling, with the USD 2.00 admission cap and the USD 20 confirmation reserve. The first run spent USD 32.66.

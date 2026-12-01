@@ -2365,3 +2365,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   - A fresh Codex reviewer reviews `81d2e2e1`.
 - **Rules:** safety refusals stay; adversarial, liveness and HTML-block suites must hold.
 - **Next:** rebuild and reinstall, then the paid rerun under the delivery gate once replay coverage reaches most tasks.
+- **Budget raised** (user, 1 December 2026: "Add $100 to the overall budget to run these tests"). The Bearing paid budget goes from USD 300 to **USD 400**. Spent so far: USD 32.66 (the first release study). Remaining: **USD 367.34**. The rerun of the actor study gets a fresh USD 110 ceiling, with the same USD 2.00 admission cap and USD 20 confirmation reserve, from that balance. The remainder stays available for Haiku after a valid Bearing study, and for confirmations.
