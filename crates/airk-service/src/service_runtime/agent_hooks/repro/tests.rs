@@ -517,3 +517,112 @@ fn csharp_scope_and_guard_walks_spend_the_same_scan_budget() {
     assert!(source::locate(&source, "Issue27", false, None, &scan).is_none());
     assert_eq!(scan.charge_matches(0), Err(Stop::Limit));
 }
+
+#[test]
+fn repro_declines_cfg_on_a_public_rust_module() {
+    let text = "#[cfg(any())]\npub mod dead {\n    #[test]\n    fn prints_empty_record() {\n        let record = String::new();\n        assert_eq!(record.lines().count(), 0);\n    }\n}\n";
+    with_scan(|scan| {
+        assert!(source::locate(text, "prints_empty_record", true, None, scan).is_none());
+    });
+}
+
+#[test]
+fn repro_declines_a_rust_target_with_an_inner_cfg() {
+    let text = "#![cfg(any())]\n#[test]\nfn prints_empty_record() {\n    let record = String::new();\n    assert_eq!(record.lines().count(), 0);\n}\n";
+    with_scan(|scan| {
+        assert!(source::locate(text, "prints_empty_record", true, None, scan).is_none());
+    });
+}
+
+#[test]
+fn repro_declines_conditional_setup_or_assertions() {
+    for body in [
+        "#[cfg(any())] assert_eq!(record.lines().count(), 0);",
+        "if cfg!(any()) { assert_eq!(record.lines().count(), 0); }",
+    ] {
+        let text = format!(
+            "#[test]\nfn prints_empty_record() {{ let record = String::new(); {body} }}"
+        );
+        with_scan(|scan| {
+            assert!(source::locate(&text, "prints_empty_record", true, None, scan).is_none());
+        });
+    }
+    let csharp = "#if false\npublic class Cases {\n    [Fact]\n    public void PrintsEmptyRecord() { Assert.Equal(0, 0); }\n}\n#endif\n";
+    with_scan(|scan| {
+        assert!(source::locate(csharp, "PrintsEmptyRecord", false, None, scan).is_none());
+    });
+}
+
+#[test]
+fn repro_refuses_unquoted_path_qualified_cfg() {
+    let source = "#[test]\nfn prints_empty_record() {\n    let record = String::new();\n    assert_eq!(record.lines().count(), 0);\n}\n";
+    let inner = format!("#![core::prelude::v1::cfg(any())]\n{source}");
+    let module = format!("#[core::prelude::v1::cfg(any())]\npub mod hidden {{\n{source}\n}}");
+    let body = source.replace("    assert_eq!", "    #[core::prelude::v1::cfg_attr(unix, cfg(any()))]\n    assert_eq!");
+    with_scan(|scan| {
+        assert!(source::locate(source, "prints_empty_record", true, None, scan).is_some());
+    });
+    for text in [inner, module, body] {
+        with_scan(|scan| {
+            assert!(source::locate(&text, "prints_empty_record", true, None, scan).is_none(), "{text}");
+        });
+    }
+}
+
+#[test]
+fn repro_refuses_conditional_control_flow_inside_csharp_test_body() {
+    let text = r#"public class Cases {
+    [Fact]
+    public void PrintsEmptyRecord() {
+        var record = new EmptyRecord();
+#if WINDOWS
+        return;
+#endif
+        Assert.Equal(0, record.Count);
+    }
+}
+"#;
+    with_scan(|scan| {
+        assert!(source::locate(text, "PrintsEmptyRecord", false, None, scan).is_none());
+    });
+    let live = text.replace("#if WINDOWS\n        return;\n#endif\n", "");
+    with_scan(|scan| {
+        assert!(source::locate(&live, "PrintsEmptyRecord", false, None, scan).is_some());
+    });
+    let comment = live.replace("        Assert.Equal", "/*\n#if WINDOWS\n#endif\n*/\n        Assert.Equal");
+    with_scan(|scan| {
+        assert!(source::locate(&comment, "PrintsEmptyRecord", false, None, scan).is_some());
+    });
+}
+
+#[test]
+fn repro_refuses_shadowed_rust_test_attributes() {
+    let test = "#[test]\nfn prints_empty_record() { assert_eq!(0, 0); }\n";
+    for shadow in [
+        "use my_noop::test;",
+        "use my_noop::noop as test;",
+        "use my_noop::*;",
+        "macro_rules! test { ($($tokens:tt)*) => {}; }",
+    ] {
+        let text = format!("{shadow}\n{test}");
+        with_scan(|scan| {
+            assert!(source::locate(&text, "prints_empty_record", true, None, scan).is_none(), "{shadow}");
+        });
+    }
+}
+
+#[test]
+fn repro_refuses_shadowed_csharp_fact_attributes() {
+    let test = "public class Cases {\n[Fact]\npublic void PrintsEmptyRecord() { Assert.Equal(0, 0); }\n}\n";
+    for shadow in [
+        "using Fact = MyNoop.Fact;",
+        "using static MyNoop.TestAttributes;",
+        "public class FactAttribute : System.Attribute {}",
+        "public class @Fact : System.Attribute {}",
+    ] {
+        let text = format!("{shadow}\n{test}");
+        with_scan(|scan| {
+            assert!(source::locate(&text, "PrintsEmptyRecord", false, None, scan).is_none(), "{shadow}");
+        });
+    }
+}

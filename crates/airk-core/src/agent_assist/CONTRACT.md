@@ -2436,7 +2436,15 @@ unindexed, dropped, limited or internally inconsistent search declines the
 recipe. Phase 6C validates the scoped find payload separately from transport
 metadata and uses live source spans, typed issue operands, and typed project
 and workflow values. Literal CI command sites must name the verified project
-or Cargo target. Conditional workflows, matrix exclusions and commands with
+or Cargo target. A Rust `cfg` predicate can be cited as a guard when all
+conditions on the declaration and its enclosing modules are captured. An
+unsupported guard, an inner Rust conditional attribute, conditional setup or
+assertions, or a C# conditional region leaves the test unproved. The shared
+Rust liveness ranges enforce this check, including qualified attributes. A
+recipe exempts only outer attributes already captured as quoted guards.
+The C# scan refuses conditional regions before projecting code. A possible
+same-name declaration or import of either test marker also leaves it unproved.
+Conditional workflows, matrix exclusions and commands with
 filters or other unsupported arguments supply no CI citation. The hook reports
 the declared recipe. It neither runs the commands nor infers the reporter's
 environment.

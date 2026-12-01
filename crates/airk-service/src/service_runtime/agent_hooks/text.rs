@@ -122,6 +122,7 @@ pub(super) struct StructuralSpans<'s> {
     pub(super) elements: Vec<XmlElementSpan<'s>>,
     pub(super) markup: Vec<MarkupSpan<'s>>,
     pub(super) markup_comments: bool,
+    pub(super) csharp_conditionals: bool,
 }
 
 #[derive(Clone, Debug, Eq, Ord, PartialEq, PartialOrd)]

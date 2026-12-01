@@ -59,6 +59,15 @@ pub(super) fn ranges(
     cancel: &AtomicBool,
     scan: Option<&ScanBudget<'_>>,
 ) -> Option<Vec<Range<usize>>> {
+    ranges_with(tokens, cancel, scan, |_| false)
+}
+
+pub(super) fn ranges_with(
+    tokens: &[Token<'_>],
+    cancel: &AtomicBool,
+    scan: Option<&ScanBudget<'_>>,
+    mut allowed_outer_attribute: impl FnMut(usize) -> bool,
+) -> Option<Vec<Range<usize>>> {
     let mut found = Vec::new();
     let mut start = 0;
     let mut conditional = false;
@@ -67,7 +76,10 @@ pub(super) fn ranges(
         if token.kind == Kind::Punct && token.text == "#" {
             let inner = at(tokens, i + 1, "!");
             let bracket = i + 1 + usize::from(inner);
-            if at(tokens, bracket, "[") && conditional_attribute(tokens, bracket, cancel, scan)? {
+            if at(tokens, bracket, "[")
+                && conditional_attribute(tokens, bracket, cancel, scan)?
+                && (inner || !allowed_outer_attribute(bracket))
+            {
                 if inner && token.parent.is_none() {
                     found.clear();
                     found.push(0..tokens.len());

@@ -277,6 +277,26 @@ pub(in crate::service_runtime::agent_hooks) fn lex_budgeted<'a>(
     lex_checked(source, scan.token().flag(), Some(scan))
 }
 
+/// Keep unevaluated Rust conditions for declaration proofs. Callers must account for every
+/// governing condition before citing a declaration, and cannot use these tokens as live code.
+pub(in crate::service_runtime::agent_hooks) fn lex_rust_declarations<'a>(
+    source: &'a str,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<Token<'a>>> {
+    scan.charge_bytes(source.len()).ok()?;
+    lex_source(source, scan.token().flag(), Some(scan))
+}
+
+/// Apply the shared Rust liveness rules to retained declaration tokens.
+/// The caller may exempt a proved outer attribute at its opening bracket.
+pub(in crate::service_runtime::agent_hooks) fn declaration_conditional_ranges(
+    tokens: &[Token<'_>],
+    scan: &ScanBudget<'_>,
+    allowed_outer_attribute: impl FnMut(usize) -> bool,
+) -> Option<Vec<Range<usize>>> {
+    liveness::ranges_with(tokens, scan.token().flag(), Some(scan), allowed_outer_attribute)
+}
+
 fn lex_checked<'a>(
     source: &'a str,
     cancel: &AtomicBool,

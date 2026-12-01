@@ -50,6 +50,7 @@ impl Reader<'_, '_, '_> {
                             if regions.len() == MAX_DEPTH {
                                 return Err(TextError::Limit);
                             }
+                            self.spans.csharp_conditionals = true;
                             regions.push(false);
                         }
                         ("elif", false) if regions.last() == Some(&false) => {}

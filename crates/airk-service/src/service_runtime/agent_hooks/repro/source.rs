@@ -3,7 +3,9 @@
 
 use super::ScanBudget;
 use super::super::{projection, text::{OperandKind, TextFormat, structural_spans}};
-use crate::service_runtime::agent_hooks::behavior::syntax::{Kind, Token, lex_budgeted};
+use crate::service_runtime::agent_hooks::behavior::syntax::{
+    Kind, Token, declaration_conditional_ranges, lex_budgeted, lex_rust_declarations, name_shadowed,
+};
 use airk_core::agent_assist::secret_marker;
 use std::collections::BTreeSet;
 
@@ -72,7 +74,7 @@ fn attributes<'a, 'text>(
     tokens: &'a [Token<'text>],
     mut start: usize,
     rust: bool,
-) -> impl Iterator<Item = &'a [Token<'text>]> {
+) -> impl Iterator<Item = (usize, &'a [Token<'text>])> {
     std::iter::from_fn(move || {
         let end = start.checked_sub(1)?;
         let close = tokens.get(end)?;
@@ -87,7 +89,7 @@ fn attributes<'a, 'text>(
             open
         };
         start = next;
-        tokens.get(open + 1..end)
+        Some((open, tokens.get(open + 1..end)?))
     })
 }
 
@@ -152,6 +154,7 @@ fn rust_scope(
     tokens: &[Token<'_>],
     start: usize,
     scan: &ScanBudget<'_>,
+    quoted: &mut Vec<usize>,
 ) -> Option<(String, Vec<Site>)> {
     let mut modules = Vec::new();
     let mut guards = Vec::new();
@@ -162,11 +165,24 @@ fn rust_scope(
             return None;
         }
         modules.push(word(tokens.get(index - 1)?)?);
-        for attr in scan.iter(attributes(tokens, index - 2, true)) {
+        let mut start = index - 2;
+        if let Some(previous) = start.checked_sub(1) {
+            if is(&tokens[previous], "pub") {
+                start = previous;
+            } else if is(&tokens[previous], ")") {
+                let visibility = tokens[previous].close.checked_sub(1)?;
+                if is(&tokens[visibility], "pub") {
+                    start = visibility;
+                }
+            }
+        }
+        for attr in scan.iter(attributes(tokens, start, true)) {
             if guards.len() == 4 {
                 return None;
             }
-            guards.push(rust_guard(attr.ok()?)?);
+            let (bracket, attr) = attr.ok()?;
+            guards.push(rust_guard(attr)?);
+            quoted.push(bracket);
         }
         parent = tokens[index].parent;
     }
@@ -219,61 +235,36 @@ fn csharp_scope(tokens: &[Token<'_>], start: usize, scan: &ScanBudget<'_>) -> Op
     Some(name)
 }
 
-fn csharp_guards(
-    tokens: &[Token<'_>],
-    start: u32,
-    end: u32,
-    scan: &ScanBudget<'_>,
-) -> Option<Vec<Site>> {
-    let mut stack = Vec::<(Site, bool)>::new();
+fn csharp_directives(tokens: &[Token<'_>], end: u32, scan: &ScanBudget<'_>) -> Option<()> {
     for item in scan.iter(tokens.iter().enumerate().take_while(|(_, t)| t.line <= end)) {
         let (index, token) = item.ok()?;
-        if !is(token, "#") {
-            continue;
-        }
-        let head = tokens.get(index + 1).filter(|t| t.line == token.line)?;
-        if matches!(head.text, "nullable" | "pragma" | "region" | "endregion") {
-            continue;
-        }
-        if token.line >= start {
-            return None;
-        }
-        let tail = scan.iter(tokens[index + 2..].iter().take_while(|t| t.line == token.line).take(3))
-            .collect::<Result<Vec<_>, _>>().ok()?;
-        match (head.text, tail.as_slice()) {
-            ("if", [cond]) if stack.len() < 4 => stack.push((
-                Site {
-                    label: word(cond)?.to_owned(),
-                    line: token.line,
-                },
-                false,
-            )),
-            ("if", [neg, cond]) if stack.len() < 4 && is(neg, "!") => stack.push((
-                Site {
-                    label: format!("!{}", word(cond)?),
-                    line: token.line,
-                },
-                false,
-            )),
-            ("else", []) => {
-                let (site, flipped) = stack.last_mut()?;
-                if *flipped {
-                    return None;
-                }
-                *flipped = true;
-                site.label = match site.label.strip_prefix('!') {
-                    Some(unnegated) => unnegated.to_owned(),
-                    None => format!("!{}", site.label),
-                };
-                site.line = token.line;
+        if is(token, "#") {
+            let head = tokens.get(index + 1).filter(|t| t.line == token.line)?;
+            if !matches!(head.text, "nullable" | "pragma" | "region" | "endregion") {
+                return None;
             }
-            ("endif", []) => {
-                stack.pop()?;
-            }
-            _ => return None,
         }
     }
-    scan.iter(stack).map(|item| item.map(|(site, _)| site)).collect::<Result<Vec<_>, _>>().ok()
+    Some(())
+}
+
+fn csharp_fact_unshadowed(tokens: &[Token<'_>], scan: &ScanBudget<'_>) -> Option<()> {
+    for item in scan.iter(tokens.iter().enumerate()) {
+        let (i, token) = item.ok()?;
+        if is(token, "using") && tokens.get(i + 1).is_some_and(|t| is(t, "static"))
+            || is(token, "FactAttribute")
+        {
+            return None;
+        }
+        // Only the literal attribute use is supported. Other uses may declare
+        // or import a different binding for the name.
+        if is(token, "Fact")
+            && !matches!(i.checked_sub(1).and_then(|j| tokens.get(j)), Some(t) if is(t, "["))
+        {
+            return None;
+        }
+    }
+    Some(())
 }
 
 struct Entry<'a> {
@@ -283,6 +274,7 @@ struct Entry<'a> {
     body: usize,
     attrs_match: bool,
     guards: Vec<Site>,
+    quoted: Vec<usize>,
 }
 
 fn entry<'a>(
@@ -299,18 +291,19 @@ fn entry<'a>(
         if attrs.len() == 7 {
             return None;
         }
-        let attr = attr.ok()?;
+        let (bracket, attr) = attr.ok()?;
         test |= pattern(attr, &[marker]);
-        attrs.push(attr);
+        attrs.push((bracket, attr));
     }
     if !test {
         return None;
     }
+    let mut quoted = Vec::new();
     let (name_index, separator, owner, mut guards) = if rust {
         if !is(tokens.get(i)?, "fn") {
             return None;
         }
-        let (owner, guards) = rust_scope(tokens, i, scan)?;
+        let (owner, guards) = rust_scope(tokens, i, scan, &mut quoted)?;
         (i + 1, "::", owner, guards)
     } else {
         let head = tokens.get(i..i + 2)?;
@@ -325,12 +318,13 @@ fn entry<'a>(
     };
     let mut attrs_match = false;
     for attr in scan.iter(attrs) {
-        let attr = attr.ok()?;
+        let (bracket, attr) = attr.ok()?;
         if pattern(attr, &[marker]) {
             continue;
         }
         if rust {
             guards.push(rust_guard(attr)?);
+            quoted.push(bracket);
         } else {
             if !attr.first().is_some_and(|token| is(token, "Trait")) {
                 return None;
@@ -350,12 +344,7 @@ fn entry<'a>(
     };
     let declaration = tokens[i].line;
     if !rust {
-        guards = csharp_guards(
-            tokens,
-            declaration,
-            tokens[close_index(tokens, body)?].line,
-            scan,
-        )?;
+        csharp_directives(tokens, tokens[close_index(tokens, body)?].line, scan)?;
     }
     if guards.len() > 4 || !safe_token(&qualified, 120) {
         return None;
@@ -367,6 +356,7 @@ fn entry<'a>(
         body,
         attrs_match,
         guards,
+        quoted,
     })
 }
 
@@ -421,25 +411,55 @@ pub(super) fn locate(
     seen: Option<&BTreeSet<u32>>,
     scan: &ScanBudget<'_>,
 ) -> Option<Test> {
-    let format = if rust { TextFormat::Rust } else { TextFormat::CSharp };
-    let spans = structural_spans(text.trim_start_matches('\u{feff}').as_bytes(), format, scan).ok()?;
-    let projected = projection::assemble(&spans, scan, |operand| {
-        let original = operand.text;
-        if original.contains(['\r', '\n']) {
-            return Some("r\"\"".to_owned());
+    let text = text.trim_start_matches('\u{feff}');
+    let projected;
+    let tokens = if rust {
+        // A recipe may cite supported guards, so retain the declaration and its unevaluated
+        // attributes. The shared ranges below exclude any condition the recipe cannot quote.
+        if name_shadowed(text, "test", scan)? {
+            return None;
         }
-        match operand.kind {
-            OperandKind::RustString | OperandKind::RustChar => Some(original.to_owned()),
-            OperandKind::CSharpString { verbatim: false, interpolated: false } => {
-                Some(format!("\"{original}\""))
+        let tokens = lex_rust_declarations(text, scan)?;
+        for item in scan.iter(tokens.windows(3)) {
+            if pattern(item.ok()?, &["macro_rules", "!", "test"]) {
+                return None;
             }
-            // Unsupported operands must stay opaque to the second, structural token pass.
-            _ => Some("r\"\"".to_owned()),
         }
-    })?;
-    let tokens = lex_budgeted(&projected, scan)?;
-    let mut count = 0;
-    let mut matched = None;
+        tokens
+    } else {
+        let spans = structural_spans(text.as_bytes(), TextFormat::CSharp, scan).ok()?;
+        if spans.csharp_conditionals {
+            return None;
+        }
+        for span in scan.iter(&spans.live) {
+            let code = span.ok()?.text;
+            if code.contains("\\u") || code.contains("\\U") {
+                return None;
+            }
+        }
+        projected = projection::assemble(&spans, scan, |operand| {
+            let original = operand.text;
+            if !original.contains(['\r', '\n'])
+                && matches!(
+                    operand.kind,
+                    OperandKind::CSharpString {
+                        verbatim: false,
+                        interpolated: false
+                    }
+                )
+            {
+                Some(format!("\"{original}\""))
+            } else {
+                // Unsupported operands stay opaque to the second token pass.
+                Some("r\"\"".to_owned())
+            }
+        })?;
+        let tokens = lex_budgeted(&projected, scan)?;
+        csharp_fact_unshadowed(&tokens, scan)?;
+        tokens
+    };
+    let mut entries = Vec::new();
+    let mut quoted = BTreeSet::new();
     for item in scan.iter(tokens.iter().enumerate()) {
         let (i, token) = item.ok()?;
         if token.opaque || (!rust && !is(token, "public")) || (rust && !is(token, "fn")) {
@@ -448,11 +468,32 @@ pub(super) fn locate(
         let Some(entry) = entry(&tokens, i, rust, selector, scan) else {
             continue;
         };
-        count += 1;
-        if count > MAX_TESTS {
+        if entries.len() == MAX_TESTS {
             return None;
         }
+        for bracket in scan.iter(&entry.quoted) {
+            quoted.insert(*bracket.ok()?);
+        }
+        entries.push((i, entry));
+    }
+
+    let ranges = if rust {
+        declaration_conditional_ranges(&tokens, scan, |bracket| quoted.contains(&bracket))?
+    } else {
+        Vec::new()
+    };
+    let mut ranges = ranges.into_iter().peekable();
+    let mut matched = None;
+    for item in scan.iter(entries) {
+        let (i, entry) = item.ok()?;
         let close = close_index(&tokens, entry.body)?;
+        while ranges.peek().is_some_and(|range| range.end <= i) {
+            scan.charge_matches(1).ok()?;
+            ranges.next()?;
+        }
+        if ranges.peek().is_some_and(|range| range.start <= close) {
+            continue;
+        }
         if seen.is_some_and(|lines| {
             lines
                 .range(entry.declaration..=tokens[close].line)
