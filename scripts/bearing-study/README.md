@@ -131,11 +131,17 @@ local SDK project sources. Pytest uses path-qualified nodes, Python ASTs,
 static import bindings and direct receivers. Cargo failures enter the event
 count. Rust reference binding is outside this counter's coverage.
 
-An exposure requires a returned Read or content Grep line matching the replayed
-file and line. The counter preserves the association when an edit moves the
-same line. A run counts once if it has any qualified link and once if any
-qualified witness is still unseen. The gate uses distinct sessions, and task
-identity is the repository plus its task slot.
+Both exposure rules use successful Read and content Grep results returned
+before the failure response. The line rule matches the replayed file and line
+and tracks that line across edits. The stricter text rule also treats a
+complete witness line returned at another location as shown. It matches
+nonblank text after trimming leading and trailing whitespace.
+
+A run counts once as linked and once per rule under which at least one
+qualified witness is unseen. The JSON fields `unseen`, `opening_sessions`
+and `opening_tasks` give the line counts. The text counts are `text_unseen`,
+`text_opening_sessions` and `text_opening_tasks`. The gate uses distinct
+sessions, and task identity is the repository plus its task slot.
 
 The JSON output contains aggregate counts and reason codes. Append
 `--audit-sample` in a private terminal to select 20 sessions with zero

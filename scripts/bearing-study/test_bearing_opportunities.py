@@ -8,7 +8,7 @@ import tempfile
 import unittest
 
 from bearing_opportunities import (
-    Dotnet, EvidenceError, FAILURE, RUN, Call, capture_start_bound, coding_session, project_sources, replay_session,
+    Dotnet, Event, EvidenceError, FAILURE, RUN, Call, capture_start_bound, coding_session, project_sources, replay_session,
     transcript, verified_receipt,
 )
 from bearing_opportunity_python import python_links
@@ -58,21 +58,32 @@ class ReplayTests(unittest.TestCase):
             [edit()], [result("edit", "updated")],
             [req(RUN, {}, "run")], [fail()],
             [req("Read", {"file_path": str(WORK / TEST)}, "read")], [result("read", f"4\t{WITNESS}")],
-        ), ["opening"])
+        ), [Event("opening", text_unseen=True)])
 
     def test_read_response_before_failure_shows_line(self):
         self.assertEqual(self.measure(
             [edit()], [result("edit", "updated")],
             [req(RUN, {}, "run"), req("Read", {"file_path": str(WORK / TEST)}, "read")],
             [result("read", f"4\t{WITNESS}"), fail()],
-        ), ["shown"])
+        ), [Event("shown")])
 
-    def test_read_with_same_path_and_wrong_line_is_no_witness(self):
+    def test_read_with_wrong_line_counts_only_for_text_exposure(self):
         self.assertEqual(self.measure(
             [edit()], [result("edit", "updated")],
             [req("Read", {"file_path": str(WORK / TEST)}, "read")], [result("read", f"2\t{WITNESS}")],
             [req(RUN, {}, "run")], [fail()],
-        ), ["opening"])
+        ), [Event("opening")])
+
+    def test_text_rule_matches_complete_prior_lines_from_another_file(self):
+        self.assertEqual(self.measure(
+            [edit()], [result("edit", "updated")],
+            [req("Grep", {"output_mode": "content"}, "fragment")],
+            [result("fragment", "tests/another.py:5:assert go()")],
+            [req(RUN, {}, "first")], [fail("first")],
+            [req("Grep", {"output_mode": "content"}, "complete")],
+            [result("complete", f"tests/another.py:6:{WITNESS.strip()}")],
+            [req(RUN, {}, "run")], [fail()],
+        ), [Event("opening", text_unseen=True), Event("opening")])
 
     def test_grep_context_survives_a_line_insertion(self):
         self.assertEqual(self.measure(
@@ -80,21 +91,21 @@ class ReplayTests(unittest.TestCase):
             [edit(), edit("insert", TEST, "def test_step", "# note\ndef test_step")],
             [result("edit", "updated"), result("insert", "updated")],
             [req(RUN, {}, "run")], [fail()],
-        ), ["shown"])
+        ), [Event("shown")])
 
     def test_parallel_edit_is_not_available_when_runner_starts(self):
         self.assertEqual(self.measure(
             [edit()], [result("edit", "updated")],
             [req(RUN, {}, "run"), edit("late", MODULE, "return 2", "return 3")],
             [result("late", "updated"), fail()],
-        ), ["overlapping_edit"])
+        ), [Event("overlapping_edit")])
 
     def test_verified_launch_bound_orders_a_same_batch_edit(self):
         calls = recorded([edit(), req(RUN, {}, "run")], [result("edit", "updated"), fail()])
         calls[0].returned_at = 2.0
         self.assertEqual(
             replay_session(calls, WORK, BASE, classify, lambda call, number: (None, 3.0)),
-            ["opening"],
+            [Event("opening", text_unseen=True)],
         )
         self.assertEqual(
             replay_session(calls, WORK, BASE, classify, lambda call, number: (None, 1.0)),
@@ -108,20 +119,20 @@ class ReplayTests(unittest.TestCase):
     def test_unreplayable_old_string_refuses_the_event(self):
         self.assertEqual(self.measure(
             [edit(old="unseen")], [result("edit", "updated")], [req(RUN, {}, "run")], [fail()],
-        ), ["edit_unreplayable"])
+        ), [Event("edit_unreplayable")])
 
     def test_reverting_a_previous_edit_does_not_count_as_a_current_change(self):
         self.assertEqual(self.measure(
             [edit()], [result("edit", "updated")], [edit("revert", MODULE, "return 2", "return 1")],
             [result("revert", "updated")], [req(RUN, {}, "run")], [fail()],
-        ), ["no_resolved_changed_reference"])
+        ), [Event("no_resolved_changed_reference")])
 
     def test_edit_after_failure_cannot_supply_the_missing_reference(self):
         self.assertEqual(self.measure(
             [req("Write", {"file_path": str(WORK / "note.md"), "content": "An edit."}, "note")],
             [result("note", "created")], [req(RUN, {}, "run")], [fail()],
             [edit()], [result("edit", "updated")],
-        ), ["no_resolved_changed_reference"])
+        ), [Event("no_resolved_changed_reference")])
 
 
 class BindingTests(unittest.TestCase):

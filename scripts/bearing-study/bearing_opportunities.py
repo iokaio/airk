@@ -154,7 +154,7 @@ def canonical_path(path, files):
 
 
 def exposed_lines(call, work, files):
-    """Match complete returned source lines against the then-current file."""
+    """Extract returned source text and any available location."""
     path = work_path(call.args.get("file_path", call.args.get("path")), work)
     path = canonical_path(path, files)
     for line in call.result.splitlines():
@@ -177,17 +177,33 @@ def exposed_lines(call, work, files):
                 yield path, matches[0], line
 
 
+@dataclass(frozen=True)
+class Event:
+    reason: str
+    text_unseen: bool = False
+
+
 @dataclass
 class Replay:
     base: dict
     work: Path
     overlay: dict = field(default_factory=dict)
     exposed: dict = field(default_factory=lambda: defaultdict(set))
+    exposed_text: set = field(default_factory=set)
     invalid: bool = False
 
     @property
     def files(self):
         return self.base | self.overlay
+
+    def classify(self, witnesses, reason):
+        unseen = [(path, line) for path, line in witnesses if line not in self.exposed[path]]
+        if not unseen:
+            return Event("shown" if witnesses else reason)
+        files = self.files
+        witness_texts = {files[path].splitlines()[line - 1].strip() for path, line in unseen}
+        witness_texts.discard("")
+        return Event("opening", not witness_texts.issubset(self.exposed_text))
 
     def apply(self, call):
         if call.error:
@@ -215,6 +231,9 @@ class Replay:
         elif call.name == "Read" or (call.name == "Grep" and call.args.get("output_mode") == "content"):
             files = self.files
             for path, number, text in exposed_lines(call, self.work, files):
+                trimmed = text.strip()
+                if trimmed:
+                    self.exposed_text.add(trimmed)
                 lines = files[path].splitlines() if path in files else ()
                 if 0 < number <= len(lines) and lines[number - 1] == text:
                     self.exposed[path].add(number)
@@ -381,19 +400,18 @@ def replay_session(calls, work, base, failure, receipt=None):
                     # A preceding completed edit proves an event, but overlapping edits leave
                     # the exact source surface at launch uncertain.
                     if edits_at_request:
-                        events.append("overlapping_edit")
+                        events.append(Event("overlapping_edit"))
                 elif replay.invalid:
-                    events.append("edit_unreplayable")
+                    events.append(Event("edit_unreplayable"))
                 else:
                     witnesses, reason = failure(call, evidence, replay)
-                    events.append("opening" if any(line not in replay.exposed[path] for path, line in witnesses)
-                                  else "shown" if witnesses else reason)
+                    events.append(replay.classify(witnesses, reason))
             except EvidenceError as error:
                 if edits_at_request:
-                    events.append(str(error))
+                    events.append(Event(str(error)))
             except (OSError, UnicodeError, ElementTree.ParseError, KeyError, IndexError):
                 if edits_at_request:
-                    events.append("evidence_unavailable")
+                    events.append(Event("evidence_unavailable"))
         else:
             replay.apply(call)
             if call.name in EDITS and not call.error:
@@ -449,21 +467,27 @@ def tally(agent_cost, snapshots, gecko_snapshots, dotnet, audit):
 
             events = replay_session(calls, folder / "work", base, failure, receipt)
             group["events"] += len(events)
-            counts = Counter(events)
+            counts = Counter(event.reason for event in events)
+            text_unseen = sum(event.text_unseen for event in events)
             group["linked"] += counts["opening"] + counts["shown"]
             group["unseen"] += counts["opening"]
             group["opening_sessions"] += bool(counts["opening"])
+            group["text_unseen"] += text_unseen
+            group["text_opening_sessions"] += bool(text_unseen)
             reasons.update(counts)
             if not (counts["opening"] or counts["shown"]):
-                negatives.append((series, folder.name, events))
+                negatives.append((series, folder.name, [event.reason for event in events]))
     if audit:
         # The numbered selection stays in the worker's private terminal. The report aggregates it.
         for index, (series, label, events) in enumerate(random.Random(AUDIT_SEED).sample(negatives, 20), 1):
             print(f"audit {index:02} {series} {label} {','.join(events) or 'no_event'}", file=sys.stderr)
     rows = [dict(repository=repo, task=task, runner=runner, **counts)
             for (repo, task, runner), counts in sorted(groups.items())]
-    totals = sum(groups.values(), Counter())
-    totals.update({"opening_tasks": len({(row["repository"], row["task"]) for row in rows if row["opening_sessions"]})})
+    totals = Counter()
+    for group in groups.values():
+        totals.update(group)
+    for count in ("opening", "text_opening"):
+        totals[f"{count}_tasks"] = len({(row["repository"], row["task"]) for row in rows if row[f"{count}_sessions"]})
     return {"census": dict(scanned), "totals": dict(totals), "groups": rows, "event_reasons": dict(reasons),
             "eligible_negative_sessions": len(negatives)}
 

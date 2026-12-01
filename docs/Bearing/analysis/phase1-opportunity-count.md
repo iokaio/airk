@@ -1,50 +1,52 @@
 # Bearing Phase 1 opportunity count
 
 **Pass, 1 December 2026.** At least one failing run had a verified link
-with an unseen witness in **22 of 111 control sessions (19.8%)**, across
-**seven tasks**. The gate requires at least 10% across five tasks. The
-counter found 29 opening events in 80 failing runs after an edit.
+with an unseen witness in **22 of 111 control sessions (19.8%)** under
+the line rule and **21 of 111 (18.9%)** under the stricter text rule.
+Both counts span the same **seven tasks** and clear the gate of at least
+10% across five tasks. Of 80 failing runs after an edit, 29 qualified as
+openings under the line rule and 27 under the text rule.
 [Revised plan](../revised-impl-plan.md#4-phases)
 
 ## Control arm
 
-A run counts once in each applicable column. An opening session has at least
-one run with a linked witness the actor had yet to see. Task slots are scoped
-to their repository.
+A run counts once in each applicable column. Under each rule, an opening
+session has at least one run with a linked witness the actor had yet to see.
+Task slots are scoped to their repository.
 
-| Repository | Task | Runner | Sessions | Events | Events with a link | Events with an unseen link | Opening sessions |
-| --- | --- | --- | ---: | ---: | ---: | ---: | ---: |
-| ServiceWire | E1 | dotnet-test | 3 | 0 | 0 | 0 | 0 |
-| ServiceWire | E2 | dotnet-test | 3 | 0 | 0 | 0 | 0 |
-| ServiceWire | E3 | dotnet-test | 3 | 0 | 0 | 0 | 0 |
-| ServiceWire | E4 | dotnet-test | 3 | 0 | 0 | 0 | 0 |
-| ServiceWire | E5 | dotnet-test | 3 | 0 | 0 | 0 | 0 |
-| ServiceWire | E8 | dotnet-test | 3 | 0 | 0 | 0 | 0 |
-| ServiceWire | G1 | dotnet-test | 6 | 0 | 0 | 0 | 0 |
-| ServiceWire | G2 | dotnet-test | 3 | 0 | 0 | 0 | 0 |
-| ServiceWire | G3 | dotnet-test | 6 | 3 | 3 | 3 | 3 |
-| askthefiles | E1 | dotnet-test | 3 | 4 | 0 | 0 | 0 |
-| askthefiles | E2 | dotnet-test | 3 | 3 | 0 | 0 | 0 |
-| askthefiles | E3 | dotnet-test | 3 | 6 | 5 | 5 | 3 |
-| askthefiles | E4 | dotnet-test | 3 | 6 | 2 | 2 | 2 |
-| askthefiles | E5 | dotnet-test | 3 | 0 | 0 | 0 | 0 |
-| askthefiles | E8 | dotnet-test | 3 | 5 | 0 | 0 | 0 |
-| askthefiles | G1 | dotnet-test | 3 | 3 | 0 | 0 | 0 |
-| askthefiles | G2 | dotnet-test | 3 | 3 | 0 | 0 | 0 |
-| askthefiles | G3 | dotnet-test | 3 | 4 | 0 | 0 | 0 |
-| askthefiles | G4 | dotnet-test | 3 | 8 | 2 | 2 | 2 |
-| munarium | E1 | pytest | 3 | 0 | 0 | 0 | 0 |
-| munarium | E2 | dotnet-test | 3 | 1 | 0 | 0 | 0 |
-| munarium | E3 | pytest | 3 | 0 | 0 | 0 | 0 |
-| munarium | E4 | cargo-test | 3 | 0 | 0 | 0 | 0 |
-| munarium | E5 | pytest | 3 | 0 | 0 | 0 | 0 |
-| munarium | E8 | pytest | 3 | 0 | 0 | 0 | 0 |
-| munarium | G1 | pytest | 6 | 14 | 10 | 10 | 6 |
-| munarium | G2 | pytest | 6 | 9 | 0 | 0 | 0 |
-| munarium | G3 | dotnet-test | 6 | 2 | 1 | 1 | 1 |
-| munarium | G4 | cargo-test | 6 | 1 | 0 | 0 | 0 |
-| munarium | G5 | pytest | 6 | 8 | 6 | 6 | 5 |
-| **Total** | | | **111** | **80** | **29** | **29** | **22** |
+| Repository | Task | Runner | Sessions | Events | Linked events | Unseen events by line | Unseen events by text | Opening sessions by line | Opening sessions by text |
+| --- | --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| ServiceWire | E1 | dotnet-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ServiceWire | E2 | dotnet-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ServiceWire | E3 | dotnet-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ServiceWire | E4 | dotnet-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ServiceWire | E5 | dotnet-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ServiceWire | E8 | dotnet-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ServiceWire | G1 | dotnet-test | 6 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ServiceWire | G2 | dotnet-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| ServiceWire | G3 | dotnet-test | 6 | 3 | 3 | 3 | 3 | 3 | 3 |
+| askthefiles | E1 | dotnet-test | 3 | 4 | 0 | 0 | 0 | 0 | 0 |
+| askthefiles | E2 | dotnet-test | 3 | 3 | 0 | 0 | 0 | 0 | 0 |
+| askthefiles | E3 | dotnet-test | 3 | 6 | 5 | 5 | 3 | 3 | 2 |
+| askthefiles | E4 | dotnet-test | 3 | 6 | 2 | 2 | 2 | 2 | 2 |
+| askthefiles | E5 | dotnet-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| askthefiles | E8 | dotnet-test | 3 | 5 | 0 | 0 | 0 | 0 | 0 |
+| askthefiles | G1 | dotnet-test | 3 | 3 | 0 | 0 | 0 | 0 | 0 |
+| askthefiles | G2 | dotnet-test | 3 | 3 | 0 | 0 | 0 | 0 | 0 |
+| askthefiles | G3 | dotnet-test | 3 | 4 | 0 | 0 | 0 | 0 | 0 |
+| askthefiles | G4 | dotnet-test | 3 | 8 | 2 | 2 | 2 | 2 | 2 |
+| munarium | E1 | pytest | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| munarium | E2 | dotnet-test | 3 | 1 | 0 | 0 | 0 | 0 | 0 |
+| munarium | E3 | pytest | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| munarium | E4 | cargo-test | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| munarium | E5 | pytest | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| munarium | E8 | pytest | 3 | 0 | 0 | 0 | 0 | 0 | 0 |
+| munarium | G1 | pytest | 6 | 14 | 10 | 10 | 10 | 6 | 6 |
+| munarium | G2 | pytest | 6 | 9 | 0 | 0 | 0 | 0 | 0 |
+| munarium | G3 | dotnet-test | 6 | 2 | 1 | 1 | 1 | 1 | 1 |
+| munarium | G4 | cargo-test | 6 | 1 | 0 | 0 | 0 | 0 | 0 |
+| munarium | G5 | pytest | 6 | 8 | 6 | 6 | 6 | 5 | 5 |
+| **Total** | | | **111** | **80** | **29** | **29** | **27** | **22** | **21** |
 
 ## Method
 
@@ -65,19 +67,20 @@ to their repository.
   the definition and Python's AST resolved supported direct references,
   such as an imported function, a method on a known receiver, or a helper
   in the same test module. A linked declaration had a net change at launch.
-- Checked the witness line against Read or content Grep results returned
-  before the failure response. The line could move with earlier edits.
-  Only actual returned source lines counted as shown.
+- Checked the witness against successful Read and content Grep results
+  returned before the failure response. The line rule matched file and
+  line and tracked the line across edits. The stricter text rule also
+  matched a complete nonblank witness line at any returned location,
+  ignoring leading and trailing whitespace.
   [Counter and replay instructions](../../../scripts/bearing-study/README.md#count-retained-failure-links)
 
 Of the 51 events without a verified link, 27 had a mapped failure with no
 resolved reference to a changed declaration, 23 supplied no supported
-failed-test ID and one lacked a retained verifier log. The last was the
-only Cargo event. The counter has no Rust reference binder.
+failed-test ID and one could not be assessed because of a receipt mismatch.
 
-A second exposure check searched earlier Read and content Grep results for
-the complete witness text at any line number. All 29 openings kept at
-least one witness absent from those earlier results.
+The text rule excludes two of the 29 line-rule openings, both in one
+session. Every linked witness in each run had already been returned as
+complete text.
 
 ## Hand audit of negatives
 
@@ -99,6 +102,11 @@ sample checked 20 distinct sessions and included four failing runs, so
 it gives limited evidence about missed links among runs with failures.
 
 ## Limits
+
+For the only Cargo failure event, the counter looked in verifier folder
+`1`, which had no receipt or log. The matching failure receipt and log
+were in folder `2`. The event remains `evidence_unavailable` in the tally.
+The counter has no Rust reference binder.
 
 The mapping can be wrong if a runner emits a custom display name that
 collides with a source name, or if generated code or build configuration
