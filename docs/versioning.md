@@ -1,7 +1,7 @@
 # Versioning from local installation to publication
 
-**Current source candidate: 1.8.210.** Native and extension manifests and
-lockfiles agree. The [1.8.210 record](releases/release-1.8.210.md) identifies the
+**Current source candidate: 1.8.211.** Native and extension manifests and
+lockfiles agree. The [1.8.211 record](releases/release-1.8.211.md) identifies the
 source version for the [Bearing installed journey](Bearing/installed-journey.md)
 and [actor comparison](Bearing/actor-study-design.md).
 Version 1.9.0 is reserved for final delivery after its applicable gates pass.
@@ -9,13 +9,13 @@ Version 1.9.0 is reserved for final delivery after its applicable gates pass.
 Use one numeric `major.minor.patch` version for the Rust workspace, every local
 AIRK crate in `Cargo.lock`, `packages/vscode/package.json` and both root package
 entries in `packages/vscode/package-lock.json`. Compiled images, runtime metadata,
-native packages and VSIX must match that source version. The 1.8.210
+native packages and VSIX must match that source version. The 1.8.211
 increment has already been applied for this milestone; do not repeat it for the
 same candidate or rewrite an earlier binary, package or receipt to match it.
 A later changed installable candidate needs its own reviewed unused version.
 
 ```console
-python scripts/release-version.py check --expected 1.8.210
+python scripts/release-version.py check --expected 1.8.211
 ```
 
 After a version or interface change, regenerate native Help, the native-emitted
