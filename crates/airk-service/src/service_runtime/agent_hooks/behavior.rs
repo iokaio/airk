@@ -2,6 +2,7 @@
 //! Bearing A18. Report literal Rust mode selectors and branch locations from a
 //! fingerprinted read. Definitions and observed Compose inputs can add evidence.
 //! The hook does not claim an effective runtime value from a source default.
+//! A selector needs live Rust and a resolved environment read and error case.
 
 pub(super) mod syntax;
 #[cfg(test)]

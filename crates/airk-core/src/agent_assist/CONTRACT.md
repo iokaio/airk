@@ -882,9 +882,11 @@ branch and error locations. The owner is
   follow an immutable local binding or an injected lookup with a unique
   same-file wrapper passing through its argument to the standard environment
   reader. Unverified helpers and conditionally available Rust items supply
-  nothing. A single completed Rust read must include a matching selector-header
-  fingerprint. Ambiguous selectors, changed evidence and exhausted bounds
-  give no fact.
+  nothing. A possible local or imported binding for `std` defeats the standard
+  environment claim. A possible binding for `Err` defeats an error site spelled
+  with that name. A single completed Rust read must include a matching
+  selector-header fingerprint. Ambiguous selectors, changed evidence and
+  exhausted bounds give no fact.
 - **Resolution.** A named value binds to its accepted branch. An unnamed
   value retains the branch alternatives. A source default applies if the
   selector receives no value. A Compose setting in an unbound service

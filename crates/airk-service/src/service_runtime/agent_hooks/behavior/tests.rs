@@ -507,6 +507,118 @@ fn behavior_cfg_and_test_only_selectors_cannot_supply_a_fact() {
 }
 
 #[test]
+fn behavior_cfg_macro_branch_has_no_active_selector() {
+    let tree = tempfile::tempdir().unwrap();
+    let fixture = r#"fn display() -> Result<Display, Error> {
+    if cfg!(any()) {
+        match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
+            "compact" => Ok(Display::Compact),
+            "wide" => Ok(Display::Expanded),
+            other => Err(other.to_owned()),
+        }
+    } else {
+        Ok(Display::Compact)
+    }
+}
+"#;
+    assert!(
+        explain(
+            tree.path(),
+            fixture,
+            &scope("What happens with DISPLAY_MODE=wide?"),
+            (1, 11),
+            IndexEvidence::empty(),
+            &ReadLines::new(),
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn behavior_nested_std_import_is_an_ambiguous_selector() {
+    let tree = tempfile::tempdir().unwrap();
+    let fixture = r#"use crate::shim::{std};
+
+fn display() -> Result<Display, Error> {
+    match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
+        "compact" => Ok(Display::Compact),
+        "wide" => Ok(Display::Expanded),
+        other => Err(other.to_owned()),
+    }
+}
+"#;
+    assert!(
+        explain(
+            tree.path(),
+            fixture,
+            &scope("What happens with DISPLAY_MODE=wide?"),
+            (1, 9),
+            IndexEvidence::empty(),
+            &ReadLines::new(),
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn behavior_raw_identifier_can_shadow_std() {
+    let tree = tempfile::tempdir().unwrap();
+    let fixture = r#"mod r#std {
+    pub mod env {
+        pub fn var(_: &str) -> Result<String, ()> { Ok("compact".into()) }
+    }
+}
+
+fn display() -> Result<Display, Error> {
+    match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
+        "compact" => Ok(Display::Compact),
+        "wide" => Ok(Display::Expanded),
+        other => Err(other.to_owned()),
+    }
+}
+"#;
+    assert!(
+        explain(
+            tree.path(),
+            fixture,
+            &scope("What happens with DISPLAY_MODE=wide?"),
+            (7, 13),
+            IndexEvidence::empty(),
+            &ReadLines::new(),
+        )
+        .is_none()
+    );
+}
+
+#[test]
+fn behavior_rebound_error_constructor_has_no_verified_error_branch() {
+    let tree = tempfile::tempdir().unwrap();
+    let request = scope("What happens with DISPLAY_MODE=wide?");
+    let rebound = format!("use crate::shim::{{success as r#Err}};\n{MATCH}");
+    assert!(
+        explain(
+            tree.path(),
+            &rebound,
+            &request,
+            (4, 4),
+            IndexEvidence::empty(),
+            &ReadLines::new(),
+        )
+        .is_none()
+    );
+    let addition = explain(
+        tree.path(),
+        MATCH,
+        &request,
+        (3, 3),
+        IndexEvidence::empty(),
+        &ReadLines::new(),
+    )
+    .unwrap();
+    assert!(addition.contains("Unknown value => error at src/modes.rs:6."));
+}
+
+#[test]
 fn behavior_nominated_definition_must_be_current_unique_and_guarded() {
     let tree = tempfile::tempdir().unwrap();
     let request = scope("How does the display work with the expanded profile?");

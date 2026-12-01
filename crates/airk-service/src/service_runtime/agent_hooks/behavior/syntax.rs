@@ -562,6 +562,7 @@ struct Rust<'a, 'b, 't> {
     tokens: Vec<Token<'a>>,
     scan: &'b ScanBudget<'t>,
     std_shadowed: bool,
+    err_shadowed: bool,
 }
 
 impl<'a> Rust<'a, '_, '_> {
@@ -876,7 +877,7 @@ impl<'a> Rust<'a, '_, '_> {
         }
         let name = self.word(start)?;
         let open = match name {
-            "Err" if self.is(start + 1, "(") => start + 1,
+            "Err" if !self.err_shadowed && self.is(start + 1, "(") => start + 1,
             "bail" | "panic" | "unreachable"
                 if self.is(start + 1, "!") && self.is(start + 2, "(") =>
             {
@@ -1009,6 +1010,7 @@ fn parsed<'a, 'b, 't>(text: &'a str, scan: &'b ScanBudget<'t>) -> Option<Rust<'a
         tokens,
         scan,
         std_shadowed: name_shadowed(text, "std", scan)?,
+        err_shadowed: name_shadowed(text, "Err", scan)?,
     })
 }
 
