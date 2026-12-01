@@ -204,9 +204,9 @@ fn xml_refuses_unpaired_ambiguous_or_unbounded_data() {
 }
 
 #[test]
-fn markdown_prose_filters_code_and_keeps_exact_default_spans() {
+fn markdown_and_prose_views_filter_html_code_without_changing_html_spans() {
     let source = "before <code>literal</code> after\n<pre>\n<code>nested</code>\n</pre>\nfinal";
-    let defaults = [
+    let html = [
         LiveSpan {
             line: 1,
             text: "before ",
@@ -244,25 +244,26 @@ fn markdown_prose_filters_code_and_keeps_exact_default_spans() {
     ];
     let flag = AtomicBool::new(false);
     let budget = ScanBudget::new(StopToken::new(&flag, None), LIMITS);
+    // Both Markdown views mask HTML code. The HTML-specific view still reads its contents.
     assert_eq!(
         live_spans(source.as_bytes(), 1..=5, TextFormat::Markdown, &budget).unwrap(),
-        defaults
+        filtered
     );
     assert_eq!(
         live_spans(source.as_bytes(), 1..=5, TextFormat::MarkdownProse, &budget).unwrap(),
         filtered
     );
-    let old = scan(source, TextFormat::Markdown).unwrap();
-    assert_eq!(old.live, defaults);
+    let markdown = scan(source, TextFormat::Markdown).unwrap();
+    assert_eq!(markdown.live, filtered);
     assert!(
-        old.operands.is_empty()
-            && old.values.is_empty()
-            && old.folded.is_empty()
-            && old.elements.is_empty()
-            && old.markup.is_empty()
-            && !old.markup_comments
+        markdown.operands.is_empty()
+            && markdown.values.is_empty()
+            && markdown.folded.is_empty()
+            && markdown.elements.is_empty()
+            && markdown.markup.is_empty()
+            && !markdown.markup_comments
     );
-    assert_eq!(scan(source, TextFormat::Html).unwrap().live, defaults);
+    assert_eq!(scan(source, TextFormat::Html).unwrap().live, html);
 
     let mapping = "gate:\n  status: 'ready' # untouched\n";
     let data = [DataValueSpan {
@@ -274,6 +275,107 @@ fn markdown_prose_filters_code_and_keeps_exact_default_spans() {
     assert_eq!(
         scan(mapping, TextFormat::YamlSequences).unwrap().values,
         data
+    );
+}
+
+fn assert_markdown_element_inert(tag: &str) {
+    for format in [TextFormat::Markdown, TextFormat::MarkdownProse] {
+        for body in [
+            "# Hidden heading",
+            "```bash\nhidden command\n```",
+            "Hidden `operand`",
+        ] {
+            let source = format!("<{tag}>\n{body}\n</{tag}>");
+            let spans = scan(&source, format).unwrap();
+            assert!(
+                spans.live.is_empty() && spans.operands.is_empty(),
+                "{source}"
+            );
+
+            let cancelled = AtomicBool::new(false);
+            let budget = ScanBudget::new(StopToken::new(&cancelled, None), LIMITS);
+            assert!(
+                statement_lines(source.as_bytes(), format, &budget)
+                    .unwrap()
+                    .is_empty(),
+                "{source}"
+            );
+        }
+    }
+}
+
+macro_rules! inert_markdown_element_tests {
+    ($($tag:ident),+ $(,)?) => {
+        $(
+            #[test]
+            fn $tag() {
+                assert_markdown_element_inert(stringify!($tag));
+            }
+        )+
+    };
+}
+
+inert_markdown_element_tests!(
+    pre, code, script, style, textarea, del, s, strike, blockquote
+);
+
+#[test]
+fn markdown_details_keep_visible_summary_and_fence() {
+    let source = concat!(
+        "<details>\n<summary>Setup</summary>\n\n",
+        "# Install\n\n```bash\nrun setup\n```\n\n</details>\n",
+    );
+    for format in [TextFormat::Markdown, TextFormat::MarkdownProse] {
+        let spans = scan(source, format).unwrap();
+        assert_eq!(
+            spans.live,
+            [
+                LiveSpan {
+                    line: 2,
+                    text: "Setup"
+                },
+                LiveSpan {
+                    line: 4,
+                    text: "# Install"
+                },
+            ]
+        );
+        assert_eq!(
+            spans.operands,
+            [OperandSpan {
+                line: 7,
+                text: "run setup\n",
+                kind: OperandKind::Fence(FenceLanguage::Bash),
+            }]
+        );
+    }
+}
+
+#[test]
+fn markdown_inert_markup_still_requires_supported_balanced_tags() {
+    for format in [TextFormat::Markdown, TextFormat::MarkdownProse] {
+        for source in [
+            "<pre>\n<span>\n</pre>",
+            "<blockquote>\n<!unknown>\n</blockquote>",
+            "<textarea>\n# Heading",
+            "<details>\n<summary>Title\n</details>",
+        ] {
+            assert!(
+                matches!(scan(source, format), Err(TextError::Unsupported)),
+                "{source}"
+            );
+        }
+    }
+}
+
+#[test]
+fn strict_markdown_projection_blanks_inert_elements_at_their_original_lines() {
+    let source = "# Real heading\n<blockquote>\n# Quoted heading\nQuoted `operand`\n</blockquote>\nRead `live`.";
+    let cancelled = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&cancelled, None), LIMITS);
+    assert_eq!(
+        strict_markdown_statements(source, &budget).unwrap(),
+        ["# Real heading", "", "", "", "", "Read `live`."]
     );
 }
 

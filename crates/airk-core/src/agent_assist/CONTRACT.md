@@ -3124,9 +3124,9 @@ inline code, Rust literals, C# string fragments outside interpolation holes,
 and supported YAML, TOML and JSON values with structural paths as typed
 operands separate from prose and code.
 Additional opt-in views support bounded YAML block sequences, literal XML
-attributes bound to element paths, Markdown prose without HTML code blocks,
-leading generated-header metadata used only to exclude a file, and physical
-statements with source and view offsets for inline operands and explicit
+attributes bound to element paths, leading generated-header metadata used
+only to exclude a file, and physical statements with source and view offsets
+for inline operands and explicit
 gaps where comments or other stripped content break adjacency. The strict
 Markdown projection preserves verified inline code delimiters and physical
 line numbering, and refuses the document on a hidden gap in a live statement.
@@ -3135,8 +3135,13 @@ operands, with at most 24 attributes per tag. SVG title and description tags
 remain available as markup, with their contents excluded from captured live
 text.
 The Markdown reader excludes leading YAML or TOML front matter, fenced and
-indented code, inline code and HTML comments. A fence closes with the same
-character, at least the opener's length and only whitespace following it.
+indented code, inline code and HTML comments. In all Markdown views, the
+contents of `<pre>`, `<code>`, `<script>`, `<style>`, `<textarea>`, `<del>`,
+`<s>`, `<strike>` and `<blockquote>` supply no live spans, operands or
+statements. Visible `<details>` and `<summary>` keep their ordinary Markdown
+semantics. The HTML and SVG views retain their own visibility rules.
+A fence closes with the same character, at least the opener's length and
+only whitespace following it.
 Inline code closes with a backtick run of exactly the opener's length.
 The source reader excludes Rust and C-family comments, doc comments and
 supported quoted, raw and verbatim literals. The markup reader excludes

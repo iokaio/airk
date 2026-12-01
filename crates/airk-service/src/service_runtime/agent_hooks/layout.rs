@@ -263,3 +263,38 @@ pub(super) fn collect(
     }
     Some(found)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::service_runtime::agent_hooks::budget::{ScanLimits, StopToken};
+    use std::sync::atomic::AtomicBool;
+
+    #[test]
+    fn live_lines_blank_inert_markup_and_keep_visible_content_in_place() {
+        let source = "# Real\n<del>\n# Retired\nRead `old`.\n</del>\n<details>\nRead `new`.\n</details>";
+        let cancelled = AtomicBool::new(false);
+        let budget = ScanBudget::new(
+            StopToken::new(&cancelled, None),
+            ScanLimits {
+                matches: 1000,
+                bytes: 4096,
+            },
+        );
+
+        let lines = live_lines(source, &budget).unwrap();
+        assert_eq!(
+            lines,
+            [
+                "# Real",
+                "     ",
+                "         ",
+                "           ",
+                "      ",
+                "         ",
+                "Read `new`.",
+                "          ",
+            ]
+        );
+    }
+}

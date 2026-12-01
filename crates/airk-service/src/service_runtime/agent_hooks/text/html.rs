@@ -12,11 +12,21 @@ const VOID: &[&[u8]] = &[
     b"source", b"track", b"wbr",
 ];
 
+const MARKDOWN_INERT: &[&[u8]] = &[
+    b"pre",
+    b"code",
+    b"textarea",
+    b"del",
+    b"s",
+    b"strike",
+    b"blockquote",
+];
+
 #[derive(Default)]
 pub(super) struct Markup<'s> {
     stack: Vec<Element<'s>>,
     xml: bool,
-    prose_only: bool,
+    markdown: bool,
 }
 
 struct Element<'s> {
@@ -32,12 +42,15 @@ impl<'s> Markup<'s> {
         Self {
             stack: Vec::new(),
             xml,
-            prose_only: false,
+            markdown: false,
         }
     }
 
-    pub(super) fn for_markdown(prose_only: bool) -> Self {
-        Self { prose_only, ..Self::default() }
+    pub(super) fn for_markdown() -> Self {
+        Self {
+            markdown: true,
+            ..Self::default()
+        }
     }
 
     pub(super) fn hidden(&self) -> bool {
@@ -119,7 +132,7 @@ impl<'s> Markup<'s> {
         let hidden = tag.hidden
             || inherited_hidden
             || raw
-            || (self.prose_only && !xml && name_in(tag.name, &[b"pre", b"code"]))
+            || (self.markdown && !xml && name_in(tag.name, MARKDOWN_INERT))
             || name_in(tag.name, &[b"template", b"noscript", b"head"]);
         let (depth, empty) = if tag.closing {
             let parent = self.stack.pop().ok_or(TextError::Unsupported)?;

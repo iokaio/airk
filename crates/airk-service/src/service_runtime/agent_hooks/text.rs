@@ -345,10 +345,9 @@ fn scan_reader<'s, 'b, 'a>(
     reader.capture_markup = matches!(view, View::Markup);
     reader.statements = matches!(view, View::Statements).then(statement::Capture::default);
     match format {
-        TextFormat::Markdown => reader.markdown(None, false)?,
-        TextFormat::MarkdownProse => reader.markdown(None, true)?,
-        TextFormat::YamlFrontMatter => reader.markdown(Some("---"), false)?,
-        TextFormat::TomlFrontMatter => reader.markdown(Some("+++"), false)?,
+        TextFormat::Markdown | TextFormat::MarkdownProse => reader.markdown(None)?,
+        TextFormat::YamlFrontMatter => reader.markdown(Some("---"))?,
+        TextFormat::TomlFrontMatter => reader.markdown(Some("+++"))?,
         TextFormat::Rust => reader.source(true)?,
         TextFormat::CFamily => reader.source(false)?,
         TextFormat::CSharp if reader.range.is_none() => reader.csharp()?,
@@ -607,9 +606,9 @@ impl<'s, 'b, 'a> Reader<'s, 'b, 'a> {
         Err(TextError::Unsupported)
     }
 
-    fn markdown(&mut self, front_matter: Option<&str>, prose_only: bool) -> Result<()> {
+    fn markdown(&mut self, front_matter: Option<&str>) -> Result<()> {
         self.front_matter(front_matter)?;
-        let mut markup = html::Markup::for_markdown(prose_only);
+        let mut markup = html::Markup::for_markdown();
         let mut fence = None;
         let mut inline = None;
         let mut quoted = false;
