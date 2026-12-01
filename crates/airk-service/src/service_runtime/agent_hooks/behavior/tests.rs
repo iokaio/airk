@@ -667,6 +667,34 @@ fn behavior_review_probes_cannot_claim_a_live_selector_or_error() {
 }
 
 #[test]
+fn behavior_cannot_claim_an_error_when_a_match_arm_binds_err() {
+    let tree = tempfile::tempdir().unwrap();
+    let source = r#"fn display() -> Result<Display, Error> {
+    let fake = |_: String| Ok(Display::Compact);
+    match Some(fake) {
+        None => if true { Ok(Display::Compact) } else { Ok(Display::Compact) }
+        Some(Err @ _) => match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
+            "compact" => Ok(Display::Compact),
+            "wide" => Ok(Display::Expanded),
+            other => Err(other.to_owned()),
+        },
+    }
+}
+"#;
+    assert!(
+        explain(
+            tree.path(),
+            source,
+            &scope("What happens with DISPLAY_MODE=wide?"),
+            (1, 11),
+            IndexEvidence::empty(),
+            &ReadLines::new(),
+        )
+        .is_none()
+    );
+}
+
+#[test]
 fn behavior_nominated_definition_must_be_current_unique_and_guarded() {
     let tree = tempfile::tempdir().unwrap();
     let request = scope("How does the display work with the expanded profile?");

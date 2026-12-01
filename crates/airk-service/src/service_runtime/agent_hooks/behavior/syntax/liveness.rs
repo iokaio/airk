@@ -174,8 +174,9 @@ fn prefix_binds(
     Some(false)
 }
 
-/// Find the pattern before an arm arrow. Ignore its guard and stop before
-/// the previous arm's comma or its directly braced body.
+/// Find the pattern before an arm arrow. Skip the guard when the left
+/// boundary is clear. A block near an ambiguous boundary widens the check
+/// to the entire containing scope before the arrow.
 fn arm_binds(
     tokens: &[Token<'_>],
     arrow: usize,
@@ -193,12 +194,17 @@ fn arm_binds(
         if token.kind == Kind::Punct {
             match token.text {
                 "," | "=>" | ";" => break,
-                ")" | "]" | "}" => {
+                "}" => {
                     let group = token.close;
-                    if token.text == "}" && group > limit && at(tokens, group - 1, "=>") {
+                    if group > limit && at(tokens, group - 1, "=>") {
                         break;
                     }
-                    begin = group;
+                    // A brace can end a comma-less arm or belong to this pattern or guard.
+                    // An earlier arm's if must never shorten the search for this binding.
+                    return contains_name(tokens.get(limit..arrow)?, name, scan);
+                }
+                ")" | "]" => {
+                    begin = token.close;
                     continue;
                 }
                 _ => {}
@@ -435,6 +441,27 @@ mod tests {
             assert_eq!(
                 name_shadowed(source, "Err", &budget(&flag)),
                 Some(false),
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn match_bindings_survive_preceding_block_arms_without_commas() {
+        let flag = AtomicBool::new(false);
+        for body in [
+            "if enabled { fallback() } else { default() }",
+            "if let Some(value) = fallback() { value } else { default() }",
+            "match fallback() { Some(value) => value, None => default() }",
+            "loop { break default() }",
+            "unsafe { default() }",
+        ] {
+            let source = format!(
+                "fn f() {{ match callback {{ None => {body}\n Some(Err @ _) if ready() => Err(value) }} }}"
+            );
+            assert_eq!(
+                name_shadowed(&source, "Err", &budget(&flag)),
+                Some(true),
                 "{source}"
             );
         }
