@@ -476,3 +476,64 @@ fn a_reply_at_the_kernel_text_cap_is_a_full_page() {
     let few = reply(vec![result(FLEET, FileRole::Test)]);
     assert_eq!(test_files_at_cap(&[json(&few)], 16), Some(vec![FLEET.to_owned()]));
 }
+
+#[test]
+fn raw_identifier_test_names_match_the_stated_combination() {
+    let plan = "# Login plan\n\n| OS | Store |\n|---|---|\n| linux | postgres |\n| windows | memory |\n\nLogin must work for every supported deployment.\n";
+    let source = "#[test]\nfn r#linux_postgres() {}\n";
+    let text = delivered(
+        &[("docs/plan.md", plan), ("tests/login_tests.rs", source)],
+        "docs/plan.md",
+        &["tests/login_tests.rs"],
+    )
+    .unwrap();
+    let row = text.lines().find(|line| line.contains("linux")).unwrap();
+    assert!(
+        row.contains("tests named for both at `tests/login_tests.rs:2`"),
+        "{text}"
+    );
+}
+
+#[test]
+fn unknown_and_shadowed_test_attributes_refuse_the_inventory() {
+    for source in [
+        "#[my_noop::test]\nfn linux_postgres() {}\n",
+        "use my_noop::test;\n#[test]\nfn linux_postgres() {}\n",
+        "use my_noop as tokio;\n#[tokio::test]\nasync fn linux_postgres() {}\n",
+        "use my_noop::*;\n#[test]\nfn linux_postgres() {}\n",
+    ] {
+        assert!(
+            delivered(&[(PLAN, PLAN_TEXT), (FLEET, source)], PLAN, &[FLEET]).is_none(),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn path_qualified_cfg_declines_the_inventory() {
+    let plan = "# Login plan\n\n| OS | Store |\n|---|---|\n| linux | postgres |\n| windows | memory |\n\nLogin must work for every supported deployment.\n";
+    let live = "#[test]\nfn linux_postgres() {}\n";
+    let inventory = |source: &str| {
+        delivered(
+            &[("docs/plan.md", plan), ("tests/login_tests.rs", source)],
+            "docs/plan.md",
+            &["tests/login_tests.rs"],
+        )
+    };
+    assert!(inventory(live).unwrap().contains("tests named for both"));
+    for attr in [
+        "#[core::prelude::v1::cfg(any())]",
+        "#![core::prelude::v1::cfg(any())]",
+        "#[core::prelude::v1::cfg_attr(unix, cfg(any()))]",
+    ] {
+        assert!(inventory(&format!("{attr}\n{live}")).is_none(), "{attr}");
+    }
+}
+
+#[test]
+fn path_qualified_ignore_and_cfg_attr_refuse_the_inventory() {
+    let test = "#[core::prelude::v1::ignore]\n#[test]\nfn linux_postgres() {}\n";
+    assert!(delivered(&[(PLAN, PLAN_TEXT), (FLEET, test)], PLAN, &[FLEET]).is_none());
+    let generated = "#[core::prelude::v1::cfg_attr(all(), test)]\nfn linux_postgres() {}\n";
+    assert!(delivered(&[(PLAN, PLAN_TEXT), (FLEET, generated)], PLAN, &[FLEET]).is_none());
+}

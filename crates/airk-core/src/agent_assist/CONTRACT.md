@@ -2344,11 +2344,17 @@ Each distinct value is searched once in the index (at most 6 text searches of
 proof covers the issued limit. Any failed, not-indexed, dropped, size- or time-limited search, or
 one that returns its full limit, refuses the fact, so an incomplete inventory is
 never reported as complete. At most 8 Rust test files from the results are read
-through the same evidence reader. A `#[test]` or `#[<path>::test]` function
-counts for a value only when its name contains the value's words in order;
-only A68 live Rust spans supply tokens. A test under any `cfg` or `ignore` attribute, or a file carrying a
-`cfg` other than `cfg(test)`, refuses the whole fact: whether those run is not
-established. File names are never evidence. Every cited file is reverified
+through the same evidence reader. A `#[test]`, `#[tokio::test]` or
+`#[async_std::test]` function counts for a value only when its name contains
+the value's words in order. A different qualified test attribute or a local
+binding that could change test attribute resolution refuses the inventory.
+The bounded Rust lexer supplies declaration tokens and keeps literals and
+macro bodies out of the inventory. Raw identifiers use their name without
+the prefix. A test under an `ignore` attribute, or a file with any conditional
+range in the shared Rust reader, refuses the whole fact. Only the literal
+outer `#[cfg(test)]` on an inline module wrapper is exempt. Qualified
+conditional attributes stay in the shared ranges. A qualified `ignore`
+attribute also refuses the inventory. File names are never evidence. Every cited file is reverified
 before admission, after all scanning, and the slot must still be the one opened
 by the request.
 

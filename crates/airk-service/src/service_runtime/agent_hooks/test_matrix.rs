@@ -17,7 +17,7 @@
 
 use super::{
     Context, HookReason, HookReply, admit_after_read,
-    behavior::syntax::{Kind, lex},
+    behavior::syntax::{Kind, Token, declaration_conditional_ranges, lex_rust_declarations},
     budget::{Resolution, ScanBudget, ScanLimits},
     evidence::{Evidence, ReadLimits, valid_relative_path},
     generated,
@@ -244,30 +244,60 @@ fn table(text: &str, numbers: &BTreeSet<u32>, budget: &ScanBudget<'_>) -> Option
 // ---------------------------------------------------------------------------------------------
 // Rust tests.
 
-/// Read live Rust tokens with their physical line numbers. Spaces between spans keep an
-/// excluded comment or literal from joining neighboring tokens.
+/// A local import, alias, module or glob might change what a test attribute resolves to.
+/// Neither its identity nor the absence of a test is proved in that file.
+fn test_attributes_unshadowed(tokens: &[Token<'_>], budget: &ScanBudget<'_>) -> Option<()> {
+    let protected = |name| matches!(name, "test" | "tokio" | "async_std");
+    for item in budget.iter(tokens.iter().enumerate()) {
+        let (index, token) = item.ok()?;
+        if token.opaque || token.kind != Kind::Word {
+            continue;
+        }
+        if matches!(token.text, "mod" | "as" | "crate")
+            && tokens
+                .get(index + 1)
+                .is_some_and(|next| protected(next.text))
+        {
+            return None;
+        }
+
+        if token.text != "use" {
+            continue;
+        }
+        for entry in budget.iter(tokens[index + 1..].iter().enumerate()) {
+            let (offset, part) = entry.ok()?;
+            if part.text == ";" && part.parent == token.parent {
+                break;
+            }
+            // The leading crate in a qualified import is a reference, not a new name.
+            if part.text == "*"
+                || (protected(part.text)
+                    && !(offset == 0
+                        && tokens.get(index + 2).is_some_and(|next| next.text == "::")))
+            {
+                return None;
+            }
+        }
+    }
+    Some(())
+}
+
+/// Read declarations for the libtest inventory. Only the existing literal cfg(test) module
+/// wrapper is supported. Dropping an ambiguous declaration could make an absence claim false.
 fn rust_tests(path: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Test>> {
-    let last = text.lines().count();
-    if last == 0 {
-        return Some(Vec::new());
-    }
-    let spans = live_spans(text.as_bytes(), 1..=last, TextFormat::Rust, budget).ok()?;
-    let mut code = String::new();
-    let mut line = 1;
-    for span in budget.iter(spans) {
-        let span = span.ok()?;
-        code.extend(std::iter::repeat_n('\n', span.line - line));
-        code.push(' ');
-        code.push_str(span.text);
-        line = span.line;
-    }
-    let tokens = lex(&code, budget.token().flag())?;
+    let tokens = lex_rust_declarations(text.trim_start_matches('\u{feff}'), budget)?;
+    test_attributes_unshadowed(&tokens, budget)?;
     let mut tests = Vec::new();
     let mut named_test = false;
-    let mut guarded = false;
+    let mut ignored = false;
+    let mut test_wrappers = BTreeSet::new();
     for entry in budget.iter(tokens.iter().enumerate()) {
         let (at, token) = entry.ok()?;
-        let before = |n| at.checked_sub(n).and_then(|i| tokens.get(i)).map(|t| t.text);
+        let before = |n| {
+            at.checked_sub(n)
+                .and_then(|i| tokens.get(i))
+                .map(|t| t.text)
+        };
         // The shared lexer marks "![...]" as opaque. A live "#![...]" is an inner
         // attribute, so inspect its head without treating macro bodies as code.
         let inner_attribute = token.text == "["
@@ -277,33 +307,48 @@ fn rust_tests(path: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Tes
                 let parent = tokens[parent];
                 parent.text == "{" && !parent.opaque
             });
-        if token.opaque && !inner_attribute {
+        if !matches!(token.kind, Kind::Word | Kind::Punct)
+            || (token.opaque && !inner_attribute)
+        {
             continue;
         }
         match token.text {
             "macro_rules" => return None,
             "[" if before(1) == Some("#") || inner_attribute => {
                 let attr = tokens.get(at + 1..token.close)?;
-                let first = attr.first()?.text;
-                if matches!(first, "cfg" | "cfg_attr")
-                    && !attr.iter().map(|t| t.text).eq(["cfg", "(", "test", ")"])
-                {
-                    return None;
-                }
-                guarded |= matches!(first, "cfg" | "ignore");
+                budget.charge_matches(attr.len()).ok()?;
                 let head = attr.split(|t| t.text == "(").next()?;
-                named_test |= head.last().is_some_and(|t| t.text == "test")
-                    && head.iter().enumerate().all(|(n, t)| {
-                        if n % 2 == 0 {
-                            t.kind == Kind::Word
-                        } else {
-                            t.text == "::"
-                        }
-                    });
+                let name = head.last().filter(|t| t.kind == Kind::Word)?.text;
+                if !inner_attribute
+                    && attr.iter().map(|t| t.text).eq(["cfg", "(", "test", ")"])
+                {
+                    let mut module = token.close + 1;
+                    if tokens.get(module).is_some_and(|next| next.text == "pub") {
+                        module += 1;
+                    }
+                    if tokens.get(module).is_some_and(|next| next.text == "mod")
+                        && tokens.get(module + 2).is_some_and(|next| next.text == "{")
+                    {
+                        test_wrappers.insert(at);
+                    }
+                }
+                ignored |= name == "ignore";
+                if name == "test" {
+                    match head {
+                        [marker] if marker.kind == Kind::Word && attr.len() == 1 => {}
+                        [root, separator, marker]
+                            if matches!(root.text, "tokio" | "async_std")
+                                && root.kind == Kind::Word
+                                && separator.text == "::"
+                                && marker.kind == Kind::Word => {}
+                        _ => return None,
+                    }
+                    named_test = true;
+                }
             }
             "fn" => {
                 if named_test {
-                    if guarded {
+                    if ignored {
                         return None;
                     }
                     let name = tokens.get(at + 1).filter(|t| t.kind == Kind::Word)?.text;
@@ -320,16 +365,17 @@ fn rust_tests(path: &str, text: &str, budget: &ScanBudget<'_>) -> Option<Vec<Tes
                     }
                 }
                 named_test = false;
-                guarded = false;
+                ignored = false;
             }
             ";" | "{" | "}" => {
                 named_test = false;
-                guarded = false;
+                ignored = false;
             }
             _ => {}
         }
     }
-    Some(tests)
+    let ranges = declaration_conditional_ranges(&tokens, budget, |at| test_wrappers.contains(&at))?;
+    ranges.is_empty().then_some(tests)
 }
 
 fn words_of(text: &str) -> Vec<String> {
