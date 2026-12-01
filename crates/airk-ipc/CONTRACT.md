@@ -97,18 +97,34 @@ boolean `command_result/1`. It uses the ordinary 64 KiB control frame
 limits. The read does not change Health, hook replies, hook state or
 the service's last-client-activity clock.
 
-The hook adapter bounds the whole probe to 50 ms within the original
-hook exchange deadline. It attaches the extension only when the reply
-advertises consumption, and uses that reply's instance for
-`expected_instance` on the same owner-checked endpoint. The service
-checks the fence before hook admission and returns
-`service_instance_changed` for a mismatch. Only that typed refusal can
-permit one ordinary retry, sharing the original deadline. An older
-service can disconnect on the unknown capability method. The adapter
-then sends one ordinary hook, as it does on any failed probe. The
-service advertises consumption only while the global A21
-`hooks.facts.commandReceipts` switch is enabled. An unfenced hook
-continues as an ordinary event.
+The `1.8.211` adapter used this capability read with a 50 ms deadline and
+sent an ordinary event whenever the read failed. A delayed reply could thus
+lose a parsed receipt. Keep this read and the instance-fenced `AgentHook`
+handling for legacy adapters. Unfenced `AgentHook` events are ordinary events.
+
+### Installed receipt admission, 1 December 2026
+
+An installed Windows adapter that has verified the I4 pair and matched its
+running executable, version and selected control root to that installation
+uses one I1 request for a hook with a typed command receipt. The method is
+`agent_hook_receipt` with `service_sha256` from the verified pair and the
+original `event`, including `command_result`. The adapter makes this decision
+locally, without a capability read or a shorter deadline. The request uses the
+ordinary hook deadline and frame budgets. If local compatibility is unavailable,
+the adapter sends one ordinary `agent_hook` without the extension. A failed
+extended exchange never authorizes a second send.
+
+Only the direct owner-authenticated control listener admits
+`agent_hook_receipt`. It binds the request to the instance accepting that
+connection and checks any supplied `expected_instance` with the existing
+fence. The installed adapter has no prior instance observation for this
+method, so it omits the field. The listener verifies its executable hash and
+Windows Claude Code receipt capability before dispatch. A different image
+returns `agent_hook_service_image_changed` before hook admission. When the
+global receipt switch is off, it admits the original hook as an ordinary event
+on the same request. The canonical hook handler owns event validation, scope,
+profile settings, receipt admission and delivery. The reply is the existing
+`agent_hook` reply. Neither metadata relay nor native Admin accepts this method.
 
 ## Shared I4 filesystem reader
 

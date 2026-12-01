@@ -216,13 +216,11 @@ Completed and failed client events both use `post_tool_use` with
 the reported directory anchors its authorized scope. Neither supplies
 a process identity, effective arguments, or a candidate witness.
 
-Only an eligible adapter probes for `command_result/1`, within 50 ms
-and its original hook budget. A positive reply permits an instance-fenced
-`AgentHook`. Missing support, an unknown response or a failed probe uses
-one ordinary request. A typed pre-admission instance change permits that
-fallback once within the original budget. An uncertain send is never
-replayed. Older adapters continue to omit the field. A21 governs when
-the service advertises and consumes the extension.
+The installed adapter makes the compatibility decision from the verified
+installation and sends one `AgentHookReceipt` request. A21 governs when the
+service consumes the extension. The earlier adapter used a stateless 50 ms
+capability read before an instance-fenced `AgentHook`. The service retains
+that wire path for earlier adapters. [Installed receipt admission](../../../airk-ipc/CONTRACT.md#installed-receipt-admission-1-december-2026)
 
 Part 2b implements invocation-only receipt custody and delivery. Future
 candidate evidence must verify scope, invocation and target before attaching the
@@ -1074,9 +1072,9 @@ evidence reader has no rooted listing.
 `hooks.facts.commandReceipts` is a global switch, off by default, in the
 A14 digest. Added after A20's switch, it changes the default digest from
 `350c370b0bf5b951` to `13d38d99165e3636`; N20's A18 field, merged after it, made the default `e128137b61c7fe4f`, and N32's A22 field made it `61b55576c66b9c8d`. I1 can advertise
-`command_result/1` only while the switch is on. The service ignores
-unfenced extensions. An old adapter supplies its ordinary event and an
-old service can handle the ordinary fallback.
+`command_result/1` only while the switch is on. The service consumes receipts
+on the installed admission path or the legacy instance-fenced path. The
+ordinary event still runs with the switch off.
 
 The Windows Claude Code 2.1.330 0E capture pins the Bash adapter shape.
 `PostToolUse` carries merged output in `tool_response.stdout` and
