@@ -27,7 +27,7 @@
 //!
 //! Output names `path:line` locations and the expectation's own values, never prose.
 
-use super::behavior::syntax::{Kind, lex_with_budget, rust_conditional_ranges};
+use super::behavior::syntax::{Kind, lex_with_budget, name_shadowed, rust_conditional_ranges};
 use super::budget::{Resolution, ScanBudget, ScanLimits, checked_usize};
 use super::claims::{MAX_DOC_BYTES, safe_path};
 use super::evidence::{Evidence, ReadFailure, ReadLimits};
@@ -36,7 +36,7 @@ use super::render::{
     AbsenceClaim, CitationStyle, ClaimText, LineAnchor, TokenKind, VerifiedFact, render_citation, render_token,
 };
 use super::search::{CompleteSearch, SearchCompleteness, classify, decode_reply};
-use super::text::{DataKey, HeaderSyntax, OperandKind, OperandSpan, TextFormat, generated_header, structural_spans};
+use super::text::{DataKey, HeaderSyntax, OperandKind, OperandSpan, TextFormat, generated_header, span_range, structural_spans};
 use super::{Context, HookReason, HookReply, admit_after_read, generated, projection};
 use airk_core::agent_assist::{
     FileRole,
@@ -504,6 +504,11 @@ fn statement_of(lines: &[&str], at: usize, budget: &ScanBudget<'_>) -> Option<St
     for item in budget.iter(lines.iter().skip(at).take(6)) {
         let line = item.ok()?;
         if let Some(end) = line.find([';', '{']) {
+            // The parser proves only one statement. The unread tail could
+            // overwrite its binding before the assertion on the next line.
+            if !line[end + 1..].trim().is_empty() {
+                return None;
+            }
             out.push_str(&line[..end]);
             return Some(out);
         }
@@ -593,7 +598,7 @@ fn tables_in(
             && name.bytes().any(|b| b.is_ascii_uppercase());
         if constant {
             if table_span(lines, name, budget).is_some() {
-                if !unambiguous_name(lines, name, budget)? {
+                if !unambiguous_name(lines, name, true, budget)? {
                     return None;
                 }
                 out.insert(name.to_owned());
@@ -711,9 +716,9 @@ fn locate_in(
             let Some((call, qualifier)) = calls(&assertion.actual, budget)?.into_iter().next() else {
                 continue;
             };
-            if !unambiguous_name(&lines, &call, budget)?
+            if !unambiguous_name(&lines, &call, true, budget)?
                 || qualifier.as_deref().is_some_and(|qualifier| {
-                    unambiguous_name(&lines, qualifier, budget) != Some(true)
+                    unambiguous_name(&lines, qualifier, true, budget) != Some(true)
                 })
             {
                 continue;
@@ -939,7 +944,12 @@ fn corroboration(text: &str, path: &str, rows: &[Row], budget: &ScanBudget<'_>) 
 }
 
 /// Refuse when live tokens allow the name to resolve to a different binding.
-fn unambiguous_name(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<bool> {
+fn unambiguous_name(
+    lines: &[&str],
+    name: &str,
+    allow_qualified: bool,
+    budget: &ScanBudget<'_>,
+) -> Option<bool> {
     let mut text = String::new();
     for item in budget.iter(lines) {
         let line = item.ok()?;
@@ -951,8 +961,8 @@ fn unambiguous_name(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Opti
     let at = |i: usize| tokens.get(i).map_or("", |token| {
         if matches!(token.kind, Kind::Literal | Kind::Opaque) { "" } else { token.text }
     });
-    let mut imports = false;
-    let mut definitions = false;
+    let mut proven_import = None;
+    let mut proven_definition = None;
     for item in budget.iter(tokens.iter().enumerate()) {
         let (index, token) = item.ok()?;
         let current = at(index);
@@ -963,11 +973,15 @@ fn unambiguous_name(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Opti
                 if matches!(at(part), "{" | "*") {
                     return Some(false);
                 }
-                if at(part) == name && at(part + 1) == ";" {
-                    if imports || part != index + 3 || at(index + 1) != "crate" || at(index + 2) != "::" {
-                        return Some(false);
-                    }
-                    imports = true;
+                if at(part) == name
+                    && at(part + 1) == ";"
+                    && (token.parent.is_some()
+                        || part != index + 3
+                        || at(index + 1) != "crate"
+                        || at(index + 2) != "::"
+                        || proven_import.replace(tokens[part].raw).is_some())
+                {
+                    return Some(false);
                 }
             }
         }
@@ -975,13 +989,6 @@ fn unambiguous_name(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Opti
             || at(index + 1) == name && at(index + 2) == "=")
         {
             return Some(false);
-        }
-        if matches!(current, "let" | "for") {
-            for part in budget.iter(index + 1..tokens.len()) {
-                let part = part.ok()?;
-                if matches!(at(part), "=" | "in" | ";" | "}") { break; }
-                if at(part) == name { return Some(false); }
-            }
         }
         if current != name { continue; }
         let previous = at(index.wrapping_sub(1));
@@ -992,14 +999,15 @@ fn unambiguous_name(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Opti
         {
             return Some(false);
         }
-        if previous == "." && at(index + 1) == "(" {
+        if (previous == "." || previous == "::" && !allow_qualified)
+            && at(index + 1) == "("
+        {
             return Some(false);
         }
-        if matches!(previous, "fn" | "const" | "static") {
-            if definitions || token.parent.is_some() {
-                return Some(false);
-            }
-            definitions = true;
+        if matches!(previous, "fn" | "const" | "static")
+            && (token.parent.is_some() || proven_definition.replace(token.raw).is_some())
+        {
+            return Some(false);
         }
         let mut scope = token.parent;
         while let Some(open) = scope {
@@ -1010,7 +1018,41 @@ fn unambiguous_name(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Opti
             scope = tokens[open].parent;
         }
     }
-    Some(!(definitions && imports))
+    match (proven_import, proven_definition) {
+        (Some(_), Some(_)) => Some(false),
+        (None, None) => name_shadowed(&text, name, budget).map(|shadowed| !shadowed),
+        (Some(binding), None) | (None, Some(binding)) => {
+            // Exclude only the admitted top-level import or declaration.
+            let range = span_range(&text, binding)?;
+            let mut masked = text.into_bytes();
+            masked[range].fill(b' ');
+            name_shadowed(std::str::from_utf8(&masked).ok()?, name, budget)
+                .map(|shadowed| !shadowed)
+        }
+    }
+}
+
+/// A C# reference can corroborate a call only when all mentions in the file
+/// look like call expressions. A local method or parameter can own the name.
+fn csharp_call_is_unambiguous(code: &str, name: &str, budget: &ScanBudget<'_>) -> Option<bool> {
+    let tokens = lex_with_budget(code, budget)?;
+    for item in budget.iter(tokens.iter().enumerate()) {
+        let (i, token) = item.ok()?;
+        if token.kind != Kind::Word || token.text != name {
+            continue;
+        }
+        let previous = tokens.get(i.wrapping_sub(1))?.text;
+        let opener = tokens.get(i + 1)?;
+        if !matches!(previous, "{" | ";" | "(" | "," | "=" | "=>" | "return" | "await")
+            || opener.text != "("
+            || tokens
+                .get(opener.close + 1)
+                .is_some_and(|next| matches!(next.text, "{" | "=>"))
+        {
+            return Some(false);
+        }
+    }
+    Some(true)
 }
 
 /// The one line index where `name` is defined as a function in the masked lines.
@@ -1038,14 +1080,17 @@ fn callee(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<(u32, S
             break;
         }
         for item in budget.iter(calls(line, budget)?) {
-            let (call, _) = item.ok()?;
+            let (call, qualifier) = item.ok()?;
+            if qualifier.is_some() {
+                return None;
+            }
             if !found.contains(&call) {
                 found.push(call);
             }
         }
     }
     match found.as_slice() {
-        [only] if unambiguous_name(lines, name, budget)? && unambiguous_name(lines, only, budget)? => {
+        [only] if unambiguous_name(lines, name, false, budget)? && unambiguous_name(lines, only, false, budget)? => {
             Some((u32::try_from(start + 1).ok()?, only.clone()))
         }
         _ => None,
@@ -1117,7 +1162,7 @@ fn prepare_bounded(
         let text = read(&mut ev, budget, &definition.0)?;
         let parsed = lex(&text, source_format(&definition.0)?, budget)?;
         let lines = budget.iter(parsed.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
-        if !unambiguous_name(&lines, &located.call, budget)? {
+        if !unambiguous_name(&lines, &located.call, true, budget)? {
             return None;
         }
         if definition_line(&lines, &located.call, budget).and_then(|at| u32::try_from(at + 1).ok()) != Some(definition.1) {
@@ -1211,13 +1256,16 @@ fn prepare_bounded(
         };
         let number = (*line as usize).checked_sub(1)?;
         let lines = budget.iter(parsed.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
-        if !unambiguous_name(&lines, &located.call, budget)? {
+        if !unambiguous_name(&lines, &located.call, false, budget)?
+            || matches!(format, TextFormat::CSharp)
+                && !csharp_call_is_unambiguous(&parsed.text, &located.call, budget)?
+        {
             continue;
         }
         let held = lines.get(number).copied();
         budget.checkpoint().ok()?;
         if let Some(held) = held
-            && calls(held, budget)?.iter().any(|(name, _)| *name == located.call)
+            && calls(held, budget)?.iter().any(|(name, qualifier)| *name == located.call && qualifier.is_none())
         {
             same.push(Same { path: path.clone(), line: *line, call: located.call.clone() });
         }

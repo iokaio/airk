@@ -322,6 +322,103 @@ fn c8_liveness_does_not_follow_rebound_expectation_values() {
 }
 
 #[test]
+fn c8_liveness_does_not_follow_same_line_rebinds() {
+    for binding in [
+        "for (slug, expected) in TABLE.iter() { let expected = replacement;",
+        "{\n        let expected = TABLE[0].1; let expected = replacement;",
+        "{\n        let expected = TABLE[0].1; expected = replacement;",
+    ] {
+        let text = TEST_FILE.replace("for (slug, expected) in TABLE.iter() {", binding);
+        let last = line_of(&text, "fn rest_hint") - 2;
+        let tree = worktree(&text);
+        assert!(locate_text(tree.path(), &text, 1, last).is_none(), "{binding}");
+    }
+}
+
+#[test]
+fn c8_liveness_competing_or_qualified_calls_are_not_shared_source() {
+    let cancel = AtomicBool::new(false);
+    for body in [
+        "match Some(other_fn) { Some(hint) => hint(slug), None => None }",
+        "(|hint| hint(slug))(other_fn)",
+        "other::hint(slug)",
+        "other :: hint(slug)",
+    ] {
+        let budget = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
+        let text = TEST_FILE.replace("    hint(slug)\n", &format!("    {body}\n"));
+        let masked = lex(&text, TextFormat::Rust, &budget).unwrap();
+        let lines: Vec<_> = masked.text.lines().collect();
+        assert!(shared_call(&lines, "grpc_hint", "rest_hint", &budget).is_none(), "{body}");
+    }
+}
+
+#[test]
+fn c8_liveness_qualified_rust_and_local_csharp_references_are_not_shared_source() {
+    let tree = worktree(TEST_FILE);
+    let last = span_end();
+    let found = locate_text(tree.path(), TEST_FILE, 1, last).unwrap();
+    for (path, text, line) in [
+        ("src/transport.rs", "fn relay(slug: &str) {\n    other::hint(slug);\n}", 2),
+        (
+            "src/Transport.cs",
+            "class Transport {\n    void hint(string slug) {}\n    void Relay(string slug) {\n        hint(slug);\n    }\n}",
+            4,
+        ),
+        (
+            "src/Transport.cs",
+            "class Transport {\n    void Relay(Action<string> hint) {\n        hint(slug);\n    }\n}",
+            3,
+        ),
+    ] {
+        put(tree.path(), path, text);
+        let mut given = inputs(&[API]);
+        given.refs = vec![(path.into(), line)];
+        let reply = deliver(tree.path(), &found, TEST_FILE, last, &given).unwrap();
+        assert!(!reply.contains(path), "{reply}");
+    }
+}
+
+#[test]
+fn c8_liveness_path_qualified_cfg_table_row_is_silent() {
+    let text = r#"use crate::hint;
+
+const TABLE: [(&str, Option<(bool, &str)>); 2] = [
+    ("busy", Some((true, "wait_more"))),
+    #[core::prelude::v1::cfg(any())]
+    ("dead", Some((false, "phantom_action"))),
+];
+
+#[test]
+fn every_slug_is_classified() {
+    for (slug, expected) in TABLE.iter() {
+        assert_eq!(hint(slug), *expected, "{slug}");
+    }
+}
+"#;
+    let tree = worktree(text);
+    assert!(locate_text(tree.path(), text, 1, 14).is_none());
+}
+
+#[test]
+fn c8_liveness_rebind_on_the_assertion_line_is_silent() {
+    let text = r#"use crate::hint;
+
+const TABLE: [(&str, Option<(bool, &str)>); 1] = [
+    ("busy", Some((true, "wait_more"))),
+];
+
+#[test]
+fn every_slug_is_classified() {
+    for (slug, expected) in TABLE.iter() {
+        let expected = &None; assert_eq!(hint(slug), *expected, "{slug}");
+    }
+}
+"#;
+    let tree = worktree(text);
+    assert!(locate_text(tree.path(), text, 1, 12).is_none());
+}
+
+#[test]
 fn c8_liveness_shadowed_callee_is_not_shared_source_evidence() {
     let cancel = AtomicBool::new(false);
     let budget = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
@@ -345,7 +442,7 @@ fn c8_liveness_csharp_escaped_identifiers_and_aliases_are_ambiguous() {
     let code = "using Hint = Other.Hint;\nclass Rules { void Run() { Hint(); } }";
     let masked = lex(code, TextFormat::CSharp, &budget).unwrap();
     let lines: Vec<&str> = masked.text.lines().collect();
-    assert_eq!(unambiguous_name(&lines, "Hint", &budget), Some(false));
+    assert_eq!(unambiguous_name(&lines, "Hint", false, &budget), Some(false));
 }
 
 #[test]
