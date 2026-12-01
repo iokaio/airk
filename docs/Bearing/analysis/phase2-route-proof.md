@@ -246,3 +246,40 @@ evidence in the same `gates-213` directory.
 | `private-managed-stop-result.json` | `861e3f56a912e30b3b3aa14b7676d791bc716fdea489f9b9c58a1158979b4c5a` |
 | `private-live-after.json` | `8ef5fed65a5e44c0a6b46ce4c1ed29a40e37a5c20b12cfe38d0c9c8aab6b5e32` |
 | `private-cleanup.json` | `96a16ba9be7d6c022e7f507aae7026855c9c4552fe75be518837764123883c29` |
+
+### Portable coexistence preflight
+
+A byte-identical copy of the Ioka LLC-signed 1.8.213 adapter ran
+`service setup --portable --program` with separate program, data, state,
+cache, and log paths under the private route runtime. It exited 1 with
+`portable_setup_failed` and the message
+`an existing nonportable installation requires its own repair/removal flow`.
+The CLI reached that check before inspecting the portable payload inventory
+or creating a native setup operation. The live pointer, install record,
+active setup record, service process, catalog revision 154, all 76 project
+registrations, and settings matched before and after. The disposable
+adapter copy was removed.
+
+Portable setup and hook discovery use the same single I4 install pointer for
+the current Windows user. Windows resolves it through the native
+`LocalAppData` Known Folder at
+`<HOME>/AppData/Local/AIRK/install-pointer/current.json`. Changing the
+portable storage locations or the private Claude home leaves that
+selection in place. Portable setup checks the existing record's installer kind
+and refuses when that slot belongs to Inno. [Portable setup](../../../crates/airkctl/src/portable.rs#L389) · [Windows pointer](../../../crates/airk-process/src/user_folders.rs#L162)
+
+Receipt eligibility depends on the selected verified per-user pair. A
+portable install occupying that slot would face the same checks as an Inno
+install. The adapter checks the version, canonical executable path, and
+canonical service control path against the verified record. On a mismatch,
+it sends the ordinary hook event without the typed receipt. [Receipt eligibility](../../../crates/airkctl/src/install.rs#L74) · [Hook request selection](../../../crates/airkctl/src/hook/command_result.rs#L250)
+
+The setup refusal left no portable service for wire replay. Both portable
+gates stopped before trial 1, including their controls. Claude Code spend
+for this attempt was USD 0.00 per gate.
+
+The private evidence in `evidence/gates-213/` records the exact command and
+before-and-after observations. `portable-coexistence.json` has SHA-256
+`d08c1924db0a7a2ce758e59588b2cf5b55ec0aed07d1ac46cab612af1dd396fb`.
+`portable-coexistence-cleanup.json` has SHA-256
+`127a852096d88406a6e7861d060c6799f59e9a4a363ce490cfc19595b6b4298b`.
