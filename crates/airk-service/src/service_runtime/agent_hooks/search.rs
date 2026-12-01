@@ -6,7 +6,11 @@ use serde_json::Value;
 
 /// Decode the typed body of a canonical find reply. The scoped read adds
 /// these transport annotations separately from the search evidence.
-pub(super) fn decode_reply(mut value: Value) -> Option<FindReply> {
+pub(super) fn decode_reply(value: Value) -> Option<FindReply> {
+    decode_scoped_body(value)
+}
+
+pub(super) fn decode_scoped_body<T: serde::de::DeserializeOwned>(mut value: Value) -> Option<T> {
     let fields = value.as_object_mut()?;
     for field in ["read_scope", "request_id", "scope_observation"] {
         fields.remove(field);

@@ -620,7 +620,15 @@ async fn covering(
         ))
         .await?;
     let reply = tool_reply(&response, TESTS_SCHEMA).ok_or(Reason::ProofFailed)?;
-    let coverage: CoveringTests = serde_json::from_value(reply).map_err(|_| Reason::ProofFailed)?;
+    decode_coverage(reply, &folder.index, path).ok_or(Reason::ProofFailed)
+}
+
+fn decode_coverage(reply: serde_json::Value, index: &str, path: &str) -> Option<CoveringTests> {
+    let scope = reply.get("read_scope")?;
+    if scope["source"] != "named" || scope["index_ids"] != json!([index]) {
+        return None;
+    }
+    let coverage: CoveringTests = super::search::decode_scoped_body(reply)?;
     if coverage.target.path != path
         || coverage.language != "rust"
         || coverage
@@ -630,9 +638,9 @@ async fn covering(
         || coverage.examination_truncated
         || coverage.more_links != 0
     {
-        return Err(Reason::ProofFailed);
+        return None;
     }
-    Ok(coverage)
+    Some(coverage)
 }
 
 pub(super) async fn record_start(

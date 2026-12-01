@@ -51,6 +51,21 @@ fn coverage(source: &str) -> CoveringTests {
     }
 }
 
+#[test]
+fn failure_link_checks_scope_annotations_on_the_canonical_coverage_reply() {
+    let mut covered = coverage(SOURCE);
+    covered.hook_publication = Some(format!("airk-r1:{}:1:{}", "0".repeat(32), digest(SOURCE)));
+    let mut wire = serde_json::to_value(&covered).unwrap();
+    wire["read_scope"] = json!({"source": "named", "index_ids": ["fixture"]});
+    assert_eq!(
+        decode_coverage(wire.clone(), "fixture", EDIT),
+        Some(covered)
+    );
+    assert!(decode_coverage(wire.clone(), "another", EDIT).is_none());
+    wire["read_scope"]["index_ids"] = json!(["fixture", "another"]);
+    assert!(decode_coverage(wire, "fixture", EDIT).is_none());
+}
+
 fn fixture() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
     fs::create_dir(root.path().join("src")).unwrap();

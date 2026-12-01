@@ -3460,8 +3460,10 @@ owns its prompt-driven summaries under its own switch.
    other syntax, and require the edited range to lie strictly between the
    opening and closing lines of the resolved function.
 3. Establish the proof before the command against the current publication
-   and live hashes. At completion match only attributable failed
-   target/name pairs from the same invocation. Recheck the publication,
+   and live hashes. Match the canonical reply's named scope to the
+   authorized index before decoding its covering evidence. At completion
+   match only attributable failed target/name pairs from the same
+   invocation. Recheck the publication,
    edited file, test, manifest, module declarations, file identities and
    absence dependencies before rendering. Decline when the actor has
    already seen all witness lines, the fact was already admitted, or work
