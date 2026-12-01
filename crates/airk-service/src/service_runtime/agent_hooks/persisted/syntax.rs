@@ -31,8 +31,22 @@ impl Language {
 
     pub(super) fn project(self, source: &str, budget: &ScanBudget<'_>) -> Option<CodeProjection> {
         let format = match self {
-            Self::CSharp => TextFormat::CSharp,
-            Self::Rust => TextFormat::Rust,
+            Self::CSharp => {
+                // A removed branch can still change a receiver binding or
+                // contain an additional fixture in another build.
+                for chunk in budget.byte_chunks(source.as_bytes(), source.len()).ok()? {
+                    if chunk.ok()?.contains(&b'#') {
+                        return None;
+                    }
+                }
+                TextFormat::CSharp
+            }
+            Self::Rust => {
+                if !rust::rust_conditional_ranges(source, budget)?.is_empty() {
+                    return None;
+                }
+                TextFormat::Rust
+            }
         };
         code_projection(source, format, budget)
     }
@@ -108,7 +122,7 @@ fn csharp<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Token<'a>>> 
                 continue;
             }
             b'$' if rest.starts_with(b"$\"") || rest.starts_with(b"$@\"") => return None,
-            b'@' if rest.starts_with(b"@$\"") => return None,
+            b'@' if !rest.starts_with(b"@\"") => return None,
             b'"' if rest.starts_with(b"\"\"\"") => return None,
             b'"' | b'\'' | b'@' if rest[0] != b'@' || rest.starts_with(b"@\"") => {
                 let verbatim = rest[0] == b'@';
@@ -188,6 +202,9 @@ fn rust_tokens<'a>(text: &'a str, budget: &ScanBudget<'_>) -> Option<Vec<Token<'
     let mut opaque_until = 0;
     for item in budget.iter(original.iter().enumerate()) {
         let (i, token) = item.ok()?;
+        if token.kind == Kind::Word && token.raw.starts_with("r#") {
+            return None;
+        }
         let code = matches!(token.kind, Kind::Word | Kind::Punct);
         if i >= opaque_until && code && token.close > i {
             let word = |back| {
@@ -731,6 +748,54 @@ impl<'a> Source<'a> {
         Some(false)
     }
 
+    // A possible competing name makes the fixture search inconclusive. Accept only
+    // explicit imports and simple binding evidence, without resolving Rust scopes.
+    fn rust_entry_is_unambiguous(
+        &self,
+        module: &str,
+        entry: &str,
+        budget: &ScanBudget<'_>,
+    ) -> Option<bool> {
+        let relevant = |name| name == module || name == entry;
+        for item in budget.iter(0..self.tokens.len()) {
+            let at = item.ok()?;
+            let word = self.at(at);
+            let next = self.at(at + 1);
+            if matches!(word, "mod" | "type" | "struct" | "enum" | "trait" | "union" | "fn" | "as")
+                && relevant(next)
+                || matches!(word, "<" | ",") && relevant(next)
+                    && matches!(self.at(at + 2), ":" | "=" | ">" | ",")
+            {
+                return Some(false);
+            }
+            if word == "use" {
+                for part in budget.iter(at + 1..self.tokens.len()) {
+                    let part = part.ok()?;
+                    if self.at(part) == ";" {
+                        break;
+                    }
+                    if matches!(self.at(part), "{" | "*")
+                        || self.at(part) == module && self.at(part + 1) == ";"
+                    {
+                        return Some(false);
+                    }
+                }
+            }
+            if word == "let" {
+                for part in budget.iter(at + 1..self.tokens.len()) {
+                    let part = part.ok()?;
+                    if matches!(self.at(part), "=" | ";" | "}") {
+                        break;
+                    }
+                    if relevant(self.at(part)) {
+                        return Some(false);
+                    }
+                }
+            }
+        }
+        Some(true)
+    }
+
     fn calls_entry(
         &self,
         method: usize,
@@ -748,24 +813,50 @@ impl<'a> Source<'a> {
                 if self.before(call.at) != "." {
                     continue;
                 }
-                let receiver = self.at(call.at.wrapping_sub(2));
+                let receiver_at = call.at.checked_sub(2)?;
+                let receiver = self.at(receiver_at);
+                if !identifier(receiver) {
+                    continue;
+                }
+                if self.find(0..self.tokens.len(), budget, |i| {
+                    self.at(i) == "using" && self.at(i + 1) == owner && self.at(i + 2) == "="
+                })?.is_some() {
+                    return None;
+                }
+                let start = self.methods[method].body.start;
                 if receiver == owner {
+                    if self.find(start..receiver_at, budget, |i| self.at(i) == owner)?.is_some() {
+                        return None;
+                    }
                     return Some(true);
                 }
                 let binding = |i| self.at(i) == receiver && self.at(i + 1) == "=";
-                let start = self.methods[method].body.start;
                 if let Some(i) = self.find(start..call.at, budget, binding)?
+                    && (self.before(i) == "var" || self.before(i) == owner)
+                    && self.tokens[i].parent.is_some_and(|scope| {
+                        self.at(scope) == "{" && receiver_at < self.tokens[scope].pair
+                    })
                     && self.at(i + 2) == "new"
                     && self.at(i + 3) == owner
                     && self.at(i + 4) == "("
-                    && self.find(i + 1..call.at, budget, binding)?.is_none()
                 {
+                    // A second mention could rebind the receiver through tuple
+                    // deconstruction, a scoped declaration, or a ref argument.
+                    if self.find(i + 1..receiver_at, budget, |at| self.at(at) == receiver)?.is_some() {
+                        return None;
+                    }
                     return Some(true);
                 }
                 continue;
             }
+            if !self.rust_entry_is_unambiguous(module, call.name, budget)? {
+                return None;
+            }
             if self.before(call.at) == "::" {
-                if self.at(call.at.wrapping_sub(2)) == module {
+                let qualifier = call.at.checked_sub(2)?;
+                if self.at(qualifier) == module
+                    && (self.before(qualifier) != "::" || self.at(qualifier.wrapping_sub(2)) == "crate")
+                {
                     return Some(true);
                 }
                 continue;
