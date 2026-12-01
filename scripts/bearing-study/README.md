@@ -150,6 +150,16 @@ audit findings. The count issues no actor calls, executes no retained tests
 and reads the retained inputs in place. See the
 [Phase 1 count](../../docs/Bearing/analysis/phase1-opportunity-count.md).
 
+## Phase 2 Cargo route
+
+Copy the [fixture crate](phase2-fixture/README.md) under the checked private workspace. Keep the Cargo build target (`target`), fixture test target (`fixture-target`), `temp`, `claude-home` and `evidence` in separate, guard-verified directories. Use a private service and catalog for the fixture. The global installed service and the user's Claude settings are outside this run.
+
+`run-bearing-route.ps1` runs one capped Haiku session using the existing authorized Claude authentication. `-Runtime` names the private workspace and `-Control` selects its service control directory. The runner snapshots the stock registration in the private Claude home, and `-StockRelative` uses it unchanged. The other runs put the installed adapter's absolute path in every hook and add a Bash hook input collector. Use `-Case final`, `next-tool`, `parallel` or `background`. Each invocation reserves USD 0.08 and counts earlier receipts or unfinished reservations toward the USD 2 ceiling. Run one session at a time. Keep diagnostic logs and transcripts private.
+
+`bearing_route_probe.py` runs the installed adapter against a private Windows pipe that answers the capability read immediately, then after 150 ms. Point `--control` at an existing guard-verified directory with no AIRK service listening. It launches the real fixture via Cargo and constructs the Claude failure envelope, then records whether a typed receipt reaches the listener. This isolates the adapter's timeout decision from service admission and client delivery.
+
+For the fixed note, run the probe with `--upstream` naming the private stock service's control directory and `--control` naming a separate checked pipe directory. The probe forwards the existing A21 wire request and uses the stock service's admitted reply as its test seam. `--fixed-note` relabels an admitted A21 reply for the intentional fixture failure before passing it to the installed adapter. With the flag omitted, the proxy forwards the stock reply unchanged. Enable the global `hooks.facts.commandReceipts` setting in the fixture service. The fixture request names the Rust test explicitly so it can use A21's existing prompt gate. `bearing_route_transcript.py` inspects Claude's persisted JSONL, correlates a post-tool note with its tool-call ID, and checks its order against a later assistant request.
+
 ## Tests
 
 ```powershell

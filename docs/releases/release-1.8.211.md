@@ -9,6 +9,10 @@ The service and extension share version 1.8.211 for the
 [actor study](../Bearing/reports/actor-study-2026-12-01.md). The installed study
 used a signed 1.8.211 candidate and recorded zero Bearing additions.
 
+The later [phase 2 route proof](../Bearing/analysis/phase2-route-proof.md)
+records the delivery gate and receipt losses observed on the installed Windows
+hook.
+
 The source follow-up normalizes Claude Code's extra empty line at EOF. An
 explicit glossary request can now receive a verified citation from the returned
 lines when a comparison is unavailable. The study keeps its original results.
