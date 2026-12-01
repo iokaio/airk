@@ -1,7 +1,9 @@
 # SPDX-License-Identifier: Apache-2.0
 """Model-free checks for the actual Bearing actor freeze and capped blind judges."""
 from decimal import Decimal
+import json
 from pathlib import Path
+import shlex
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
@@ -11,11 +13,30 @@ import agent_cost_run
 import bearing_judge
 import bearing_mcp
 import common
+import heron_hook_text
 import prompts_freeze
 import tool_names
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_exposure_recognizes_the_private_root_and_read_guard(self):
+        folder = Path("private/sessions/actor")
+        root = Path("private")
+        hp = agent_cost_run.hook_path
+        product = {"airkctl": "native airkctl.exe", "control": "private control"}
+        guard = ["pwsh", "-NoProfile", "-File", hp(agent_cost_run.HERE / "checked_cost_fixture.ps1"),
+                 "-Mode", "BeforeRead", "-Session", hp(folder), "-OutputRoot", hp(root)]
+        settings = {"hooks": {"PreToolUse": [
+            {"matcher": "Read|Grep|Glob", "hooks": [{"command": shlex.join(guard)}]},
+            {"matcher": "*", "hooks": [{"command": agent_cost_run.product_hook_command(product)}]},
+        ]}}
+        receipt = {"command": ["--settings", json.dumps(settings)], "product_hooks": product, "output_root": str(root)}
+        self.assertEqual(heron_hook_text.hook_owners(receipt, folder)["PreToolUse"],
+                         [("Read|Grep|Glob", "guard"), ("*", "airk")])
+        receipt["output_root"] = "unexpected"
+        with self.assertRaisesRegex(ValueError, "unrecognized hook command"):
+            heron_hook_text.hook_owners(receipt, folder)
+
     def test_prompt_freeze_records_actual_actor_and_rejects_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

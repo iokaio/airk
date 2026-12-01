@@ -130,13 +130,21 @@ class TaskTests(unittest.TestCase):
                 proof = {"schema": "airk.private.study-task-proof/1", "task": task_id, "sound": True,
                          "base": {"passed": False, "overlay": overlay}, "solution": {"passed": True, "overlay": overlay}}
                 (keys / f"{task_id}.check-proof.json").write_text(json.dumps(proof), encoding="utf-8")
-            frozen = tasks.freeze(*freeze_inputs, checks)["hidden_check_proofs"]
+            dispositions = root / "check-dispositions.json"
+            dispositions.write_text(json.dumps({"schema": "airk.bearing.check-dispositions/1", "checks": {
+                "R1": {"status": "judges-only", "reason": "synthetic check passed the base"}}}), encoding="utf-8")
+            classes = root / "exposure.json"
+            classes.write_text(json.dumps({"bearing": [{"case": "C1", "pattern": "^Check"}]}), encoding="utf-8")
+            result = tasks.freeze(*freeze_inputs, checks, classes, dispositions)
+            frozen = result["hidden_check_proofs"]
             self.assertEqual(set(frozen), {"A1", "A2", "A3"})
+            self.assertEqual(set(result["judge_only"]), {"R1"})
+            self.assertEqual(result["files"]["exposure_classes"]["sha256"], tasks.common.sha256_file(classes))
             self.assertEqual(frozen["A1"]["sha256"], tasks.common.sha256_file(keys / "A1.check-proof.json"))
             self.assertEqual(frozen["A1"]["check_sha256"], tasks.common.sha256_file(checks / "A1.py"))
             (checks / "A1.py").write_bytes(b"changed offline check")
             with self.assertRaisesRegex(ValueError, "proof does not cover the sealed check"):
-                tasks.freeze(*freeze_inputs, checks)
+                tasks.freeze(*freeze_inputs, checks, classes, dispositions)
             book.write_text(BOOK + "\n", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "book changed"):
                 tasks.freeze(book, keys, root / "tasks" / "manifest.json", root / "schedule.json", root / "arms.json", None)

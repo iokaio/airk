@@ -32,7 +32,7 @@ Trace settings enter the settings digest. S0's digest therefore cannot equal the
    - `bearing_arms.py pin`.
    - `bearing_tasks.py tasks`, then `schedule --seed <n>`.
    - Run `prompts_freeze.py --write-bearing <new-file>` and verify the result with `--verify <file>`. This records the Sonnet actor at default effort, the judge prompt and schema, the client identity and the harness hashes.
-   - Pass `--prompts-freeze <file>` and `--checks <hidden-check-folder>` to `bearing_tasks.py freeze`. Keep each main coding task's sound `<task>.check-proof.json` beside its key. The freeze records the proof hashes and available check script hashes.
+   - Pass `--prompts-freeze <file>`, `--classes <exposure-class-file>` and `--checks <hidden-check-folder>` to `bearing_tasks.py freeze`. Keep each sound `<task>.check-proof.json` beside its key. When a task proceeds with judges only, pass `--check-dispositions <file>` with its reason and available failed proof receipt. The freeze records hashes for these inputs and the check scripts.
 2. **Run each scheduled session** with `agent_cost_run.py`. Apply the scheduled settings and verify the digest before launch. Prepare a fresh session copy with the checked fixture and index its `work` folder so both the native hooks and MCP can resolve it. Pass the task's `solver.json`, the arm's `--product-hooks` file, `--checked-windows --prepared-work --output-root <private-study-folder>` and `--max-budget-usd 2.00`. Give both arms the native MCP catalog with `--arm plain --native-mcp-index <index-id>`. This checks that the index contains only the session checkout and forwards calls to the installed service within that scope. Run `bearing_arms.py verify` after the session.
 3. **After each session:**
    - `bearing_exposure.py`;

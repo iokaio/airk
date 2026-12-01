@@ -149,7 +149,8 @@ def schedule(manifest: dict, seed: int) -> dict:
 
 
 def freeze(book: Path, keys: Path, manifest_path: Path, schedule_path: Path, arms: Path,
-           prompts_freeze: Path | None, checks: Path | None = None) -> dict:
+           prompts_freeze: Path | None, checks: Path | None = None, classes: Path | None = None,
+           check_dispositions: Path | None = None) -> dict:
     """Hashes of every frozen input; every main and reserve task must have a key file (read only to hash)."""
     manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
     if common.sha256_file(book) != manifest["book_sha256"]:
@@ -164,16 +165,38 @@ def freeze(book: Path, keys: Path, manifest_path: Path, schedule_path: Path, arm
     files = {"book": book, "manifest": manifest_path, "schedule": schedule_path, "arms": arms}
     if prompts_freeze:
         files["prompts_freeze"] = prompts_freeze
+    if classes:
+        from bearing_exposure import load_classes
+
+        load_classes(common.read_json(classes))
+        files["exposure_classes"] = classes
+    dispositions = {}
+    if check_dispositions:
+        declared = common.read_json(check_dispositions)
+        if checks is None or declared.get("schema") != "airk.bearing.check-dispositions/1":
+            raise ValueError("check dispositions require the hidden-check folder and the Bearing disposition schema")
+        dispositions = declared["checks"]
+        files["check_dispositions"] = check_dispositions
     proofs = {}
+    judge_only = {}
     if checks is not None:
         for task in manifest["tasks"]:
-            if task["set"] != "main":
-                continue
             task_id = task["id"]
             check = checks / f"{task_id}.py"
-            if task["category"] != "A" and not check.is_file():
+            if not (task["set"] == "main" and task["category"] == "A") and not check.is_file():
                 continue
             path = keys / f"{task_id}.check-proof.json"
+            if task_id in dispositions:
+                entry = dispositions[task_id]
+                if path.is_file() or entry.get("status") != "judges-only" or not entry.get("reason"):
+                    raise ValueError(f"conflicting or incomplete hidden-check disposition: {task_id}")
+                result = {"reason": entry["reason"]}
+                if receipt := entry.get("receipt"):
+                    result["receipt_sha256"] = common.sha256_file(Path(receipt))
+                if check.is_file():
+                    result["check_sha256"] = common.sha256_file(check)
+                judge_only[task_id] = result
+                continue
             if not path.is_file():
                 raise ValueError(f"missing hidden-check proof: {path}")
             proof = common.read_json(path)
@@ -192,10 +215,13 @@ def freeze(book: Path, keys: Path, manifest_path: Path, schedule_path: Path, arm
                 ):
                     raise ValueError(f"proof does not cover the sealed check: {path}")
                 proofs[task_id]["check_sha256"] = digest
+    if set(dispositions) != judge_only.keys():
+        raise ValueError("check dispositions name a task without a check requirement")
     return {"schema": "airk.bearing.study-freeze/1", "at": common.now_iso(),
             "files": {name: {"path": str(path), "sha256": common.sha256_file(path)} for name, path in files.items()},
             "keys": {task_id: common.sha256_file(keys / f"{task_id}.md") for task_id in needed},
             "hidden_check_proofs": proofs,
+            "judge_only": judge_only,
             "counts": {name: sum(t["set"] == name for t in manifest["tasks"]) for name in ("main", "reserve", "shakedown")}}
 
 
@@ -214,6 +240,8 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument(f"--{name}", required=True, type=Path)
     p.add_argument("--prompts-freeze", type=Path)
     p.add_argument("--checks", type=Path, help="hash hidden checks and require sound proof receipts beside the keys")
+    p.add_argument("--classes", type=Path, help="freeze the exposure classifier")
+    p.add_argument("--check-dispositions", type=Path, help="record cases with no proved check and hash any failed proof")
     args = parser.parse_args(argv)
 
     if args.command == "tasks":
@@ -225,7 +253,8 @@ def main(argv: list[str] | None = None) -> int:
         plan = schedule(json.loads(args.manifest.read_text(encoding="utf-8")), args.seed)
         value = plan
     else:
-        value = freeze(args.book, args.keys, args.manifest, args.schedule, args.arms, args.prompts_freeze, args.checks)
+        value = freeze(args.book, args.keys, args.manifest, args.schedule, args.arms, args.prompts_freeze, args.checks,
+                       args.classes, args.check_dispositions)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x", encoding="utf-8", newline="\n") as file:
         file.write(json.dumps(value, indent=2) + "\n")

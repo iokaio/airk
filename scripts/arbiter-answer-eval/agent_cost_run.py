@@ -593,6 +593,8 @@ def main(argv: list[str] | None = None) -> int:
         session["study_hooks"] = {"config": hook_config, "events": common.read_jsonl(hook_log) if hook_log.is_file() else []}
     if args.checked_windows:
         session["git_bash"] = env["CLAUDE_CODE_GIT_BASH_PATH"]
+    if args.output_root:
+        session["output_root"] = str(args.output_root)
     if args.product_hooks:
         session["product_hooks"] = product
     if args.prepared_work:

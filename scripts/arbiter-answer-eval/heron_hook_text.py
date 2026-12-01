@@ -30,12 +30,14 @@ def service_kind(event):
 
 
 def hook_owners(receipt, folder):
-    """Recognize the product command and the silent Windows Edit/Write guards from frozen settings."""
+    """Recognize the product command and the checked Windows file guards from frozen settings."""
     argv = receipt["command"]
     settings = json.loads(argv[argv.index("--settings") + 1])
     product = receipt.get("product_hooks")
     native = ([hook_path(product["airkctl"]), "--service-runtime-dir", hook_path(product["control"]), "hook", "claude-code"]
               if product else None)
+    root = receipt.get("output_root")
+    guard_suffix = ["-Session", hook_path(folder), *(["-OutputRoot", hook_path(root)] if root else [])]
     owners = defaultdict(list)
     for event, groups in settings["hooks"].items():
         for group in groups:
@@ -43,8 +45,11 @@ def hook_owners(receipt, folder):
                 args = shlex.split(handler["command"])
                 if len(args) == 5 and args[1] == "--service-runtime-dir":
                     args[0], args[2] = hook_path(args[0]), hook_path(args[2])
+                mode = "BeforeTool" if event == "PreToolUse" else "AfterTool"
+                if event == "PreToolUse" and group.get("matcher") == "Read|Grep|Glob" and root:
+                    mode = "BeforeRead"
                 guard = ["pwsh", "-NoProfile", "-File", hook_path(HERE / "checked_cost_fixture.ps1"), "-Mode",
-                         "BeforeTool" if event == "PreToolUse" else "AfterTool", "-Session", hook_path(folder)]
+                         mode, *guard_suffix]
                 if args == native:
                     owner = "airk"
                 elif args == guard and event in {"PreToolUse", "PostToolUse"}:
