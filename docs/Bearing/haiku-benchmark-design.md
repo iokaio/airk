@@ -1,6 +1,6 @@
 # Post-completion Haiku benchmark: study design
 
-**Status: stopped by the user on 1 December 2026, before anything ran or was spent. The Bearing actor study is rerun first, once Bearing delivery is fixed.** This design makes the [roadmap benchmark](product-roadmap.md#post-completion-benchmark-can-airk-let-a-smaller-model-do-the-work) ready to freeze. The roadmap section, including the later corrections recorded in the [ledger](ledger.md), is the accepted arm design. This document does not reopen it. It specifies the sample, the rates, the margin and the host-only prerequisite that the roadmap says must be frozen before screening.
+**Status: stopped by the user on 1 December 2026, before anything ran or was spent. The Bearing actor study is rerun first, once Bearing delivery is fixed. Haiku runs only after that study completes with verified delivery.** This design makes the [roadmap benchmark](product-roadmap.md#post-completion-benchmark-can-airk-let-a-smaller-model-do-the-work) ready to freeze. The roadmap section, including the later corrections recorded in the [ledger](ledger.md), is the accepted arm design. This document does not reopen it. It specifies the sample, the rates, the margin and the host-only prerequisite that the roadmap says must be frozen before screening.
 
 The benchmark asks whether AIRK Bearing lets Haiku accomplish tasks that Sonnet accomplishes without AIRK. It runs after the integrated release study, on that study's candidate and pins. It is not a release gate, and its result does not change the release decision.
 
