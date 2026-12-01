@@ -1,6 +1,6 @@
 # AIRK: Local Search for Coding Agents
 
-**Current source version: 1.8.209.** The service and extension manifests and lockfiles agree. The November 24 source record covers the unified interface, loopback HTTP, and service-owned Answer jobs. The November 28 agent changes are in Windows qualification for 1.9. The reviewed Windows installation still runs service and extension 1.8.206. Version 1.9.0 is reserved for final delivery. [1.8.209 source record](docs/releases/release-1.8.209.md) · [1.9 candidate notes](docs/releases/release-1.9.0.md) · [Windows qualification plan](docs/arbiter/back-to-rust.md) · [Execution ledger](docs/simplify/one-process-ledger.md)
+**Current source version: 1.8.210.** The service and extension manifests and lockfiles agree. This patch prepares the source for Bearing's installed journey and actor comparison. Those checks and their candidate artifacts are pending. Version 1.9.0 is reserved for final delivery. [1.8.210 source record](docs/releases/release-1.8.210.md) · [Bearing roadmap](docs/Bearing/product-roadmap.md) · [1.9 candidate notes](docs/releases/release-1.9.0.md)
 
 **Agent tools in the 1.9 candidate.** On a connected index, ask the agent to use `find_code` to locate a definition, its uses, or a text passage. Give `related_code` a symbol, a path, or a proposed change to find relevant locations for a change or trace. Use `airk_help` for questions about AIRK. These three names make up the candidate MCP catalog. [Agent tool contract](crates/airk-core/src/agent_assist/CONTRACT.md)
 
