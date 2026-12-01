@@ -14,7 +14,11 @@ pub struct Link {
 }
 
 fn parse(source: &str) -> Option<Tree> {
-    if source.len() > 128 * 1024 {
+    if source.len() > 128 * 1024
+        || source
+            .match_indices('\r')
+            .any(|(at, _)| source.as_bytes().get(at + 1) != Some(&b'\n'))
+    {
         return None;
     }
     let mut parser = Parser::new();
@@ -94,7 +98,45 @@ fn line(row: usize) -> Option<u32> {
     u32::try_from(row.checked_add(1)?).ok()
 }
 
-fn reference(node: Node<'_>, source: &str, path: &str) -> Option<u32> {
+fn named_child<'a>(node: Node<'a>, kind: &str) -> Option<Node<'a>> {
+    children(node)
+        .into_iter()
+        .find(|child| child.kind() == kind)
+}
+
+fn parameter_count(function: Node<'_>) -> Option<usize> {
+    let mut count = 0;
+    for parameter in children(function.child_by_field_name("parameters")?) {
+        match parameter.kind() {
+            "line_comment" | "block_comment" => {}
+            "parameter" => count += 1,
+            _ => return None,
+        }
+    }
+    Some(count)
+}
+
+fn bare_test(test: Node<'_>, source: &str) -> bool {
+    parameter_count(test) == Some(0)
+        && test.child_by_field_name("type_parameters").is_none()
+        && test
+            .child_by_field_name("return_type")
+            .is_none_or(|node| node.kind() == "unit_type")
+        && named_child(test, "function_modifiers").is_none_or(|node| text(node, source) == "const")
+}
+
+fn covers_whole_lines(definition: Node<'_>, source: &str) -> bool {
+    source[..definition.start_byte()]
+        .rsplit('\n')
+        .next()
+        .is_some_and(|prefix| prefix.trim().is_empty())
+        && source[definition.end_byte()..]
+            .split('\n')
+            .next()
+            .is_some_and(|suffix| suffix.trim().is_empty())
+}
+
+fn reference(node: Node<'_>, source: &str, path: &str, arity: usize) -> Option<u32> {
     let mut pending = vec![node];
     let mut found = None;
     while let Some(node) = pending.pop() {
@@ -109,7 +151,14 @@ fn reference(node: Node<'_>, source: &str, path: &str) -> Option<u32> {
                     && function.kind() == "scoped_identifier"
                     && text(function, source) == path
                 {
-                    found = Some(line(function.start_position().row)?);
+                    let args = node.child_by_field_name("arguments")?;
+                    let count = children(args)
+                        .into_iter()
+                        .filter(|child| !matches!(child.kind(), "line_comment" | "block_comment"))
+                        .count();
+                    if count == arity {
+                        found = Some(line(function.start_position().row)?);
+                    }
                 }
             }
             _ => continue,
@@ -130,6 +179,11 @@ pub fn prove(
     test_name: &str,
     symbol: &str,
 ) -> Option<Link> {
+    if matches!(source_module.zip(test_module), Some(((name, source), (test_name, test_source)))
+        if name == test_name && source != test_source)
+    {
+        return None;
+    }
     let parsed_root = parse(root)?;
     let root_items = namespace(parsed_root.root_node(), root)?;
     let parse_external = |(module, text)| {
@@ -152,9 +206,30 @@ pub fn prove(
     let (definition, Marker::Plain) = unique(&source_items, symbol, source)? else {
         return None;
     };
-    if definition.kind() != "function_item" {
+    if definition.kind() != "function_item"
+        || !covers_whole_lines(definition, source)
+        || named_child(
+            definition.child_by_field_name("body")?,
+            "inner_attribute_item",
+        )
+        .is_some()
+        || named_child(definition, "function_modifiers")
+            .is_some_and(|node| !matches!(text(node, source), "const" | "async"))
+    {
         return None;
     }
+    if let Some((module, _)) = source_module
+        && test_module.is_none_or(|(name, _)| module != name)
+        && !named_child(definition, "visibility_modifier").is_some_and(|node| {
+            matches!(
+                text(node, source),
+                "pub" | "pub(crate)" | "pub(super)" | "pub(in crate)"
+            )
+        })
+    {
+        return None;
+    }
+    let arity = parameter_count(definition)?;
 
     let test_tree = test_module.map(parse_external).unwrap_or(None);
     let mut parts: Vec<_> = test_name.split("::").collect();
@@ -181,12 +256,15 @@ pub fn prove(
     let (test, Marker::Test) = unique(&items, test, test_source)? else {
         return None;
     };
+    if !bare_test(test, test_source) {
+        return None;
+    }
     let body = test.child_by_field_name("body")?;
     Some(Link {
         test: test_name.to_owned(),
         test_line: line(test.start_position().row)?,
         symbol: symbol.to_owned(),
-        reference_line: reference(body, test_source, &path)?,
+        reference_line: reference(body, test_source, &path, arity)?,
         symbol_first: line(definition.start_position().row)?,
         symbol_last: line(definition.end_position().row)?,
     })
@@ -353,5 +431,181 @@ fn argument() {
                 "{test}"
             );
         }
+    }
+
+    #[test]
+    fn rust_failure_link_refuses_unproved_body_attributes() {
+        let invocation = "crate::worker::step();";
+        for body in [
+            format!("#[cfg(any())] {{ {invocation} }}"),
+            format!("#[cfg(any())] {invocation}"),
+            format!("#[cfg(not(test))] {invocation}"),
+            "#[cfg(any())] let _ = crate::worker::step();".to_owned(),
+            "#[cfg(feature = \"never_enabled\")] let _ = crate::worker::step();".to_owned(),
+            "#[cfg(any())] crate::worker::step(1, 2, \"wrong_arity\");".to_owned(),
+            format!("#[cfg(any())] {invocation}\n{invocation}"),
+            format!("{{ #![cfg(any())] {invocation} }}"),
+            format!("#![cfg(any())] {invocation}"),
+            format!("#![ignore] {invocation}"),
+        ] {
+            let test = format!("#[test]\nfn fails() {{\n{body}\npanic!(\"unrelated\");\n}}");
+            assert!(
+                prove(
+                    ROOT,
+                    Some(("worker", SOURCE)),
+                    Some(("checks", &test)),
+                    "checks::fails",
+                    "step"
+                )
+                .is_none(),
+                "{body}"
+            );
+        }
+        let test =
+            "#[test]\nfn fails() { #[cfg(any())] crate::worker::step(); panic!(\"unrelated\"); }";
+        assert!(
+            prove(
+                ROOT,
+                Some(("worker", "fn step(a: u32, b: u32) { let _ = a + b; }\n")),
+                Some(("checks", test)),
+                "checks::fails",
+                "step"
+            )
+            .is_none()
+        );
+        for attribute in ["#![cfg(any())]", "#![cfg(not(test))]", "#![ignore]"] {
+            let source = format!("pub(crate) fn step() {{\n    {attribute}\n    let _ = 1;\n}}\n");
+            assert!(
+                prove(
+                    ROOT,
+                    Some(("worker", &source)),
+                    Some(("checks", TEST)),
+                    "checks::fails",
+                    "step"
+                )
+                .is_none()
+            );
+        }
+    }
+
+    #[test]
+    fn rust_failure_link_requires_one_version_for_the_same_module() {
+        let moved = "fn banner() {}\n\n\n\n\npub(crate) fn step() {\n    let _ = 2;\n}\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn fails() {\n        crate::worker::step();\n    }\n}\n";
+        let deleted = "#[test]\nfn fails() {\n    crate::worker::step();\n}\n";
+        for (test, module) in [("worker::tests::fails", moved), ("worker::fails", deleted)] {
+            assert!(
+                prove(
+                    "mod worker;",
+                    Some(("worker", SOURCE)),
+                    Some(("worker", module)),
+                    test,
+                    "step"
+                )
+                .is_none()
+            );
+        }
+        assert!(
+            prove(
+                "mod worker;",
+                Some(("worker", moved)),
+                Some(("worker", moved)),
+                "worker::tests::fails",
+                "step"
+            )
+            .is_some()
+        );
+    }
+
+    #[test]
+    fn rust_failure_link_refuses_shared_edit_boundaries_and_bare_carriage_returns() {
+        for source in [
+            "pub(crate) fn untouched() { let _ = 0; } pub(crate) fn step() { let _ = 1; }\n",
+            "pub(crate) fn step() {\n    let _ = 1;\n} pub(crate) fn sibling() {\n    let _ = 2;\n}\n",
+            "pub(crate) fn other() {}\rpub(crate) fn step() {\r    let _ = 1;\r}\r",
+        ] {
+            assert!(
+                prove(
+                    ROOT,
+                    Some(("worker", source)),
+                    Some(("checks", TEST)),
+                    "checks::fails",
+                    "step"
+                )
+                .is_none()
+            );
+        }
+        let crlf = SOURCE.replace('\n', "\r\n");
+        let link = prove(
+            ROOT,
+            Some(("worker", &crlf)),
+            Some(("checks", TEST)),
+            "checks::fails",
+            "step",
+        )
+        .unwrap();
+        assert_eq!((link.symbol_first, link.symbol_last), (1, 3));
+    }
+
+    #[test]
+    fn rust_failure_link_checks_callee_visibility_and_test_signatures() {
+        for source in [
+            "fn step() {}\n",
+            "pub(self) fn step() {}\n",
+            "pub(in crate::worker) fn step() {}\n",
+            "pub(crate) unsafe fn step() {}\n",
+            "pub(crate) fn step(_value: u32) {}\n",
+        ] {
+            assert!(
+                prove(
+                    ROOT,
+                    Some(("worker", source)),
+                    Some(("checks", TEST)),
+                    "checks::fails",
+                    "step"
+                )
+                .is_none()
+            );
+        }
+        let root_caller = "mod worker;\n#[test]\nfn fails() { crate::worker::step(); }\n";
+        assert!(
+            prove(
+                root_caller,
+                Some(("worker", "fn step() {}\n")),
+                None,
+                "fails",
+                "step"
+            )
+            .is_none()
+        );
+        for test in [
+            "fn fails(x: u32)",
+            "fn fails<T>()",
+            "async fn fails()",
+            "unsafe fn fails()",
+        ] {
+            let test = format!("#[test]\n{test} {{\n    crate::worker::step();\n}}");
+            assert!(
+                prove(
+                    ROOT,
+                    Some(("worker", SOURCE)),
+                    Some(("checks", &test)),
+                    "checks::fails",
+                    "step"
+                )
+                .is_none()
+            );
+        }
+        let callable = "pub(super) const fn step() {}\n";
+        let test = "#[test]\nconst fn fails() { crate::worker::step(); }";
+        assert!(
+            prove(
+                ROOT,
+                Some(("worker", callable)),
+                Some(("checks", test)),
+                "checks::fails",
+                "step"
+            )
+            .is_some()
+        );
     }
 }

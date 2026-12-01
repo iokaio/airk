@@ -3417,7 +3417,9 @@ requires one built-in test declaration. It accepts a direct `crate::` call to
 one free function reached through the library's declared module tree. A
 call used as an ordinary argument can qualify. Decline a test when body
 attributes leave the active form of an inspected call unproved. A
-covering-test name match is candidate evidence. The join itself requires the
+covering-test name match is candidate evidence.
+Require one byte revision for each named module. Check whole-line definition
+boundaries, test signatures and the callee visibility and arity. The join requires the
 target binding, unique test definition, resolved call and edited range to
 hold at the event and survive a delivery-time recheck.
 
