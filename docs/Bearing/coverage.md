@@ -1,5 +1,7 @@
 # Bearing capability coverage
 
+> **Superseded in part, 1 December 2026.** The user accepted the [revised implementation and testing plan](revised-impl-plan.md). Where it conflicts with this document (see its section 8), the revised plan governs for this round. The text below is kept as the record.
+
 All 52 entries are acceptance requirements. Each row has a primary implementation group, a decision window, a fact an independent check can verify and a misleading or silent control. The [coding](coding-playbook.md) and [developer-work](developer-work-playbook.md) playbooks give the full requirements. The [roadmap](product-roadmap.md#replay-integration-and-actor-evaluation) governs sampling, integration and release.
 
 Find the Codex, Copilot, Grok or Claude producer for every group and case in the [parallel ownership roster](parallel-execution.md#primary-owner-of-every-capability). Record actual packet handoffs and reassignments in the [Bearing ledger](ledger.md). The cells below record qualification evidence.

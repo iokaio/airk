@@ -1,5 +1,7 @@
 # Bearing integrated actor comparison: study design
 
+> **Superseded in part, 1 December 2026.** The user accepted the [revised implementation and testing plan](revised-impl-plan.md). Where it conflicts with this document (see its section 8), the revised plan governs for this round. The text below is kept as the record.
+
 **Status: draft for the user's approval. Nothing has been run or spent.** This design proposes the release study that the [product roadmap](product-roadmap.md#replay-integration-and-actor-evaluation) requires: ordinary AIRK against the integrated Bearing build on matched, held-out tasks, graded blind. It also supplies the blind evidence for the 30 cases whose grading keys were exposed through the ledger (the [30 November containment entry](ledger.md) lists them). The 22 cases whose keys stayed sealed are graded by held-out replay. They enter this study only through the release-scope controls.
 
 The concrete task texts and their answer keys are sealed outside the checkout, in `artifacts/bearing/sealed/study/`. This document describes the task sample only by category and count. A seat that implemented a case must not read that case's entry.

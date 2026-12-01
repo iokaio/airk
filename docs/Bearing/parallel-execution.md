@@ -1,5 +1,7 @@
 # Bearing parallel execution guide
 
+> **Superseded in part, 1 December 2026.** The user accepted the [revised implementation and testing plan](revised-impl-plan.md). Where it conflicts with this document (see its section 8), the revised plan governs for this round. The text below is kept as the record.
+
 Start here when the user asks a fresh **Claude Code Opus 5.5** session in Orca to start or resume Bearing. Opus coordinates, reviews the other vendors’ code and integrates. It dispatches bounded packets through Orca to four producers: **Codex GPT 6.2 Sol**, **GitHub Copilot**, **Grok** and a separate **Claude Code Opus 5.5** worker. This is an operating plan. The [roadmap](product-roadmap.md) owns release requirements, the [register](coverage.md) owns case evidence and the [Bearing ledger](ledger.md) owns actual progress.
 
 ## Start or resume

@@ -1,5 +1,7 @@
 # AIRK Bearing charter
 
+> **Superseded in part, 1 December 2026.** The user accepted the [revised implementation and testing plan](revised-impl-plan.md). Where it conflicts with this document (see its section 8), the revised plan governs for this round. The text below is kept as the record.
+
 **Bearing is AIRK’s committed direction for developer assistance.** AIRK’s indexing and retrieval kernel supplies the evidence. Bearing brings it into the developer’s existing agent as part of normal AIRK installation or upgrade. Each release identifies the clients, events and repository tools on which that behavior has been verified.
 
 **Bearing helps an AI agent decide what to do next by bringing it one repository fact that matters to the task at hand.** Sometimes the right result is silence. The first users are developers and maintainers who ask an agent to change software, review a patch, explain a failure, write a guide or report what has actually been verified.

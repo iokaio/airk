@@ -1,5 +1,7 @@
 # AIRK Bearing product roadmap
 
+> **Superseded in part, 1 December 2026.** The user accepted the [revised implementation and testing plan](revised-impl-plan.md). Where it conflicts with this document (see its section 8), the revised plan governs for this round. The text below is kept as the record.
+
 This is the execution plan for the product described in the [Bearing charter](charter.md). Begin fixtures, rubric design and contract paperwork now on `feat/arbiter-final`. Start product implementation on the clean `feat/bearing` branch after the Arbiter Phase 7 handoff. C2 generated-source ownership is the first delivery through ordinary AIRK installation and upgrade.
 
 For a new Claude Code Opus 5.5 coordinator session, use the [parallel execution guide](parallel-execution.md) for the 52-case ownership roster, simultaneous work, queue and recovery. Use the [subscription and CLI guide](subscription-dispatch.md) for the preflight, dispatch and allowance checks. Opus directs the Codex, Copilot, Grok and Claude producer seats, reviews the other vendors’ code and owns integration.
