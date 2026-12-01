@@ -19,6 +19,14 @@ For the fixed note, a private pipe forwarded the installed adapter's original re
 
 The background launch had `run_in_background: true` and a `backgroundTaskId`. Claude later received the failed task notification and read its output through a separate Bash call. The launch's receipt could not establish that failure, and the output-reading call carried no Cargo receipt. The restart trial exercised a new service instance with its catalog retained. Its setup and pre-tool hooks contacted the instance before the failed command.
 
+### Background completion follow-up, 1 December 2026
+
+A fresh Claude Code 2.1.330 session registered inert `Notification`, `TaskCompleted`, `PreToolUse`, `PostToolUse`, and `PostToolUseFailure` hooks. The background launch and the subsequent output read each emitted `PostToolUse:Bash`. Exit 101 appeared between them as a `task_notification` stream message and a `queued_command` transcript attachment. No configured notification, task-completion or failure hook ran. The client used a separate Bash `cat` call to read the result. The session made no `BashOutput` or `TaskOutput` call.
+
+The output-reading hook can add context, but it describes `cat` and its result. A receipt for the original Cargo invocation would need separate proof linking the task identity, original argv, exit status and output. The queued notification offered no command hook for a receipt in this run. Claude documents `TaskCompleted` for its task-list and team lifecycle, and `Notification` offers no model-context return. [Claude Code hook reference](https://code.claude.com/docs/en/hooks)
+
+The probe cost USD 0.00147756. Its debug log is `evidence/background-observe-stage-b.debug` with SHA-256 `683b6db7cd73a842af6c84498b53f192e9707576fa6d3b788d67c93eed8057c3`. No background handling was added.
+
 ## Receipt loss at the capability deadline
 
 The installed adapter received the same failed Cargo capture twice on a private diagnostic listener. The immediate reply yielded an instance-fenced `finished_tests` receipt with one failed target. With the capability reply delayed by 150.174 ms, the adapter closed the probe and sent one ordinary event without `command_result` or `expected_instance`. Both adapter invocations exited 0. The native adapter test at the exact 50 ms deadline expects the same fallback. [Adapter](../../../crates/airkctl/src/hook/command_result.rs), [deadline test](../../../crates/airkctl/src/hook/command_result/tests.rs)
