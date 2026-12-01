@@ -84,6 +84,7 @@ When a review finds a flaw in a shared helper or a repeated pattern, every other
 | The adversarial fixture window-selection failure, seen once under 13 parallel binaries. A diagnostic seam is in the landing set. | Not reproduced in six runs. Most likely the registry busy wait under load. | Watch |
 | The cold-start probe: the first prompt on a freshly started service gets no Bearing intent (fail-open). | 6D or 6E decision; the installed journey carries a caveat. | User decision |
 | N6's leading-newline cue item. | Dropped with N6's migration. | With N6 |
+| Stock hook registration writes a relative path to the executable, so hooks fail unless the client resolves it. The installed journey used a private registration with the exact installed path. | Product follow-up from the 1.8.211 installed journey | Needs an owner |
 
 ## Switched off in the study profile after the liveness fixes
 
