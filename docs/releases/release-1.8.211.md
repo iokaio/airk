@@ -37,3 +37,6 @@ incomplete. Pytest also requires the final outcomes to account for the selected
 run and leaves ambiguous parameter IDs unreported. Installed delivery
 qualification for these readers is pending.
 See the [console receipt contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#console-failure-lists).
+
+The phase 3 source work adds a syntax proof for direct calls from a test in a
+conventional Rust library. See the [failure-link decision](../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a73-prove-a-failure-link-from-a-reported-test-to-a-session-edit).

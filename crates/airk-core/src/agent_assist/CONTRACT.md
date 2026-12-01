@@ -3408,6 +3408,17 @@ supply a partial fact.
   open. Its original review record is unavailable, and the request lacks
   the explicit base and witness selectors required by this slice. The
   recorded test source there supplies a reading-based witness.
+## Decision A73: prove a failure link from a reported test to a session edit
+
+A failure link connects one reported failing test in an attributed target to
+one definition edited by this actor. The syntax proof for a conventional Rust
+library traverses the complete namespace along the qualified libtest name and
+requires one built-in test declaration. It accepts a direct `crate::` call to
+one free function reached through the library's declared module tree. A
+covering-test name match is candidate evidence. The join itself requires the
+target binding, unique test definition, resolved call and edited range to
+hold at the event and survive a delivery-time recheck.
+
 ## Shared Bearing activation
 
 Hook adapters project positive developer requests into a closed intent catalog.

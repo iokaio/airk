@@ -12,6 +12,7 @@ use tree_sitter::{Language, Node, Parser};
 mod csharp_proof;
 pub mod csharp_references;
 pub mod python_references;
+pub mod rust_failure_link;
 mod xunit;
 pub use xunit::xunit_method_selectors;
 
