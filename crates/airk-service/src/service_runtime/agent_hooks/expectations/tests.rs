@@ -259,6 +259,96 @@ fn the_expected_value_must_come_from_one_named_table() {
 }
 
 #[test]
+fn c8_liveness_cfg_dead_table_row_is_silent() {
+    let text = r#"use crate::hint;
+
+const TABLE: [(&str, Option<(bool, &str)>); 2] = [
+    ("busy", Some((true, "wait_more"))),
+    #[cfg(any())]
+    ("dead", Some((false, "phantom_action"))),
+];
+
+#[test]
+fn every_slug_is_classified() {
+    for (slug, expected) in TABLE.iter() {
+        assert_eq!(hint(slug), *expected, "{slug}");
+    }
+}
+"#;
+    let tree = worktree(text);
+    assert!(locate_text(tree.path(), text, 1, 14).is_none());
+}
+
+#[test]
+fn c8_liveness_cfg_dead_definition_cannot_justify_the_assertion() {
+    let tree = worktree(TEST_FILE);
+    let last = span_end();
+    let found = locate_text(tree.path(), TEST_FILE, 1, last).unwrap();
+    put(tree.path(), LIB, &format!("#[cfg(any())]\n{LIB_FILE}"));
+    let mut given = inputs(&[API]);
+    given.definitions = vec![(LIB.into(), 2)];
+    assert!(deliver(tree.path(), &found, TEST_FILE, last, &given).is_none());
+}
+
+#[test]
+fn c8_liveness_csharp_if_reference_is_not_same_source() {
+    let tree = worktree(TEST_FILE);
+    let last = span_end();
+    let found = locate_text(tree.path(), TEST_FILE, 1, last).unwrap();
+    let path = "src/Transport.cs";
+    put(tree.path(), path, "class Transport {\n    void Relay() {\n#if false\n        hint(slug);\n#endif\n    }\n}\n");
+    let mut given = inputs(&[API]);
+    given.refs = vec![(path.to_owned(), 4)];
+    let reply = deliver(tree.path(), &found, TEST_FILE, last, &given).unwrap();
+    assert!(!reply.contains(path));
+}
+
+#[test]
+fn c8_liveness_does_not_follow_rebound_expectation_values() {
+    for binding in [
+        "        if let Some(expected) = replacement {\n",
+        "        let (expected, _) = replacement;\n",
+        "        expected = replacement;\n",
+        "        (expected,\n          _) = replacement;\n",
+        "        let r#expected = replacement;\n",
+    ] {
+        let needle = "        assert_eq!(hint(slug), *expected, \"{slug}\");";
+        let inserted = format!("{binding}{needle}{}", if binding.contains("if let") { "\n        }" } else { "" });
+        let text = TEST_FILE.replace(needle, &inserted);
+        let last = line_of(&text, "fn rest_hint") - 2;
+        let tree = worktree(&text);
+        assert!(locate_text(tree.path(), &text, 1, last).is_none(), "{binding}");
+    }
+}
+
+#[test]
+fn c8_liveness_shadowed_callee_is_not_shared_source_evidence() {
+    let cancel = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
+    for prefix in ["use other::hint;", "use crate::{hint};", "use crate::other::*;", "use other::pick as hint;"] {
+        let text = TEST_FILE.replace("use crate::hint;", prefix);
+        let masked = lex(&text, TextFormat::Rust, &budget).unwrap();
+        let lines: Vec<&str> = masked.text.lines().collect();
+        assert!(shared_call(&lines, "grpc_hint", "rest_hint", &budget).is_none(), "{prefix}");
+    }
+    let text = TEST_FILE.replace("    hint(slug)\n", "    let hint = replacement;\n    hint(slug)\n");
+    let masked = lex(&text, TextFormat::Rust, &budget).unwrap();
+    let lines: Vec<&str> = masked.text.lines().collect();
+    assert!(shared_call(&lines, "grpc_hint", "rest_hint", &budget).is_none());
+}
+
+#[test]
+fn c8_liveness_csharp_escaped_identifiers_and_aliases_are_ambiguous() {
+    let cancel = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&cancel, None), SCAN);
+    assert!(lex("class Rules { void Run() { @Hint(); } }", TextFormat::CSharp, &budget).is_none());
+    let code = "using Hint = Other.Hint;\nclass Rules { void Run() { Hint(); } }";
+    let masked = lex(code, TextFormat::CSharp, &budget).unwrap();
+    let lines: Vec<&str> = masked.text.lines().collect();
+    assert_eq!(unambiguous_name(&lines, "Hint", &budget), Some(false));
+}
+
+#[test]
 fn notes_negations_fixtures_and_unstated_rows_are_not_independent_sources() {
     let tree = worktree(TEST_FILE);
     let found = locate_text(tree.path(), TEST_FILE, 1, span_end()).unwrap();

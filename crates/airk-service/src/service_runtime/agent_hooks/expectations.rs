@@ -27,6 +27,7 @@
 //!
 //! Output names `path:line` locations and the expectation's own values, never prose.
 
+use super::behavior::syntax::{Kind, lex_with_budget, rust_conditional_ranges};
 use super::budget::{Resolution, ScanBudget, ScanLimits, checked_usize};
 use super::claims::{MAX_DOC_BYTES, safe_path};
 use super::evidence::{Evidence, ReadFailure, ReadLimits};
@@ -221,7 +222,28 @@ fn literal_body<'s>(operand: &OperandSpan<'s>) -> Option<&'s str> {
 }
 
 fn lex(text: &str, format: TextFormat, budget: &ScanBudget<'_>) -> Option<Masked> {
+    // A projected table with missing conditional rows cannot establish its
+    // total. Hidden branches could also change which expected binding is live.
+    let raw = match format {
+        TextFormat::Rust if rust_conditional_ranges(text, budget)?.is_empty() => "r#",
+        TextFormat::CSharp => {
+            let bound = usize::try_from(MAX_DOC_BYTES).ok()?;
+            for chunk in budget.byte_chunks(text.as_bytes(), bound).ok()? {
+                if chunk.ok()?.contains(&b'#') {
+                    return None;
+                }
+            }
+            "@"
+        }
+        _ => return None,
+    };
     let spans = structural_spans(text.as_bytes(), format, budget).ok()?;
+    for item in budget.iter(&spans.live) {
+        // Only live code can contribute an identifier prefix.
+        if item.ok()?.text.contains(raw) {
+            return None;
+        }
+    }
     let mut literals = Vec::new();
     let text = projection::assemble(&spans, budget, |operand| {
         let Some(body) = literal_body(operand) else {
@@ -491,36 +513,33 @@ fn statement_of(lines: &[&str], at: usize, budget: &ScanBudget<'_>) -> Option<St
     Some(out)
 }
 
-/// The expression a local name is bound to by the nearest `let` or `for` before `before` in the
-/// same function.
-fn binding_of(lines: &[&str], before: usize, name: &str, budget: &ScanBudget<'_>) -> Option<String> {
+/// Resolve only the nearest simple binding. Any intervening mention can be a
+/// rebind, even when an assignment, destructure or condition wraps across lines.
+fn binding_of(lines: &[&str], before: usize, name: &str, budget: &ScanBudget<'_>) -> Option<(usize, String)> {
     let floor = before.saturating_sub(MAX_BINDING_LINES);
     for item in budget.iter((floor..before).rev()) {
         let index = item.ok()?;
         let line = lines.get(index)?.trim_start();
-        if is_fn_head(line) {
+        if is_fn_head(line) || line.contains('}') {
             return None;
         }
-        let split = if line.starts_with("let ") {
-            statement_of(lines, index, budget)?
-                .trim_start()
-                .strip_prefix("let ")
-                .and_then(|s| s.split_once('='))
-                .map(|(pattern, rhs)| (pattern.to_owned(), rhs.to_owned()))
-        } else if line.starts_with("for ") {
-            statement_of(lines, index, budget)?
-                .trim_start()
-                .strip_prefix("for ")
-                .and_then(|s| s.split_once(" in "))
-                .map(|(pattern, iterable)| (pattern.to_owned(), iterable.to_owned()))
-        } else {
-            None
-        };
-        if let Some((pattern, expression)) = split
-            && idents(&pattern, budget)?.iter().any(|(ident, _, _)| *ident == name)
-        {
-            return Some(expression);
+        if !token_in(line, name, budget)? {
+            continue;
         }
+        let statement = statement_of(lines, index, budget)?;
+        let statement = statement.trim_start();
+        let expression = if let Some(rest) = statement.strip_prefix("let ") {
+            let (pattern, rhs) = rest.split_once('=')?;
+            (pattern.trim() == name).then_some(rhs)?
+        } else {
+            let (pattern, iterable) = statement.strip_prefix("for ")?.split_once(" in ")?;
+            let (key, value) = pattern.trim().strip_prefix('(')?.strip_suffix(')')?.split_once(',')?;
+            // This one table-loop shape has a known positional binding for
+            // its value. No other destructuring is followed.
+            let key = key.trim();
+            (bare_name(key) && key.bytes().all(ident_byte) && value.trim() == name).then_some(iterable)?
+        };
+        return Some((index, expression.to_owned()));
     }
     None
 }
@@ -564,10 +583,9 @@ fn table_span(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<(us
 fn tables_in(
     lines: &[&str], before: usize, expression: &str, depth: u8,
     out: &mut BTreeSet<String>, budget: &ScanBudget<'_>,
-) {
-    let Some(ids) = idents(expression, budget) else { return; };
-    for item in budget.iter(ids) {
-        let Ok((name, method, called)) = item else { return; };
+) -> Option<()> {
+    for item in budget.iter(idents(expression, budget)?) {
+        let (name, method, called) = item.ok()?;
         if method || called || KEYWORDS.contains(&name) {
             continue;
         }
@@ -575,14 +593,18 @@ fn tables_in(
             && name.bytes().any(|b| b.is_ascii_uppercase());
         if constant {
             if table_span(lines, name, budget).is_some() {
+                if !unambiguous_name(lines, name, budget)? {
+                    return None;
+                }
                 out.insert(name.to_owned());
             }
         } else if depth < 2
-            && let Some(next) = binding_of(lines, before, name, budget)
+            && let Some((bound_at, next)) = binding_of(lines, before, name, budget)
         {
-            tables_in(lines, before, &next, depth + 1, out, budget);
+            tables_in(lines, bound_at, &next, depth + 1, out, budget)?;
         }
     }
+    Some(())
 }
 
 /// Rows of a table: a parenthesized tuple with at least two usable literals; the first literal is
@@ -625,9 +647,14 @@ fn expectation_of(
         return None;
     }
     let name = assertion.expected.trim_start_matches(['*', '&']).trim();
-    let binding = binding_of(lines, index, name, budget)?;
+    let line = lines[index];
+    let assertion_start = ASSERTIONS.iter().filter_map(|marker| line.find(marker)).min()?;
+    if token_in(&line[..assertion_start], name, budget)? {
+        return None;
+    }
+    let (bound_at, binding) = binding_of(lines, index, name, budget)?;
     let mut found = BTreeSet::new();
-    tables_in(lines, index, &binding, 1, &mut found, budget);
+    tables_in(lines, bound_at, &binding, 1, &mut found, budget)?;
     budget.checkpoint().ok()?;
     let mut found = found.into_iter();
     let table = found.next()?;
@@ -684,6 +711,13 @@ fn locate_in(
             let Some((call, qualifier)) = calls(&assertion.actual, budget)?.into_iter().next() else {
                 continue;
             };
+            if !unambiguous_name(&lines, &call, budget)?
+                || qualifier.as_deref().is_some_and(|qualifier| {
+                    unambiguous_name(&lines, qualifier, budget) != Some(true)
+                })
+            {
+                continue;
+            }
             let Some((rows, other_call)) =
                 expectation_of(&assertion, &masked.literals, &lines, index, &numbers, &call, budget)
             else {
@@ -904,6 +938,81 @@ fn corroboration(text: &str, path: &str, rows: &[Row], budget: &ScanBudget<'_>) 
     )
 }
 
+/// Refuse when live tokens allow the name to resolve to a different binding.
+fn unambiguous_name(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<bool> {
+    let mut text = String::new();
+    for item in budget.iter(lines) {
+        let line = item.ok()?;
+        budget.charge_bytes(line.len()).ok()?;
+        text.push_str(line);
+        text.push('\n');
+    }
+    let tokens = lex_with_budget(&text, budget)?;
+    let at = |i: usize| tokens.get(i).map_or("", |token| {
+        if matches!(token.kind, Kind::Literal | Kind::Opaque) { "" } else { token.text }
+    });
+    let mut imports = false;
+    let mut definitions = false;
+    for item in budget.iter(tokens.iter().enumerate()) {
+        let (index, token) = item.ok()?;
+        let current = at(index);
+        if current == "use" {
+            for part in budget.iter(index + 1..tokens.len()) {
+                let part = part.ok()?;
+                if at(part) == ";" { break; }
+                if matches!(at(part), "{" | "*") {
+                    return Some(false);
+                }
+                if at(part) == name && at(part + 1) == ";" {
+                    if imports || part != index + 3 || at(index + 1) != "crate" || at(index + 2) != "::" {
+                        return Some(false);
+                    }
+                    imports = true;
+                }
+            }
+        }
+        if current == "using" && (at(index + 1) == "static"
+            || at(index + 1) == name && at(index + 2) == "=")
+        {
+            return Some(false);
+        }
+        if matches!(current, "let" | "for") {
+            for part in budget.iter(index + 1..tokens.len()) {
+                let part = part.ok()?;
+                if matches!(at(part), "=" | "in" | ";" | "}") { break; }
+                if at(part) == name { return Some(false); }
+            }
+        }
+        if current != name { continue; }
+        let previous = at(index.wrapping_sub(1));
+        if matches!(previous, "as" | "mod" | "type" | "trait" | "struct" | "enum" | "class" | "record" | "union")
+            || at(index + 1) == "="
+            || at(index + 1) == ":" && !matches!(previous, "const" | "static")
+            || matches!(previous, "<" | ",") && matches!(at(index + 1), ">" | ",")
+        {
+            return Some(false);
+        }
+        if previous == "." && at(index + 1) == "(" {
+            return Some(false);
+        }
+        if matches!(previous, "fn" | "const" | "static") {
+            if definitions || token.parent.is_some() {
+                return Some(false);
+            }
+            definitions = true;
+        }
+        let mut scope = token.parent;
+        while let Some(open) = scope {
+            budget.charge_matches(1).ok()?;
+            if at(open) == "(" && at(tokens[open].close + 1) == "=" {
+                return Some(false);
+            }
+            scope = tokens[open].parent;
+        }
+    }
+    Some(!(definitions && imports))
+}
+
 /// The one line index where `name` is defined as a function in the masked lines.
 fn definition_line(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<usize> {
     let matches = [format!("fn {name}("), format!("fn {name}<")];
@@ -936,7 +1045,9 @@ fn callee(lines: &[&str], name: &str, budget: &ScanBudget<'_>) -> Option<(u32, S
         }
     }
     match found.as_slice() {
-        [only] => Some((u32::try_from(start + 1).ok()?, only.clone())),
+        [only] if unambiguous_name(lines, name, budget)? && unambiguous_name(lines, only, budget)? => {
+            Some((u32::try_from(start + 1).ok()?, only.clone()))
+        }
         _ => None,
     }
 }
@@ -1006,6 +1117,9 @@ fn prepare_bounded(
         let text = read(&mut ev, budget, &definition.0)?;
         let parsed = lex(&text, source_format(&definition.0)?, budget)?;
         let lines = budget.iter(parsed.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
+        if !unambiguous_name(&lines, &located.call, budget)? {
+            return None;
+        }
         if definition_line(&lines, &located.call, budget).and_then(|at| u32::try_from(at + 1).ok()) != Some(definition.1) {
             return None;
         }
@@ -1096,7 +1210,11 @@ fn prepare_bounded(
             continue;
         };
         let number = (*line as usize).checked_sub(1)?;
-        let held = budget.iter(parsed.text.split('\n')).nth(number).transpose().ok()?;
+        let lines = budget.iter(parsed.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
+        if !unambiguous_name(&lines, &located.call, budget)? {
+            continue;
+        }
+        let held = lines.get(number).copied();
         budget.checkpoint().ok()?;
         if let Some(held) = held
             && calls(held, budget)?.iter().any(|(name, _)| *name == located.call)
