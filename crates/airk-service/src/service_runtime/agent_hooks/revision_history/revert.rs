@@ -364,12 +364,21 @@ fn reason_tokens<'a>(message: &'a str, scan: &ScanBudget<'_>) -> Option<BTreeSet
     Some(tokens)
 }
 
-fn mentions(source: &str, token: &str, scan: &ScanBudget<'_>) -> Option<bool> {
+fn mentions(source: &str, token: &str, rust: bool, scan: &ScanBudget<'_>) -> Option<bool> {
     let bytes = source.as_bytes();
     let word = |b: u8| b.is_ascii_alphanumeric() || b == b'_' || b >= 0x80;
     for item in scan.iter(source.match_indices(token)) {
         let (at, name) = item.ok()?;
         let end = at.checked_add(name.len())?;
+        if rust
+            && token == "r"
+            && bytes.get(end) == Some(&b'#')
+            && bytes
+                .get(end + 1)
+                .is_some_and(|&byte| word(byte) && !byte.is_ascii_digit())
+        {
+            continue;
+        }
         if (at == 0 || !word(bytes[at - 1])) && bytes.get(end).is_none_or(|&byte| !word(byte)) {
             return Some(true);
         }
@@ -391,7 +400,7 @@ fn identifier_present(
     };
     let spans = structural_spans(source.as_bytes(), format, scan).ok()?;
     for span in scan.iter(spans.live) {
-        if mentions(span.ok()?.text, token, scan)? {
+        if mentions(span.ok()?.text, token, matches!(format, TextFormat::Rust), scan)? {
             return Some(true);
         }
     }

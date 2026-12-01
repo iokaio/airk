@@ -3017,7 +3017,9 @@ checkpoints.
   commit IDs, with omissions disclosed. It makes no restoration decision.
 - Inspect up to six bounded historical body lines for guarded prerequisite
   operands. Check named paths against HEAD and identify occurrences in the
-  verified source. Other identifier states remain unknown. Reopen cited
+  verified live source. Conditional code cannot prove a prerequisite, and
+  the prefix of a Rust raw identifier is not itself an identifier occurrence.
+  Other identifier states remain unknown. Reopen cited
   live dependencies before admission. Free-form messages, subjects and
   linked decision lookup are deferred in this slice. The verbatim public
   case stays open because its request names no commit and its maintainer

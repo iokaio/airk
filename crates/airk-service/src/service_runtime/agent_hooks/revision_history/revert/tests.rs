@@ -305,3 +305,68 @@ fn a_comment_or_string_does_not_prove_a_live_prerequisite() {
         Some(true)
     );
 }
+
+fn conditional_prerequisite(path: &str, before: &str, after: &str, conditional: &str) {
+    let repo = Repo::new();
+    write(&repo, path, before);
+    repo.git(&["add", path]);
+    repo.commit("Start queue");
+    write(&repo, path, after);
+    repo.git(&["add", path]);
+    let original = repo.commit("Enable the queue flag");
+    write(&repo, path, before);
+    repo.git(&["add", path]);
+    let message = format!("This reverts commit {original}.\n\nKeep `ROUTE_GUARD` in effect.");
+    repo.git(&["commit", "-m", "Revert the queue flag", "-m", &message]);
+    let witness = mark(path, 2, before.lines().nth(1).unwrap());
+    assert!(collect(&repo, &original, witness.clone()).is_some());
+
+    write(&repo, path, &format!("{before}{conditional}"));
+    repo.git(&["add", path]);
+    repo.commit("Add a conditional guard stub");
+    if let Some(fact) = collect(&repo, &original, witness) {
+        assert!(
+            !fact
+                .text()
+                .contains("Prerequisite identifier ROUTE_GUARD appears"),
+            "{}",
+            fact.text()
+        );
+    }
+}
+
+#[test]
+fn revert_rust_cfg_prerequisite_does_not_prove_head_identifier() {
+    let before = "const BASE: bool = true;\nconst FeatureFlag: bool = false;\nfn keep() {}\n";
+    let after = before.replace("FeatureFlag: bool = false", "FeatureFlag: bool = true");
+    conditional_prerequisite(
+        FILE,
+        before,
+        &after,
+        "#[cfg(any())]\nconst ROUTE_GUARD: bool = true;\n",
+    );
+}
+
+#[test]
+fn revert_csharp_if_false_prerequisite_does_not_prove_head_identifier() {
+    let before = "const bool Base = true;\nconst bool FeatureFlag = false;\nvoid Keep() {}\n";
+    let after = before.replace("FeatureFlag = false", "FeatureFlag = true");
+    conditional_prerequisite(
+        "src/Queue.cs",
+        before,
+        &after,
+        "#if false\nconst bool ROUTE_GUARD = true;\n#endif\n",
+    );
+}
+
+#[test]
+fn revert_ignores_the_raw_identifier_prefix() {
+    let stop = AtomicBool::new(false);
+    let scan = ScanBudget::new(StopToken::new(&stop, None), SCAN_LIMITS);
+    let source = "fn r#ROUTE_GUARD() {}";
+    assert_eq!(identifier_present(source, FILE, "r", &scan), Some(false));
+    assert_eq!(
+        identifier_present(source, FILE, "ROUTE_GUARD", &scan),
+        Some(true)
+    );
+}
