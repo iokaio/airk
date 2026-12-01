@@ -157,6 +157,7 @@ impl RequestIntents {
     }
 
     /// File selectors from positive direct clauses, including requests outside the intent catalog.
+    /// A path-only action such as opening a file starts with an explicit file selector.
     pub fn paths(&self) -> &[String] {
         &self.paths
     }
@@ -275,13 +276,75 @@ fn direct_request<'a, 's>(tokens: &'s [Token<'a>]) -> Option<(Option<Intent>, &'
     }
     [
         &["show", "me"][..],
+        &["read", "through"],
         &["read"],
         &["open"],
         &["show"],
         &["view"],
     ]
     .into_iter()
-    .find_map(|lead| strip(tokens, lead).map(|rest| (None, rest)))
+    .find_map(|lead| {
+        let rest = strip(tokens, lead)?;
+        let object = strip(rest, &["the", "file"])
+            .or_else(|| strip(rest, &["file"]))
+            .or_else(|| strip(rest, &["the"]))
+            .unwrap_or(rest);
+        (object.first().is_some_and(|token| path(token.value)) && !statement_subject(object))
+            .then_some((None, object))
+    })
+}
+
+// An action word can also modify a declarative subject, as in “review notes”.
+// A finite verb in the opening object phrase is evidence of that shape.
+fn statement_subject(tokens: &[Token<'_>]) -> bool {
+    let Some((first, rest)) = tokens.split_first() else {
+        return false;
+    };
+    if matches!(
+        first.keyword(),
+        Some("whether" | "how" | "why" | "what" | "when" | "where")
+    ) {
+        return false;
+    }
+    rest.iter()
+        .map(Token::keyword)
+        .take_while(|word| {
+            !matches!(
+                word,
+                Some(
+                    "and"
+                        | "or"
+                        | "but"
+                        | "in"
+                        | "on"
+                        | "for"
+                        | "by"
+                        | "to"
+                        | "from"
+                        | "with"
+                        | "about"
+                        | "after"
+                        | "before"
+                        | "that"
+                )
+            )
+        })
+        .any(|word| {
+            matches!(
+                word,
+                Some(
+                    "is" | "are"
+                        | "was"
+                        | "were"
+                        | "has"
+                        | "have"
+                        | "had"
+                        | "will"
+                        | "can"
+                        | "could"
+                )
+            )
+        })
 }
 
 fn opening<'a, 's>(tokens: &'s [Token<'a>]) -> Option<(Intent, &'s [Token<'a>])> {
@@ -456,6 +519,7 @@ fn opening<'a, 's>(tokens: &'s [Token<'a>]) -> Option<(Intent, &'s [Token<'a>])>
             })
         })
         .max_by_key(|(size, _, _)| *size)
+        .filter(|(size, _, rest)| *size > 1 || !statement_subject(rest))
         .map(|(_, intent, rest)| (intent, rest))
 }
 

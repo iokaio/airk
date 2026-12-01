@@ -276,11 +276,38 @@ fn only_positive_direct_requests_supply_paths() {
         "“Fix src/lib.rs”",
         "`Fix src/lib.rs`",
         "The log is archived and review is scheduled in README.md.",
+        "Open questions are documented in docs/faq.md.",
+        "Read receipts are kept in docs/receipts.md.",
+        "Review notes are archived in docs/review.md.",
     ] {
         assert!(RequestIntents::recognize(prompt).is_empty(), "{prompt}");
     }
     let read = RequestIntents::recognize("Could you read `logs/example.log`?");
     assert_eq!(read.paths(), ["logs/example.log"]);
+    assert_eq!(
+        RequestIntents::recognize("Open docs/faq.md.").paths(),
+        ["docs/faq.md"]
+    );
+    assert!(
+        RequestIntents::recognize("Review docs/review.md.")
+            .has_operand(Intent::Review, OperandKind::Path)
+    );
+}
+
+#[test]
+fn coordinated_objects_keep_the_trailing_path() {
+    let request =
+        RequestIntents::recognize("Review the controls and open questions in docs/faq.md.");
+    assert_eq!(
+        request.operands(Intent::Review),
+        [Operand::Path("docs/faq.md".into())]
+    );
+    let request = RequestIntents::recognize("Review docs/review.md and open docs/faq.md.");
+    assert_eq!(
+        request.operands(Intent::Review),
+        [Operand::Path("docs/review.md".into())]
+    );
+    assert_eq!(request.paths(), ["docs/review.md", "docs/faq.md"]);
 }
 
 #[test]
