@@ -198,7 +198,7 @@ Each case below gives the fact as the agent would see it. The example facts are 
 - **Why not alone.** The marker can be far from the edited lines or absent, and the generator is in a file the agent has no reason to open. C2 today fires on Read only, and a search does not trigger it ([roadmap](../product-roadmap.md) line 97).
 - **Risks and safety.** A stale or wrong ownership claim. Keep C2's strict recognizer for the "written by" sentence. Silent on a handwritten neighbour.
 - **Measure.** A change that must be made in the generator input. Endpoint: the patch survives regeneration.
-- **First count (revised).** One session of 204 edited a generated file, a hand edit of `Cargo.lock`. The first version also proposed falling back to quoting a marker line. That is withdrawn. A marker search over the same sessions matched a docstring that mentions "auto-generated idempotency keys" in a handwritten Python file, in all 15 sessions of one task. It would have told the agent a false thing every time. It is the lookalike defect of section 1.3, and the reason rule 2 in section 7.2 forbids text taken from a file.
+- **First count (revised).** One session of 204 edited a generated file, a hand edit of `Cargo.lock`. The first version also proposed falling back to quoting a marker line. That is withdrawn. A marker search over the same sessions matched a handwritten source file in a private evaluation repository, where a short docstring phrase uses the marker word about something else, in all 15 sessions of one task. It would have told the agent a false thing every time. It is the lookalike defect of section 1.3, and the reason rule 2 in section 7.2 forbids text taken from a file.
 
 ### P2. A removed name or literal still appears elsewhere
 
@@ -227,7 +227,7 @@ Each case below gives the fact as the agent would see it. The example facts are 
 - **Situation.** The agent runs tests, sees a pass and moves on, but the tests that reference the edited code were not in the run.
 - **Trigger.** A completed test command, when the session has edits and the index links at least one test file to an edited file.
 - **Evidence.** The parsed receipt (targets, counts, names where the runner prints them) and the covering-test links. The Cargo reader exists (`receipt.rs`, decision A21). Today it delivers only for a request that names one qualified test; this case drops that condition.
-- **Fact.** "This run executed 14 tests in `store`. `tests/checkpoint.rs`, which references `write_page` (edited at `checkpoint.rs:120`), is in `recovery` and was not part of the run. To run it: `cargo test -p recovery checkpoint`."
+- **Fact.** "This run executed 14 tests in `core`. `tests/frame_tests.rs`, which references `parse_frame` (edited at `frame.rs:120`), is in `codec` and was not part of the run. To run it: `cargo test -p codec frame`."
 - **Why not alone.** The agent picked tests by name and did not know which tests covered its change ([back-to-rust.md](../../arbiter/back-to-rust.md) lines 580 to 583).
 - **Risks and safety.** A false "did not run" from a truncated or partial receipt. Assert only what a complete receipt lists; with an incomplete one say nothing. Never say that no test covers the edit: the covering links found 20 of 25 failing test files (line 956).
 - **Measure.** A bug whose covering test sits in a different project from the obvious one. Endpoint: the covering test ran before the final answer.
@@ -781,7 +781,7 @@ For reference, 18 discordant pairs with 80 percent favouring treatment give 87 p
 
 **Data.** The retained Arbiter study sessions in the main checkout, series Egret, Firefly, Gecko, Heron part 1 (r5 and r6) and Ibis: 261 sessions with a stream from munarium, askthefiles and ServiceWire. Bookbuilder sessions were left out, in line with the roster. Of the 261, 204 edited at least one file that is not a document; these are the coding sessions, covering 30 tasks. 111 are control-arm sessions and 93 had AIRK additions. All used Sonnet 5.5 in Claude Code with Read, Grep, Glob, Edit, Write and a dedicated test tool, and no shell.
 
-**Method.** Scripts read each session's tool calls in order (tool name, path, edit strings, the test tool's exit line and failed test names) and its final work tree, and printed counts. The stream files also contain the Arbiter task prompts; the scripts printed none, and I read none. These are the Arbiter tasks, not the 1 December study's. The scripts are kept, uncommitted, in `C:\Users\tdotn\orca\workspaces\airk\fable-analysis\census\`.
+**Method.** Scripts read each session's tool calls in order (tool name, path, edit strings, the test tool's exit line and failed test names) and its final work tree, and printed counts and task identifiers. For the marker check they also printed the two matching file paths and lines, which are not reproduced here because one repository is private. The stream files also contain the Arbiter task prompts; the scripts printed none, and I read none. These are the Arbiter tasks, not the 1 December study's. The scripts are kept, uncommitted, in `C:\Users\tdotn\orca\workspaces\airk\fable-analysis\census\`.
 
 | Measure | All 204 | Control arm, 111 |
 |---|---:|---:|
@@ -806,7 +806,7 @@ For reference, 18 discordant pairs with 80 percent favouring treatment give 87 p
 | Edited a generated file | 1 | 1 |
 | Edited a file that a naive marker search calls generated | 16 | 7 |
 
-The 30 sessions that ended on a failing run are all in three tasks: munarium-G1 (9 of 15 sessions), G2 (13 of 15) and G5 (8 of 15). The median failing run named two failed tests; the largest named 38. The naive marker search matched `clients/python/src/munarium_client/grpc_transport.py`, a handwritten file whose docstring mentions "auto-generated idempotency keys", in all 15 sessions of munarium-G1, and `server/Cargo.lock` in one session of G4. Only the second is a generated file.
+The 30 sessions that ended on a failing run are all in three tasks: munarium-G1 (9 of 15 sessions), G2 (13 of 15) and G5 (8 of 15). The median failing run named two failed tests; the largest named 38. The naive marker search matched two files. One is a handwritten source file in a private evaluation repository, where a short docstring phrase uses the marker word about something else; it was edited in all 15 sessions of one task. The other is a Cargo lockfile, edited in one session of another task. Only the second is a generated file.
 
 **Readings.**
 
