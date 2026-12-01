@@ -12,7 +12,9 @@ pub use super::prompt::{
 };
 pub use super::prompt::intent;
 mod evidence;
+mod indexed_result;
 pub use evidence::{EvidenceCandidate, EvidenceSource, IndexedObservation, IndexedRevision, ToolEvidence};
+pub use indexed_result::{indexed_result_kind, project_indexed_result};
 
 pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
 /// Bytes of context one addition after a tool may carry (about 400 tokens).

@@ -198,7 +198,7 @@ impl<'a> Evidence<'a> {
         self.load_inner(path, None)
     }
 
-    /// Charge the bounded read and its potential recheck before touching file bytes.
+    /// Charge the bounded read before touching file bytes.
     pub(super) fn load_charged(
         &mut self,
         path: &str,
@@ -235,7 +235,6 @@ impl<'a> Evidence<'a> {
                     let charged = before
                         .size
                         .checked_add(1)
-                        .and_then(|size| size.checked_mul(2))
                         .and_then(|size| usize::try_from(size).ok())
                         .ok_or(ReadFailure::Limit)?;
                     scan.charge_bytes(charged).map_err(|_| ReadFailure::Stopped)?;
@@ -272,7 +271,27 @@ impl<'a> Evidence<'a> {
     /// Reopen the worktree and every dependency immediately before handing the fact to admission.
     /// Verification reads no more bytes than the initial read pass.
     pub(super) fn verify_cited(&self, root: &Path) -> Option<VerifiedEvidence> {
+        self.verify_cited_inner(root, None)
+    }
+
+    /// Account for every dependency, including those loaded before this resolution stage.
+    pub(super) fn verify_cited_charged(
+        &self,
+        root: &Path,
+        scan: &ScanBudget<'_>,
+    ) -> Option<VerifiedEvidence> {
+        self.verify_cited_inner(root, Some(scan))
+    }
+
+    fn verify_cited_inner(
+        &self,
+        root: &Path,
+        scan: Option<&ScanBudget<'_>>,
+    ) -> Option<VerifiedEvidence> {
         self.token.checkpoint().ok()?;
+        if let Some(scan) = scan {
+            scan.checkpoint().ok()?;
+        }
         if self.dependencies.is_empty() {
             return None;
         }
@@ -282,6 +301,13 @@ impl<'a> Evidence<'a> {
         }
         for (path, expected) in &self.dependencies {
             self.token.checkpoint().ok()?;
+            if let Some(scan) = scan {
+                scan.charge_matches(1).ok()?;
+                if let Some(expected) = expected {
+                    let bytes = usize::try_from(expected.file.size.checked_add(1)?).ok()?;
+                    scan.charge_bytes(bytes).ok()?;
+                }
+            }
             match (Self::open_from(&fresh, path), expected) {
                 (Err(error), None) if error.kind() == io::ErrorKind::NotFound => (),
                 (Ok(file), Some(expected)) => {
@@ -299,6 +325,9 @@ impl<'a> Evidence<'a> {
             }
         }
         self.token.checkpoint().ok()?;
+        if let Some(scan) = scan {
+            scan.checkpoint().ok()?;
+        }
         let canonical = std::fs::canonicalize(root).ok()?;
         if OpenedDirectory::open(&canonical).ok()?.identity().ok()? != self.root.identity().ok()? {
             return None;

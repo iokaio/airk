@@ -41,7 +41,7 @@ fn indexed(source: EvidenceSource, text: &str) -> EvidenceCandidate {
                 generation: 42,
                 revision: digest("index-42"),
             },
-            content_hash: digest(text),
+            content_hash: Some(digest(text)),
         }),
         ..candidate(source, "docs.md", Some((2, &["matched line"])))
     }
@@ -79,7 +79,11 @@ fn verify_sample(
         root: root.to_owned(),
         candidates: candidates.to_vec(),
     };
-    verify(&activation, evidence, scan, |_| true)
+    verify(&activation, evidence, scan, |candidate| {
+        candidates
+            .iter()
+            .any(|item| item.source == candidate.source && item.path() == candidate.path())
+    })
 }
 
 #[test]
@@ -89,6 +93,10 @@ fn verifies_all_sources_and_preserves_physical_lines() {
     fs::write(root.path().join("docs.md"), text).unwrap();
     let cancel = AtomicBool::new(false);
     let (mut evidence, scan) = work(root.path(), StopToken::new(&cancel, None), 100, 1000);
+    let mut location = indexed(EvidenceSource::AirkLocations, text)
+        .indexed
+        .unwrap();
+    location.content_hash = None;
     let inputs = [
         candidate(
             EvidenceSource::ClaudeRead,
@@ -96,14 +104,18 @@ fn verifies_all_sources_and_preserves_physical_lines() {
             Some((2, &["matched line", ""])),
         ),
         candidate(
-            EvidenceSource::Grep,
+            EvidenceSource::GrepLines,
             "docs.md",
             Some((2, &["matched line"])),
         ),
-        candidate(EvidenceSource::Grep, "docs.md", None),
+        candidate(EvidenceSource::GrepFiles, "docs.md", None),
         candidate(EvidenceSource::Glob, "docs.md", None),
         indexed(EvidenceSource::AirkSearch, text),
         indexed(EvidenceSource::AirkRead, text),
+        EvidenceCandidate {
+            indexed: Some(location),
+            ..candidate(EvidenceSource::AirkLocations, "docs.md", None)
+        },
         candidate(EvidenceSource::PromptPath, "docs.md", None),
     ];
     let batch = verify_sample(root.path(), &mut evidence, &scan, &inputs).unwrap();
@@ -113,7 +125,6 @@ fn verifies_all_sources_and_preserves_physical_lines() {
         assert_eq!(item.source, input.source);
         assert_eq!(item.path, input.path());
         assert_eq!(item.revision, digest(text));
-        assert_eq!(item.indexed, input.indexed);
         assert_eq!(
             item.lines,
             input.observation.first_line.unwrap_or(1)..=input.observation.last_line.unwrap_or(3)
@@ -136,7 +147,7 @@ fn refuses_stale_lines_stale_indexed_bytes_unwitnessed_spans_and_absence() {
             "docs.md",
             Some((2, &["older line"])),
         ),
-        candidate(EvidenceSource::Grep, "docs.md", Some((3, &[""]))),
+        candidate(EvidenceSource::GrepLines, "docs.md", Some((3, &[""]))),
         candidate(EvidenceSource::ClaudeRead, "docs.md", None),
         indexed(EvidenceSource::AirkSearch, "old header\nmatched line\n"),
         candidate(EvidenceSource::Glob, "missing.md", None),
@@ -166,6 +177,94 @@ fn budget_and_cancellation_refuse_partial_results() {
         verify_sample(root.path(), &mut evidence, &scan, &inputs),
         Err(Stop::Cancelled)
     ));
+}
+
+#[test]
+fn reused_readers_charge_every_dependency_at_recheck() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("prior.md"), "x".repeat(500)).unwrap();
+    fs::write(root.path().join("docs.md"), "hi\n").unwrap();
+    let cancel = AtomicBool::new(false);
+    let candidate = candidate(EvidenceSource::PromptPath, "docs.md", None);
+    let inputs = [candidate];
+    let token = StopToken::new(&cancel, None);
+    let (mut evidence, scan) = work(root.path(), token, 100, 11);
+    assert!(evidence.load("prior.md").unwrap().is_some());
+    assert!(matches!(
+        verify_sample(root.path(), &mut evidence, &scan, &inputs),
+        Err(Stop::Limit)
+    ));
+    let scan = ScanBudget::new(
+        token,
+        ScanLimits {
+            matches: 100,
+            bytes: 512,
+        },
+    );
+    let batch = verify_sample(root.path(), &mut evidence, &scan, &inputs).unwrap();
+    let proof = batch.proof.unwrap();
+    assert!(proof.contains_file("prior.md") && proof.contains_file("docs.md"));
+    assert_eq!(scan.remaining().bytes, 0);
+}
+
+#[test]
+fn one_line_grep_sources_remain_distinguishable() {
+    let root = tempfile::tempdir().unwrap();
+    fs::write(root.path().join("docs.md"), "one line\n").unwrap();
+    let cancel = AtomicBool::new(false);
+    let (mut evidence, scan) = work(root.path(), StopToken::new(&cancel, None), 100, 1000);
+    let inputs = [
+        candidate(
+            EvidenceSource::GrepLines,
+            "docs.md",
+            Some((1, &["one line"])),
+        ),
+        candidate(EvidenceSource::GrepFiles, "docs.md", None),
+        candidate(
+            EvidenceSource::GrepFiles,
+            "docs.md",
+            Some((1, &["one line"])),
+        ),
+    ];
+    let batch = verify_sample(root.path(), &mut evidence, &scan, &inputs).unwrap();
+    let [lines, files] = batch.items.as_slice() else {
+        panic!("expected two distinct sources")
+    };
+    assert_eq!(lines.text, files.text);
+    assert_eq!(lines.lines, files.lines);
+    assert_eq!(lines.source, EvidenceSource::GrepLines);
+    assert_eq!(files.source, EvidenceSource::GrepFiles);
+}
+
+#[test]
+fn an_unverified_publication_never_enters_the_verified_item() {
+    let root = tempfile::tempdir().unwrap();
+    let text = "intro\nmatched line\n";
+    fs::write(root.path().join("docs.md"), text).unwrap();
+    let cancel = AtomicBool::new(false);
+    let (mut evidence, scan) = work(root.path(), StopToken::new(&cancel, None), 100, 1000);
+    let mut input = indexed(EvidenceSource::AirkSearch, text);
+    let reported = input.indexed.as_mut().unwrap();
+    reported.publication.incarnation = Incarnation::from_bytes([255; 16]);
+    reported.publication.generation = u64::MAX;
+    let batch = verify_sample(root.path(), &mut evidence, &scan, &[input]).unwrap();
+    let [
+        VerifiedItem {
+            source,
+            path,
+            revision,
+            lines,
+            text: current,
+        },
+    ] = batch.items.as_slice()
+    else {
+        panic!("expected a fresh working-tree witness")
+    };
+    assert_eq!(*source, EvidenceSource::AirkSearch);
+    assert_eq!(path, "docs.md");
+    assert_eq!(*revision, digest(text));
+    assert_eq!(*lines, 2..=2);
+    assert_eq!(current, "matched line\n");
 }
 
 #[test]

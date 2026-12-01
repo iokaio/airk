@@ -132,7 +132,7 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
     let session = text("session_id")?;
     let cwd = text("cwd")?;
     let name = input["tool_name"].as_str();
-    let tool = || name.map(|name| tool_kind(client, name));
+    let tool = || observations::cli_kind(client, input).or_else(|| name.map(|name| tool_kind(client, name)));
     let paths = |tool| observed_tool_paths(name, tool, input.get("tool_input"));
     let command_result = command_result::extract(client, input, cfg!(windows));
     let event = match input.get("hook_event_name").and_then(Value::as_str)? {

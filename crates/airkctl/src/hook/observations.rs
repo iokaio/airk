@@ -8,7 +8,7 @@ use airk_core::agent_assist::hook::{
 use serde_json::Value;
 
 mod indexed;
-pub(super) use indexed::indexed_kind;
+pub(super) use indexed::{cli_kind, indexed_kind};
 
 fn push(out: &mut Vec<Observation>, path: &str, first_line: Option<u32>, line_sha256: Vec<String>) {
     let last_line = first_line.and_then(|start| {
@@ -192,11 +192,15 @@ fn returned(
 pub(super) fn capture(client: HookClient, event: &HookEventKind, input: &Value) -> (Vec<Observation>, Option<ToolEvidence>) {
     let native = returned(client, event, input);
     if native.is_empty() {
-        return (native, indexed::capture(event, input));
+        return (native, indexed::capture(client, event, input));
     }
     let source = match (client, input["tool_name"].as_str().or_else(|| input["toolName"].as_str())) {
         (HookClient::ClaudeCode, Some("Read")) => Some(EvidenceSource::ClaudeRead),
-        (_, Some("Grep" | "grep" | "rg")) => Some(EvidenceSource::Grep),
+        (_, Some("Grep" | "grep" | "rg")) => Some(if native[0].first_line.is_some() {
+            EvidenceSource::GrepLines
+        } else {
+            EvidenceSource::GrepFiles
+        }),
         (_, Some("Glob" | "glob")) => Some(EvidenceSource::Glob),
         _ => None,
     };

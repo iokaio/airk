@@ -49,6 +49,61 @@ fn reply(response: ControlResponse) -> Result<airk_core::agent_assist::hook::Hoo
     }
 }
 
+fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
+    use airk_core::agent_assist::hook::{EvidenceSource, project_indexed_result};
+    use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    let mut session = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
+    let initialized = session.request(1, "initialize", json!({
+        "protocolVersion":"2025-11-25", "capabilities":{},
+        "clientInfo":{"name":"Claude Code","version":"1"},
+    }))?;
+    assert_eq!(initialized["result"]["serverInfo"]["name"], "airk");
+    session.send(json!({"jsonrpc":"2.0","method":"notifications/initialized"}))?;
+    let path = "src/App/Widget.cs";
+    for (id, name, arguments) in [
+        (2, "find_code", json!({"query":"WidgetBuilder"})),
+        (3, "related_code", json!({"target":"WidgetBuilder"})),
+    ] {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let response = loop {
+            anyhow::ensure!(Instant::now() < deadline, "{name} retry deadline exhausted");
+            let reply = session.request(id, "tools/call", json!({"name":name,"arguments":arguments}))?;
+            if let Some(retry) = common::read_retry::within(&reply["result"], deadline) {
+                std::thread::sleep(retry.delay);
+            } else {
+                break reply;
+            }
+        };
+        let projected = project_indexed_result(name, &response["result"])
+            .with_context(|| format!("{name} supplied no locations: {response}"))?;
+        assert_eq!(projected.source, EvidenceSource::AirkLocations);
+        assert!(projected.indexed.iter().any(|item| item.observation.path == path), "{response}");
+        assert!(projected.indexed.iter().all(|item| item.observation.first_line.is_none()));
+    }
+    session.close()?;
+
+    let index = service.reviewed_scope().index_id.to_string();
+    let control = service.control.to_str().context("fixture control path")?;
+    for (name, source, arguments) in [
+        ("search_passages", EvidenceSource::AirkSearch, json!({"query":"WidgetBuilder","mode":"lexical"})),
+        ("read_indexed_range", EvidenceSource::AirkRead, json!({"path":path,"start_line":1,"end_line":2})),
+    ] {
+        let args = arguments.to_string();
+        let mut ctl = common::ctl::Ctl::new();
+        ctl.args(["--service-runtime-dir", control, "--output", "json", "tools", "call", name, "--index", &index, "--args", &args]);
+        let output = common::read_retry::output(&mut ctl)?;
+        anyhow::ensure!(output.status.success(), "{name}: {}", String::from_utf8_lossy(&output.stderr));
+        let response = serde_json::from_slice(&output.stdout)?;
+        let projected = project_indexed_result(name, &response)
+            .with_context(|| format!("{name} supplied no complete ranges: {response}"))?;
+        assert_eq!(projected.source, source);
+        assert!(projected.indexed.iter().any(|item| item.observation.path == path && item.observation.first_line.is_some()), "{response}");
+    }
+    Ok(())
+}
+
 #[test]
 fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -> Result<()> {
     let root = tempfile::tempdir()?;
@@ -98,6 +153,7 @@ fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -
     assert!(matches!(refused, ControlResponse::Failure { code } if code == "service_instance_changed"));
 
     common::call(root.path(), state.path(), "default", &["index"])?;
+    check_indexed_result_transports(&service)?;
     let edited = format!("{cwd}/src/App/Widget.cs");
 
     // Phase 5.1: the same facts for people through `airkctl` (tests, find, related, map).

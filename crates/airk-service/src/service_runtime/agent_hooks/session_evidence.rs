@@ -5,9 +5,10 @@
 //! the dependencies at final admission if the case performs further work. The
 //! bounded snapshot supports positive evidence. Cases own syntax and claim checks.
 //!
-//! A numbered tool span proves live agreement with the returned lines. Glob,
-//! filename-only Grep and prompt paths prove a file selection and a new live
-//! read. Those sources do not establish that the actor saw particular lines.
+//! Numbered Grep and content-bearing Read and AIRK results prove live agreement
+//! with returned lines. Glob, filename-only Grep, public AIRK code locations
+//! and prompt paths select a file for a fresh read. The file digest is the
+//! verified revision. The observation's reported publication stays in intake.
 
 use super::{
     Context,
@@ -80,7 +81,7 @@ pub(super) fn tool_candidates(
 ) -> Vec<EvidenceCandidate> {
     if matches!(
         evidence.source,
-        EvidenceSource::AirkSearch | EvidenceSource::AirkRead
+        EvidenceSource::AirkSearch | EvidenceSource::AirkRead | EvidenceSource::AirkLocations
     ) {
         if working_root != folder.root && !folder.relative.is_empty() {
             return Vec::new();
@@ -183,7 +184,6 @@ pub(super) struct VerifiedItem {
     pub(super) source: EvidenceSource,
     pub(super) path: String,
     pub(super) revision: Sha256Digest,
-    pub(super) indexed: Option<IndexedRevision>,
     pub(super) lines: RangeInclusive<u32>,
     pub(super) text: String,
 }
@@ -197,6 +197,26 @@ pub(super) struct VerifiedSessionEvidence {
     pub(super) proof: Option<VerifiedEvidence>,
 }
 
+/// The case selects by source and path. Reported provenance stays in the reader.
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Bearing cases adopt the shared activation API")
+)]
+pub(super) struct CandidateSelection<'a> {
+    pub(super) source: EvidenceSource,
+    path: &'a str,
+}
+
+#[cfg_attr(
+    not(test),
+    allow(dead_code, reason = "Bearing cases adopt the shared activation API")
+)]
+impl CandidateSelection<'_> {
+    pub(super) fn path(&self) -> &str {
+        self.path
+    }
+}
+
 #[cfg_attr(
     not(test),
     allow(dead_code, reason = "Bearing cases adopt the shared activation API")
@@ -205,7 +225,7 @@ pub(super) fn verify(
     activation: &Activation,
     evidence: &mut Evidence<'_>,
     scan: &ScanBudget<'_>,
-    select: impl Fn(&EvidenceCandidate) -> bool,
+    select: impl Fn(CandidateSelection<'_>) -> bool,
 ) -> Result<VerifiedSessionEvidence, Stop> {
     scan.checkpoint()?;
     if !evidence.matches_root(&activation.root).unwrap_or(false) {
@@ -215,24 +235,34 @@ pub(super) fn verify(
     let mut loaded = BTreeMap::new();
     for candidate in scan.iter(&activation.candidates) {
         let candidate = candidate?;
-        if !select(candidate) {
+        if !select(CandidateSelection {
+            source: candidate.source,
+            path: candidate.path(),
+        }) {
             continue;
         }
         let anchor = &candidate.observation;
         let path = &anchor.path;
+        let ranged = matches!(
+            candidate.source,
+            EvidenceSource::ClaudeRead
+                | EvidenceSource::GrepLines
+                | EvidenceSource::AirkSearch
+                | EvidenceSource::AirkRead
+        );
         let indexed = matches!(
             candidate.source,
-            EvidenceSource::AirkSearch | EvidenceSource::AirkRead
+            EvidenceSource::AirkSearch | EvidenceSource::AirkRead | EvidenceSource::AirkLocations
         );
-        let ranged = anchor.first_line.is_some();
+        let content_hash = candidate
+            .indexed
+            .as_ref()
+            .and_then(|indexed| indexed.content_hash);
         if !valid_relative_path(path)
             || !anchor.valid()
             || indexed != candidate.indexed.is_some()
-            || (indexed || candidate.source == EvidenceSource::ClaudeRead) && !ranged
-            || matches!(
-                candidate.source,
-                EvidenceSource::Glob | EvidenceSource::PromptPath
-            ) && ranged
+            || ranged != anchor.first_line.is_some()
+            || content_hash.is_some() != (indexed && ranged)
         {
             continue;
         }
@@ -253,11 +283,7 @@ pub(super) fn verify(
         let Some((text, revision)) = file else {
             continue;
         };
-        if candidate
-            .indexed
-            .as_ref()
-            .is_some_and(|indexed| indexed.content_hash != *revision)
-        {
+        if content_hash.is_some_and(|hash| hash != *revision) {
             continue;
         }
         let Some((lines, text)) = live_span(text, anchor, scan)? else {
@@ -268,7 +294,6 @@ pub(super) fn verify(
             source: candidate.source,
             path: path.clone(),
             revision: *revision,
-            indexed: candidate.indexed.clone(),
             lines,
             text: text.to_owned(),
         });
@@ -277,7 +302,7 @@ pub(super) fn verify(
         None
     } else {
         // A changed file or root invalidates the batch, even after every line matched.
-        let proof = evidence.verify_cited(&activation.root);
+        let proof = evidence.verify_cited_charged(&activation.root, scan);
         scan.checkpoint()?;
         Some(proof.ok_or(Stop::Failed)?)
     };

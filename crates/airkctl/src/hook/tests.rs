@@ -60,7 +60,7 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
     event["tool_input"] = json!({"path":"src"});
     event["tool_response"] = json!({"mode":"content","content":"D:\\work\\tests.rs:17:abc\nambiguous text\nsrc/mod.rs-12 context"});
     let grep = translate_claude(&event).unwrap();
-    assert_eq!(grep.tool_evidence.as_ref().unwrap().source, EvidenceSource::Grep);
+    assert_eq!(grep.tool_evidence.as_ref().unwrap().source, EvidenceSource::GrepLines);
     assert_eq!(grep.observations.len(), 1);
     assert_eq!(
         (
@@ -71,6 +71,9 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
     );
     assert_eq!(grep.observations[0].line_sha256, row.line_sha256);
     event["tool_response"] = json!({"mode":"files_with_matches","filenames":["test.rs"]});
+    let files = translate_claude(&event).unwrap();
+    assert_eq!(files.tool_evidence.as_ref().unwrap().source, EvidenceSource::GrepFiles);
+    files.validate().unwrap();
     assert!(
         translate_claude(&event).unwrap().observations[0]
             .first_line
@@ -99,9 +102,14 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
             "location":{"Lines":{"start":5,"end":5}}
         }}]
     });
+    let capture = |body: &serde_json::Value| json!({
+        "stdout":json!({"structuredContent": body}).to_string(),
+        "stderr":"", "isImage":false, "interrupted":false,
+    });
     let mut input = json!({
         "session_id":"s", "cwd":"D:/work", "hook_event_name":"PostToolUse",
-        "tool_name":"mcp__airk__airk_search", "tool_response":{"structuredContent":body}
+        "tool_name":"Bash", "tool_input":{"command":"rk --output json tools call search_passages --index test"},
+        "tool_response":capture(&body),
     });
     let search = translate_claude(&input).unwrap();
     search.validate().unwrap();
@@ -114,9 +122,9 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
     assert_eq!(witness.revision.index.to_string(), index);
     assert!(!serde_json::to_string(&search).unwrap().contains("visible bytes"));
 
-    body["read"] = json!({"status":"content","publication":{"token":token}});
-    input["tool_name"] = json!("mcp__airk__read_indexed_range");
-    input["tool_response"] = json!([{"type":"text","text":body.to_string()}]);
+    body["read"] = json!({"status":"content","publication":{"ref":"publication"}});
+    input["tool_input"]["command"] = json!("airkctl tools call read_indexed_range --output json --index test --args '{\"path\":\"src/work.rs\"}'");
+    input["tool_response"] = capture(&body);
     let read = translate_claude(&input).unwrap();
     read.validate().unwrap();
     assert_eq!(read.tool_evidence.unwrap().source, EvidenceSource::AirkRead);
@@ -126,11 +134,42 @@ fn airk_envelopes_preserve_only_qualified_result_ranges() {
         ("/hits/0/citation/content_hash", json!("unverified")),
         ("/hits/0/citation/end_line", json!(6)),
         ("/read_scope/index_ids", json!([])),
+        ("/read/publication/ref", json!("another-publication")),
     ] {
         let mut invalid = body.clone();
         *invalid.pointer_mut(path).unwrap() = value;
-        input["tool_response"] = json!({"structuredContent":invalid});
+        input["tool_response"] = capture(&invalid);
         assert!(translate_claude(&input).unwrap().tool_evidence.is_none(), "{path}");
+    }
+
+    input["tool_response"] = capture(&body);
+    input["tool_input"]["command"] = json!("airkctl --output json tools call read_indexed_range | other");
+    assert!(translate_claude(&input).unwrap().tool_evidence.is_none());
+}
+
+#[test]
+fn public_mcp_code_tools_select_paths_without_observed_lines() {
+    let revision = format!("airk-r1:{}:2:{}", "01".repeat(16), "02".repeat(32));
+    let index = format!("idx_{}", "03".repeat(16));
+    for (tool, schema, rows) in [
+        ("find_code", "airk.agent.find/1", "results"),
+        ("airk_related_code", "airk.agent.related/1", "locations"),
+    ] {
+        let mut body = json!({"schema":schema, "outcome":"found", "revision":revision, "read_scope":{"index_ids":[index]}});
+        body[rows] = json!([{"path":"src/work.rs","line":5,"live":"current"}]);
+        let mut input = json!({
+            "session_id":"s", "cwd":"D:/work", "hook_event_name":"PostToolUse",
+            "tool_name":format!("mcp__airk__{tool}"), "tool_response":[{"type":"text","text":body.to_string()}],
+        });
+        let event = translate_claude(&input).unwrap();
+        event.validate().unwrap();
+        let evidence = event.tool_evidence.unwrap();
+        assert_eq!(evidence.source, EvidenceSource::AirkLocations);
+        assert_eq!(evidence.indexed[0].observation.path, "src/work.rs");
+        assert!(evidence.indexed[0].observation.first_line.is_none());
+        assert!(evidence.indexed[0].revision.content_hash.is_none());
+        input["tool_name"] = json!("mcp__airk__search_passages");
+        assert!(translate_claude(&input).unwrap().tool_evidence.is_none());
     }
 }
 

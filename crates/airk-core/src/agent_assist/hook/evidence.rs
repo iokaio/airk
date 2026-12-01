@@ -12,14 +12,17 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "snake_case")]
 pub enum EvidenceSource {
     ClaudeRead,
-    Grep,
+    GrepLines,
+    GrepFiles,
     Glob,
+    /// A scoped location returned by public AIRK code navigation.
+    AirkLocations,
     AirkSearch,
     AirkRead,
     PromptPath,
 }
 
-/// Exact source-byte identity reported by AIRK, along with the originating publication.
+/// The scope and revision reported by the response. A separate live read verifies bytes.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct IndexedObservation {
@@ -35,7 +38,8 @@ pub struct IndexedRevision {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source_root: Option<SourceRootId>,
     pub publication: RevisionToken,
-    pub content_hash: Sha256Digest,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub content_hash: Option<Sha256Digest>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -57,27 +61,32 @@ impl ToolEvidence {
                     && native.iter().all(|item| item.first_line.is_some())
                     && self.indexed.is_empty()
             }
-            EvidenceSource::Grep | EvidenceSource::Glob => {
+            EvidenceSource::GrepLines | EvidenceSource::GrepFiles | EvidenceSource::Glob => {
                 client != HookClient::Codex
                     && tool == ToolKind::Search
                     && !native.is_empty()
                     && self.indexed.is_empty()
-                    && (self.source == EvidenceSource::Grep
-                        || native.iter().all(|item| item.first_line.is_none()))
+                    && native.iter().all(|item| {
+                        item.first_line.is_some() == (self.source == EvidenceSource::GrepLines)
+                    })
             }
-            EvidenceSource::AirkSearch | EvidenceSource::AirkRead => {
-                let expected = if self.source == EvidenceSource::AirkSearch {
-                    ToolKind::Search
-                } else {
+            EvidenceSource::AirkSearch
+            | EvidenceSource::AirkRead
+            | EvidenceSource::AirkLocations => {
+                let expected = if self.source == EvidenceSource::AirkRead {
                     ToolKind::Read
+                } else {
+                    ToolKind::Search
                 };
+                let ranged = self.source != EvidenceSource::AirkLocations;
                 tool == expected
                     && native.is_empty()
                     && (1..=MAX_EVENT_PATHS).contains(&self.indexed.len())
                     && self.indexed.iter().all(|item| {
                         let observation = &item.observation;
                         observation.valid()
-                            && observation.first_line.is_some()
+                            && observation.first_line.is_some() == ranged
+                            && item.revision.content_hash.is_some() == ranged
                             && relative_path(&observation.path, false).is_ok()
                     })
                     && self
