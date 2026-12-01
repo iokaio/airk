@@ -195,3 +195,5 @@ The coordinator completes this before the first counted session and records it i
 - [ ] a passed shakedown, with its cost recorded.
 
 **Execution seats (user, 30 November 2026).** At study start, every existing worker seat is stopped. Fresh Codex agents run the study harness, with Sonnet 5.5 in headless Claude Code as the actor in each session. The coordinator supervises, checks spend against the ceiling and records results.
+
+**Result (1 December 2026).** Over 34 main pairs: S0 had 16 pass, 10 partial and 8 fail; S1 (Bearing, 22 switches) had 19 pass, 8 partial and 7 fail. S1 improved C3, D6 and F1, and no task did worse. Actor cost and round trips were equal within noise (USD 12.87 vs 12.76; 242 vs 246). Seven harms were confirmed (S0 2, S1 5), and none is attributed to Bearing. Spend was USD 32.66 of 110. C5 is a rubric artifact: graded on the definition paragraph alone, both arms pass (17 vs 20). Details are in the ledger.
