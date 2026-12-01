@@ -25,7 +25,7 @@ A fresh Claude Code 2.1.330 session registered inert `Notification`, `TaskComple
 
 The output-reading hook can add context, but it describes `cat` and its result. A receipt for the original Cargo invocation would need separate proof linking the task identity, original argv, exit status and output. The queued notification offered no command hook for a receipt in this run. Claude documents `TaskCompleted` for its task-list and team lifecycle, and `Notification` offers no model-context return. [Claude Code hook reference](https://code.claude.com/docs/en/hooks)
 
-The probe cost USD 0.00147756. Its debug log is `evidence/background-observe-stage-b.debug` with SHA-256 `683b6db7cd73a842af6c84498b53f192e9707576fa6d3b788d67c93eed8057c3`. No background handling was added.
+The first probe limited the catalog to Bash. A second probe used the default tool catalog, which listed neither `BashOutput` nor `TaskOutput`. It again recorded exit 101 as a queued notification and the output read as `PostToolUse:Bash`. The two probes cost USD 0.00407225. Their debug logs are `evidence/background-observe-stage-b.debug` and `evidence/background-observe-default.debug`, with SHA-256 values `683b6db7cd73a842af6c84498b53f192e9707576fa6d3b788d67c93eed8057c3` and `28a49fbe0653b935e10961776a16a34de08e9fdf330172ccc3f59833fae384af` respectively. No background handling was added.
 
 ## Receipt loss at the capability deadline
 
@@ -33,7 +33,17 @@ The installed adapter received the same failed Cargo capture twice on a private 
 
 Use a local compatibility decision from the verified installed adapter/service pair, then send the typed receipt with the original hook event in one request. Have the receiving service validate its own instance, capability, settings and scope at admission. Keep the normal delivery deadline for that single request. The decision to attach the receipt then has no shorter transport deadline. Service unavailability and failure-completion events for background Bash remain separate issues.
 
-Two fixture runs also showed a parser limitation. An initial compilation and a run that waited for the Cargo build lock each yielded an exit-101 observation with zero target rows. The parser expects the merged capture to begin with Cargo's `Finished` line. The repeat with a prebuilt, separate fixture target produced the named failed row. [Cargo merged capture parser](../../../crates/airk-core/src/agent_assist/receipt/cargo.rs)
+Two fixture runs also showed a parser limitation. An initial compilation and a run that waited for the Cargo build lock each yielded an exit-101 observation with zero target rows. At the time, the parser expected the merged capture to begin with Cargo's `Finished` line. The repeat with a prebuilt, separate fixture target produced the named failed row. [Cargo merged capture parser](../../../crates/airk-core/src/agent_assist/receipt/cargo.rs)
+
+## Source corrections and stock rerun
+
+The registrar uses the absolute adapter path returned by the verified installation reader. A Windows test installs the hooks into a private Claude profile and checks the saved command for every registered event. The adapter sends a typed receipt on the first hook request when the installed pair and control root match. The service checks the receiving image in the same request and applies A21's settings and scope checks. The separate prompt-context probe still applies to prompt detectors. The Cargo reader now accepts compile and build-lock-wait lines before `Finished` while continuing to require the existing failed-suite and exit evidence. [Installed receipt admission](../../../crates/airk-ipc/CONTRACT.md#installed-receipt-admission-1-december-2026)
+
+The 204 adapter unit tests and 20 receipt tests passed. The native pipe test received the full original receipt on the first request before delaying its reply by 150 ms. A private no-inference developer service build returned typed refusals for a mismatched service image, stale instance and unsupported client. With the receipt switch off and no fixture index, the installed-receipt request and ordinary request returned the same full reply. The smoke receipt is `evidence/stage-b-native-smoke.json` with SHA-256 `50debacaaf072cf73ed01cd53fad4861ab9e685f33f3cb74e7da22a51348e792`.
+
+The managed service integration test compiled but stopped during fixture setup because the no-inference image failed the installer's embedded-inference self-test. All-feature workspace Clippy and tests stopped at the missing pinned FP16 manifest. The staged whitespace check and all 35 Bearing Python tests passed. Workspace formatting reported earlier Rust differences, and the repository check stopped at the missing SPDX header in the base's `crates/airkctl/tests/fixtures/dotnet-test/capture.py`.
+
+The corrected pair has not been installed. The Windows stock adapter and service still report the original executable hashes below. The checked build roots lack the verified bundled FP16 manifest and static ONNX Runtime inputs for a Windows installation. Zero of the 20 switch-on rerun trials were attempted, and the rerun's switch-off control is pending. Total Claude Code cost was USD 0.01443743 across the original proof and this follow-up.
 
 ## Evidence and scope
 

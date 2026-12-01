@@ -1466,7 +1466,7 @@ fn command_receipt_hooks_fail_open_and_deliver_once_for_the_observed_invocation(
     };
     let service_sha256: Sha256Digest = observation.executable_sha256.parse()?;
 
-    let capture = |id, stdout| {
+    let capture = |id: &str, stdout: &str| {
         let versions = ToolVersions { cargo: "1.98.0".into(), rust: "1.98.0".into(), harness: "1.98.0".into() };
         let roster = [TargetIdentity {
             package: "fixture".into(), target: "fixture".into(),

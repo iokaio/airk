@@ -13,6 +13,11 @@ The later [phase 2 route proof](../Bearing/analysis/phase2-route-proof.md)
 records the delivery gate and receipt losses observed on the installed Windows
 hook.
 
+The follow-up source resolves the absolute hook executable, carries Cargo
+receipts on the first request from a verified installed pair, and recognizes
+Cargo compile and build-lock lines before the test result. The installed
+gate rerun awaits a verified Windows pair built with those changes.
+
 The source follow-up normalizes Claude Code's extra empty line at EOF. An
 explicit glossary request can now receive a verified citation from the returned
 lines when a comparison is unavailable. The study keeps its original results.
