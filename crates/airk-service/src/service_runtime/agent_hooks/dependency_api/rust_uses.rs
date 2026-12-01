@@ -2,8 +2,9 @@
 //! Local syntactic use sites. A derived receiver is never a type assertion.
 
 use super::super::{
-    behavior::syntax::{Kind, Token},
+    behavior::syntax::{Kind, Token, name_shadowed},
     budget::ScanBudget,
+    text::span_range,
 };
 use super::manifests::atom;
 use std::collections::BTreeMap;
@@ -83,24 +84,34 @@ fn named_type(tokens: &[Token<'_>], mut index: usize, alias: &str) -> bool {
         if name.text == alias && colon.text == "::" && word(ty) && intact(tokens, index, index + 3))
 }
 
-fn parameters<'a>(tokens: &[Token<'a>], start: usize, alias: &str, bindings: &mut Bindings<'a>) {
+fn parameters<'a>(
+    source: &'a str,
+    tokens: &[Token<'a>],
+    start: usize,
+    alias: &str,
+    bindings: &mut Bindings<'a>,
+    scan: &ScanBudget<'_>,
+) -> Option<()> {
     let Some([function, args]) = tokens.get(start + 1..start + 3) else {
-        return;
+        return Some(());
     };
     if !word(function) || args.text != "(" || args.close <= start {
-        return;
+        return Some(());
     }
     let Some(body) = (args.close + 1..tokens.len()).find(|&i| {
         tokens[i].parent == tokens[start].parent && matches!(tokens[i].text, "{" | ";" | "}")
     }) else {
-        return;
+        return Some(());
     };
     if tokens[body].text != "{" {
-        return;
+        return Some(());
     }
-    for i in start + 3..args.close {
+    for item in scan.iter(start + 3..args.close) {
+        let i = item.ok()?;
         if tokens[i].parent == Some(start + 2) && word(&tokens[i]) && tokens[i + 1].text == ":" {
-            let origin = if named_type(tokens, i + 2, alias) {
+            let origin = if named_type(tokens, i + 2, alias)
+                && !receiver_shadowed(source, tokens, i, scan)?
+            {
                 Origin::Declared
             } else {
                 Origin::Unknown
@@ -108,13 +119,16 @@ fn parameters<'a>(tokens: &[Token<'a>], start: usize, alias: &str, bindings: &mu
             bindings.insert((Some(body), tokens[i].text), origin);
         }
     }
+    Some(())
 }
 
 fn local<'a>(
+    source: &'a str,
     tokens: &[Token<'a>],
     start: usize,
     alias: &str,
     bindings: &mut Bindings<'a>,
+    scan: &ScanBudget<'_>,
 ) -> Option<()> {
     let mut variable = start + 1;
     if tokens
@@ -146,11 +160,69 @@ fn local<'a>(
         }
         _ => Origin::Unknown,
     };
+    let origin = if origin != Origin::Unknown
+        && receiver_shadowed(source, tokens, variable, scan)?
+    {
+        Origin::Unknown
+    } else {
+        origin
+    };
     bindings.insert((scope, name.text), origin);
     Some(())
 }
 
-fn word_shadow(tokens: &[Token<'_>], alias: &str, scan: &ScanBudget<'_>) -> Option<bool> {
+// Mask only spellings whose role this reader has already established. Keep
+// the surrounding Rust intact so the shared reader sees competing bindings.
+fn shadowed_except<'a>(
+    source: &'a str,
+    name: &str,
+    proven: impl IntoIterator<Item = &'a str>,
+    scan: &ScanBudget<'_>,
+) -> Option<bool> {
+    let mut masked = None;
+    for token in scan.iter(proven) {
+        let range = span_range(source, token.ok()?)?;
+        masked.get_or_insert_with(|| source.as_bytes().to_vec())[range].fill(b' ');
+    }
+    let source = match &masked {
+        Some(masked) => std::str::from_utf8(masked).ok()?,
+        None => source,
+    };
+    name_shadowed(source, name, scan)
+}
+
+fn receiver_shadowed(
+    source: &str,
+    tokens: &[Token<'_>],
+    binding: usize,
+    scan: &ScanBudget<'_>,
+) -> Option<bool> {
+    let name = tokens[binding].text;
+    let mut proven = vec![tokens[binding].raw];
+    for item in scan.iter(tokens.windows(3)) {
+        let [borrow, modifier, receiver] = item.ok()? else {
+            continue;
+        };
+        if borrow.text == "&"
+            && modifier.text == "mut"
+            && receiver.kind == Kind::Word
+            && receiver.text == name
+        {
+            // A mutable borrow does not declare a name. Retain the name itself
+            // so the shared rule still checks a reference inside a pattern.
+            proven.push(modifier.raw);
+        }
+    }
+    shadowed_except(source, name, proven, scan)
+}
+
+fn dependency_shadowed(
+    source: &str,
+    tokens: &[Token<'_>],
+    alias: &str,
+    scan: &ScanBudget<'_>,
+) -> Option<bool> {
+    let mut type_paths = Vec::new();
     for item in scan.iter(tokens.iter().enumerate()) {
         let (i, token) = item.ok()?;
         if matches!(token.text, ")" | "]" | "}")
@@ -160,52 +232,32 @@ fn word_shadow(tokens: &[Token<'_>], alias: &str, scan: &ScanBudget<'_>) -> Opti
             // A destructuring assignment can change more than one receiver.
             return Some(true);
         }
-        if token.opaque {
-            continue;
-        }
-        // The lexer normalizes the spelling and keeps the raw origin.
-        if token.kind == Kind::Word && token.raw.starts_with("r#") {
-            return Some(true);
-        }
-        if matches!(token.text, "<" | ",")
-            && tokens.get(i + 1).is_some_and(|next| next.text == alias)
-            && tokens.get(i + 2).is_some_and(|next| matches!(next.text, ":" | "=" | ">" | ","))
-        {
-            return Some(true);
-        }
         if token.kind != Kind::Word {
             continue;
         }
-        if matches!(
-            token.text,
-            "mod" | "as" | "type" | "struct" | "enum" | "trait" | "union"
-        ) && tokens.get(i + 1).is_some_and(|next| next.text == alias)
-        {
+        // The lexer normalizes the spelling and keeps the raw origin.
+        if token.raw.starts_with("r#") {
             return Some(true);
         }
-        if token.text == "use" {
-            for part in scan.iter(&tokens[i + 1..]) {
-                let part = part.ok()?;
-                if part.text == ";" && part.parent == token.parent {
-                    break;
-                }
-                // Refuse a glob or an import tree which might bind this alias.
-                // An import rooted at the dependency is otherwise harmless.
-                if part.text == "*" || part.text == alias && tokens[i + 1].text != alias {
-                    return Some(true);
-                }
-            }
+        if token.text == alias
+            && i > 0
+            && matches!(tokens[i - 1].text, ":" | "&" | "mut")
+            && tokens.get(i + 1).is_some_and(|next| next.text == "::")
+        {
+            // A dependency path used as a parameter's type is a reference.
+            type_paths.push(token.raw);
         }
     }
-    Some(false)
+    shadowed_except(source, alias, type_paths, scan)
 }
 
 pub(super) fn uses<'a>(
+    source: &'a str,
     tokens: &[Token<'a>],
     alias: &str,
     scan: &ScanBudget<'_>,
 ) -> Option<Vec<UseSite<'a>>> {
-    if word_shadow(tokens, alias, scan)? {
+    if dependency_shadowed(source, tokens, alias, scan)? {
         return None;
     }
     let mut seen = Vec::new();
@@ -216,8 +268,8 @@ pub(super) fn uses<'a>(
             continue;
         }
         match token.text {
-            "fn" => parameters(tokens, i, alias, &mut bindings),
-            "let" => local(tokens, i, alias, &mut bindings)?,
+            "fn" => parameters(source, tokens, i, alias, &mut bindings, scan)?,
+            "let" => local(source, tokens, i, alias, &mut bindings, scan)?,
             _ => (),
         }
         if tokens.get(i + 1).is_some_and(|next| next.text == "=")

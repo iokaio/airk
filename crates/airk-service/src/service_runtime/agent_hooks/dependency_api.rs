@@ -162,7 +162,7 @@ fn matches_selector(entry: &Entry, selector: &str) -> bool {
 fn resolve_entry(
     consumer: &ManifestFile<'_>,
     workspace: Option<(&Workspace, &str)>,
-    tokens: &[syntax::Token<'_>],
+    rust: (&str, &[syntax::Token<'_>]),
     lines: &BTreeSet<u32>,
     request: &Request<'_>,
     scan: &ScanBudget<'_>,
@@ -184,7 +184,7 @@ fn resolve_entry(
         if direct.next().is_some() {
             return None;
         }
-        let uses = rust_uses::uses(tokens, &entry.alias.replace('-', "_"), scan)?;
+        let uses = rust_uses::uses(rust.0, rust.1, &entry.alias.replace('-', "_"), scan)?;
         if uses.iter().any(|site| lines.contains(&site.line))
             || request.file.is_some() && request.package.is_some()
         {
@@ -194,7 +194,7 @@ fn resolve_entry(
     }
     let mut inferred = None;
     for entry in candidates.into_iter().flatten() {
-        let Some(sites) = rust_uses::uses(tokens, &entry.alias.replace('-', "_"), scan) else {
+        let Some(sites) = rust_uses::uses(rust.0, rust.1, &entry.alias.replace('-', "_"), scan) else {
             scan.charge_matches(0).ok()?;
             continue;
         };
@@ -337,14 +337,14 @@ fn unconditional_tokens<'a>(source: &'a str, scan: &ScanBudget<'_>) -> Option<Ve
 fn use_sites(
     files: &mut Evidence<'_>,
     main: &str,
-    tokens: &[syntax::Token<'_>],
+    rust: (&str, &[syntax::Token<'_>]),
     lines: &BTreeSet<u32>,
     alias: &str,
     hits: &[Hit],
     scan: &ScanBudget<'_>,
 ) -> Option<Vec<Site>> {
     let alias = alias.replace('-', "_");
-    let mut primary = rust_uses::uses(tokens, &alias, scan)?;
+    let mut primary = rust_uses::uses(rust.0, rust.1, &alias, scan)?;
     primary.sort_by_key(|site| (!lines.contains(&site.line), site.line));
     let mut sites = Vec::new();
     let mut seen = BTreeSet::new();
@@ -378,7 +378,7 @@ fn use_sites(
         {
             scan.charge_bytes(text.len()).ok()?;
             let tokens = unconditional_tokens(&text, scan)?;
-            if let Some(uses) = rust_uses::uses(&tokens, &alias, scan) {
+            if let Some(uses) = rust_uses::uses(&text, &tokens, &alias, scan) {
                 for site in uses.into_iter().take(2) {
                     add(path, site);
                 }
@@ -433,7 +433,7 @@ fn prepare(
     let entry = resolve_entry(
         &consumer,
         workspace.map(|ws| (ws, scope.text.as_str())),
-        &tokens,
+        (&rust, &tokens),
         &lines,
         request,
         scan,
@@ -451,7 +451,7 @@ fn prepare(
     let sites = use_sites(
         &mut files,
         path,
-        &tokens,
+        (&rust, &tokens),
         &lines,
         &entry.alias,
         rust_hits,

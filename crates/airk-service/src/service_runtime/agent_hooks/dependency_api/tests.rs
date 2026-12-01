@@ -382,6 +382,45 @@ fn c4_liveness_destructured_receiver_refuses_dependency_binding() {
 }
 
 #[test]
+fn c4_liveness_for_loop_rebind_refuses_dependency_binding() {
+    let source = "fn receive(response: wire::Response, shims: &[LocalShim]) {\n    for response in shims {\n        response.chunk();\n    }\n}\n";
+    assert!(c4_liveness_fact(source, 3, "chunk").is_none());
+}
+
+#[test]
+fn c4_liveness_match_arm_rebind_refuses_dependency_binding() {
+    let source = "fn receive(response: wire::Response, shim: LocalShim) {\n    match shim {\n        response => response.chunk(),\n    }\n}\n";
+    assert!(c4_liveness_fact(source, 3, "chunk").is_none());
+}
+
+#[test]
+fn c4_liveness_pattern_and_parameter_shadows_refuse_dependency_binding() {
+    for body in [
+        "match Some(LocalShim) { Some(response) => response.chunk(), None => {} }",
+        "match target { &mut response => response.chunk() }",
+        "for (response,) in [(LocalShim,)] { response.chunk(); }",
+        "apply(|response: LocalShim| response.chunk());",
+        "fn inner<T>(response: LocalShim) { response.chunk(); }",
+        "fn inner((response,): (LocalShim,)) { response.chunk(); }",
+    ] {
+        let source = format!("fn receive(response: wire::Response) {{\n    {body}\n}}\n");
+        assert!(c4_liveness_fact(&source, 2, "chunk").is_none(), "{body}");
+    }
+}
+
+#[test]
+fn c4_liveness_rebound_receiver_cannot_prove_a_derived_receiver() {
+    let source = "fn receive(response: wire::Response) {\n    for response in [LocalShim] {\n        let result = response.chunk();\n        result.send();\n    }\n}\n";
+    assert!(c4_liveness_fact(source, 4, "send").is_none());
+}
+
+#[test]
+fn c4_liveness_self_rooted_import_can_rebind_the_dependency() {
+    let source = "use wire::fake::{wire};\nfn receive() { wire::Response::bounded(); }\n";
+    assert!(c4_liveness_fact(source, 2, "wire").is_none());
+}
+
+#[test]
 fn c4_liveness_reassigned_receiver_refuses_dependency_binding() {
     for assignment in ["response = LocalShim;", "(response,) = (LocalShim,);"] {
         let source = format!("fn receive(mut response: wire::Response) {{\n    {assignment}\n    response.chunk();\n}}\n");
@@ -425,7 +464,7 @@ fn a_hidden_gap_never_joins_one_use_site() {
     let sites = |source: &str| {
         let scan = scan(&cancel);
         let tokens = syntax::lex_live(source, &scan).unwrap();
-        rust_uses::uses(&tokens, "wire", &scan).unwrap().len()
+        rust_uses::uses(source, &tokens, "wire", &scan).unwrap().len()
     };
     assert_eq!(sites("fn f() {\n    wire::Response::bounded(1);\n}\n"), 1);
     assert_eq!(sites("fn f() {\n    wire::Response\n        ::bounded(1);\n}\n"), 1);
