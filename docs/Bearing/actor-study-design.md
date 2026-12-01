@@ -205,3 +205,8 @@ The coordinator completes this before the first counted session and records it i
 - Exposure is checked before any result is reported.
 
 **Budget for the rerun (1 December 2026).** The user raised the Bearing paid budget to USD 400. The rerun has a fresh USD 110 ceiling, with the USD 2.00 admission cap and the USD 20 confirmation reserve. The first run spent USD 32.66.
+
+**Decision gate after activation widening (user, 1 December 2026).** Replay coverage on the 34 frozen tasks decides the next step:
+- **Rerun the study** if replay delivers at least one Bearing fact on at least half the tasks in S1, and none in S0.
+- **Otherwise, build a new task set.** A non-implementing seat authors one natural developer task per Bearing case. Each task must be shown by free replay to fire its case in S1 and not in S0 before any paid run. The comparison then measures whether Bearing helps when it fires.
+The decline-reason analysis (per designed task and case: intent, evidence available, verification, budget) shows which branch applies.
