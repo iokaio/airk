@@ -115,3 +115,54 @@ The count measures recorded evidence before the next actor action. Whether
 the link explained the failure or would change the actor's next decision
 remains open. The retained sessions used Sonnet and dedicated study test
 tools. Shell delivery requires its own test.
+
+## Repeat on the 1 December study
+
+The 34 counted S0 sessions recorded **zero failing runs after an edit
+and zero failure links**. Eight sessions completed at least one edit,
+including two with a non-document edit. The actor tools offered no
+test runner or shell, and the transcripts recorded zero test commands.
+Hidden grader checks took place outside the actor sessions.
+[Actor study report](../reports/actor-study-2026-12-01.md)
+
+Each counted receipt matched the frozen S0 settings digest, and its
+tool totals matched the transcript. The repeat excluded two S0
+shakedowns.
+
+| Task ID | Runner | Arm | Sessions | Events | Events with a link | Events with an unseen link |
+| --- | --- | --- | ---: | ---: | ---: | ---: |
+| A1 | None | S0 | 1 | 0 | 0 | 0 |
+| A2 | None | S0 | 1 | 0 | 0 | 0 |
+| A3 | None | S0 | 1 | 0 | 0 | 0 |
+| A4 | None | S0 | 1 | 0 | 0 | 0 |
+| A5 | None | S0 | 1 | 0 | 0 | 0 |
+| B1 | None | S0 | 1 | 0 | 0 | 0 |
+| B2 | None | S0 | 1 | 0 | 0 | 0 |
+| B3 | None | S0 | 1 | 0 | 0 | 0 |
+| B4 | None | S0 | 1 | 0 | 0 | 0 |
+| B5 | None | S0 | 1 | 0 | 0 | 0 |
+| C1 | None | S0 | 1 | 0 | 0 | 0 |
+| C2 | None | S0 | 1 | 0 | 0 | 0 |
+| C3 | None | S0 | 1 | 0 | 0 | 0 |
+| C4 | None | S0 | 1 | 0 | 0 | 0 |
+| C5 | None | S0 | 1 | 0 | 0 | 0 |
+| C6 | None | S0 | 1 | 0 | 0 | 0 |
+| C7 | None | S0 | 1 | 0 | 0 | 0 |
+| C8 | None | S0 | 1 | 0 | 0 | 0 |
+| C9 | None | S0 | 1 | 0 | 0 | 0 |
+| C10 | None | S0 | 1 | 0 | 0 | 0 |
+| D1 | None | S0 | 1 | 0 | 0 | 0 |
+| D2 | None | S0 | 1 | 0 | 0 | 0 |
+| D3 | None | S0 | 1 | 0 | 0 | 0 |
+| D4 | None | S0 | 1 | 0 | 0 | 0 |
+| D5 | None | S0 | 1 | 0 | 0 | 0 |
+| D6 | None | S0 | 1 | 0 | 0 | 0 |
+| D7 | None | S0 | 1 | 0 | 0 | 0 |
+| D8 | None | S0 | 1 | 0 | 0 | 0 |
+| E1 | None | S0 | 1 | 0 | 0 | 0 |
+| E2 | None | S0 | 1 | 0 | 0 | 0 |
+| F1 | None | S0 | 1 | 0 | 0 | 0 |
+| F2 | None | S0 | 1 | 0 | 0 | 0 |
+| F3 | None | S0 | 1 | 0 | 0 | 0 |
+| F4 | None | S0 | 1 | 0 | 0 | 0 |
+| **Total** | None | S0 | **34** | **0** | **0** | **0** |
