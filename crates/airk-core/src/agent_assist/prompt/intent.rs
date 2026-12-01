@@ -97,23 +97,23 @@ impl RequestIntents {
             {
                 continue;
             }
-            for token in &tokens {
-                if path(token.value) {
-                    push(&mut found.paths, token.value.to_owned());
-                }
-            }
             let mut current = tokens.as_slice();
-            while !current.is_empty() {
-                let following = (1..current.len()).find(|&index| {
+            while let Some((intent, object)) = direct_request(current) {
+                let following = (0..object.len()).find(|&index| {
                     matches!(
-                        current[index].keyword(),
+                        object[index].keyword(),
                         Some("and" | "then" | "also" | "but")
-                    ) && opening(&current[index + 1..]).is_some()
+                    ) && direct_request(&object[index + 1..]).is_some()
                 });
-                let (part, rest) = following.map_or((current, &[][..]), |index| {
-                    (&current[..index], &current[index + 1..])
+                let (object, rest) = following.map_or((object, &[][..]), |index| {
+                    (&object[..index], &object[index + 1..])
                 });
-                if let Some((intent, object)) = opening(part) {
+                for token in object {
+                    if path(token.value) {
+                        push(&mut found.paths, token.value.to_owned());
+                    }
+                }
+                if let Some(intent) = intent {
                     let operands = found.intents.entry(intent).or_default();
                     for (index, token) in object.iter().enumerate() {
                         let labelled = index > 0
@@ -171,8 +171,10 @@ impl RequestIntents {
             && self.intents.values().all(|operands| {
                 operands.len() <= MAX_OPERANDS
                     && operands.iter().all(|item| {
-                        let token = Token::new(item.value(), true);
-                        operand(&token, false).as_ref() == Some(item)
+                        let value = item.value();
+                        let token = Token::new(value, true);
+                        (item.kind() == OperandKind::Symbol && safe(value) && atom(value))
+                            || operand(&token, false).as_ref() == Some(item)
                     })
             })
     }
@@ -239,7 +241,13 @@ fn strip<'a, 's>(tokens: &'s [Token<'a>], words: &[&str]) -> Option<&'s [Token<'
         .then_some(remaining)
 }
 
-fn opening<'a, 's>(mut tokens: &'s [Token<'a>]) -> Option<(Intent, &'s [Token<'a>])> {
+fn request_start<'a, 's>(mut tokens: &'s [Token<'a>]) -> &'s [Token<'a>] {
+    if tokens
+        .first()
+        .is_some_and(|token| matches!(token.keyword(), Some("then" | "also")))
+    {
+        tokens = &tokens[1..];
+    }
     tokens = strip(tokens, &["please"]).unwrap_or(tokens);
     for lead in [
         &["can", "you"][..],
@@ -257,6 +265,26 @@ fn opening<'a, 's>(mut tokens: &'s [Token<'a>]) -> Option<(Intent, &'s [Token<'a
             break;
         }
     }
+    tokens
+}
+
+fn direct_request<'a, 's>(tokens: &'s [Token<'a>]) -> Option<(Option<Intent>, &'s [Token<'a>])> {
+    let tokens = request_start(tokens);
+    if let Some((intent, rest)) = opening(tokens) {
+        return Some((Some(intent), rest));
+    }
+    [
+        &["show", "me"][..],
+        &["read"],
+        &["open"],
+        &["show"],
+        &["view"],
+    ]
+    .into_iter()
+    .find_map(|lead| strip(tokens, lead).map(|rest| (None, rest)))
+}
+
+fn opening<'a, 's>(tokens: &'s [Token<'a>]) -> Option<(Intent, &'s [Token<'a>])> {
     let clauses = [
         (
             Intent::Review,

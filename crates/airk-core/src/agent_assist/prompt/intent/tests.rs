@@ -242,3 +242,51 @@ fn projection_rejects_invalid_wire_operands() {
         .is_err()
     );
 }
+
+#[test]
+fn function_operand_survives_prompt_event_validation() {
+    use crate::agent_assist::hook::{HOOK_SCHEMA, HookEvent, HookEventKind};
+
+    let situation = RequestIntents::recognize("Review `parse()` in src/parse.rs.");
+    assert_eq!(
+        situation.operands(Intent::Review)[0],
+        Operand::Symbol("parse".into())
+    );
+    let wire = serde_json::json!({
+        "schema": HOOK_SCHEMA, "client": "claude-code", "session": "one", "cwd": "/tree",
+        "event": {"kind": "user_prompt_submit", "clues": {"situation": situation}},
+    });
+    let event: HookEvent = serde_json::from_value(wire).unwrap();
+    event.validate().unwrap();
+    let HookEventKind::UserPromptSubmit { clues, .. } = event.event else {
+        panic!("expected prompt")
+    };
+    assert!(
+        clues
+            .situation
+            .has_operand(Intent::Review, OperandKind::Symbol)
+    );
+}
+
+#[test]
+fn only_positive_direct_requests_supply_paths() {
+    for prompt in [
+        "The log includes `logs/example.log`.",
+        "The log includes logs/example.log.",
+        "“Fix src/lib.rs”",
+        "`Fix src/lib.rs`",
+        "The log is archived and review is scheduled in README.md.",
+    ] {
+        assert!(RequestIntents::recognize(prompt).is_empty(), "{prompt}");
+    }
+    let read = RequestIntents::recognize("Could you read `logs/example.log`?");
+    assert_eq!(read.paths(), ["logs/example.log"]);
+}
+
+#[test]
+fn refuses_negation_spellings_in_the_same_clause() {
+    for negation in ["don't", "don’t", "dont", "do not"] {
+        let prompt = format!("Review README.md but {negation} change it.");
+        assert!(RequestIntents::recognize(&prompt).is_empty(), "{prompt}");
+    }
+}

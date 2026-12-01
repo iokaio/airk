@@ -26,7 +26,8 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
 }
 
 pub(super) fn negated(word: &str) -> bool {
-    matches!(word, "not" | "no" | "never" | "without" | "skip" | "avoid") || word.ends_with("n't")
+    matches!(word, "not" | "no" | "never" | "without" | "skip" | "avoid" | "dont")
+        || word.ends_with("n't")
 }
 
 /// Match an opening imperative (optionally polite) and its first object phrase in one clause.

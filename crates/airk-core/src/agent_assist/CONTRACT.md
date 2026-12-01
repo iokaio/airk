@@ -3368,5 +3368,6 @@ supply a partial fact.
 Hook adapters project positive developer requests into a closed intent catalog.
 The event carries typed path, symbol, version and identifier selectors. Quoted
 operands cannot supply action words. A same-clause negation or a credential
-marker suppresses recognition. Cases choose intent and operand kinds through
-the shared projection and apply their own evidence requirements.
+marker suppresses recognition. Path selectors come from the operands of direct
+requests such as a review or a read. Cases choose intent and operand kinds
+through the shared projection and apply their own evidence requirements.
