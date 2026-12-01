@@ -18,7 +18,8 @@ The two arms therefore received the same kind of assistance. **The grade differe
 - why no fact reached the actor;
 - whether the 357 budget-spent outcomes crowded Bearing facts out.
 
-The cause is not yet established.
+The cause was open when the counted sessions closed. The follow-up below records
+the diagnosis and the scope of the source correction.
 
 ## Primary outcome and hidden checks
 
@@ -90,3 +91,64 @@ Private receipts are kept outside the repository, in the study folder of the coo
 - the harm-timing and attribution indexes.
 
 The arms were pinned by effective settings digest: S0 `589590558c620d6c` and S1 `6dd575ea0aebd504`. The task schedule seed was 20261202.
+
+## Delivery follow-up, 1 December 2026
+
+The S1 digest matched and the installed hook command ran on indexed study
+workspaces. The study verified activation with the ordinary session map. It
+did not require an S1 fact before admitting counted sessions. Only the D2 and
+D3 prompts matched an enabled task detector in the study binary. Many reads
+also arrived with a Claude Code EOF count that included a virtual line after
+the final newline. AIRK treated it as a physical line. The shape occurred in
+287 of 433 completed text Reads, and the other returned lines matched the
+retained working files in 261 of those 287 records.
+
+Seventeen S1 sessions recorded no `budget_spent`. The 357 budget outcomes show
+pressure from ordinary additions, but the summary trace has no per-case decline
+field. It cannot show how many verified Bearing facts were refused at admission.
+The replay used the frozen solver instruction and successful tool results, a
+fresh hook session ID, and private indexes over the retained work folders. It
+serially replayed completed calls in transcript order. The original summary
+trace holds hook outcomes, while the actor stream holds the tool input and result.
+
+| Task | Installed and baseline local replay | Corrected source |
+| --- | --- | --- |
+| C5 | The glossary cue did not match. Both Reads included a virtual EOF line and no hook reported `budget_spent`. | N19 cited the verified definition from a returned Read. The addition said the comparison and accepted definition could not be established. |
+| D2 | The prompt matched the plan detector. The recorded Reads supplied no ledger in the required format. The original prompt hook took 115 ms, so the separate 50 ms detector probe may also have fallen back. The trace does not record that probe's result. | The available Reads still supply no qualifying ledger. |
+| D3 | The prompt matched the matrix detector. The recorded Reads supplied no table with the required dimensions. The sole recorded generated-file header across S1 names a direct Python writer whose source has no returned output map. The installed replay reproduced 39 budget refusals after ordinary context. | The table and generator evidence requirements still apply. |
+
+The correction accepts explicit glossary-definition requests and keeps the
+set of fingerprinted lines within the file. The comparison chooses a definition
+only with complete bounded evidence and a unique accepted site outside open
+questions. When a comparison is unavailable, the hook can cite one freshly
+verified definition from the returned lines. C5's corrected Windows replay
+delivered one N19 addition under the original S1 digest. The same inputs
+delivered only the ordinary map under S0. Both baseline binary replays
+delivered zero N19 additions. The replays used private service roots.
+
+### Expected additions by counted task
+
+The table estimates coverage for these recorded inputs after the source
+correction. C5, D2 and D3 were replayed. The other counts follow from the
+frozen prompt detector scan and the recorded tool preconditions. This is an
+estimate of replay exposure, independent of how a new actor would use tools.
+
+| Task | Expected | Task | Expected | Task | Expected |
+| --- | ---: | --- | ---: | --- | ---: |
+| A1 | 0 | C3 | 0 | D5 | 0 |
+| A2 | 0 | C4 | 0 | D6 | 0 |
+| A3 | 0 | C5 | 1 | D7 | 0 |
+| A4 | 0 | C6 | 0 | D8 | 0 |
+| A5 | 0 | C7 | 0 | E1 | 0 |
+| B1 | 0 | C8 | 0 | E2 | 0 |
+| B2 | 0 | C9 | 0 | F1 | 0 |
+| B3 | 0 | C10 | 0 | F2 | 0 |
+| B4 | 0 | D1 | 0 | F3 | 0 |
+| B5 | 0 | D2 | 0 | F4 | 0 |
+| C1 | 0 | D3 | 0 | | |
+| C2 | 0 | D4 | 0 | | |
+
+The original study still measures two arms with ordinary context and zero
+observed Bearing exposure. A follow-up study needs positive preflight replay
+evidence on its own frozen tasks under the intended budgets, with S0 as the
+control. One corrected C5 replay does not qualify a rerun of this task set.

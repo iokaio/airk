@@ -83,15 +83,18 @@ fn claude(tool: &str, response: &Value, out: &mut Vec<Observation>) {
             let Some(last) = start.checked_add(count - 1) else {
                 return;
             };
-            // The client counts the trailing empty line. A shortened payload cannot attest
-            // to undisplayed lines.
-            if last > total || count > text.split('\n').count() as u64 {
+            let lines = text.split('\n');
+            let shown = lines.clone().count() as u64;
+            if last > total || count > shown {
                 return;
             }
+            // Claude counts a cursor line after the final newline when a Read reaches EOF.
+            // It has no on-disk span. Keep physical blank lines and partial-read bounds.
+            let eof_cursor = last == total && count == shown && text.ends_with('\n');
+            let physical = count - u64::from(eof_cursor);
             if let Ok(first) = u32::try_from(start) {
-                let hashes = text
-                    .split('\n')
-                    .take((count as usize).min(MAX_OBSERVED_LINES))
+                let hashes = lines
+                    .take((physical as usize).min(MAX_OBSERVED_LINES))
                     .map(line_sha256)
                     .collect();
                 push(out, path, Some(first), hashes);

@@ -120,6 +120,9 @@ It is reachable from `airkctl tools call` for people and tools. It is not in
   paths}`, `post_tool_use {tool, paths}`, `pre_compact`, `session_end`. Tool
   kinds are `edit`, `read`, `search` and `other`. Fields are bounded (4 KiB
   each, 32 paths, no NUL); a client event AIRK does not handle is not sent.
+- For Claude Code reads that reach EOF, the adapter drops the extra empty line
+  the client counts after the final newline. Physical blank lines and
+  non-EOF read bounds remain part of the observations.
 - `HookReply`: `schema`, optional `add` (text for the agent's context), and
   `reason` (`added`, `not_indexed`, `silenced`, `nothing_to_add`,
   `already_supplied`, `budget_spent`, `observed`, `ended`, `failed`). The
@@ -1400,7 +1403,8 @@ default digest from `61b55576c66b9c8d` to `d1b4ad250772ca3c`, after A22 and A23
 (re-pinned when later sibling switches merge). The closed A14 prompt intent `define_term` is an
 explicit positive request that names exactly one term in backticks or quotes
 (one to three words of at most 40 bytes, no secret-looking text), such as
-"define", "what does ... mean" or "what is meant by". Negated or ambiguous
+"define", "what does ... mean", "what is meant by" or "write a glossary
+definition of" (optionally requesting one paragraph). Negated or ambiguous
 prompts set no intent. The term travels as the first bounded identifier; an
 older service rejects the intent or the identifier and fails open. The event
 and reply fields and the persisted session format are unchanged. The request
@@ -1411,7 +1415,7 @@ file read plus at most 6 more Markdown files returned by the index's own text
 search for the term (never a repository scan). The reply must be a typed
 `FindReply` for the requested text query. A full result page, `NotIndexed`,
 any reported limit, a drop, a count mismatch, a malformed result or too many
-Markdown paths prevents delivery. The requested page is capped by the
+Markdown paths prevents a comparison. The requested page is capped by the
 profile's text-hit limit and at 32 results. Files must be readable through the rooted A64 reader
 and are rechecked before delivery.
 
@@ -1438,10 +1442,13 @@ A64 migration. `finish_hook_prompt` installs a `TaskKind::Definition` slot.
 One `Resolution` covers the search and reads with a fallback reserve. Work is
 bounded to 256 KiB per file, 4 KiB per line, eight sites and 32,768 scan steps
 shared across the resolution, with cancellation and deadline checks at line
-chunks, matches and section marker comparisons. Fewer than two sites, no
-marker, or any failed or stopped evidence check delivers nothing. Rendering
-uses guarded citation and value tokens. Admission takes a `VerifiedFact` and
-rechecks the turn ticket and slot with a worktree-qualified fact ID.
+chunks, matches and section marker comparisons. A comparison requires at least
+two sites and one status marker. When a comparison is unavailable, the hook
+can cite one definition outside open questions in the completed read. It
+checks the returned line hashes and discloses that it could not establish a
+comparison or an accepted definition. Rendering uses guarded citation and value
+tokens. Admission takes a `VerifiedFact` and rechecks the turn ticket and slot
+with a worktree-qualified fact ID.
 
 6C migration. The search reply is decoded and judged complete by the shared
 `search.rs` (`decode_reply`, `classify`); only the query, kind and

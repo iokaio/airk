@@ -81,6 +81,28 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
 }
 
 #[test]
+fn claude_read_drops_only_the_virtual_line_after_the_final_newline() {
+    let mut event = json!({
+        "session_id":"s", "cwd":"D:/work", "hook_event_name":"PostToolUse", "tool_name":"Read",
+        "tool_response":{"type":"text","file":{
+            "filePath":"seen.md", "content":"visible\n\n", "startLine":8, "numLines":3, "totalLines":10
+        }}
+    });
+    let read = translate_claude(&event).unwrap();
+    let row = &read.observations[0];
+    assert_eq!((row.first_line, row.last_line), (Some(8), Some(9)));
+    assert_eq!(row.line_sha256.len(), 2);
+    assert_eq!(
+        row.line_sha256[1],
+        airk_core::agent_assist::hook::line_sha256("")
+    );
+
+    event["tool_response"]["file"]["totalLines"] = json!(12);
+    let read = translate_claude(&event).unwrap();
+    assert_eq!(read.observations[0].last_line, Some(10));
+}
+
+#[test]
 fn copilot_file_result_is_weak_and_failure_provides_no_observation() {
     let mut input = json!({"sessionId":"s","cwd":"D:/w","toolName":"rg","toolArgs":{"paths":".","output_mode":"files_with_matches"},
         "toolResult":{"resultType":"success","textResultForLlm":".\\notes.txt"}});

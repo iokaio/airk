@@ -72,6 +72,42 @@ fn check(root: &Path, text: &str, extra: &[&str]) -> Option<String> {
 }
 
 #[test]
+fn returned_definition_requires_a_fresh_witness_and_makes_no_authority_claim() {
+    let doc = "# Glossary\n\nA widget is a dispatch unit.\n\n## Open questions\n\nA widget is a parcel.\n";
+    let tree = worktree(doc);
+    let shown = Settings {
+        style: CitationStyle::Code,
+        prefix: true,
+        limit: 4096,
+    };
+    let check = |first, last| {
+        let stop = AtomicBool::new(false);
+        let budget = ScanBudget::new(
+            StopToken::new(&stop, None),
+            ScanLimits {
+                matches: SCAN_MATCHES,
+                bytes: MAX_DOC_BYTES as usize,
+            },
+        );
+        returned_definition(
+            tree.path(),
+            DOC,
+            &shown,
+            "widget",
+            &[observed(DOC, doc, first, last)],
+            &budget,
+        )
+        .map(VerifiedFact::into_text)
+    };
+    let fact = check(1, 3).expect("the read showed the definition");
+    assert!(fact.contains("`docs/terms.md:3`") && fact.contains("could not be established"));
+    assert!(check(1, 2).is_none());
+    assert!(check(5, 7).is_none());
+    put(tree.path(), DOC, &doc.replace("dispatch unit", "package"));
+    assert!(check(1, 3).is_none());
+}
+
+#[test]
 fn lists_sites_markers_labels_and_the_single_accepted_site() {
     let tree = worktree(TERMS);
     let got = check(tree.path(), TERMS, &[]).unwrap();

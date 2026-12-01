@@ -6,6 +6,12 @@ installation and lets setup proceed with the existing indexes.
 
 The service and extension share version 1.8.211 for the
 [Bearing installed journey](../Bearing/installed-journey.md) and
-[actor comparison](../Bearing/actor-study-design.md). Signed installer and
-installed upgrade verification are pending at this source checkpoint. The
-[1.8.210 record](release-1.8.210.md) describes the earlier candidate.
+[actor study](../Bearing/reports/actor-study-2026-12-01.md). The installed study
+used a signed 1.8.211 candidate and recorded zero Bearing additions.
+
+The source follow-up normalizes Claude Code's extra empty line at EOF. An
+explicit glossary request can now receive a verified citation from the returned
+lines when a comparison is unavailable. The study keeps its original results.
+This follow-up has no corresponding installed package. See the
+[hook contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a27-where-a-specification-term-is-defined-bearing-n19)
+and the [1.8.210 record](release-1.8.210.md) for the earlier candidate.

@@ -2357,7 +2357,11 @@ fn defined_in(sentence: &str) -> Option<String> {
         break;
     }
     let request = match before {
-        "define" | "define the term" | "define the word" => true,
+        "define"
+        | "define the term"
+        | "define the word"
+        | "write a glossary definition of"
+        | "write a one-paragraph glossary definition of" => true,
         "what does" | "what do" | "what exactly does" | "what exactly do" | "what precisely does" => {
             after.split(' ').next() == Some("mean")
         }
@@ -4029,6 +4033,10 @@ mod tests {
             ("Define `quorum` for the retention rules.", "quorum"),
             ("Please define the term \"verifier independence\".", "verifier independence"),
             ("What is the definition of “Tombstone”?", "Tombstone"),
+            (
+                "Write a one-paragraph glossary definition of \"replica lease\" for this repository.",
+                "replica lease",
+            ),
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(clues.valid(), "{prompt}");
@@ -4043,6 +4051,8 @@ mod tests {
             "Define 'independent'. Define 'replica'.",
             "Define 'api_key_value' for the retention rules.",
             "Explain what does 'independent' mean.",
+            "Don't write a glossary definition of 'replica lease'.",
+            "Write a glossary definition of 'replica lease' and 'quorum'.",
         ] {
             let (_, clues) = extract_prompt(prompt);
             assert!(clues.define_term().is_none(), "{prompt}");

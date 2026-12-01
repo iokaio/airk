@@ -6,6 +6,8 @@
 //! lead, glossary row or sentence. Headings establish scope. Each scoped marker must be
 //! unambiguous. Only citations and closed status words appear
 //! in the reply, and only a unique accepted site outside open questions is chosen.
+//! When a comparison is unavailable, one verified definition from the returned lines can
+//! be cited with the comparison marked unavailable.
 //!
 //! See A27 for the grammar, scan bounds and unsupported Markdown and historical definitions.
 
@@ -40,6 +42,7 @@ const MAX_SITES: usize = 8;
 const SEARCH_LIMIT: usize = 32;
 const MAX_LINE_BYTES: usize = 4096;
 const SCAN_MATCHES: usize = 32_768;
+const RETURNED_SCAN_RESERVE: std::time::Duration = std::time::Duration::from_millis(250);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Status {
@@ -795,6 +798,71 @@ fn count(text: &mut FactText, number: usize) -> Option<()> {
     text.push(&render_token(TokenKind::Value, &digits)?)
 }
 
+fn definition_title(text: &mut FactText, term: &str, prefix: bool) -> Option<()> {
+    text.literal("Definitions of `")?;
+    for (index, word) in term.split(' ').enumerate() {
+        if index > 0 {
+            text.literal(" ")?;
+        }
+        text.push(&render_token(TokenKind::Value, word)?)?;
+    }
+    text.literal("`")?;
+    if prefix {
+        text.literal(" (AIRK, read from the working folder)")?;
+    }
+    Some(())
+}
+
+fn returned_definition(
+    root: &Path,
+    path: &str,
+    shown: &Settings,
+    term: &str,
+    returned: &[Observation],
+    budget: &ScanBudget<'_>,
+) -> Option<VerifiedFact> {
+    let mut files = Evidence::open(
+        root,
+        budget.token(),
+        ReadLimits {
+            files: 1,
+            file_bytes: MAX_DOC_BYTES,
+            total_bytes: MAX_DOC_BYTES,
+        },
+    )
+    .ok()?;
+    let doc = files.load(path).ok()??;
+    let lines = bounded_lines(&doc, budget)?;
+    let observed: Vec<_> = returned.iter().filter(|item| item.path == path).collect();
+    observations_match(&lines, &observed, budget)?;
+    let term = term.to_ascii_lowercase();
+    let scan = scan_visible(&doc, &lines, &term, budget, MAX_SITES)?;
+    let mut visible = scan.sites.iter().copied().filter(|&line| {
+        scan.open_at(line).is_none()
+            && observed.iter().any(|item| {
+                matches!((item.first_line, item.last_line), (Some(first), Some(last)) if (first..=last).contains(&line))
+            })
+    });
+    let line = visible.next()?;
+    if visible.next().is_some() {
+        return None;
+    }
+    let mut text = FactText::new(shown.limit);
+    definition_title(&mut text, &term, shown.prefix)?;
+    text.literal(": a definition in the returned lines at ")?;
+    text.push(&render_citation(
+        path,
+        Some(LineAnchor {
+            first: u64::from(line),
+            through: None,
+            outside: false,
+        }),
+        shown.style,
+    )?)?;
+    text.literal(". A comparison and accepted definition could not be established.")?;
+    text.finish(files.verify_cited(root)?)
+}
+
 fn render(rows: &[Row], term: &str, shown: &Settings) -> Option<FactText> {
     let cite = |path: &str, line: u32| {
         render_citation(
@@ -813,18 +881,7 @@ fn render(rows: &[Row], term: &str, shown: &Settings) -> Option<FactText> {
         .collect::<BTreeSet<_>>()
         .len();
     let mut text = FactText::new(shown.limit);
-    text.literal("Definitions of `")?;
-    // The term is one to three plain words; each is a guarded value, joined by fixed spaces.
-    for (index, word) in term.split(' ').enumerate() {
-        if index > 0 {
-            text.literal(" ")?;
-        }
-        text.push(&render_token(TokenKind::Value, word)?)?;
-    }
-    text.literal("`")?;
-    if shown.prefix {
-        text.literal(" (AIRK, read from the working folder)")?;
-    }
+    definition_title(&mut text, term, shown.prefix)?;
     text.literal(": ")?;
     count(&mut text, rows.len())?;
     text.literal(" sites in ")?;
@@ -995,8 +1052,9 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
         arguments.insert("assist_profile".into(), json!(profile));
     }
     arguments.insert("assist_hook".into(), json!(false));
-    let remaining = cutoff.saturating_duration_since(Instant::now());
-    let Ok(Some(response)) = job
+    let search_cutoff = cutoff.checked_sub(RETURNED_SCAN_RESERVE).unwrap_or(cutoff);
+    let remaining = search_cutoff.saturating_duration_since(Instant::now());
+    let extra = job
         .search(Box::pin(read_within(
             cx,
             index,
@@ -1005,15 +1063,10 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
             remaining,
         )))
         .await
-    else {
-        return nothing();
-    };
-    let Some(reply) = tool_reply(&response, FIND_SCHEMA) else {
-        return nothing();
-    };
-    let Some(extra) = indexed_markdown(reply, &read, &term, limit) else {
-        return nothing();
-    };
+        .ok()
+        .flatten()
+        .and_then(|response| tool_reply(&response, FIND_SCHEMA))
+        .and_then(|reply| indexed_markdown(reply, &read, &term, limit));
     let root_path = Path::new(root).to_owned();
     let returned = returned.to_vec();
     let shown = Settings {
@@ -1032,7 +1085,14 @@ pub(in crate::service_runtime::agent_hooks) async fn after_read(
                 matches: SCAN_MATCHES,
                 bytes: MAX_DOC_BYTES as usize * (MAX_EXTRA_DOCS + 1),
             },
-            move |budget| prepare(&root_path, &shown, &name, &returned, &extra, budget),
+            move |budget| {
+                extra
+                    .as_deref()
+                    .and_then(|extra| prepare(&root_path, &shown, &name, &returned, extra, budget))
+                    .or_else(|| {
+                        returned_definition(&root_path, &read, &shown, &name, &returned, budget)
+                    })
+            },
         )
         .await
     else {
