@@ -84,7 +84,6 @@ When a review finds a flaw in a shared helper or a repeated pattern, every other
 | The adversarial fixture window-selection failure, seen once under 13 parallel binaries. A diagnostic seam is in the landing set. | Not reproduced in six runs. Most likely the registry busy wait under load. | Watch |
 | The cold-start probe: the first prompt on a freshly started service gets no Bearing intent (fail-open). | 6D or 6E decision; the installed journey carries a caveat. | User decision |
 | N6's leading-newline cue item. | Dropped with N6's migration. | With N6 |
-| An old registry layout (schema 13) makes the service exit 1 before logging, with no message (`first_start::ensure_catalog`). The user chose a reset and index rebuild instead of a migration. The product should at least name the reset path. | Deferred | Needs an owner |
 
 ## Switched off in the study profile after the liveness fixes
 
