@@ -221,3 +221,92 @@ fn configuration_live_refused_inputs_fall_through() {
     ));
     assert!(!generated::ends_event(&response));
 }
+
+#[test]
+fn configuration_live_sdk_source_shadow_refuses_the_loader() {
+    let tree = worktree(PROFILE);
+    put(
+        tree.path(),
+        "app/LaunchHost/LaunchHost.csproj",
+        "<Project Sdk=\"Microsoft.NET.Sdk.Web\"><PropertyGroup><TargetFramework>net10.0</TargetFramework></PropertyGroup><ItemGroup><Compile Include=\"../LaunchConfig/KnowledgeSettings.cs\" /></ItemGroup></Project>\n",
+    );
+    let probe = || {
+        resolve_read(
+            tree.path(),
+            Recipe::new("compose.sandbox.yaml").unwrap(),
+            Observation {
+                path: PROGRAM_PATH.into(),
+                first_line: Some(1),
+                last_line: Some(3),
+                line_sha256: PROGRAM_SHAPE.lines().take(3).map(line_sha256).collect(),
+            },
+        )
+    };
+    put(
+        tree.path(),
+        "app/LaunchHost/Extra/Diagnostics.cs",
+        "public class Diagnostics {}",
+    );
+    assert!(probe().is_some());
+    let sibling = "public static class WebApplication { public static WebApplicationBuilder CreateBuilder(string[] args) => new(); }\npublic sealed class WebApplicationBuilder { public FakeConfig Configuration { get; } = new(); }\n";
+    put(tree.path(), "app/LaunchHost/Shadow.cs", sibling);
+    assert!(probe().is_none());
+    put(
+        tree.path(),
+        "app/LaunchHost/Shadow.cs",
+        "// WebApplication is the SDK type.\n",
+    );
+    assert!(probe().is_some());
+    put(
+        tree.path(),
+        "app/LaunchHost/Extra/Diagnostics.cs",
+        "public class @WebApplication {}",
+    );
+    assert!(probe().is_none());
+}
+
+#[test]
+fn configuration_live_sibling_add_options_extension_refuses_the_loader() {
+    let tree = worktree(PROFILE);
+    let probe = || {
+        resolve_read(
+            tree.path(),
+            Recipe::new("compose.sandbox.yaml").unwrap(),
+            observed(KNOWLEDGE_OVERLAY, 4, PROFILE),
+        )
+    };
+    assert!(probe().is_some());
+    put(
+        tree.path(),
+        "app/LaunchHost/Shadow.cs",
+        "public static class Shadow { public static OptionsBuilder<T> AddOptions<T>(this IServiceCollection services) where T : class => new(services, \"ShadowedName\"); }",
+    );
+    assert!(probe().is_none());
+}
+
+#[test]
+fn configuration_live_inherited_msbuild_policy_refuses_the_loader() {
+    for file in [
+        "app/Directory.Build.props",
+        "app/Directory.Build.targets",
+        "app/LaunchHost/Directory.Build.props",
+        "app/LaunchHost/Directory.Build.targets",
+        "Directory.Build.targets",
+    ] {
+        let tree = worktree(PROFILE);
+        let probe = || {
+            resolve_read(
+                tree.path(),
+                Recipe::new("compose.sandbox.yaml").unwrap(),
+                observed(KNOWLEDGE_OVERLAY, 4, PROFILE),
+            )
+        };
+        assert!(probe().is_some());
+        put(
+            tree.path(),
+            file,
+            "<Project><ItemGroup><Compile Include=\"../LaunchConfig/Shadow.cs\" /></ItemGroup></Project>",
+        );
+        assert!(probe().is_none(), "{file}");
+    }
+}

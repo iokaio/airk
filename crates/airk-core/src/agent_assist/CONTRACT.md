@@ -843,8 +843,14 @@ documented in the resolver.
   A verified assignment requires every higher source to be observed or ruled
   out. When an unresolved source might win, give the observed configured
   boolean, its location and the condition under which it applies. Opened
-  sources are bounded to 16 paths, 128 KiB per file and 512 KiB total. Rooted
-  file opens refuse redirected sources. Source identities and write times
+  sources are bounded to 16 paths, 128 KiB per file and 512 KiB total. The
+  SDK loader also requires a stable, bounded inventory of its project tree.
+  Any other C# source with a potentially competing loader name, including
+  `AddOptions`, unsupported identifier spelling or conditional compilation
+  leaves the resolution open. An ancestor build props or targets file leaves
+  the loader unproved, except for the repository-root props file whose exact
+  supported contents the reader verifies. The inventory and ancestor checks
+  repeat before delivery. Rooted file opens refuse redirected sources. Source identities and write times
   are checked again after resolution. Repository snippets, other setting
   values, raw argv, runtime mount contents and secrets stay out of the hint.
   The inline result describes the documented launch and does not attest a

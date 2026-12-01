@@ -19,10 +19,11 @@ use airk_core::agent_assist::{
     settings::AssistSettings,
 };
 use airk_core::identity::framed_digest;
-use std::io;
+use airk_process::directory::ObjectIdentity;
 use std::path::Path;
 #[cfg(test)]
 use std::sync::atomic::AtomicBool;
+use std::{collections::BTreeMap, io};
 use tokio::time::Instant;
 
 const PROGRAM: &str = "Program.cs";
@@ -239,17 +240,122 @@ fn build_project(
     observed.all(|path| path == project).then_some(project)
 }
 
+/// Snapshot the SDK project's implicit source set. An unbounded or redirected tree does
+/// not support the loader proof. Only metadata is inspected here; all source reads use Evidence.
+fn project_sources(
+    reader: &Files<'_>,
+    parent: &str,
+    budget: &ScanBudget<'_>,
+) -> Option<BTreeMap<String, ObjectIdentity>> {
+    const MAX_ENTRIES: usize = 256;
+    let mut pending = vec![parent.to_owned()];
+    let mut found = BTreeMap::new();
+    let mut entries = 0;
+    while let Some(directory) = pending.pop() {
+        budget.charge_matches(1).ok()?;
+        let relative = Path::new(&directory);
+        let identity = reader.0.directory_identity(relative)?;
+        let output = std::fs::read_dir(reader.0.root().join(relative)).ok()?;
+        for entry in budget.iter(output) {
+            entries += 1;
+            if entries > MAX_ENTRIES {
+                return None;
+            }
+            let entry = entry.ok()?.ok()?;
+            let name = entry.file_name().into_string().ok()?;
+            let path = format!("{directory}/{name}");
+            let kind = entry.file_type().ok()?;
+            if !portable(&path) || kind.is_symlink() {
+                return None;
+            }
+            if kind.is_dir() {
+                pending.push(path);
+            } else if basename(&path).to_ascii_lowercase().ends_with(".cs") {
+                if !kind.is_file() {
+                    return None;
+                }
+                found.insert(path, identity);
+            }
+        }
+        if reader.0.directory_identity(relative)? != identity {
+            return None;
+        }
+    }
+    Some(found)
+}
+
+/// The exact loader needs these bindings. A mention in any other compiled source can
+/// introduce a competing declaration, alias or extension. Refuse unsupported identifier
+/// spellings and conditional source rather than trying to resolve the program.
+fn could_shadow_loader(text: &str, budget: &ScanBudget<'_>) -> Option<bool> {
+    const BINDINGS: &[&str] = &[
+        "WebApplication",
+        "WebApplicationBuilder",
+        "KnowledgeRegistration",
+        "KnowledgeSettings",
+        "AddApprovedKnowledge",
+        "AddOptions",
+        "AddKeyPerFile",
+        "BindConfiguration",
+    ];
+    for row in budget.iter(text.lines()) {
+        if row.ok()?.trim_start().starts_with('#') {
+            return Some(true);
+        }
+    }
+    let layout = structural_spans(text.as_bytes(), TextFormat::CSharp, budget).ok()?;
+    for span in budget.iter(layout.live) {
+        let code = span.ok()?.text;
+        if !code.is_ascii() || code.contains('\\') {
+            return Some(true);
+        }
+        for name in budget.iter(
+            code.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_')
+                .filter(|name| !name.is_empty()),
+        ) {
+            if BINDINGS.contains(&name.ok()?) {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
+/// The build context can carry ancestor MSBuild policy into the SDK's implicit source set.
+/// Only the root props file already checked by the closed loader reader is supported.
+fn inherited_props(root: &Path, project_parent: &str, budget: &ScanBudget<'_>) -> Option<bool> {
+    let mut root_props = false;
+    let project_dir = root.join(project_parent);
+    for ancestor in budget.iter(project_dir.ancestors()) {
+        let ancestor = ancestor.ok()?;
+        for name in [BUILD_PROPS, "Directory.Build.targets"] {
+            budget.charge_matches(1).ok()?;
+            match std::fs::symlink_metadata(ancestor.join(name)) {
+                Ok(metadata) if ancestor == root && name == BUILD_PROPS && metadata.is_file() => {
+                    root_props = true;
+                }
+                Ok(_) => return None,
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => {}
+                Err(_) => return None,
+            }
+        }
+    }
+    Some(root_props)
+}
+
 fn loader_sources(
     reader: &mut Files<'_>,
     project: &str,
+    root_props: bool,
     budget: &ScanBudget<'_>,
 ) -> Option<(String, String, usize)> {
     let (parent, _) = project.rsplit_once('/')?;
     let manifest = reader.load(project).ok()??;
     let inherit = reader.load(BUILD_PROPS).ok()?;
-    if inherit
-        .as_deref()
-        .is_some_and(|text| text.trim() != PROPS_SHAPE)
+    if root_props != inherit.is_some()
+        || inherit
+            .as_deref()
+            .is_some_and(|text| text.trim() != PROPS_SHAPE)
     {
         return None;
     }
@@ -436,9 +542,22 @@ fn prepare_bounded(
     let dockerfile = reader.load(BUILD_FILE).ok()?;
     let project = build_project(returned, dockerfile.as_deref(), budget)?;
     let (parent, _) = project.rsplit_once('/')?;
-    let (program, options_path, property) = loader_sources(&mut reader, &project, budget)?;
-    let assembly = format!("{}.dll", basename(&project).strip_suffix(".csproj")?);
+    let root_props = inherited_props(reader.0.root(), parent, budget)?;
+    let (program, options_path, property) =
+        loader_sources(&mut reader, &project, root_props, budget)?;
+    let project_files = project_sources(&reader, parent, budget)?;
+    let registration = format!("{parent}/Security/KnowledgeRegistration.cs");
     let program_path = format!("{parent}/{PROGRAM}");
+    for path in budget.iter(project_files.keys()) {
+        let path = path.ok()?;
+        if path != &program_path && path != &registration && path != &options_path {
+            let source = reader.load(path).ok()??;
+            if could_shadow_loader(&source, budget)? {
+                return None;
+            }
+        }
+    }
+    let assembly = format!("{}.dll", basename(&project).strip_suffix(".csproj")?);
     let settings_path = format!("{parent}/{APPSETTINGS}");
     let appsettings = reader.load(&settings_path).ok()?;
     let compose_sources = paths
@@ -509,6 +628,11 @@ fn prepare_bounded(
         return None;
     }
     let text = result.guarded_text(recipe.label())?;
+    if inherited_props(reader.0.root(), parent, budget)? != root_props
+        || project_sources(&reader, parent, budget)? != project_files
+    {
+        return None;
+    }
     let fact = text.finish(reader.0.verify_cited(root)?)?;
     Some(Prepared { fact })
 }
