@@ -96,6 +96,8 @@ These cases landed, and their liveness fixes landed too, but a fresh probe still
 | C5 | `hooks.facts.persistedFormats` | A non-test C# helper file declaring a global class named like the codec (`persisted.rs:418-430` filters helpers out before the duplicate check). | `target-antigravity2/verify-codex2-final-e52bd9444.md` |
 | C3 | `hooks.facts.configurationOverrides` | A sibling C# extension method `Run` shadowing the host call (`BINDINGS` omits `Run`). | `target-antigravity2/verify-codex4-final-b250a7084.md` |
 | N23 | `hooks.facts.reproSteps` | A C# local class `Assert` shadowing `Xunit.Assert`; also a local `macro_rules!` shadowing a standard macro. | `target-antigravity2/verify-codex4-final-b250a7084.md` |
+| N20 | `hooks.facts.profileConditionals` | A `#[macro_use] mod` importing a no-op `panic` macro. | `target-antigravity2/verify-codex3-144dbca40.md` |
+| C8 | `hooks.facts.expectationSources` | A qualified `my_noop::assert_eq!` call (`expectations.rs:417`). | `target-antigravity2/verify-codex3-144dbca40.md` |
 | C9 | `hooks.facts.contentionSiblings` | A destructured JoinSet witness receiver; a local `macro_rules!` replacing `assert_eq`. | `target-codex4/reviews/liveness-C9.md` |
 
 Shared gap to sweep in 6D: the shared declaration test in `behavior/syntax/liveness.rs:110-129` misses `macro_rules! name`, so a local macro can shadow a standard one.
