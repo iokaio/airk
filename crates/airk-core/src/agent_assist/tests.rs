@@ -363,6 +363,7 @@ mod hook_session_locate {
                 source: StartSource::Startup,
             },
             observations: Vec::new(),
+            tool_evidence: None,
             command_result: None,
             profile: None,
         };

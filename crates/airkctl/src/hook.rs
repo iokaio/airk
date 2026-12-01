@@ -100,6 +100,9 @@ fn tool_paths(tool: ToolKind, arguments: Option<&Value>) -> Vec<String> {
 /// What a tool did, by client. Names from the clients' tools as recorded in the probes
 /// (back-to-rust.md sections 5.8 and 5.10).
 fn tool_kind(client: HookClient, name: &str) -> ToolKind {
+    if let Some(kind) = observations::indexed_kind(name) {
+        return kind;
+    }
     match client {
         HookClient::ClaudeCode => match name {
             "Edit" | "Write" | "MultiEdit" | "NotebookEdit" => ToolKind::Edit,
@@ -128,7 +131,9 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
     let text = |key: &str| input.get(key).and_then(Value::as_str).map(str::to_owned);
     let session = text("session_id")?;
     let cwd = text("cwd")?;
-    let tool = || text("tool_name").map(|name| tool_kind(client, &name));
+    let name = input["tool_name"].as_str();
+    let tool = || name.map(|name| tool_kind(client, name));
+    let paths = |tool| observed_tool_paths(name, tool, input.get("tool_input"));
     let command_result = command_result::extract(client, input, cfg!(windows));
     let event = match input.get("hook_event_name").and_then(Value::as_str)? {
         "SessionStart" => HookEventKind::SessionStart {
@@ -142,14 +147,14 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
             let tool = tool()?;
             HookEventKind::PreToolUse {
                 tool,
-                paths: tool_paths(tool, input.get("tool_input")),
+                paths: paths(tool),
             }
         }
         "PostToolUse" => {
             let tool = tool()?;
             HookEventKind::PostToolUse {
                 tool,
-                paths: tool_paths(tool, input.get("tool_input")),
+                paths: paths(tool),
             }
         }
         "PostToolUseFailure" if command_result.is_some() => HookEventKind::PostToolUse {
@@ -160,13 +165,15 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         "SessionEnd" => HookEventKind::SessionEnd,
         _ => return None,
     };
+    let (observations, tool_evidence) = observations::capture(client, &event, input);
     Some(HookEvent {
         schema: HOOK_SCHEMA.into(),
         client,
         session,
         agent: text("agent_id"),
         cwd,
-        observations: observations::returned(client, &event, input),
+        observations,
+        tool_evidence,
         command_result,
         event,
         profile: None,
@@ -204,7 +211,9 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
     let session = text("sessionId")?;
     let cwd = text("cwd")?;
     // `toolArgs` is an object for most tools and the patch text itself for `apply_patch`.
-    let tool = || text("toolName").map(|name| tool_kind(HookClient::Copilot, &name));
+    let name = input["toolName"].as_str();
+    let tool = || name.map(|name| tool_kind(HookClient::Copilot, name));
+    let paths = |tool| observed_tool_paths(name, tool, input.get("toolArgs"));
     let kind = match copilot_event(event?)? {
         "SessionStart" => HookEventKind::SessionStart {
             source: start_source(input.get("source").and_then(Value::as_str)),
@@ -217,27 +226,29 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
             let tool = tool()?;
             HookEventKind::PreToolUse {
                 tool,
-                paths: tool_paths(tool, input.get("toolArgs")),
+                paths: paths(tool),
             }
         }
         "PostToolUse" => {
             let tool = tool()?;
             HookEventKind::PostToolUse {
                 tool,
-                paths: tool_paths(tool, input.get("toolArgs")),
+                paths: paths(tool),
             }
         }
         "PreCompact" => HookEventKind::PreCompact,
         "SessionEnd" => HookEventKind::SessionEnd,
         _ => return None,
     };
+    let (observations, tool_evidence) = observations::capture(HookClient::Copilot, &kind, input);
     Some(HookEvent {
         schema: HOOK_SCHEMA.into(),
         client: HookClient::Copilot,
         session,
         agent: text("agentId"),
         cwd,
-        observations: observations::returned(HookClient::Copilot, &kind, input),
+        observations,
+        tool_evidence,
         command_result: None,
         event: kind,
         profile: None,
@@ -261,6 +272,15 @@ fn prompt_event(prompt: &str) -> HookEventKind {
     let (names, mut clues) = extract_prompt(prompt);
     clues.situation = RequestIntents::recognize(prompt);
     HookEventKind::UserPromptSubmit { names, clues }
+}
+
+fn observed_tool_paths(name: Option<&str>, tool: ToolKind, arguments: Option<&Value>) -> Vec<String> {
+    // Indexed paths are relative to a selected index's source, not the client's cwd.
+    if name.and_then(observations::indexed_kind).is_some() {
+        Vec::new()
+    } else {
+        tool_paths(tool, arguments)
+    }
 }
 
 /// The session's settings profile from `AIRK_ASSIST_PROFILE`, when it is a valid name.

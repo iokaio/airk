@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Read and reverify bounded evidence through pinned worktree directory handles.
 
-use super::budget::StopToken;
+use super::budget::{ScanBudget, StopToken};
+use airk_core::identity::Sha256Digest;
 use airk_process::directory::{ObjectIdentity, OpenedDirectory, identity};
 use sha2::{Digest, Sha256};
 use std::{
@@ -109,6 +110,10 @@ impl<'a> Evidence<'a> {
         self.root.identity()
     }
 
+    pub(super) fn matches_root(&self, root: &Path) -> io::Result<bool> {
+        Ok(OpenedDirectory::open(root)?.identity()? == self.root_identity()?)
+    }
+
     fn open_directory_from(
         &self,
         root: &OpenedDirectory,
@@ -190,6 +195,27 @@ impl<'a> Evidence<'a> {
     /// Reads and retains every dependency, including absence. A repeated load must yield the same
     /// bytes and identity. Cases should cache parsed data within a resolution.
     pub(super) fn load(&mut self, path: &str) -> Result<Option<String>, ReadFailure> {
+        self.load_inner(path, None)
+    }
+
+    /// Charge the bounded read and its potential recheck before touching file bytes.
+    pub(super) fn load_charged(
+        &mut self,
+        path: &str,
+        scan: &ScanBudget<'_>,
+    ) -> Result<Option<String>, ReadFailure> {
+        self.load_inner(path, Some(scan))
+    }
+
+    pub(super) fn revision(&self, path: &str) -> Option<Sha256Digest> {
+        Some(Sha256Digest::from_bytes(self.dependencies.get(path)?.as_ref()?.digest))
+    }
+
+    fn load_inner(
+        &mut self,
+        path: &str,
+        scan: Option<&ScanBudget<'_>>,
+    ) -> Result<Option<String>, ReadFailure> {
         self.token.checkpoint().map_err(|_| ReadFailure::Stopped)?;
         if self.attempts >= self.limits.files {
             return Err(ReadFailure::Limit);
@@ -204,6 +230,15 @@ impl<'a> Evidence<'a> {
                 let remaining = self.limits.total_bytes.saturating_sub(self.bytes);
                 if before.size > remaining {
                     return Err(ReadFailure::Limit);
+                }
+                if let Some(scan) = scan {
+                    let charged = before
+                        .size
+                        .checked_add(1)
+                        .and_then(|size| size.checked_mul(2))
+                        .and_then(|size| usize::try_from(size).ok())
+                        .ok_or(ReadFailure::Limit)?;
+                    scan.charge_bytes(charged).map_err(|_| ReadFailure::Stopped)?;
                 }
                 let (read, bytes) = read_bounded(&file, before.size);
                 self.bytes = self.bytes.saturating_add(read);

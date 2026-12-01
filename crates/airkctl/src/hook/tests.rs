@@ -3,7 +3,7 @@
 //! (back-to-rust.md sections 5.8 and 5.10), with paths and identifiers replaced by fictional ones.
 use super::{patch_paths, render, render_claude, translate, translate_claude};
 use airk_core::agent_assist::hook::{
-    HookClient, HookEventKind, HookReason, HookReply, StartSource, ToolKind,
+    EvidenceSource, HookClient, HookEventKind, HookReason, HookReply, StartSource, ToolKind,
 };
 use serde_json::json;
 
@@ -43,6 +43,7 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
         "tool_name":"Read","tool_input":{"file_path":"other","offset":1,"limit":300},
         "tool_response":{"type":"text","file":{"filePath":"seen.rs","content":"abc","startLine":40,"numLines":1,"totalLines":90}}});
     let read = translate_claude(&event).unwrap();
+    assert_eq!(read.tool_evidence.as_ref().unwrap().source, EvidenceSource::ClaudeRead);
     let row = &read.observations[0];
     assert_eq!(
         (&*row.path, row.first_line, row.last_line),
@@ -59,6 +60,7 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
     event["tool_input"] = json!({"path":"src"});
     event["tool_response"] = json!({"mode":"content","content":"D:\\work\\tests.rs:17:abc\nambiguous text\nsrc/mod.rs-12 context"});
     let grep = translate_claude(&event).unwrap();
+    assert_eq!(grep.tool_evidence.as_ref().unwrap().source, EvidenceSource::Grep);
     assert_eq!(grep.observations.len(), 1);
     assert_eq!(
         (
@@ -76,8 +78,60 @@ fn observed_results_record_returned_bounds_and_no_source_text() {
     );
     event["tool_response"]["is_error"] = json!(true);
     assert!(translate_claude(&event).unwrap().observations.is_empty());
+    event["tool_name"] = json!("Glob");
+    event["tool_response"] = json!({"filenames":["test.rs"]});
+    let glob = translate_claude(&event).unwrap();
+    assert_eq!(glob.tool_evidence.as_ref().unwrap().source, EvidenceSource::Glob);
+    glob.validate().unwrap();
     event["hook_event_name"] = json!("PreToolUse");
     assert!(translate_claude(&event).unwrap().observations.is_empty());
+}
+
+#[test]
+fn airk_envelopes_preserve_only_qualified_result_ranges() {
+    let token = format!("airk-r1:{}:2:{}", "01".repeat(16), "02".repeat(32));
+    let index = format!("idx_{}", "03".repeat(16));
+    let mut body = json!({
+        "publication":{"token":token},
+        "read_scope":{"index_ids":[index]},
+        "hits":[{"truncated":false,"text":"visible bytes\n","citation":{
+            "path":"src/work.rs", "start_line":5, "end_line":5, "content_hash":"ab".repeat(32),
+            "location":{"Lines":{"start":5,"end":5}}
+        }}]
+    });
+    let mut input = json!({
+        "session_id":"s", "cwd":"D:/work", "hook_event_name":"PostToolUse",
+        "tool_name":"mcp__airk__airk_search", "tool_response":{"structuredContent":body}
+    });
+    let search = translate_claude(&input).unwrap();
+    search.validate().unwrap();
+    let result = search.tool_evidence.as_ref().unwrap();
+    assert_eq!(result.source, EvidenceSource::AirkSearch);
+    let witness = &result.indexed[0];
+    assert_eq!(witness.observation.path, "src/work.rs");
+    assert_eq!(witness.observation.first_line, Some(5));
+    assert_eq!(witness.revision.publication.to_string(), token);
+    assert_eq!(witness.revision.index.to_string(), index);
+    assert!(!serde_json::to_string(&search).unwrap().contains("visible bytes"));
+
+    body["read"] = json!({"status":"content","publication":{"token":token}});
+    input["tool_name"] = json!("mcp__airk__read_indexed_range");
+    input["tool_response"] = json!([{"type":"text","text":body.to_string()}]);
+    let read = translate_claude(&input).unwrap();
+    read.validate().unwrap();
+    assert_eq!(read.tool_evidence.unwrap().source, EvidenceSource::AirkRead);
+
+    for (path, value) in [
+        ("/hits/0/truncated", json!(true)),
+        ("/hits/0/citation/content_hash", json!("unverified")),
+        ("/hits/0/citation/end_line", json!(6)),
+        ("/read_scope/index_ids", json!([])),
+    ] {
+        let mut invalid = body.clone();
+        *invalid.pointer_mut(path).unwrap() = value;
+        input["tool_response"] = json!({"structuredContent":invalid});
+        assert!(translate_claude(&input).unwrap().tool_evidence.is_none(), "{path}");
+    }
 }
 
 #[test]

@@ -11,9 +11,12 @@
 //! prompt text and no file content; 24 hours after the last event, kept in a
 //! small state file). Both end at once when the client reports the session
 //! ended. Caps apply as well as time; the oldest sessions go first.
-use super::hook::{HookClient, Observation, PromptClues};
+use super::hook::{
+    EvidenceCandidate, EvidenceSource, HookClient, MAX_EVENT_PATHS, MAX_OBSERVED_LINES, Observation,
+    PromptClues, intent::RequestIntents,
+};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[cfg(test)]
 mod foundation_tests;
@@ -123,6 +126,8 @@ pub struct Working {
     observation_lines: usize,
     /// Last turn in which the observation cap prevented recording a path or line.
     observation_limit_turn: Option<u64>,
+    evidence: VecDeque<(String, EvidenceCandidate)>,
+    activation: Option<(String, RequestIntents)>,
     research_reads: ResearchReads,
     /// Names and paths from the session's prompts (`hooks.prompt.useNames`).
     pub names: BTreeSet<String>,
@@ -131,6 +136,14 @@ pub struct Working {
     tasks: BTreeMap<TaskKind, ScopedTaskSlot>,
     /// C7's explicit diagnose request and its working root, open until the next turn or edit.
     diagnose_root: Option<String>,
+}
+
+impl Working {
+    fn clear_activation(&mut self) {
+        self.activation = None;
+        self.evidence
+            .retain(|(_, item)| item.source != EvidenceSource::PromptPath);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -741,6 +754,7 @@ impl Sessions {
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = record.working.as_mut() {
                 working.clues = PromptClues::default();
+                working.clear_activation();
                 working.tasks.remove(&TaskKind::TestReceipt);
                 working.research_reads = ResearchReads::default();
             }
@@ -990,6 +1004,8 @@ impl Sessions {
             working.observations.clear();
             working.observation_lines = 0;
             working.observation_limit_turn = None;
+            working.evidence.clear();
+            working.activation = None;
             working.research_reads = ResearchReads::default();
         }
     }
@@ -997,6 +1013,11 @@ impl Sessions {
     pub fn forget_edited_ranges(&mut self, root: &str, paths: &[String]) {
         for record in self.records.values_mut() {
             if let Some(working) = &mut record.working {
+                working.evidence.retain(|(folder, item)| {
+                    item.source == EvidenceSource::PromptPath
+                        || folder != root
+                        || !paths.contains(&item.observation.path)
+                });
                 for path in paths {
                     if let Some(lines) = working
                         .observations
@@ -1013,6 +1034,75 @@ impl Sessions {
         if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
             working.clues.clone_from(clues);
         }
+    }
+
+    pub fn set_activation(&mut self, key: &SessionKey, root: &str, situation: &RequestIntents) {
+        if let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) {
+            working.activation = Some((root.to_owned(), situation.clone()));
+        }
+    }
+
+    /// Current-turn request projection for one working root.
+    pub fn activation(
+        &self,
+        key: &SessionKey,
+        ticket: &Ticket,
+        root: &str,
+    ) -> Option<&RequestIntents> {
+        let (folder, situation) = self.working_at(key, ticket)?.activation.as_ref()?;
+        (folder == root).then_some(situation)
+    }
+
+    /// Bounded recent candidates, newest first. Eviction prevents completeness claims.
+    pub fn session_evidence(
+        &self,
+        key: &SessionKey,
+        ticket: &Ticket,
+        root: &str,
+    ) -> Vec<EvidenceCandidate> {
+        self.working_at(key, ticket)
+            .into_iter()
+            .flat_map(|working| working.evidence.iter().rev())
+            .filter(|(folder, _)| folder == root)
+            .map(|(_, item)| item.clone())
+            .collect()
+    }
+
+    fn working_at(&self, key: &SessionKey, ticket: &Ticket) -> Option<&Working> {
+        let current = self.records.get(key)?;
+        if current.generation != ticket.generation || current.turn != ticket.turn || current.cwd != ticket.cwd {
+            return None;
+        }
+        current.working.as_ref()
+    }
+
+    pub fn note_session_evidence(
+        &mut self,
+        policy: &Policy,
+        key: &SessionKey,
+        root: &str,
+        item: EvidenceCandidate,
+    ) {
+        fn weight(item: &EvidenceCandidate) -> usize {
+            item.observation.line_sha256.len().max(1)
+        }
+        let Some(working) = self.records.get_mut(key).and_then(|r| r.working.as_mut()) else {
+            return;
+        };
+        let cap = policy.max_paths.min(MAX_OBSERVED_LINES);
+        if !item.observation.valid() || weight(&item) > cap {
+            return;
+        }
+        let evidence = &mut working.evidence;
+        evidence.retain(|(folder, old)| folder != root || old != &item);
+        let mut used = evidence.iter().map(|(_, old)| weight(old)).sum::<usize>();
+        while evidence.len() >= MAX_EVENT_PATHS || used + weight(&item) > cap {
+            let Some((_, removed)) = evidence.pop_front() else {
+                break;
+            };
+            used -= weight(&removed);
+        }
+        evidence.push_back((root.to_owned(), item));
     }
 
     pub fn close_configuration_launch(&mut self, key: &SessionKey) {
@@ -1055,6 +1145,7 @@ impl Sessions {
             record.turn = record.turn.wrapping_add(1);
             if let Some(working) = &mut record.working {
                 working.tasks.remove(&TaskKind::TestReceipt);
+                working.clear_activation();
             }
         }
         self.close_configuration_launch(key);

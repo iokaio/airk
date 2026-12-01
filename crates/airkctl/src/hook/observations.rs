@@ -2,10 +2,13 @@
 //! Keep only paths and returned line bounds. Request arguments (including read limits and
 //! search roots) cannot establish what the model saw.
 use airk_core::agent_assist::hook::{
-    HookClient, HookEventKind, MAX_EVENT_PATHS, MAX_OBSERVED_LINES, Observation, ToolKind,
-    line_sha256,
+    EvidenceSource, HookClient, HookEventKind, MAX_EVENT_PATHS, MAX_OBSERVED_LINES, Observation,
+    ToolEvidence, ToolKind, line_sha256,
 };
 use serde_json::Value;
+
+mod indexed;
+pub(super) use indexed::indexed_kind;
 
 fn push(out: &mut Vec<Observation>, path: &str, first_line: Option<u32>, line_sha256: Vec<String>) {
     let last_line = first_line.and_then(|start| {
@@ -152,7 +155,7 @@ fn copilot(input: &Value, out: &mut Vec<Observation>) {
     }
 }
 
-pub(super) fn returned(
+fn returned(
     client: HookClient,
     event: &HookEventKind,
     input: &Value,
@@ -184,4 +187,18 @@ pub(super) fn returned(
         );
     }
     out
+}
+
+pub(super) fn capture(client: HookClient, event: &HookEventKind, input: &Value) -> (Vec<Observation>, Option<ToolEvidence>) {
+    let native = returned(client, event, input);
+    if native.is_empty() {
+        return (native, indexed::capture(event, input));
+    }
+    let source = match (client, input["tool_name"].as_str().or_else(|| input["toolName"].as_str())) {
+        (HookClient::ClaudeCode, Some("Read")) => Some(EvidenceSource::ClaudeRead),
+        (_, Some("Grep" | "grep" | "rg")) => Some(EvidenceSource::Grep),
+        (_, Some("Glob" | "glob")) => Some(EvidenceSource::Glob),
+        _ => None,
+    };
+    (native, source.map(|source| ToolEvidence { source, indexed: Vec::new() }))
 }

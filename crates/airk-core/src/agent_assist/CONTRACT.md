@@ -3371,3 +3371,13 @@ operands cannot supply action words. A same-clause negation or a credential
 marker suppresses recognition. Path selectors come from the operands of direct
 requests such as a review or a read. Cases choose intent and operand kinds
 through the shared projection and apply their own evidence requirements.
+
+The service keeps a bounded, in-memory sample of session evidence candidates
+scoped to the actor and working root. Claude Code Read, numbered Grep and
+source-qualified AIRK search and read ranges must agree with the live lines.
+Indexed ranges also need the original publication and a matching source-byte
+digest. Glob, filename-only Grep and direct prompt paths select files for a
+verified working-tree read. A selected filename establishes no previous read
+of its contents. The adapter charges the case's existing budget and rechecks
+the files and their root before supplying a range. The sample supports positive
+witnesses. Cases that need to establish absence still require complete searches.

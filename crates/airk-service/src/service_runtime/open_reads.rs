@@ -154,19 +154,14 @@ async fn listing(state: &State, sources: bool) -> Result<CatalogListing, &'stati
         .unwrap_or(Err(agent_scope::SCOPE_UNAVAILABLE))
 }
 
-/// Every live index's enabled source folders and their aliases, as (index id, canonical folder), for
-/// the hook operation's folder lookup (`agent_assist::locate`).
-pub(super) async fn catalog_sources(state: &State) -> anyhow::Result<Vec<(String, String)>> {
+/// Every live index's enabled source folders, their aliases and their source identities.
+pub(super) async fn catalog_sources(state: &State) -> anyhow::Result<Vec<airk_core::catalog_management::CatalogSource>> {
     let listing = listing(state, true).await.map_err(|code| anyhow::anyhow!(code))?;
     let live: std::collections::BTreeSet<_> = listing.indexes.iter().filter(|index| !index.tombstone).map(|index| index.id).collect();
     Ok(listing
         .sources
         .into_iter()
         .filter(|source| source.enabled && live.contains(&source.index_id))
-        .flat_map(|source| {
-            let id = source.index_id.to_string();
-            std::iter::once((id.clone(), source.canonical_path)).chain(source.aliases.into_iter().map(move |alias| (id.clone(), alias)))
-        })
         .collect())
 }
 

@@ -531,6 +531,7 @@ impl Fixture {
                 cwd: self.cwd.clone(),
                 event,
                 observations,
+                tool_evidence: None,
                 command_result: None,
                 profile: None,
             };

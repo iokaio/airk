@@ -11,6 +11,8 @@ pub use super::prompt::{
     prepare_prompt,
 };
 pub use super::prompt::intent;
+mod evidence;
+pub use evidence::{EvidenceCandidate, EvidenceSource, IndexedObservation, IndexedRevision, ToolEvidence};
 
 pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
 /// Bytes of context one addition after a tool may carry (about 400 tokens).
@@ -165,6 +167,8 @@ pub struct HookEvent {
     pub event: HookEventKind,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub observations: Vec<Observation>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tool_evidence: Option<ToolEvidence>,
     /// A parsed command result, independent of the read/search observations.
     #[serde(
         default,
@@ -297,6 +301,13 @@ impl HookEvent {
                     HookEventKind::PostToolUse { tool: ToolKind::Other, .. }
                 ) && command_result.validate().is_ok(),
                 "invalid hook command result"
+            );
+        }
+        if let Some(evidence) = &self.tool_evidence {
+            anyhow::ensure!(
+                matches!(self.event, HookEventKind::PostToolUse { tool, .. }
+                    if evidence.valid(self.client, tool, &self.observations)),
+                "invalid hook tool evidence"
             );
         }
         if let Some(profile) = &self.profile {

@@ -17,6 +17,7 @@ mod admission;
 mod budget;
 mod demo;
 mod evidence;
+mod session_evidence;
 mod frontmatter;
 mod render;
 #[cfg_attr(not(test), allow(dead_code, reason = "Phase 6C installs the consumers"))]
@@ -396,16 +397,24 @@ fn prefetch_key(key: &SessionKey, tool: &str, arguments: &Map<String, Value>) ->
 const MAX_PREFETCH: usize = 64;
 
 /// Resolve the index and working root identically for prompt settings and generated hints.
-async fn hook_folder(state: &State, cwd: &str) -> anyhow::Result<Option<(locate::Located, String)>> {
-    let roots: Vec<IndexRoot> = open_reads::catalog_sources(state).await?.into_iter()
-        .map(|(index, root)| IndexRoot { index, root })
+async fn hook_folder(state: &State, cwd: &str) -> anyhow::Result<Option<(locate::Located, String, Option<session_evidence::IndexSource>)>> {
+    let sources = open_reads::catalog_sources(state).await?;
+    let roots: Vec<IndexRoot> = sources.iter().flat_map(|source| {
+        let index = source.index_id.to_string();
+        std::iter::once(&source.canonical_path).chain(&source.aliases)
+            .map(move |root| IndexRoot { index: index.clone(), root: root.clone() })
+    })
         .collect();
+    let located = |folder: locate::Located, root| {
+        let source = session_evidence::index_source(&sources, &folder);
+        (folder, root, source)
+    };
     if let Some(folder) = locate::locate(&roots, cwd, case_insensitive()) {
         let root = folder.root.clone();
-        return Ok(Some((folder, root)));
+        return Ok(Some(located(folder, root)));
     }
     Ok(worktree(cwd).and_then(|(top, main)| {
-        locate::locate(&roots, &main, case_insensitive()).map(|folder| (folder, top))
+        locate::locate(&roots, &main, case_insensitive()).map(|folder| located(folder, top))
     }))
 }
 
@@ -426,7 +435,7 @@ pub(super) async fn prompt_context(
         if in_silenced_folder(&state.control_root, cwd) {
             return Vec::new();
         }
-        let Ok(Some((folder, _))) = hook_folder(state, cwd).await else {
+        let Ok(Some((folder, _, _))) = hook_folder(state, cwd).await else {
             return Vec::new();
         };
         let resolved = settings::resolve(profile, Some(&folder.root));
@@ -519,7 +528,8 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     } else {
         None
     };
-    let first = settings::resolve(profile, prompt_folder.as_ref().map(|(folder, _)| folder.root.as_str()));
+    let prompt_silenced = is_prompt && in_silenced_folder(&control, &event.cwd);
+    let first = settings::resolve(profile, prompt_folder.as_ref().map(|(folder, _, _)| folder.root.as_str()));
     let s = first.settings.clone();
     let policy = hook_policy(&s);
     let plain = |reply: HookReply| Ok(Outcome { reply, resolved: Some(first.clone()), shadowed: None, ranking: Vec::new() });
@@ -574,7 +584,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     return plain(HookReply::nothing(HookReason::Observed));
                 };
                 let mut install = Vec::new();
-                if let Some((_, root)) = &prompt_folder {
+                if let Some((_, root, _)) = &prompt_folder {
                     if s.fact_command_receipts && let Some(name) = clues.receipt_test() {
                         install.push(TaskInstall {
                             root,
@@ -882,10 +892,13 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
                 let current_prompt = finish == PromptFinish::Tasks;
-                if current_prompt && s.fact_diagnostic_branches
-                    && let Some((_, root)) = &prompt_folder
-                {
-                    hooks.sessions.set_diagnose_root(&key, root, clues);
+                if current_prompt && let Some((folder, root, _)) = &prompt_folder {
+                    if !prompt_silenced {
+                        session_evidence::note_prompt(&mut hooks.sessions, &policy, &key, root, folder, &event.cwd, clues);
+                    }
+                    if s.fact_diagnostic_branches {
+                        hooks.sessions.set_diagnose_root(&key, root, clues);
+                    }
                 }
                 if prompt_folder.is_some() && s.prompt_ranking != "off" {
                     hooks.sessions.set_clues(&key, clues);
@@ -926,7 +939,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             }
         }
     }
-    if in_silenced_folder(&control, &event.cwd) {
+    if prompt_silenced || (!is_prompt && in_silenced_folder(&control, &event.cwd)) {
         clear_receipts_at_ticket(state, &key, ticket.as_ref());
         return plain(HookReply::nothing(HookReason::Silenced));
     }
@@ -935,7 +948,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
     } else {
         hook_folder(state, &event.cwd).await?
     };
-    let Some((folder, working_root)) = located else {
+    let Some((folder, working_root, source)) = located else {
         clear_receipts_at_ticket(state, &key, ticket.as_ref());
         return plain(HookReply::nothing(HookReason::NotIndexed));
     };
@@ -994,7 +1007,7 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
             let mut returned = Vec::new();
             let mut diagnostic = Vec::new();
-            if !event.observations.is_empty() || *tool == ToolKind::Edit {
+            if !event.observations.is_empty() || event.tool_evidence.is_some() || *tool == ToolKind::Edit {
                 let mut hooks = state
                     .agent_hooks
                     .lock()
@@ -1002,6 +1015,13 @@ async fn answer(state: &Arc<State>, event: HookEvent) -> anyhow::Result<Outcome>
                 let policy = hook_policy(&s);
                 if *tool == ToolKind::Edit {
                     hooks.sessions.forget_edited_ranges(&working_root, &inside);
+                }
+                if let Some(evidence) = &event.tool_evidence
+                    && hooks.sessions.ticket(&key).as_ref() == cx.ticket.as_ref()
+                {
+                    for candidate in session_evidence::tool_candidates(&event, evidence, &folder, &working_root, source) {
+                        hooks.sessions.note_session_evidence(&policy, &key, &working_root, candidate);
+                    }
                 }
                 for item in &event.observations {
                     if let Some(path) =

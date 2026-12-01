@@ -8,7 +8,7 @@ For model and native artifact implementation, see [research and reproduction sou
 
 **Current source version: 1.8.211.** The native and extension manifests and lockfiles agree. The [1.8.211 record](releases/release-1.8.211.md) identifies the source candidate for Bearing. See the [installed journey](Bearing/installed-journey.md), the [actor study and delivery follow-up](Bearing/reports/actor-study-2026-12-01.md), and the [agent tool and hook contracts](../crates/airk-core/src/agent_assist/CONTRACT.md). The [1.9 candidate notes](releases/release-1.9.0.md) and [agent integration results](arbiter/back-to-rust.md) retain the earlier Windows qualification scope. Version 1.9.0 is reserved for final delivery.
 
-The [shared Bearing activation contract](../crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation) describes the source follow-up for case authors.
+The [shared Bearing activation contract](../crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation) describes request recognition and session evidence verification for case authors.
 
 Start with [native installation](service-installation.md), [CLI-only onboarding](agent-integration.md#standalone-onboarding-without-vs-code), the generated [CLI reference](cli-reference.md), [agent setup](agent-integration.md), [Admin pages](admin-pages.md) and [process ownership](process-model.md). AIRK Service works without VS Code; the extension is a separate client. Verified portable setup and same-request recovery use `airkctl service setup --portable --program` and `service setup --resume`. Product Help and the static Help site consume the same generated native/UI catalog.
 
