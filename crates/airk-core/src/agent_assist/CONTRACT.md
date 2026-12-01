@@ -1097,13 +1097,13 @@ still running. Neither proves an underlying process exit or pass.
 The capture correlates the event by session and tool-call ID. The
 adapter qualifies only plain direct command text. Actual child argv,
 toolchain versions, package identity and the effective executable
-roster remain unobserved. The merged parser admits one reconciled
+roster remain unobserved. The Cargo reader admits one reconciled
 failed unit-test suite after Cargo's observed status 101 and failure
 footer. The one row carries a redacted executable label and the roster
 stays partial. A success-shaped result cannot establish a pass or an
 invocation-wide zero without further evidence.
 
-The adapter parses Cargo/libtest output once. The service revalidates
+The adapter parses command output once. For Cargo, the service revalidates
 the typed observation and pin, then binds the command selection,
 completion, executable identities and counts to the actor, authorized
 index, physical worktree, effective command directory and invocation.
@@ -1143,6 +1143,47 @@ completion-worktree witness and N28 candidate claims remain pending.
 The verbatim C1 request names an unqualified Rust test, so it does not
 activate the named-test prompt path.
 
+### Console failure lists
+
+The Windows Bash adapter also accepts direct `dotnet test`, `pytest` and
+`python -m pytest` commands with literal arguments. Shell operators, redirects,
+expansions and wrapper commands are outside this route. These readers use
+`airk.agent.command-result/1`, `selection.kind = "console"`, and the same
+invocation digest, capture bounds and hook-directory correlation as Cargo.
+The verified installed pair sends either runner in the same `AgentHookReceipt`
+request as Cargo. The Cargo named-test and repro consumers keep their own
+runner checks. See [I1 installed receipt admission](../../../airk-ipc/CONTRACT.md#installed-receipt-admission-1-december-2026).
+
+Console observations carry at most one reported target. A row's `complete`
+coverage means the distinct failed names reconcile to the runner's terminal
+summary for the selected run. The invocation's target coverage is `partial`.
+The row leaves `selected`, `executed` and `ignored` unset. These are
+invocation-only display labels with no binary or worktree seal. The adapter
+requires an observed exit 1 and bounded output with a matching terminal
+summary before recording failed names. A success envelope records the target
+when visible and leaves termination and outcome unknown. A partial row holds
+only the target label. Missing summaries, cutoff, interruption or overflow
+leave the failure list incomplete. The Windows Ctrl+Break exit is preserved
+as signed status `-1073741510` and marks completion interrupted.
+
+#### `dotnet test` reader
+
+The `dotnet_test` runner reads `vstest_console_text`. A single assembly banner
+and its matching one-file discovery line supply the assembly basename. The
+reader checks console failure rows against the compact `Failed!` footer for
+that assembly. xUnit's qualified names and NUnit's short display names are
+preserved as printed. The target label drops `.dll` and the executable label
+is `reported/<assembly>.dll`. Other summary forms or multiple assembly banners
+cannot establish a complete list. See the [VSTest captures](../../../airkctl/tests/fixtures/dotnet-test/README.md).
+
+#### pytest reader
+
+The `pytest` runner reads `pytest_terminal_text`. The `rootdir` line of the
+session header supplies the project folder's leaf name when present. The
+reader checks `FAILED` node IDs in the short summary against the final failure
+count. It preserves pytest's relative node IDs, including unambiguous
+parameter labels. A quiet run can supply those IDs with the project label
+`unknown`. The executable label is `pytest`. See the [pytest captures](../../../airkctl/tests/fixtures/pytest/README.md).
 
 ## Decision A22: bounded Git evidence for Bearing N32
 

@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
 mod cargo;
+mod console;
 
 #[cfg(test)]
 mod tests;
@@ -27,6 +28,8 @@ const MAX_TEST_NAME: usize = 256;
 #[serde(rename_all = "snake_case")]
 pub enum Runner {
     Cargo,
+    DotnetTest,
+    Pytest,
     Unknown,
 }
 
@@ -36,6 +39,8 @@ pub enum ResultFormat {
     CargoLibtestText,
     #[serde(rename = "libtest-json-plus")]
     LibtestJsonPlus,
+    VstestConsoleText,
+    PytestTerminalText,
     Unknown,
 }
 
@@ -260,6 +265,7 @@ impl CargoSelection {
 )]
 pub enum Selection {
     Known(CargoSelection),
+    Console,
     Unknown,
 }
 
@@ -343,7 +349,7 @@ impl<'a> CommandResultInput<'a> {
 
 /// The Windows Bash hook's reported invocation and merged output. The command
 /// tokens are a bounded lexical projection, without process or binary evidence.
-pub struct CargoHookCapture<'a> {
+pub struct BashHookCapture<'a> {
     pub argv: &'a [&'a str],
     pub session_id: &'a str,
     pub tool_use_id: &'a str,
@@ -351,6 +357,8 @@ pub struct CargoHookCapture<'a> {
     pub capture: CaptureState,
     pub merged_output: &'a str,
 }
+
+pub type CargoHookCapture<'a> = BashHookCapture<'a>;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -453,13 +461,17 @@ impl CommandResultObservation {
     fn is_cargo_hook_capture(&self) -> bool {
         self.runner == Runner::Cargo
             && self.format == ResultFormat::CargoLibtestText
-            && [
-                &self.versions.cargo,
-                &self.versions.rust,
-                &self.versions.harness,
-            ]
-            .into_iter()
-            .all(|version| version == UNOBSERVED_VERSION)
+            && self.has_unobserved_versions()
+    }
+
+    fn has_unobserved_versions(&self) -> bool {
+        [
+            &self.versions.cargo,
+            &self.versions.rust,
+            &self.versions.harness,
+        ]
+        .into_iter()
+        .all(|version| version == UNOBSERVED_VERSION)
     }
 
     /// A single reconciled failed suite from a bounded merged hook result.
@@ -484,11 +496,21 @@ impl CommandResultObservation {
 
     /// Check the semantic and byte bounds after strict JSON decoding.
     pub fn validate(&self) -> Result<(), UnknownReason> {
+        if matches!(self.runner, Runner::DotnetTest | Runner::Pytest)
+            || matches!(self.selection, Selection::Console)
+            || matches!(
+                self.format,
+                ResultFormat::VstestConsoleText | ResultFormat::PytestTerminalText
+            )
+        {
+            return self.finish_validation(console::valid(self));
+        }
         let named: usize = self.targets.iter().map(|row| row.named.len()).sum();
         let unique: BTreeSet<_> = self.targets.iter().map(|row| &row.identity).collect();
         let selection_valid = match &self.selection {
             Selection::Known(selection) => selection.valid(),
             Selection::Unknown => self.targets.is_empty(),
+            Selection::Console => false,
         };
         let executed_evidence = self.capture.state == CaptureState::Complete
             && !self.capture.overflow.any()
@@ -516,8 +538,7 @@ impl CommandResultObservation {
             }
             Coverage::Unknown => self.targets.is_empty(),
         };
-        let valid = self.schema == SCHEMA
-            && valid_versions(&self.versions)
+        let valid = valid_versions(&self.versions)
             && valid_dir(&self.execution_dir)
             && valid_termination(self.termination)
             && selection_valid
@@ -537,9 +558,15 @@ impl CommandResultObservation {
             && (self.targets.is_empty()
                 || hook_failure
                 || (executed_evidence && self.completion == Completion::FinishedTests))
-            && coverage_valid
-            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_OBSERVATION_BYTES);
-        if valid {
+            && coverage_valid;
+        self.finish_validation(valid)
+    }
+
+    fn finish_validation(&self, valid: bool) -> Result<(), UnknownReason> {
+        if valid
+            && self.schema == SCHEMA
+            && serde_json::to_vec(self).is_ok_and(|bytes| bytes.len() <= MAX_OBSERVATION_BYTES)
+        {
             Ok(())
         } else {
             Err(UnknownReason::InvalidObservation)
@@ -622,51 +649,22 @@ pub fn parse_command_result(input: CommandResultInput<'_>) -> CommandResult {
 /// Normalize the captured Windows Bash surface without inferring an exit code,
 /// a toolchain version or a complete executable roster.
 pub fn parse_cargo_hook_capture(input: CargoHookCapture<'_>) -> CommandResult {
-    if !bounded_text(input.session_id, 256)
-        || !bounded_text(input.tool_use_id, 256)
-        || !cargo::direct_test_command(input.argv)
-        || !valid_termination(input.termination)
-        || input.capture == CaptureState::Complete
-    {
+    if !valid_hook_input(&input) || !cargo::direct_test_command(input.argv) {
         return CommandResult::Unknown(UnknownReason::InvalidInvocation);
     }
 
-    let mut overflow = output_overflow(input.merged_output, "");
-    overflow.bytes |= input.capture == CaptureState::Truncated;
-    let mut result = CommandResultObservation {
-        schema: SCHEMA.into(),
-        runner: Runner::Cargo,
-        format: ResultFormat::CargoLibtestText,
-        versions: ToolVersions {
-            cargo: UNOBSERVED_VERSION.into(),
-            rust: UNOBSERVED_VERSION.into(),
-            harness: UNOBSERVED_VERSION.into(),
-        },
-        invocation_id: framed_digest(
-            b"airk.claude.bash-invocation/1",
-            &[input.session_id.as_bytes(), input.tool_use_id.as_bytes()],
-        ),
-        execution_dir: ExecutionDirectory::HookCwd,
-        selection: cargo::selection(input.argv).map_or(Selection::Unknown, Selection::Known),
-        termination: input.termination,
-        completion: Completion::Unknown,
-        capture: Capture {
-            state: input.capture,
-            overflow,
-        },
-        target_coverage: Coverage::Unknown,
-        targets: Vec::new(),
-        execution_witness: None,
-    };
+    let mut result = hook_observation(
+        &input,
+        Runner::Cargo,
+        ResultFormat::CargoLibtestText,
+        cargo::selection(input.argv).map_or(Selection::Unknown, Selection::Known),
+    );
 
-    if matches!(
-        input.termination,
-        Termination::Signal { .. } | Termination::Cancellation | Termination::Timeout
-    ) {
+    if interrupted(input.termination) {
         result.completion = Completion::Interrupted;
     } else if input.termination == (Termination::Exit { code: 101 })
         && input.capture == CaptureState::Unknown
-        && !overflow.any()
+        && !result.capture.overflow.any()
         && let Selection::Known(selection) = &result.selection
         && selection.action == CargoAction::Test
     {
@@ -680,6 +678,75 @@ pub fn parse_cargo_hook_capture(input: CargoHookCapture<'_>) -> CommandResult {
             Err(cargo::ParseError::Unknown(_)) => {}
         }
     }
+    observed_hook_result(result)
+}
+
+/// Parse a supported direct test command reported by the Windows Bash hook.
+pub fn parse_bash_hook_capture(input: BashHookCapture<'_>) -> CommandResult {
+    if cargo::direct_test_command(input.argv) {
+        return parse_cargo_hook_capture(input);
+    }
+    if !valid_hook_input(&input) {
+        return CommandResult::Unknown(UnknownReason::InvalidInvocation);
+    }
+    console::parse(input)
+}
+
+/// A lexical check only. The hook adapter owns shell tokenization and capture.
+pub fn console_test_command(argv: &[&str]) -> bool {
+    console::runner(argv).is_some()
+}
+
+fn valid_hook_input(input: &BashHookCapture<'_>) -> bool {
+    bounded_text(input.session_id, 256)
+        && bounded_text(input.tool_use_id, 256)
+        && valid_termination(input.termination)
+        && input.capture != CaptureState::Complete
+}
+
+fn interrupted(termination: Termination) -> bool {
+    matches!(
+        termination,
+        Termination::Signal { .. } | Termination::Cancellation | Termination::Timeout
+    )
+}
+
+fn hook_observation(
+    input: &BashHookCapture<'_>,
+    runner: Runner,
+    format: ResultFormat,
+    selection: Selection,
+) -> CommandResultObservation {
+    let mut overflow = output_overflow(input.merged_output, "");
+    overflow.bytes |= input.capture == CaptureState::Truncated;
+    CommandResultObservation {
+        schema: SCHEMA.into(),
+        runner,
+        format,
+        versions: ToolVersions {
+            cargo: UNOBSERVED_VERSION.into(),
+            rust: UNOBSERVED_VERSION.into(),
+            harness: UNOBSERVED_VERSION.into(),
+        },
+        invocation_id: framed_digest(
+            b"airk.claude.bash-invocation/1",
+            &[input.session_id.as_bytes(), input.tool_use_id.as_bytes()],
+        ),
+        execution_dir: ExecutionDirectory::HookCwd,
+        selection,
+        termination: input.termination,
+        completion: Completion::Unknown,
+        capture: Capture {
+            state: input.capture,
+            overflow,
+        },
+        target_coverage: Coverage::Unknown,
+        targets: Vec::new(),
+        execution_witness: None,
+    }
+}
+
+fn observed_hook_result(result: CommandResultObservation) -> CommandResult {
     match result.validate() {
         Ok(()) => CommandResult::Observed(Box::new(result)),
         Err(reason) => CommandResult::Unknown(reason),
