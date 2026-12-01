@@ -281,6 +281,7 @@ pub(crate) fn satisfied(action: Action, kind: OperationKind, recorded: &[SetupPh
             has(P::LoginRegistered) || has(P::LoginFailed) || has(P::LoginUnsupported)
         }
         Action::Start => has(P::Healthy),
+        // Historical trust phases do not witness the current removal step.
         Action::RetireLegacyTrust => has(P::LegacyTrustRetired),
         Action::UnregisterLogin => has(P::LoginUnregistered),
         Action::RemovePointer => has(P::PointerRemoved),

@@ -18,6 +18,8 @@ installation:
   setup role consumes once, valid for at most ten minutes; at most 16 KiB.
 - `SetupPhase`: the durable phases of a setup transaction, including the
   uninstall and purge removals and `login_unsupported` (split Phase 7).
+  The four HTTPS-era trust phases remain valid for canonical receipt decoding.
+  Current setup does not record those phases.
 - `SetupReceipt` (`airk-setup-receipt/1`): the setup role's receipt
   `<state>/setup/<operation_id>.json`, at most 256 KiB. It binds the
   operation bytes (`operation_sha256`), records each phase as a separate

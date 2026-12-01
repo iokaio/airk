@@ -320,6 +320,10 @@ pub enum SetupPhase {
     /// This platform's login startup is not implemented by this build; the
     /// step's detail names why (Phase 7).
     LoginUnsupported,
+    // HTTPS-era receipt history, retained for canonical decoding only.
+    TrustApplied,
+    TrustDeclined,
+    TrustUnsupported,
     /// Local trust plan C: the remove-only retirement of an HTTPS build's
     /// owned CA and TLS files (placing and removing kinds alike).
     LegacyTrustRetired,
@@ -327,11 +331,23 @@ pub enum SetupPhase {
     Healthy,
     // Uninstall and purge (U20, U32): each removal is recorded separately.
     LoginUnregistered,
+    // HTTPS-era receipt history, retained for canonical decoding only.
+    TrustRemoved,
     PointerRemoved,
     RecordRemoved,
     /// Only with `delete_indexes: purge` or the `purge` kind.
     DataPurged,
     Complete,
+}
+
+impl SetupPhase {
+    /// Whether this phase is reserved for receipts written by HTTPS-era setup.
+    pub fn is_legacy_trust(self) -> bool {
+        matches!(
+            self,
+            Self::TrustApplied | Self::TrustDeclined | Self::TrustUnsupported | Self::TrustRemoved
+        )
+    }
 }
 
 pub const SETUP_RECEIPT_SCHEMA: &str = "airk-setup-receipt/1";

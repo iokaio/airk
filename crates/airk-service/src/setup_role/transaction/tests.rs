@@ -114,6 +114,182 @@ fn admit(f: &Fixture, fresh: bool) -> Result<Owner> {
     )
 }
 
+// The phase sequence from the installed HTTPS-era upgrade refusal, with
+// synthetic operation identity, timestamps and outcomes.
+fn https_predecessor_receipt(operation: &SetupOperation) -> Vec<u8> {
+    let phases = [
+        ("locked", "locked"),
+        ("predecessors_retired", "retired"),
+        ("service_drained", "stopped"),
+        ("service_drained", "absent"),
+        ("placed", "verified"),
+        ("record_written", "written"),
+        ("pointer_written", "written"),
+        ("login_registered", "registered"),
+        ("started", "started"),
+        ("healthy", "healthy"),
+        ("trust_applied", "applied"),
+        ("complete", "closed"),
+    ];
+    let steps = phases
+        .map(|(phase, outcome)| {
+            format!(
+                r#"{{"phase":"{phase}","at_unix_ms":{},"outcome":"{outcome}","detail":""}}"#,
+                operation.created_unix_ms
+            )
+        })
+        .join(",");
+    format!(
+        concat!(
+            r#"{{"schema":"airk-setup-receipt/1","operation_id":"{}","operation_sha256":"{}","#,
+            r#""kind":"install","expires_unix_ms":{},"steps":[{}],"retired":[],"leftovers":[],"failure":null,"closed":true}}"#,
+            "\n"
+        ),
+        operation.operation_id,
+        files::digest_bytes(&canonical(operation)),
+        operation.expires_unix_ms,
+        steps
+    )
+    .into_bytes()
+}
+
+#[test]
+fn https_predecessor_receipt_decodes_exact_phase_history() -> Result<()> {
+    use SetupPhase::*;
+
+    let f = fixture(false)?;
+    let bytes = https_predecessor_receipt(&f.operation);
+    let mut receipt = SetupReceipt::decode(&bytes).map_err(refusal)?;
+    let phases = [
+        Locked,
+        PredecessorsRetired,
+        ServiceDrained,
+        ServiceDrained,
+        Placed,
+        RecordWritten,
+        PointerWritten,
+        LoginRegistered,
+        Started,
+        Healthy,
+        TrustApplied,
+        Complete,
+    ];
+    assert!(receipt.closed);
+    assert_eq!(
+        receipt
+            .steps
+            .iter()
+            .map(|step| step.phase)
+            .collect::<Vec<_>>(),
+        phases
+    );
+    assert_eq!(canonical(&receipt), bytes);
+
+    let digest = files::digest_bytes(&canonical(&f.operation));
+    assert_eq!(
+        plan::admit_resume(&receipt, &f.operation, digest),
+        Err("setup_operation_consumed")
+    );
+    receipt.closed = false;
+    receipt.steps.pop();
+    assert_eq!(plan::admit_resume(&receipt, &f.operation, digest), Ok(()));
+    assert_eq!(
+        plan::remaining(
+            f.operation.kind,
+            &f.operation.options,
+            plan::Mode::Complete,
+            &phases[..phases.len() - 1],
+        ),
+        Ok(vec![
+            plan::Action::Lock,
+            plan::Action::RetireLegacyTrust,
+            plan::Action::Close
+        ])
+    );
+    Ok(())
+}
+
+#[test]
+fn upgrade_admits_after_completed_https_predecessor() -> Result<()> {
+    let mut f = fixture(false)?;
+    f.operation.options.trust = Some(airk_core::install_record::LegacyTrustChoice::Ask);
+    let mut owner = admit(&f, false)?;
+    owner.ensure_roots()?;
+    owner.advance(Stage::Prepared)?;
+    write(
+        &Path::new(&f.operation.locations.program).join(RECORD_FILE),
+        &canonical(&f.candidate.record),
+    )?;
+    write(&f.pointer, &canonical(&f.candidate.pointer))?;
+    owner.advance(Stage::PairPublished)?;
+
+    let state = Path::new(&f.operation.locations.state).join("setup");
+    airk_ipc::endpoint::prepare_root(&state)?;
+    let prior_receipt = state.join(format!("{}.json", f.operation.operation_id));
+    let bytes = https_predecessor_receipt(&f.operation);
+    write(&prior_receipt, &bytes)?;
+    owner.settle(&SetupReceipt::decode(&bytes).map_err(refusal)?)?;
+    drop(owner);
+
+    let mut upgrade = f.operation.clone();
+    upgrade.kind = OperationKind::Upgrade;
+    upgrade.operation_id = Incarnation::from_bytes([0x0f; 16]);
+    upgrade.options.trust = None;
+    assert!(Owner::load(&f.pointer, &upgrade)?.is_none());
+    assert_eq!(std::fs::read(prior_receipt)?, bytes);
+    assert_eq!(std::fs::read(&f.pointer)?, canonical(&f.candidate.pointer));
+
+    let installed = Installed {
+        pointer: f.candidate.pointer.clone(),
+        record: f.candidate.record.clone(),
+    };
+    let mut candidate = f.candidate;
+    candidate.record.installed_by.operation_id = upgrade.operation_id;
+    candidate.record.installed_by.installed_unix_ms += 1;
+    candidate.pointer.record_sha256 = files::digest_bytes(&canonical(&candidate.record));
+    candidate.pointer.written_unix_ms += 1;
+    Owner::admit(
+        &f.pointer,
+        &upgrade,
+        upgrade.created_unix_ms,
+        Some(&installed),
+        Some(candidate),
+        None,
+    )?;
+    assert_eq!(
+        Owner::load(&f.pointer, &upgrade)?.unwrap().active.operation,
+        upgrade
+    );
+    Ok(())
+}
+
+#[test]
+fn current_receipt_writer_excludes_all_four_historical_trust_phases() -> Result<()> {
+    let f = fixture(false)?;
+    let bytes = https_predecessor_receipt(&f.operation);
+    let wire = std::str::from_utf8(&bytes)?;
+    let state = Path::new(&f.operation.locations.state);
+    let state_pin = OpenedDirectory::open(state)?;
+    for (name, phase) in [
+        ("trust_applied", SetupPhase::TrustApplied),
+        ("trust_declined", SetupPhase::TrustDeclined),
+        ("trust_unsupported", SetupPhase::TrustUnsupported),
+        ("trust_removed", SetupPhase::TrustRemoved),
+    ] {
+        let source = wire.replace("trust_applied", name);
+        let mut decoded = SetupReceipt::decode(source.as_bytes()).map_err(refusal)?;
+        assert_eq!(decoded.steps[10].phase, phase);
+        assert_eq!(canonical(&decoded), source.as_bytes());
+        files::write_receipt(&state_pin, &decoded)?;
+        decoded.steps.remove(10);
+        assert_eq!(
+            files::read_receipt(state, &f.operation.operation_id)?,
+            Some(decoded)
+        );
+    }
+    Ok(())
+}
+
 #[test]
 fn publication_filesystem_interruptions_recover_only_the_original_exact_operation() -> Result<()> {
     let f = fixture(false)?;

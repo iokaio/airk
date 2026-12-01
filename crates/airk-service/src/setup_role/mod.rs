@@ -687,6 +687,10 @@ impl Setup {
         detail: impl Into<String>,
     ) -> Result<()> {
         ensure!(
+            !phase.is_legacy_trust(),
+            "setup receipt phase belongs to legacy trust history"
+        );
+        ensure!(
             self.receipt.steps.len() < airk_core::install_record::MAX_SETUP_STEPS,
             "setup receipt step budget exhausted"
         );

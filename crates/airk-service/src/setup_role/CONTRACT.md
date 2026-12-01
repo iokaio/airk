@@ -314,10 +314,13 @@ at the same path is never adopted as the original root.
 - `retire_legacy_trust` (local trust plan C, 23 November 2026; phase
   `legacy_trust_retired`), before the start for placing kinds and in place of
   the old trust removal for removing kinds: `http_endpoint::legacy_trust::retire`
-  over the state root. Setup no longer installs trust (loopback is plain HTTP;
-  `SetupOptions.trust`, `TrustChoice`, `apply_trust`/`remove_trust` and the
-  `trust_applied`/`trust_declined`/`trust_unsupported`/`trust_removed` phases
-  were dropped outright). The retirer removes only the CA an HTTPS build's
+  over the state root. Setup uses plain HTTP on loopback. The receipt decoder
+  retains `trust_applied`, `trust_declined`, `trust_unsupported` and
+  `trust_removed` for canonical HTTPS-era history. Completed predecessors
+  with these phases admit upgrades through the ordinary ownership checks.
+  Resume treats these phases as history and requires `legacy_trust_retired`
+  to satisfy retirement. Current setup records only current phases in active
+  receipts. The retirer removes only the CA an HTTPS build's
   setup installed: the certificate named by `http-1/user-trust-1.json` in
   phase `installed`, matched by DER SHA-256, from CurrentUser\Root (Windows)
   or the login keychain (macOS, `delete-certificate -t -Z`; it may ask, which
