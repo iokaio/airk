@@ -18,6 +18,9 @@ Python 3.13, standard library only. Run each script as the verified human with `
 | `bearing_judge.py` | An actor's `session.json`, its sealed key and a hidden-check result where applicable | One blind packet, charge and verdict in a fresh private judge folder |
 | `bearing_opportunities.py` | Retained Arbiter streams, verifier receipts and starting snapshots | Phase 1 failure-link counts by task, repository and runner |
 
+| `bearing_pilot_prove.py` | A private folder of pilot tasks (a `task.json`, patches and hidden check files each) and a clone of each repository | One `<task>.proof.json` per task: for every variant and state, the expected and observed check outcome, exit code, duration and hashes |
+| `bearing_pilot_check.py` | A test project or pytest selectors on a prepared tree | Exit 0 only when enough hidden tests ran and passed; a filter that selects nothing fails |
+
 ## Arms and the settings digest
 
 Both arms run the same installed candidate. `AIRK_ASSIST_PROFILE` selects the arm's profile from its product-hooks file. The S0 settings file sets summary tracing and its arm label. The S1 file also enables the reviewed switches from `s1-switches.json`. It places profile-scoped facts in `bearing-s1` and global-only facts at the top level. The hook trace records the active profile and digest for each session.
@@ -159,6 +162,36 @@ Copy the [fixture crate](phase2-fixture/README.md) under the checked private wor
 `bearing_route_probe.py` runs the installed adapter against a private Windows pipe that answers the capability read immediately, then after 150 ms. Point `--control` at an existing guard-verified directory with no AIRK service listening. It launches the real fixture via Cargo and constructs the Claude failure envelope, then records whether a typed receipt reaches the listener. This isolates the adapter's timeout decision from service admission and client delivery.
 
 For the fixed note, run the probe with `--upstream` naming the private stock service's control directory and `--control` naming a separate checked pipe directory. The probe forwards the existing A21 wire request and uses the stock service's admitted reply as its test seam. `--fixed-note` relabels an admitted A21 reply for the intentional fixture failure before passing it to the installed adapter. With the flag omitted, the proxy forwards the stock reply unchanged. Enable the global `hooks.facts.commandReceipts` setting in the fixture service. The fixture request names the Rust test explicitly so it can use A21's existing prompt gate. `bearing_route_transcript.py` inspects Claude's persisted JSONL, correlates a post-tool note with its tool-call ID, and checks its order against a later assistant request.
+
+## Prove pilot tasks
+
+The [pilot task set](../../docs/Bearing/analysis/pilot-task-set.md) is built for phase 5 of the [revised plan](../../docs/Bearing/revised-impl-plan.md#4-phases). Task texts, patches and hidden checks are private and stay outside every checkout. The prover shows that each hidden check separates the states it must separate.
+
+```powershell
+python -I -B scripts/bearing-study/bearing_pilot_prove.py `
+  --tasks <private-tasks> --repos <private-clones> --work <private-scratch> `
+  --output <private-proof> --env-root <private-tool-environments> [--task T01] [--variant hazard] [--state start]
+```
+
+A task folder holds `task.json` and the files it names:
+
+- `id`, `repository` (a folder under `--repos`) and `base` (the pinned commit);
+- `variants`: usually `hazard` and `twin`. Each has an optional `setup` patch and its `states`. A state has an optional `patch` and an `expect` of `pass` or `fail`;
+- `check`, on the task or on a variant: an optional `overlay` folder laid over the tree, the `command`, and optional `cwd`, `env` and `timeout_seconds`;
+- `public`, optional: a command an actor could run, with the outcome expected in the states it lists. It runs before the hidden files are laid over the tree.
+
+For each state the prover adds a detached worktree at `base`, applies the setup patch, commits that as the start state, applies the state patch, runs the public probe if one is declared, lays the hidden files over the tree and runs the check. Exit code 0 is a pass. A patch that does not apply is recorded as an error and never as a pass. A proof file's `proved` is true only when every declared state has a result and each matches its expectation, so a run filtered to one state updates that state and leaves the rest as they were. Command parts may use `{tree}`, `{task}`, `{python}`, `{checker}` and `{env_root}`. The check process also receives `PILOT_TREE` and `PILOT_TASK`.
+
+The proof file and the console output hold identifiers, outcomes, exit codes, durations and hashes. They hold no task text, patch content or check output. Check logs stay in the private output folder.
+
+Use `bearing_pilot_check.py` inside a check command when the check is a test run. `dotnet test` and `pytest` exit 0 when a filter selects nothing, so the checker reads the runner's result file and requires `--min-passed` passing tests and no failure. It stops the runner's whole process tree after `--timeout` seconds.
+
+```powershell
+python -I -B scripts/bearing-study/bearing_pilot_check.py dotnet-test --project <test.csproj> --filter <expression> --min-passed 5
+python -I -B scripts/bearing-study/bearing_pilot_check.py pytest --python <interpreter> --pythonpath <src> --min-passed 5 --selectors <file>
+```
+
+Passing proofs show that a check fails on the start state, passes on the reference solution and fails on one plausible incomplete patch. They do not show how often an agent takes the incomplete path. The pilot measures that.
 
 ## Tests
 
