@@ -29,6 +29,31 @@ fn native_operation_decodes_exact_compiled_wrapper_utf8_bytes() {
     );
 }
 
+#[test]
+fn inno_alias_opt_out_accepts_canonical_placing_bytes_and_refuses_removal() {
+    let ordinary = include_str!("../../../../fixtures/split/i4/wrapper_utf8_operation.json");
+    let opted_out = ordinary.replace(
+        r#""delete_indexes":"keep"}}"#,
+        r#""delete_indexes":"keep","skip_path_alias_check":true}}"#,
+    );
+    assert_ne!(ordinary, opted_out);
+    let at = 1_800_000_000_000;
+    let operation = SetupOperation::decode(opted_out.as_bytes(), at).unwrap();
+    assert_eq!(operation.requested_by, "inno");
+    assert_eq!(operation.options.delete_indexes, IndexDeletion::Keep);
+    assert!(operation.options.skip_path_alias_check);
+    assert_eq!(canonical(&operation), opted_out.as_bytes());
+    for invalid in [
+        opted_out.replace(r#""kind":"install""#, r#""kind":"uninstall""#),
+        opted_out.replace(r#""requested_by":"inno""#, r#""requested_by":"install-sh""#),
+    ] {
+        assert!(matches!(
+            SetupOperation::decode(invalid.as_bytes(), at),
+            Err(Refusal::Malformed)
+        ));
+    }
+}
+
 fn fixture() -> Value {
     serde_json::from_str(CASES).expect("I4 fixture is JSON")
 }

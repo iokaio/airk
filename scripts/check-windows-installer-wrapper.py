@@ -156,6 +156,8 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
     program = work / "program \u00e9 \u65e5\u672c\u8a9e \U0001f431"
     command = [work / "fixture.exe", "--silent", "/LOG="+str(work / "relay.log"), "/DIR="+str(program),
                "/DATA="+str(work / "data \u00e9"), "/CACHE="+str(work / "cache \u65e5\u672c\u8a9e"), "/LOG="+str(work / "setup.log")]
+    if name == "skip-path-alias-check":
+        command[1:2] = ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/SKIPPATHALIASCHECK"]
     result = run(command)
     expected = 11 if native_exit or path_failure or name=="seal-failure" else 0
     if result.returncode != expected:
@@ -175,6 +177,22 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
             if prepared.read_bytes()!=completed.read_bytes(): raise AssertionError("operation changed between prepare and completion")
             pairs+=1
     if pairs!=1: raise AssertionError("missing original operation phase continuity")
+    if name == "skip-path-alias-check":
+        prepared = next((work / "private").rglob("observed-prepare.json"))
+        request = json.loads(prepared.read_bytes())
+        if request["requested_by"] != "inno" or request["options"] != {
+            "login_startup": True, "start": True, "delete_indexes": "keep",
+            "skip_path_alias_check": True,
+        }:
+            raise AssertionError("silent setup did not bind the alias opt-out to the original request")
+        events = "\n".join(p.read_text() for p in (work / "private").rglob("phase-events.txt"))
+        if any(argument in events for argument in (
+            "--probe-cli-alias", "--auto-cli-alias", "--no-cli-alias", "--cli-alias ",
+            "--cli-alias-search-path",
+        )):
+            raise AssertionError("silent opt-out still passed an alias action to native setup")
+        if "--plan" not in events or "--prepare" not in events or "--seal-inno" not in events:
+            raise AssertionError("silent opt-out skipped an upgrade phase")
     if name in ("resume-placement", "resume-finalization", "resume-native-completion"):
         operations=list((work / "private").rglob("observed-complete.json"))
         if len(operations)!=1: raise AssertionError("ambiguous original operation")
@@ -268,12 +286,15 @@ def emit_utf8_fixture(root):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--scenario",action="append",choices=("native-failure","path-failure","seal-failure","unicode-success","uninstall-handoff","resume-placement","resume-finalization","uninstall-resume","resume-native-completion"))
+    scenarios = ("native-failure", "path-failure", "seal-failure", "unicode-success",
+                 "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
+                 "resume-native-completion", "skip-path-alias-check")
+    parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()
     output=args.output.resolve()
     output.mkdir(parents=True,exist_ok=False)
-    names=args.scenario or ["native-failure","path-failure","seal-failure","unicode-success","uninstall-handoff","resume-placement","resume-finalization","uninstall-resume","resume-native-completion"]
+    names = args.scenario or list(scenarios)
     if len(names)!=len(set(names)):parser.error("Duplicate scenario")
     selected=len(names)+int(args.emit_utf8)
     results=[];started=time.perf_counter();failure=None

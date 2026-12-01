@@ -293,7 +293,7 @@ async fn run_with(request: SetupRequest, clock: Clock) -> Result<()> {
     if request.mode == SetupMode::AliasProbe {
         ensure!(
             !setup.operation.options.skip_path_alias_check,
-            "CLI alias PATH check skipped by original portable operation"
+            "CLI alias PATH check skipped by original setup operation"
         );
         let context = setup.alias_context()?;
         let choice = request
@@ -1844,18 +1844,28 @@ impl Setup {
     }
 
     fn bind_alias_intent(&mut self, request: &SetupRequest) -> Result<()> {
+        if self.operation.options.skip_path_alias_check {
+            ensure!(
+                request.cli_alias.is_none() && request.cli_alias_search_path.is_none(),
+                "CLI alias selection conflicts with the original PATH check opt-out"
+            );
+            let option = if self.operation.requested_by == "inno" {
+                "/SKIPPATHALIASCHECK"
+            } else {
+                "--skip-path-alias-check"
+            };
+            self.leave(
+                "CLI alias PATH check",
+                format!("cli_alias_path_check_skipped: requested by {option}"),
+                false,
+            );
+            return Ok(());
+        }
         if plan::removes(self.operation.kind) || self.operation.requested_by == "airkctl-portable" {
             ensure!(
                 request.cli_alias.is_none() && request.cli_alias_search_path.is_none(),
                 "CLI alias selection is not supported for removal/portable setup"
             );
-            if self.operation.options.skip_path_alias_check {
-                self.leave(
-                    "CLI alias PATH check",
-                    "cli_alias_path_check_skipped: requested by --skip-path-alias-check",
-                    false,
-                );
-            }
             return Ok(());
         }
         if let Some(intent) = shortcuts::bind(

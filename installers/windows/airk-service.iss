@@ -92,6 +92,7 @@ var
   AliasOriginalPath: String;
   AliasOption: String;
   AliasMode: String;
+  SkipPathAliasCheck: Boolean;
   DisclosurePage: TWizardPage;
   DisclosureMemo: TNewMemo;
   AcknowledgeBox: TNewCheckBox;
@@ -335,7 +336,7 @@ end;
 function WriteOperation(const Kind, Locations, InventorySha, DeleteIndexes: String;
   Acknowledged, LoginStartup, Start: Boolean): String;
 var
-  Folder, Id, Text: String;
+  Folder, Id, Text, AliasPathOption: String;
   Created: Int64;
 begin
   Id := NewOperationId;
@@ -343,6 +344,9 @@ begin
   if not CreateDir(Folder) then
     RaiseException('AIRK could not create its setup operation folder ' + Folder);
   Created := UnixMillis;
+  AliasPathOption := '';
+  if (Kind = 'install') and SkipPathAliasCheck then
+    AliasPathOption := ',"skip_path_alias_check":true';
   Text := '{"schema":"airk-setup-operation/1","operation_id":"' + Id + '"' +
     ',"kind":"' + Kind + '"' +
     ',"created_unix_ms":' + IntToStr(Created) +
@@ -354,7 +358,7 @@ begin
     ',"payload_inventory_sha256":"' + InventorySha + '"' +
     ',"options":{"login_startup":' + JsonBool(LoginStartup) +
     ',"start":' + JsonBool(Start) +
-    ',"delete_indexes":"' + DeleteIndexes + '"}}' + #10;
+    ',"delete_indexes":"' + DeleteIndexes + '"' + AliasPathOption + '}}' + #10;
   Result := Folder + '\operation.json';
   if not SaveStringToFile(Result, Utf8Encode(Text), False) then
     RaiseException('AIRK could not write its setup operation ' + Result);
@@ -749,7 +753,8 @@ begin
     if (Pos('/DIR=', Arg) = 1) or (Pos('/DATA=', Arg) = 1) or
        (Pos('/CACHE=', Arg) = 1) or
        (Pos('/ACKNOWLEDGE-RESET', Arg) = 1) or (Pos('/CLIALIAS', Arg) = 1) or
-       (Pos('/NOCLIALIAS', Arg) = 1) or (Pos('/AUTOCLIALIAS', Arg) = 1) then
+       (Pos('/NOCLIALIAS', Arg) = 1) or (Pos('/AUTOCLIALIAS', Arg) = 1) or
+       (Pos('/SKIPPATHALIASCHECK', Arg) = 1) then
       RaiseException('/AIRKOPERATION resumes original locations and options; overrides are forbidden.');
   end;
   if (not FileExists(RecoveryOperation)) or (not FileExists(ExtractFileDir(RecoveryOperation) + '\payload-inventory.json')) then
@@ -781,8 +786,9 @@ end;
 
 function ShouldSkipPage(PageID: Integer): Boolean;
 begin
-  Result := (RecoveryOperation <> '') and
-    ((PageID = wpSelectDir) or (PageID = DataPage.ID) or (PageID = AliasPage.ID) or (PageID = DisclosurePage.ID));
+  Result := (SkipPathAliasCheck and (PageID = AliasPage.ID)) or
+    ((RecoveryOperation <> '') and
+     ((PageID = wpSelectDir) or (PageID = DataPage.ID) or (PageID = AliasPage.ID) or (PageID = DisclosurePage.ID)));
 end;
 
 { ---------- Wizard: data locations and the U13 disclosure ---------- }
@@ -796,6 +802,10 @@ function AliasFlags: String;
 var
   Name: String;
 begin
+  if SkipPathAliasCheck then begin
+    Result := '';
+    Exit;
+  end;
   if WizardSilent then begin
     if AliasMode = 'none' then Result := '--no-cli-alias'
     else if AliasMode = 'auto' then Result := '--auto-cli-alias'
@@ -820,6 +830,20 @@ begin
   Result := Trim(ReadText(ExtractFileDir(Operation) + '\cli-alias-probe.txt'));
 end;
 
+function SkipAliasPathRequested: Boolean;
+var
+  I: Integer;
+  Arg: String;
+begin
+  Result := False;
+  for I := 1 to ParamCount do begin
+    Arg := Uppercase(ParamStr(I));
+    if Arg = '/SKIPPATHALIASCHECK' then Result := True
+    else if Pos('/SKIPPATHALIASCHECK=', Arg) = 1 then
+      RaiseException('Use /SKIPPATHALIASCHECK without a value.');
+  end;
+end;
+
 procedure InitializeWizard;
 begin
   DataPage := CreateInputDirPage(wpSelectDir, 'AIRK data locations',
@@ -839,8 +863,13 @@ begin
   DataPage.Values[1] := ExpandConstant('{param:CACHE|' +
     GetPreviousData('CacheRoot', DefaultRoot) + '}');
 
-  AliasOriginalPath := GetEnv('PATH');
+  SkipPathAliasCheck := SkipAliasPathRequested;
   AliasOption := ExpandConstant('{param:CLIALIAS|}');
+  if SkipPathAliasCheck and ((AliasOption <> '') or
+      (ExpandConstant('{param:NOCLIALIAS|0}') <> '0') or
+      (ExpandConstant('{param:AUTOCLIALIAS|0}') <> '0')) then
+    RaiseException('Use /SKIPPATHALIASCHECK by itself among CLI alias options.');
+  if not SkipPathAliasCheck then AliasOriginalPath := GetEnv('PATH');
   if ((AliasOption <> '') and ((ExpandConstant('{param:NOCLIALIAS|0}') <> '0') or
       (ExpandConstant('{param:AUTOCLIALIAS|0}') <> '0'))) or
       ((ExpandConstant('{param:NOCLIALIAS|0}') <> '0') and
@@ -892,7 +921,7 @@ var
 begin
   Result := True;
   if CurPageID = AliasPage.ID then begin
-    if Trim(AliasPage.Values[0]) = '' then Exit;
+    if SkipPathAliasCheck or (Trim(AliasPage.Values[0]) = '') then Exit;
     try
       Text := ProbeAlias(AliasFlags);
       if Text = 'collision' then begin
@@ -961,7 +990,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
-  Text: String;
+  Text, AliasArguments: String;
 begin
   Result := '';
   try
@@ -987,7 +1016,9 @@ begin
       Acknowledged, True, True);
     AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);
     { Retirement and the drain run before any file is replaced (section 9.6). }
-    if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare ' + AliasFlags) <> 0 then
+    AliasArguments := AliasFlags;
+    if AliasArguments <> '' then AliasArguments := ' ' + AliasArguments;
+    if RunSetup(PreflightImage(SetupOperation), SetupOperation, '--prepare' + AliasArguments) <> 0 then
       Result := SetupFailure(SetupOperation);
   except
     Result := GetExceptionMessage;

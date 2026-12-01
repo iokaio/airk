@@ -2,7 +2,7 @@
 use super::*;
 use airk_core::{
     identity::framed_digest,
-    install_record::{InstallRecord, SETUP_RECEIPT_SCHEMA, SetupPhase, SetupStep},
+    install_record::{InstallRecord, Installer, SETUP_RECEIPT_SCHEMA, SetupPhase, SetupStep},
 };
 use serde_json::{Value, json};
 
@@ -265,12 +265,29 @@ fn upgrade_admits_after_completed_https_predecessor() -> Result<()> {
 
 #[test]
 fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> Result<()> {
-    use crate::setup_role::{Host, Setup, SetupMode, SetupRequest, VERSION};
-    use airk_core::install_record::{Installer, Leftover, payload_inventory::PayloadInventory};
+    headless_upgrade_alias_opt_out(
+        Installer::Portable,
+        "airkctl-portable",
+        "--skip-path-alias-check",
+    )
+}
+
+#[test]
+fn silent_inno_upgrade_records_alias_opt_out_and_preserves_an_existing_shortcut() -> Result<()> {
+    headless_upgrade_alias_opt_out(Installer::Inno, "inno", "/SKIPPATHALIASCHECK")
+}
+
+fn headless_upgrade_alias_opt_out(
+    installer: Installer,
+    requested_by: &str,
+    switch: &str,
+) -> Result<()> {
+    use crate::setup_role::{CliAliasSelection, Host, Setup, SetupMode, SetupRequest, VERSION};
+    use airk_core::install_record::{Leftover, payload_inventory::PayloadInventory};
 
     let mut f = fixture(false)?;
     f.original.record.version = "1.8.211".into();
-    f.original.record.installed_by.installer = Installer::Portable;
+    f.original.record.installed_by.installer = installer;
     f.original.pointer.version = f.original.record.version.clone();
     let predecessor = canonical(&f.original.record);
     f.original.pointer.record_sha256 = files::digest_bytes(&predecessor);
@@ -283,11 +300,20 @@ fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> 
     write(&index, b"index fixture")?;
     write(&settings, b"settings fixture")?;
 
-    // airkctl submits Install for both portable placement and portable upgrade.
-    // Native admission finds the predecessor and applies its compatibility checks.
-    f.operation.requested_by = "airkctl-portable".into();
-    f.operation.options.login_startup = false;
-    f.operation.options.start = false;
+    let shortcut = if installer == Installer::Inno {
+        let bin = Path::new(&f.operation.locations.program).join("bin");
+        airk_ipc::endpoint::prepare_root(&bin)?;
+        let shortcut = bin.join("rk.cmd");
+        write(&shortcut, b"existing shortcut")?;
+        Some(shortcut)
+    } else {
+        None
+    };
+
+    // Both front doors use Install. Native setup checks the installed predecessor.
+    f.operation.requested_by = requested_by.into();
+    f.operation.options.login_startup = installer == Installer::Inno;
+    f.operation.options.start = installer == Installer::Inno;
     f.operation.options.skip_path_alias_check = true;
     let record = &f.original.record;
     let service = &record.executables.airk;
@@ -307,7 +333,7 @@ fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> 
     }))?;
     f.operation.payload_inventory_sha256 = files::digest_bytes(&bytes);
     let inventory = PayloadInventory::decode(&bytes, f.operation.payload_inventory_sha256)?;
-    let request = SetupRequest {
+    let mut request = SetupRequest {
         operation: f.pointer.with_file_name("operation.json"),
         mode: SetupMode::Complete,
         wrapper_script: None,
@@ -352,10 +378,14 @@ fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> 
         retained: None,
     };
     setup.bind_alias_intent(&request)?;
+    request.cli_alias = Some(CliAliasSelection::Auto);
+    request.cli_alias_search_path = Some(String::new());
+    let refusal = setup.bind_alias_intent(&request).unwrap_err();
+    assert!(refusal.to_string().contains("original PATH check opt-out"));
     let candidate = setup.candidate_image()?;
     assert_eq!(candidate.record.locations, f.original.record.locations);
     assert_eq!(candidate.record.install_id, f.original.record.install_id);
-    assert_eq!(candidate.record.installed_by.installer, Installer::Portable);
+    assert_eq!(candidate.record.installed_by.installer, installer);
     let prior_state = std::mem::replace(
         &mut setup.existing.as_mut().unwrap().record.contracts.state,
         "airk-state/2".into(),
@@ -373,6 +403,7 @@ fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> 
         None,
     )?);
     setup.lock()?;
+    setup.complete_alias()?;
 
     let receipt = files::read_receipt(&state, &setup.operation.operation_id)?
         .context("native setup must persist the lock receipt")?;
@@ -382,7 +413,7 @@ fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> 
         receipt.leftovers,
         [Leftover {
             item: "CLI alias PATH check".into(),
-            reason: "cli_alias_path_check_skipped: requested by --skip-path-alias-check".into(),
+            reason: format!("cli_alias_path_check_skipped: requested by {switch}"),
             restarts_old_service: false,
         }]
     );
@@ -390,6 +421,9 @@ fn headless_portable_upgrade_records_alias_opt_out_with_the_original_roots() -> 
     assert_eq!(std::fs::read(settings)?, b"settings fixture");
     assert_eq!(std::fs::read(program_record)?, predecessor);
     assert_eq!(std::fs::read(&request.operation)?, original);
+    if let Some(shortcut) = shortcut {
+        assert_eq!(std::fs::read(shortcut)?, b"existing shortcut");
+    }
     Ok(())
 }
 

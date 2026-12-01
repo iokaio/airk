@@ -246,7 +246,7 @@ pub struct SetupOptions {
     pub trust: Option<LegacyTrustChoice>,
     pub start: bool,
     pub delete_indexes: IndexDeletion,
-    /// Explicitly omit alias probing for this portable operation.
+    /// Explicitly omit alias probing for this original placing operation.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub skip_path_alias_check: bool,
 }
@@ -558,14 +558,18 @@ impl SetupOperation {
             return Err(Refusal::Expired);
         }
         let locations = &operation.locations;
-        if operation.options.skip_path_alias_check && operation.requested_by != "airkctl-portable" {
+        let placing = matches!(
+            operation.kind,
+            OperationKind::Install | OperationKind::Repair | OperationKind::Upgrade
+        );
+        if operation.options.skip_path_alias_check
+            && (!placing || !matches!(operation.requested_by.as_str(), "airkctl-portable" | "inno"))
+        {
             return Err(Refusal::Malformed);
         }
         if operation.requested_by == "airkctl-portable"
-            && (!matches!(
-                operation.kind,
-                OperationKind::Install | OperationKind::Repair | OperationKind::Upgrade
-            ) || operation.options.login_startup
+            && (!placing
+                || operation.options.login_startup
                 || operation.options.start
                 || operation.options.delete_indexes != IndexDeletion::Keep)
         {

@@ -40,15 +40,45 @@ class ServiceInstallerSource(unittest.TestCase):
         text = SCRIPT.read_text(encoding="utf-8")
         self.assertIn("--probe-cli-alias ", text)
         self.assertIn("\\cli-alias-probe.txt", text)
-        self.assertIn("--prepare ' + AliasFlags", text)
+        self.assertIn("AliasArguments := AliasFlags;", text)
+        self.assertIn("'--prepare' + AliasArguments", text)
         recovery=text[text.index("if RecoveryOperation <> '' then begin",text.index("function PrepareToInstall")):]
         recovery=recovery[:recovery.index("Exit;")]
         self.assertIn("'--prepare'",recovery)
         self.assertNotIn("AliasFlags",recovery)
-        for flag in ("/CLIALIAS", "/NOCLIALIAS", "/AUTOCLIALIAS"):
+        for flag in ("/CLIALIAS", "/NOCLIALIAS", "/AUTOCLIALIAS", "/SKIPPATHALIASCHECK"):
             self.assertIn("Pos('"+flag,text[text.index("procedure LoadRecovery"):text.index("function ShouldSkipPage")])
         self.assertIn("AliasOriginalPath := GetEnv('PATH')",text)
         self.assertNotIn("DestDir: \"{app}\\bin\"; DestName: \"rk.cmd",text)
+
+    def test_silent_path_alias_opt_out_flows_to_the_original_native_operation(self):
+        text = SCRIPT.read_text(encoding="utf-8")
+        parse = text[text.index("function SkipAliasPathRequested"):text.index("procedure InitializeWizard")]
+        self.assertIn("Uppercase(ParamStr(I))", parse)
+        self.assertIn("if Arg = '/SKIPPATHALIASCHECK' then Result := True", parse)
+        self.assertIn("Pos('/SKIPPATHALIASCHECK=', Arg)", parse)
+
+        wizard = text[text.index("procedure InitializeWizard"):text.index("procedure RegisterPreviousData")]
+        self.assertIn("SkipPathAliasCheck := SkipAliasPathRequested;", wizard)
+        self.assertIn("if not SkipPathAliasCheck then AliasOriginalPath", wizard)
+        self.assertIn("Use /SKIPPATHALIASCHECK by itself", wizard)
+
+        writer = text[text.index("function WriteOperation"):text.index("function ReadText")]
+        self.assertIn("if (Kind = 'install') and SkipPathAliasCheck then", writer)
+        self.assertIn('AliasPathOption := \',"skip_path_alias_check":true\';', writer)
+        self.assertRegex(writer, r'delete_indexes[^\n]+DeleteIndexes[^\n]+AliasPathOption')
+        self.assertIn("SaveStringToFile(Result, Utf8Encode(Text), False)", writer)
+        self.assertIn("operation-request.json', Utf8Encode(Text), False)", writer)
+
+        flags = text[text.index("function AliasFlags"):text.index("function ProbeAlias")]
+        self.assertLess(flags.index("if SkipPathAliasCheck then"), flags.index("if WizardSilent then"))
+        self.assertIn("Result := '';\n    Exit;", flags)
+        self.assertIn("SkipPathAliasCheck and (PageID = AliasPage.ID)", text)
+        self.assertLess(text.index("if SkipPathAliasCheck or (Trim"), text.index("Text := ProbeAlias(AliasFlags);"))
+        prepare = text[text.index("function PrepareToInstall"):text.index("function InstalledBinary")]
+        self.assertLess(prepare.index("if not LoadPlan"), prepare.index("AliasArguments := AliasFlags;"))
+        self.assertIn("AcquireWrapperLease(PreflightImage(SetupOperation), SetupOperation);", prepare)
+        self.assertIn("SetupOperation, '--prepare' + AliasArguments", prepare)
 
     def test_setup_maintains_each_clients_hooks_and_logs_refusals(self):
         text = SCRIPT.read_text(encoding="utf-8")

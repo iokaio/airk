@@ -46,7 +46,7 @@ fn portable_operation_has_explicit_ownership_and_no_os_integration() {
     assert_eq!(canonical(&opted_out), ordinary);
 
     let mut invalid = decoded.clone();
-    invalid.requested_by = "inno".into();
+    invalid.requested_by = "install-sh".into();
     assert!(SetupOperation::decode(&canonical(&invalid), 1000).is_err());
     let mut invalid = decoded;
     invalid.options.delete_indexes = IndexDeletion::Purge;
