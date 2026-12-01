@@ -801,25 +801,34 @@ impl CachedStatus {
     }
 }
 
-fn status_scope(root: &Path, project: ProjectBinding) -> Result<Option<CacheScope>> {
+fn status_scope(
+    root: &Path,
+    project: ProjectBinding,
+    deadline: Option<Instant>,
+    cancel: Option<Arc<std::sync::atomic::AtomicBool>>,
+) -> Result<Option<CacheScope>> {
     if !root.join("service-1.4.sqlite3").try_exists()? {
         return Ok(None);
     }
-    let deadline = Some(Instant::now() + Duration::from_secs(2));
-    let registry =
-        airk_store::service::registry::ServiceRegistry::open_saved_before(root, deadline)?;
-    let before = registry.source_scope_stamp(deadline)?;
-    let registered = registry.get(project)?;
-    let after = registry.source_scope_stamp(deadline)?;
-    if before != after {
-        return Err(airk_store::service::registry::SavedScopeExpired.into());
-    }
-    Ok(Some(CacheScope::Registered(SourceFence {
-        namespace: after.namespace,
-        revision: after.revision,
-        project,
-        fencing_generation: registered.fencing_generation,
-    })))
+    airk_store::service::registry::ServiceRegistry::with_saved_before(
+        root,
+        deadline,
+        cancel,
+        |registry| {
+            let before = registry.source_scope_stamp(deadline)?;
+            let registered = registry.get(project)?;
+            let after = registry.source_scope_stamp(deadline)?;
+            if before != after {
+                return Err(airk_store::service::registry::SavedScopeExpired.into());
+            }
+            Ok(Some(CacheScope::Registered(SourceFence {
+                namespace: after.namespace,
+                revision: after.revision,
+                project,
+                fencing_generation: registered.fencing_generation,
+            })))
+        },
+    )
 }
 impl airk_mcp::remote::RemoteTools for Backend {
     fn local_help(&self) -> bool {
@@ -1019,7 +1028,7 @@ impl Backend {
             }
             if observed.is_none() && !self.scoped() {
                 self.status
-                    .bind_initial_pinned_scope(self.root.clone(), self.project)
+                    .bind_initial_pinned_scope(self.root.clone(), self.project, &context)
                     .await?;
             }
             // Capture logical receipt and actual-authority generation before any

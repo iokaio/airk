@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One frontend-owned scalar observation; never an evidence-query replay queue.
 use super::*;
+use airk_mcp::read_attempt::ReadAttemptContext;
+use airk_store::service::registry::{SavedReadCancel, SavedScopeExpired};
 use anyhow::Context;
 use std::sync::{
     Mutex,
@@ -506,10 +508,11 @@ impl StatusOwner {
         &self,
         root: PathBuf,
         project: ProjectBinding,
+        context: &ReadAttemptContext,
     ) -> Result<()> {
         let before = self.receipt_fence();
         if before.0.is_none()
-            && let Some(scope) = self.pinned_scope(root, project).await?
+            && let Some(scope) = self.pinned_scope(root, project, context).await?
         {
             self.install_pinned_scope(before, scope);
         }
@@ -519,6 +522,7 @@ impl StatusOwner {
         &self,
         root: PathBuf,
         project: ProjectBinding,
+        context: &ReadAttemptContext,
     ) -> Result<Option<CacheScope>> {
         let mut slot = self.scope_worker.lock().await;
         if let Some(previous) = slot.as_mut() {
@@ -527,14 +531,25 @@ impl StatusOwner {
             drop(result?);
         }
         let _scope_request = self.admit_request()?;
-        *slot = Some(tokio::task::spawn_blocking(move || {
-            status_scope(&root, project)
+        let deadline = context.deadline();
+        ensure!(
+            Instant::now() < deadline && !context.cancellation().is_cancelled(),
+            SavedScopeExpired
+        );
+        let cancel = SavedReadCancel::default();
+        let flag = cancel.flag();
+        let task = slot.insert(tokio::task::spawn_blocking(move || {
+            status_scope(&root, project, Some(deadline), Some(flag))
         }));
-        let result = slot
-            .as_mut()
-            .expect("owned scope handle")
-            .await
-            .context("status scope worker failed");
+        // On cancellation the slot still owns the worker for a later drain.
+        let result = tokio::select! {
+            biased;
+            _ = context.cancellation().cancelled() => return Err(SavedScopeExpired.into()),
+            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => {
+                return Err(SavedScopeExpired.into());
+            }
+            result = task => result.context("status scope worker failed"),
+        };
         *slot = None;
         result?
     }
@@ -783,7 +798,7 @@ impl StatusOwner {
         let mut ticket = original_ticket;
         let scope = match source {
             Some(fence) => Some(CacheScope::Source(fence)),
-            None => self.pinned_scope(root.clone(), project).await?,
+            None => self.pinned_scope(root.clone(), project, &context).await?,
         };
         let Some(scope) = scope else {
             return Err(anyhow::anyhow!("registered status scope unavailable"));
@@ -1137,7 +1152,7 @@ mod ownership_tests {
         )?;
         registry.register(&project)?;
         let pinned =
-            status_scope(temporary.path(), project.binding)?.context("pinned scope missing")?;
+            status_scope(temporary.path(), project.binding, None, None)?.context("pinned scope missing")?;
         let fence = match pinned {
             CacheScope::Registered(fence) => fence,
             _ => anyhow::bail!("registered pinned scope required"),

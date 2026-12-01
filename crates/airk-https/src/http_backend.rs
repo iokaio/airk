@@ -6,8 +6,13 @@ use airk_mcp::{
     read_attempt::ReadAttemptContext,
     remote::{ReadyFuture, RemoteFuture, RemoteTools, http::AuthenticatedBackendFactory},
 };
+use airk_store::service::registry::{SavedReadCancel, ServiceRegistry};
 use anyhow::{Result, ensure};
-use std::{path::Path, sync::Arc, time::Instant};
+use std::{
+    path::Path,
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
+};
 mod open;
 pub use open::{OpenHooks, OpenRead, OpenReader, open_factory};
 
@@ -27,24 +32,31 @@ pub async fn validate_open(
     namespace: Incarnation,
     context: &ReadAttemptContext,
 ) -> Result<()> {
-    live(context)?;
     let control = control.to_path_buf();
+    validate_before(context, move |deadline, flag| {
+        airk_host::install_layout::validate_control_root(&control)?;
+        ServiceRegistry::with_saved_before(&control, Some(deadline), Some(flag), |registry| {
+            let state = registry.catalog_state()?.ok_or(ScopeReadRefused)?;
+            ensure!(state.namespace == namespace, ScopeReadRefused);
+            ensure!(registry.catalog_pending_fence()?.is_none(), ScopeReadRefused);
+            Ok(())
+        })
+    })
+    .await
+}
+
+async fn validate_before(
+    context: &ReadAttemptContext,
+    check: impl FnOnce(Instant, Arc<AtomicBool>) -> Result<()> + Send + 'static,
+) -> Result<()> {
+    live(context)?;
     let deadline = context.deadline();
     let guard = context.lifetime_guard();
-    let task = tokio::task::spawn_blocking(move || -> Result<()> {
+    let cancel = SavedReadCancel::default();
+    let flag = cancel.flag();
+    let task = tokio::task::spawn_blocking(move || {
         let _guard = guard;
-        airk_host::install_layout::validate_control_root(&control)?;
-        let registry = airk_store::service::registry::ServiceRegistry::open_saved_before(
-            &control,
-            Some(deadline),
-        )?;
-        let state = registry.catalog_state()?.ok_or(ScopeReadRefused)?;
-        ensure!(state.namespace == namespace, ScopeReadRefused);
-        ensure!(
-            registry.catalog_pending_fence()?.is_none(),
-            ScopeReadRefused
-        );
-        Ok(())
+        check(deadline, flag)
     });
     tokio::select! {
         biased;

@@ -79,3 +79,44 @@ fn capacity_wrapper_keeps_selection_combined_and_unscoped_descriptors() -> Resul
     }
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn cancellation_and_deadline_stop_the_http_registry_worker() -> Result<()> {
+    use std::{sync::atomic::Ordering, time::Duration};
+
+    for deadline_expires in [false, true] {
+        let allowance = Duration::from_secs(10);
+        let deadline = (tokio::time::Instant::now() + allowance).into_std();
+        let context = ReadAttemptContext::new(deadline, Default::default());
+        let cancellation = context.cancellation().clone();
+        let (started, entered) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let (settled, done) = tokio::sync::oneshot::channel();
+        let observe = tokio::spawn(async move {
+            validate_before(&context, move |actual, flag| {
+                assert_eq!(actual, deadline);
+                let _ = started.send(flag.clone());
+                // A dropped release sender also settles the worker on test failure.
+                released.recv()?;
+                let _ = settled.send(flag.load(Ordering::Acquire));
+                Ok(())
+            })
+            .await
+        });
+        let flag = entered.await?;
+        assert!(!flag.load(Ordering::Acquire));
+        if deadline_expires {
+            tokio::time::advance(allowance).await;
+        } else {
+            cancellation.cancel();
+        }
+        let error = observe.await?.unwrap_err();
+        assert_eq!(
+            error.is::<airk_mcp::remote::PreparationExpired>(),
+            deadline_expires
+        );
+        release.send(())?;
+        assert!(done.await?, "HTTP returned without canceling the worker");
+    }
+    Ok(())
+}

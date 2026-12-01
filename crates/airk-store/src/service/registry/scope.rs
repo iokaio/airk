@@ -1,6 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! One bounded saved-registry scope observation; no index/source access or migration.
 use super::*;
+use std::{
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::Instant,
+};
 
 /// Owned metadata from one SQLite read snapshot, not execution authorization.
 pub struct SavedScopeObservation {
@@ -578,22 +585,65 @@ pub fn source_scope_retryable(error: &anyhow::Error) -> bool {
 /// The time left before `deadline` (two seconds without one); an expired deadline refuses.
 /// It checks expiry between statements. Busy waits are decided by [`busy`], not by this value.
 pub(super) fn scope_remaining(deadline: Option<std::time::Instant>) -> Result<Duration> {
-    let remaining = deadline.map_or(Duration::from_secs(2), |until| {
-        until.saturating_duration_since(std::time::Instant::now())
-    });
-    if remaining.is_zero() {
-        return Err(SavedScopeExpired.into());
+    BUSY.with(|cell| {
+        let limit = cell.borrow();
+        let remaining = earlier(deadline, limit.deadline).map_or(Duration::from_secs(2), |until| {
+            until.saturating_duration_since(scope_now())
+        });
+        if remaining.is_zero() || limit.cancelled() {
+            return Err(SavedScopeExpired.into());
+        }
+        Ok(remaining)
+    })
+}
+
+/// A blocking saved read shares this flag with its async waiter. Dropping the waiter
+/// stops further busy waits without detaching cancellation from the SQLite connection.
+#[derive(Default)]
+pub struct SavedReadCancel(Arc<AtomicBool>);
+
+impl SavedReadCancel {
+    pub fn flag(&self) -> Arc<AtomicBool> {
+        self.0.clone()
     }
-    Ok(remaining)
+}
+
+impl Drop for SavedReadCancel {
+    fn drop(&mut self) {
+        self.0.store(true, Ordering::Release);
+    }
+}
+
+fn earlier(own: Option<Instant>, outer: Option<Instant>) -> Option<Instant> {
+    match (own, outer) {
+        (Some(own), Some(outer)) => Some(own.min(outer)),
+        (own, outer) => own.or(outer),
+    }
+}
+
+pub(super) fn scope_now() -> Instant {
+    #[cfg(test)]
+    if let Some(now) = deadline_tests::now() {
+        return now;
+    }
+    Instant::now()
 }
 
 /// The limits of this thread's current saved-registry read.
 #[derive(Clone, Default)]
 struct BusyLimit {
-    deadline: Option<std::time::Instant>,
-    cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+    deadline: Option<Instant>,
+    cancel: Option<Arc<AtomicBool>>,
     /// When the current wait began, for the two-second wait without a deadline.
-    since: Option<std::time::Instant>,
+    since: Option<Instant>,
+}
+
+impl BusyLimit {
+    fn cancelled(&self) -> bool {
+        self.cancel
+            .as_ref()
+            .is_some_and(|cancel| cancel.load(Ordering::Acquire))
+    }
 }
 
 thread_local! {
@@ -611,11 +661,11 @@ pub(super) fn busy_scope(
     BUSY.with(|cell| {
         let mut current = cell.borrow_mut();
         let previous = current.clone();
-        let deadline = match (deadline, previous.deadline) {
-            (Some(own), Some(outer)) => Some(own.min(outer)),
-            (own, outer) => own.or(outer),
+        *current = BusyLimit {
+            deadline: earlier(deadline, previous.deadline),
+            cancel: previous.cancel.clone().or(cancel),
+            since: None,
         };
-        *current = BusyLimit { deadline, cancel: cancel.or_else(|| previous.cancel.clone()), since: None };
         BusyScope(previous)
     })
 }
@@ -634,27 +684,26 @@ impl Drop for BusyScope {
 pub(super) fn busy(count: i32) -> bool {
     BUSY.with(|cell| {
         let mut limit = cell.borrow_mut();
-        let now = std::time::Instant::now();
+        let now = scope_now();
         if count == 0 || limit.since.is_none() {
             limit.since = Some(now);
         }
-        if limit
-            .cancel
-            .as_ref()
-            .is_some_and(|cancel| cancel.load(std::sync::atomic::Ordering::Acquire))
-        {
+        if limit.cancelled() {
             return false;
         }
         let end = limit
             .deadline
             .unwrap_or_else(|| limit.since.unwrap_or(now) + Duration::from_secs(2));
-        match end.checked_duration_since(now).filter(|left| !left.is_zero()) {
-            Some(left) => {
-                std::thread::sleep(left.min(Duration::from_millis(10)));
-                true
-            }
-            None => false,
+        if now >= end {
+            return false;
         }
+        let delay = (end - now).min(Duration::from_millis(10));
+        #[cfg(test)]
+        if deadline_tests::advance(delay) {
+            return scope_now() < end && !limit.cancelled();
+        }
+        std::thread::sleep(delay);
+        scope_now() < end && !limit.cancelled()
     })
 }
 impl ServiceRegistry {
@@ -714,6 +763,9 @@ pub(super) fn record_saved_open() {
 fn take_work() -> ScopeWork {
     WORK.with(|cell| cell.replace(ScopeWork::default()))
 }
+#[cfg(test)]
+pub(super) mod deadline_tests;
+
 #[cfg(test)]
 mod work_tests {
     use super::*;

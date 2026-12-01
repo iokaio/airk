@@ -33,7 +33,7 @@ pub use source_relationships::source_relation;
 mod scope;
 mod stopped_recovery;
 pub use scope::{
-    SavedScopeExpired, SavedScopeObservation, SavedScopeResolution, SavedScopeStamp,
+    SavedReadCancel, SavedScopeExpired, SavedScopeObservation, SavedScopeResolution, SavedScopeStamp,
     source_scope_retryable,
 };
 
@@ -454,6 +454,21 @@ impl ServiceRegistry {
         Self::open_existing(root, deadline, None)
     }
 
+    /// Observe a saved registry under one deadline and cancellation scope on this thread.
+    /// The callback runs synchronously and the read-only connection closes before the scope ends.
+    pub fn with_saved_before<T>(
+        root: &Path,
+        deadline: Option<std::time::Instant>,
+        cancel: Option<std::sync::Arc<std::sync::atomic::AtomicBool>>,
+        read: impl FnOnce(&mut Self) -> Result<T>,
+    ) -> Result<T> {
+        let _busy = scope::busy_scope(deadline, cancel);
+        let mut registry = Self::open_saved_before(root, deadline)?;
+        let result = read(&mut registry)?;
+        scope::scope_remaining(deadline)?;
+        Ok(result)
+    }
+
     /// The namespace of a saved registry, authenticated by one read-only open that waits for a
     /// writer until `deadline` and stops waiting as soon as `cancel` is set. The connection is
     /// closed; the namespace is not queried again.
@@ -522,7 +537,10 @@ impl ServiceRegistry {
             rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY
         };
         let connection = Connection::open_with_flags(&path, flags)?;
-        Ok((Self::validate_existing_connection(root, connection, namespace, writable, deadline)?, namespace))
+        let registry = Self::validate_existing_connection(root, connection, namespace, writable, deadline)?;
+        #[cfg(test)]
+        scope::deadline_tests::after_open();
+        Ok((registry, namespace))
     }
 
     fn validate_existing_connection(

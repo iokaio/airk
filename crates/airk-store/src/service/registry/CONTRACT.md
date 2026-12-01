@@ -25,9 +25,16 @@ review). The registry keeps its rollback journal (`journal_mode=DELETE`,
 reads install one busy handler (`scope::busy`) that decides at every busy
 callback from the read's absolute deadline and an optional cancellation flag,
 held per thread by `scope::busy_scope`; a nested scope keeps the earlier
-deadline and the outer flag. A read with a deadline therefore waits for a
-writer until that deadline and no later statement inherits an earlier
-statement's remaining time; a read without one waits two seconds per wait.
+deadline and the outer flag. The callback rechecks both after its bounded
+backoff before allowing another attempt. A read with a deadline therefore
+waits for a writer until that deadline. Each later statement uses the same
+absolute deadline, and a read without one keeps the two-second per-wait cap.
+A saved open scopes validation only. Multi-statement readers use
+`with_saved_before` so the scope extends through status stamps and project
+lookup, HTTP catalog readiness and pending fences, and grant catalog details.
+The checkpoint capture retains its five-second scope through transaction
+commit. HTTP and request-context status and grant waiters signal the same flag
+on cancellation, deadline expiry or drop.
 Before, every statement got a fixed two-second wait even with time left, and a
 loaded machine could fail a client request with SQLite code 5 before it was
 sent. `ServiceRegistry::saved_namespace_before` returns the namespace the open
@@ -40,7 +47,8 @@ dropped or expired request sets the flag. No wire shape, digest input,
 persisted format or journal mode changes. Regressions:
 `scope::tests::{a_saved_open_waits_for_a_writer_until_its_deadline,
 a_saved_open_stops_waiting_at_its_deadline, a_cancelled_saved_open_stops_waiting,
-busy_decisions_follow_the_absolute_deadline}`,
+busy_decisions_follow_the_absolute_deadline}`, the held-writer tests in
+`scope::deadline_tests`, the paused-clock HTTP worker test,
 `state_contract::managed_tests::a_marker_changed_during_the_registry_wait_is_not_reported`
 and `control_client::off_worker_tests`.
 

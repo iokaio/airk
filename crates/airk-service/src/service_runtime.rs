@@ -170,7 +170,7 @@ fn windows(
             bytes[16..].copy_from_slice(random().as_bytes());
             airk_core::service::WindowLease::from_bytes(bytes)
         }),
-        Box::new(move |selection| scope_grant::check(&control, selection)),
+        Box::new(move |selection| scope_grant::check(&control, selection, None, None)),
     )
     .with_selection_authority(Box::new(random), registrar)
 }
@@ -264,10 +264,29 @@ fn admin_selection_authority(
 async fn blocking_scope_check(
     control: std::path::PathBuf,
     selection: airk_core::service::WindowScopeSelection,
+    context: Option<&airk_mcp::read_attempt::ReadAttemptContext>,
 ) -> window_plane::CheckResult {
-    tokio::task::spawn_blocking(move || scope_grant::check(&control, &selection))
-        .await
-        .unwrap_or_else(|_| Err(scope_grant::SCOPE_UNAVAILABLE.to_owned()))
+    let unavailable = || Err(scope_grant::SCOPE_UNAVAILABLE.to_owned());
+    let deadline = context.map(|context| context.deadline());
+    if context.is_some_and(|context| context.cancellation().is_cancelled())
+        || deadline.is_some_and(|deadline| Instant::now() >= deadline)
+    {
+        return unavailable();
+    }
+    let cancel = airk_store::service::registry::SavedReadCancel::default();
+    let flag = cancel.flag();
+    let task = tokio::task::spawn_blocking(move || {
+        scope_grant::check(&control, &selection, deadline, Some(flag))
+    });
+    match context {
+        Some(context) => tokio::select! {
+            biased;
+            _ = context.cancellation().cancelled() => unavailable(),
+            _ = tokio::time::sleep_until(context.deadline().into()) => unavailable(),
+            result = task => result.unwrap_or_else(|_| unavailable()),
+        },
+        None => task.await.unwrap_or_else(|_| unavailable()),
+    }
 }
 
 /// The admin plane's A2 read (selection authority S2): the W4 selection read
@@ -323,13 +342,9 @@ fn admin_selection_reader(
 /// The admin plane's A2 catalog check: the shared `scope_grant` check, off
 /// the async workers.
 fn admin_scope_check(control: std::path::PathBuf) -> airk_https::admin_plane::ScopeCheck {
-    Arc::new(move |selection: airk_core::service::WindowScopeSelection| {
+    Arc::new(move |selection, context| {
         let control = control.clone();
-        Box::pin(async move {
-            tokio::task::spawn_blocking(move || scope_grant::check(&control, &selection))
-                .await
-                .unwrap_or_else(|_| Err(scope_grant::SCOPE_UNAVAILABLE.to_owned()))
-        })
+        Box::pin(async move { blocking_scope_check(control, selection, context.as_ref()).await })
     })
 }
 
@@ -956,7 +971,7 @@ fn canonical_control(
                     &window_id,
                     &lease,
                     &selection,
-                    |selection| blocking_scope_check(control, selection),
+                    |selection| blocking_scope_check(control, selection, captured_context.as_ref()),
                 )
                 .await;
                 revoke_dropped(&state, dropped);

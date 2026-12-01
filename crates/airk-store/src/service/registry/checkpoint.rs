@@ -300,7 +300,8 @@ fn snapshot_with_publications(
         result.digest()?;
         return Ok(result);
     }
-    let until = Instant::now() + Duration::from_secs(5);
+    let until = super::scope::scope_now() + Duration::from_secs(5);
+    let _busy = super::scope::busy_scope(Some(until), None);
     let registry = ServiceRegistry::open_saved_before(&control, Some(until))?;
     let tx = registry.connection.unchecked_transaction()?;
     let connection: &Connection = &tx;
@@ -320,10 +321,8 @@ fn snapshot_with_publications(
     ensure!(tables.len() <= MAX_TABLES, CheckpointLimit("table count"));
     let mut total_rows = 0;
     for (name, ddl) in tables {
-        ensure!(
-            Instant::now() < until,
-            CheckpointLimit("observation deadline")
-        );
+        super::scope::scope_remaining(Some(until))
+            .map_err(|_| CheckpointLimit("observation deadline"))?;
         ensure!(
             !name.is_empty()
                 && name.len() <= 128
@@ -360,10 +359,8 @@ fn snapshot_with_publications(
                 total_rows <= MAX_ROWS,
                 CheckpointLimit("complete native row count")
             );
-            ensure!(
-                Instant::now() < until,
-                CheckpointLimit("observation deadline")
-            );
+            super::scope::scope_remaining(Some(until))
+                .map_err(|_| CheckpointLimit("observation deadline"))?;
             let mut bytes = Vec::new();
             for index in 0..columns {
                 let (tag, value) = match row.get_ref(index)? {
@@ -402,6 +399,8 @@ fn snapshot_with_publications(
     if publications {
         capture_publications(&registry, &mut result, until)?;
     }
+    super::scope::scope_remaining(Some(until))
+        .map_err(|_| CheckpointLimit("observation deadline"))?;
     tx.commit()?;
     result.digest()?;
     Ok(result)
@@ -441,10 +440,8 @@ fn capture_publications(
     until: Instant,
 ) -> Result<()> {
     for binding in &snapshot.project_bindings {
-        ensure!(
-            Instant::now() < until,
-            CheckpointLimit("publication observation deadline")
-        );
+        super::scope::scope_remaining(Some(until))
+            .map_err(|_| CheckpointLimit("publication observation deadline"))?;
         let saved = registry.retained_project(*binding)?;
         let registration = saved.registration;
         let registered = if registry.registration_state {

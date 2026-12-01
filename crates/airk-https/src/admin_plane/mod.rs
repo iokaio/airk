@@ -71,6 +71,7 @@ pub type Dispatch = Arc<
 pub type ScopeCheck = Arc<
     dyn Fn(
             WindowScopeSelection,
+            Option<airk_mcp::read_attempt::ReadAttemptContext>,
         )
             -> Pin<Box<dyn Future<Output = Result<(Sha256Digest, CatalogRevision), String>> + Send>>
         + Send
@@ -1116,7 +1117,7 @@ impl AdminPlane {
             return Ok(native(operation, response));
         };
         let check = self.scope_check.as_ref().ok_or(AdminCode::NotYetServed)?;
-        match check(grant.selection.clone()).await {
+        match check(grant.selection.clone(), Some(context.clone())).await {
             Ok(current) if current == (grant.scope_identity, grant.catalog_revision) => {
                 let (Some(reader), Some(selection_ref)) =
                     (self.selection_reader.as_ref(), grant.selection_ref)
@@ -1168,7 +1169,7 @@ impl AdminPlane {
     ) -> Result<HttpResponse, AdminCode> {
         let check = self.scope_check.as_ref().ok_or(AdminCode::NotYetServed)?;
         let cookie = cookie.ok_or(AdminCode::AdminSessionInvalid)?;
-        let (scope_identity, catalog_revision) = match check(selection.clone()).await {
+        let (scope_identity, catalog_revision) = match check(selection.clone(), self.read_parent.clone()).await {
             Ok(checked) => checked,
             Err(code) => return Ok(native(operation, ControlResponse::Failure { code })),
         };

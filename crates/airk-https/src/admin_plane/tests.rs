@@ -738,7 +738,7 @@ fn scripted_plane(
     });
     let catalog = Arc::new(AtomicU64::new(12));
     let current = catalog.clone();
-    let check: ScopeCheck = Arc::new(move |selection: WindowScopeSelection| {
+    let check: ScopeCheck = Arc::new(move |selection: WindowScopeSelection, _| {
         let revision = current.load(Ordering::SeqCst);
         Box::pin(async move {
             let granted = selection.index_ids.len() == 1
@@ -2869,7 +2869,7 @@ async fn invalid_original_read_parent_observes_no_scope_or_backend() {
     assert_eq!(status, 200, "{reply}");
     let observations = Arc::new(AtomicU64::new(0));
     let counted = observations.clone();
-    let plane = plane.with_scope_check(Arc::new(move |_| {
+    let plane = plane.with_scope_check(Arc::new(move |_, _| {
         counted.fetch_add(1, Ordering::SeqCst);
         Box::pin(async { Err("invalid original parent reached scope observation".to_owned()) })
     }));

@@ -161,7 +161,7 @@ pub(super) async fn window_response(
     let control = state.control_root.clone();
     let (resolved, dropped) =
         super::window_plane::read_unlocked(&state.windows, &window_id, &lease, |selection| {
-            super::blocking_scope_check(control, selection)
+            super::blocking_scope_check(control, selection, Some(&context))
         })
         .await;
     super::revoke_dropped(state, dropped);

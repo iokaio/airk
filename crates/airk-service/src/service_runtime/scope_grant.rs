@@ -8,6 +8,7 @@
 //! The decision (`decide`) is pure over injected catalog observations; the
 //! registry reader (`check`) only gathers them. Every refusal is the existing
 //! `scoped_read_unavailable` code [V].
+use airk_store::service::registry::ServiceRegistry;
 use airk_core::{
     catalog_management::{CatalogEntity, CatalogItem},
     identity::{Incarnation, Sha256Digest, framed_digest},
@@ -17,14 +18,12 @@ use airk_core::{
 use anyhow::Result;
 use std::{
     path::Path,
-    time::{Duration, Instant},
+    sync::{Arc, atomic::AtomicBool},
+    time::Instant,
 };
 
 /// The one refusal code of a grant check.
 pub(super) const SCOPE_UNAVAILABLE: &str = "scoped_read_unavailable";
-
-/// How long the check waits for the registry, as combined reads wait.
-const REGISTRY_WAIT: Duration = Duration::from_secs(2);
 
 /// The catalog clock a grant is checked against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -127,12 +126,10 @@ pub(super) fn decide(
 pub(super) fn check(
     control: &Path,
     selection: &WindowScopeSelection,
+    deadline: Option<Instant>,
+    cancel: Option<Arc<AtomicBool>>,
 ) -> Result<(Sha256Digest, CatalogRevision), String> {
-    let observe = || -> Result<Result<(Sha256Digest, CatalogRevision), &'static str>> {
-        let mut registry = airk_store::service::registry::ServiceRegistry::open_saved_before(
-            control,
-            Some(Instant::now() + REGISTRY_WAIT),
-        )?;
+    let observe = ServiceRegistry::with_saved_before(control, deadline, cancel, |registry| {
         let pending = registry.catalog_pending_fence()?.is_some();
         let clock = registry.catalog_state()?.map(|state| CatalogClock {
             ready: state.activated
@@ -147,8 +144,8 @@ pub(super) fn check(
         Ok(decide(selection, clock, |entity| {
             Ok(registry.catalog_detail(entity, revision)?.item)
         }))
-    };
-    match observe() {
+    });
+    match observe {
         Ok(decided) => decided.map_err(str::to_owned),
         Err(_) => Err(SCOPE_UNAVAILABLE.to_owned()),
     }
