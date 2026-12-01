@@ -2440,3 +2440,22 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   Both documents await the user's review.
 - **Test-case question** (user: are our test cases simply too small?). Both agents answer **partly**. Small, clean, rarely checkable tasks leave little room for any unprompted fact to show an effect. The study sessions averaged 7.1 round trips and 0.8 edits, and only 3 of 34 had an objective check. In the retained Arbiter sessions, a failing run after an edit occurred in 29% of sessions under 25 tool calls and 83% of those with 40 or more. The study's zero itself came from no delivery and from disabled cases, not from task size. Each agent proposes 30 complex but common test cases: `docs/Bearing/analysis/test-case-proposals-fable.md` (16 Haiku candidates; areas only, not instantiated) and `test-case-proposals-astra.md` (10 per repository, 17 Haiku candidates; internal links only). Pilots and delivery replays have not been run. **Privacy:** Fable generalized a private munarium path and docstring phrase in the analysis (Appendix G and the P1 note). The earlier local commit `1500caaf` still contains them, so the local analysis commits must be squashed or rewritten before any push of feat/bearing.
 - **Combined analysis and revised plan** (Fable, cherry-picked as `4b3eb631`): `docs/Bearing/analysis/bearing-analysis.md` replaces the four separate analysis files, which are removed (history keeps them). `docs/Bearing/revised-impl-plan.md` is the proposed revised implementation and testing plan. It accepts the Astra corrections (118 selective-run sessions, the test-transport route, power figures). It tests one fact first: a failed test linked to an edit, with generated-file ownership as the delivery control. It freezes the 40 prompt-gated cases without removing code. It merges 30 ranked test cases (21 led by Astra, 9 by Fable). It lists eleven decisions for the user. Still open: the implementation base, because feat/bearing lacks the reviewed shared stack through `2ac27da7`; ledger mentions of the removed files are left as history; the private path remains in earlier local commits until history is rewritten before any push; and no gate, count or estimate in the plan has been run. **Ready for the user's review.**
+- **Revised plan accepted** (user, 1 December 2026): all eleven recommended decisions in `docs/Bearing/revised-impl-plan.md` section 7, and the seat and sequence plan added as section 10.
+  1. Test one fact first, the failure link, with C2 generated-file ownership as the delivery control.
+  2. Freeze the 40 prompt-gated cases and suspend the all-52 acceptance requirement; no code is removed.
+  3. Base = feat/bearing plus the reviewed shared stack through `2ac27da7`.
+  4. Windows Claude Code through the shell: Cargo first, then `dotnet test`.
+  5. Coding and verification work only this round.
+  6. Haiku may run control sessions in the pilot.
+  7. Hosted actors may read munarium and askthefiles for the pilot and comparison.
+  8. The gates and stop rules are fixed in advance.
+  9. The retire decision is taken at phase 8.
+  10. A non-builder seat curates the pilot tasks, with the user approving the twelve.
+  11. Clean the private details from history before any push.
+- **Phase 0 started** (coordinator):
+  - the shared stack is cherry-picked onto feat/bearing (`81d2e2e1` through `2ac27da7`; code identical to `2ac27da7`);
+  - the replay harness (`64083003`, `a36283a7`) is landed, and the bearing-study tests pass;
+  - the frozen branches are tagged locally (`bearing-frozen/*`, plus `bearing-kept/replay-harness`), not pushed;
+  - the base check (Clippy, scoped tests, UI, native) is running.
+
+  **History finding:** feat/bearing was pushed to origin at `f4a9b81c` (by the user) before the squash. The private munarium path and phrase are therefore already in pushed history (commit `1500caaf`; generalized in `73e6dc6d`). Removing them now needs a history rewrite and force push, which needs the user's explicit approval.
