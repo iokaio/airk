@@ -23,6 +23,7 @@ use airk_core::agent_assist::hook::{
 use serde_json::{Value, json};
 
 mod command_result;
+pub(crate) mod indexed_result;
 mod prompt_context;
 mod observations;
 

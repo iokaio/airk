@@ -1,12 +1,14 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Project scoped path selections and complete line spans from AIRK result envelopes.
+//! Translate AIRK result envelopes into neutral hook observations.
 
-use super::{
-    EvidenceSource, IndexedObservation, IndexedRevision, MAX_EVENT_PATHS, MAX_OBSERVED_LINES,
-    Observation, ToolEvidence, ToolKind, line_sha256,
-};
-use crate::{
-    agent_assist::tools::{FIND_SCHEMA, RELATED_SCHEMA},
+use airk_core::{
+    agent_assist::{
+        hook::{
+            EvidenceSource, IndexedObservation, IndexedRevision, MAX_EVENT_PATHS,
+            MAX_OBSERVED_LINES, Observation, ToolEvidence, ToolKind, line_sha256,
+        },
+        tools::{FIND_SCHEMA, RELATED_SCHEMA},
+    },
     combined_reads::materialize_ranked_origin,
     index_catalog::IndexId,
     index_catalog::relative_path,
@@ -15,7 +17,7 @@ use crate::{
 use serde_json::Value;
 use std::borrow::Cow;
 
-pub fn indexed_result_kind(name: &str) -> Option<ToolKind> {
+pub(super) fn indexed_result_kind(name: &str) -> Option<ToolKind> {
     match tool_names::operation(name) {
         "search" | "find_code" | "related_code" => Some(ToolKind::Search),
         "read" | "read_file" => Some(ToolKind::Read),

@@ -21,6 +21,8 @@ pub mod registration;
 #[rustfmt::skip]
 pub mod evidence;
 pub(crate) mod hook;
+#[cfg(feature = "test-support")]
+pub use hook::indexed_result::project_indexed_result;
 pub mod service;
 pub(crate) mod setup_receipt;
 pub mod start;

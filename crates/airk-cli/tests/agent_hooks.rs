@@ -50,7 +50,8 @@ fn reply(response: ControlResponse) -> Result<airk_core::agent_assist::hook::Hoo
 }
 
 fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
-    use airk_core::agent_assist::hook::{EvidenceSource, project_indexed_result};
+    use airk_core::agent_assist::hook::EvidenceSource;
+    use airkctl::project_indexed_result;
     use serde_json::json;
     use std::time::{Duration, Instant};
 

@@ -1,11 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Associate AIRK envelopes with MCP tool calls or a foreground JSON CLI invocation.
 
+use crate::hook::indexed_result::{indexed_result_kind, project_indexed_result};
 use airk_core::{
-    agent_assist::hook::{
-        HookClient, HookEventKind, ToolEvidence, ToolKind, indexed_result_kind,
-        project_indexed_result,
-    },
+    agent_assist::hook::{HookClient, HookEventKind, ToolEvidence, ToolKind},
     tool_names,
 };
 use serde_json::Value;
