@@ -191,6 +191,42 @@ fn a_complete_installation_verifies_its_pair() {
     assert_eq!(verified.record.version, "1.9.0");
 }
 
+#[cfg(windows)]
+#[test]
+fn installed_claude_registrar_writes_the_verified_absolute_adapter_path() {
+    use crate::agents::{
+        config::hooks::HookFlavor,
+        manage::{Inputs, hooks_at},
+    };
+
+    let installed = fixture(windows_signing());
+    let settings = installed.program.join("settings.json");
+    let pointer = installed.pointer.clone();
+    let inputs = Inputs {
+        control: &installed.program,
+        version: "1.9.0",
+        airkctl: Path::new("development/airkctl.exe"),
+        projects: Vec::new(),
+        user: true,
+    };
+    let result = with_fixture_discovery(
+        move || read(&pointer, accept),
+        || hooks_at(&inputs, "install", false, HookFlavor::Claude, &settings),
+    )
+    .unwrap();
+    assert_eq!(result["changed"], true);
+    let saved: Value = serde_json::from_slice(&std::fs::read(settings).unwrap()).unwrap();
+    let expected = installed.program.join("bin/airkctl.exe");
+    assert!(expected.is_absolute());
+    let command = format!(
+        "\"{}\" hook claude-code",
+        expected.to_string_lossy().replace('\\', "/")
+    );
+    for groups in saved["hooks"].as_object().unwrap().values() {
+        assert_eq!(groups[0]["hooks"][0]["command"], command);
+    }
+}
+
 #[test]
 fn unsigned_images_are_refused_and_linux_rests_on_the_digest() {
     // The fixture images are not signed: a record naming the C10 Windows

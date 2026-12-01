@@ -330,9 +330,7 @@ fn hook_airkctl(inputs: &Inputs<'_>, development: bool) -> Result<PathBuf, Error
         return Ok(inputs.airkctl.to_path_buf());
     }
     match crate::install::discover() {
-        crate::install::Discovery::Verified(verified) => {
-            Ok(PathBuf::from(&verified.record.executables.airkctl.path))
-        }
+        crate::install::Discovery::Verified(verified) => Ok(verified.airkctl),
         _ => Err(refused(
             "Hook entries name only the installed airkctl, and no verified AIRK installation was found.              Install AIRK, or pass --development to write this airkctl's path.",
         )),
@@ -396,12 +394,22 @@ fn hooks_for(
     development: bool,
     flavor: config::hooks::HookFlavor,
 ) -> Result<Value, ErrorLine> {
-    let name = flavor_name(flavor);
     let copilot_home = std::env::var("COPILOT_HOME")
         .ok()
         .filter(|value| !value.is_empty());
     let file = hook_file(flavor, user_env(), copilot_home)?;
-    let observed = config::read_config(&file).map_err(refused)?;
+    hooks_at(inputs, action, development, flavor, &file)
+}
+
+pub(crate) fn hooks_at(
+    inputs: &Inputs<'_>,
+    action: &str,
+    development: bool,
+    flavor: config::hooks::HookFlavor,
+    file: &Path,
+) -> Result<Value, ErrorLine> {
+    let name = flavor_name(flavor);
+    let observed = config::read_config(file).map_err(refused)?;
     let text = observed.as_deref().unwrap_or_default();
     if action == "remove" {
         // Removal never needs an installation: an entry may name a deleted airkctl.
@@ -416,7 +424,7 @@ fn hooks_for(
         }
         let changed = config::edit_file_for(
             config::EditOperation::Remove,
-            &file,
+            file,
             None,
             false,
             |source| {
@@ -424,7 +432,7 @@ fn hooks_for(
                 config::hooks::remove(flavor, source)
             },
         )
-        .map_err(|error| edit_failed_at(error, &file, None))?;
+        .map_err(|error| edit_failed_at(error, file, None))?;
         return Ok(
             json!({"schema": 1, "client": name, "file": file, "action": action, "changed": changed}),
         );
@@ -468,7 +476,7 @@ fn hooks_for(
         } else {
             config::EditOperation::Connect
         },
-        &file,
+        file,
         None,
         action == "install",
         |source| {
@@ -476,7 +484,7 @@ fn hooks_for(
             config::hooks::install_with(flavor, source, &airkctl, &wanted)
         },
     )
-    .map_err(|error| edit_failed_at(error, &file, None))?;
+    .map_err(|error| edit_failed_at(error, file, None))?;
     let mut result = json!({"schema": 1, "client": name, "file": file, "command": command,
                             "action": action, "changed": changed});
     if changed && flavor == config::hooks::HookFlavor::Codex {

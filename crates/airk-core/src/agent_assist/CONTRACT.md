@@ -275,9 +275,10 @@ streams, argv and receipt objects are outside persisted state and traces.
 At the user's direction, so that an upgrade never leaves hooks pointing at a
 stale program:
 
-- Hook entries name only the verified installation's own `airkctl`
-  (`record.executables.airkctl.path`; on Windows `{app}\bin\airkctl.exe`, a
-  path without a version in it). Without a verified installation, `install`
+- Hook entries name only the verified installation's own `airkctl`. Use the
+  absolute executable path resolved by the I4 reader from the program root and
+  the record's relative executable path. The Windows path is
+  `{app}\bin\airkctl.exe` and has no version in it. Without a verified installation, `install`
   and `repair` refuse unless `--development` asks to write the running
   `airkctl`'s path. `agents connect --client claude` reports a refused hook
   edit beside its MCP result instead of failing.
