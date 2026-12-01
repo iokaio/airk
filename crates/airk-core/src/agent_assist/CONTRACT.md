@@ -3415,6 +3415,8 @@ one definition edited by this actor. The syntax proof for a conventional Rust
 library traverses the complete namespace along the qualified libtest name and
 requires one built-in test declaration. It accepts a direct `crate::` call to
 one free function reached through the library's declared module tree. A
+call used as an ordinary argument can qualify. Decline a test when body
+attributes leave the active form of an inspected call unproved. A
 covering-test name match is candidate evidence. The join itself requires the
 target binding, unique test definition, resolved call and edited range to
 hold at the event and survive a delivery-time recheck.

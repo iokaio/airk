@@ -96,13 +96,20 @@ fn line(row: usize) -> Option<u32> {
 
 fn reference(node: Node<'_>, source: &str, path: &str) -> Option<u32> {
     let mut pending = vec![node];
+    let mut found = None;
     while let Some(node) = pending.pop() {
         match node.kind() {
-            "block" | "let_declaration" | "expression_statement" => {}
+            // A body attribute can make its statement or expression disappear.
+            // Refuse the inspected body when its expanded form is unknown.
+            "attribute_item" | "inner_attribute_item" => return None,
+            "block" | "let_declaration" | "expression_statement" | "arguments" => {}
             "call_expression" => {
                 let function = node.child_by_field_name("function")?;
-                if function.kind() == "scoped_identifier" && text(function, source) == path {
-                    return line(function.start_position().row);
+                if found.is_none()
+                    && function.kind() == "scoped_identifier"
+                    && text(function, source) == path
+                {
+                    found = Some(line(function.start_position().row)?);
                 }
             }
             _ => continue,
@@ -110,7 +117,7 @@ fn reference(node: Node<'_>, source: &str, path: &str) -> Option<u32> {
         // Search in source order. Macro token trees and nested items never count.
         pending.extend(children(node).into_iter().rev());
     }
-    None
+    found
 }
 
 /// Find the exact libtest name in the selected library's module namespace and
@@ -286,5 +293,65 @@ mod tests {
             "fn step() {}\n#[cfg(test)]\nmod checks { #[test] fn fails() { crate::step(); } }";
         assert!(prove(root, None, None, "checks::fails", "step").is_some());
         assert!(prove(root, None, None, "fails", "step").is_none());
+    }
+
+    #[test]
+    fn rust_failure_link_checks_compiled_body_and_visits_arguments() {
+        // The review fixture's five libtest functions all fail. The compiled
+        // bodies of direct, binding and block contain no call to step.
+        let root = r#"// SPDX-License-Identifier: Apache-2.0
+
+pub fn step(_arg: bool) {}
+
+#[test]
+fn direct() {
+    #[cfg(any())]
+    crate::step();
+    panic!("fixture failure");
+}
+
+#[test]
+fn binding() {
+    #[cfg_attr(all(), cfg(any()))]
+    let _value = crate::step();
+    panic!("fixture failure");
+}
+
+#[test]
+fn block() {
+    #[cfg(any())]
+    {
+        crate::step();
+    }
+    panic!("fixture failure");
+}
+
+#[test]
+fn control() {
+    crate::step(true);
+    panic!("fixture failure");
+}
+
+fn consume(_: ()) {}
+
+#[test]
+fn argument() {
+    consume(crate::step(true));
+    panic!("fixture failure");
+}
+"#;
+        for (test, expected) in [
+            ("direct", None),
+            ("binding", None),
+            ("block", None),
+            ("control", Some(30)),
+            ("argument", Some(38)),
+        ] {
+            assert_eq!(
+                prove(root, None, None, test, "step").map(|link| link.reference_line),
+                expected,
+                "{test}"
+            );
+        }
     }
 }
