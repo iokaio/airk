@@ -191,3 +191,58 @@ observation, and the corresponding stock note producer remains to be proved.
 The reruns await a test route that preserves the installed-pair check and the
 live settings. The private Claude registration profile also needs authentication
 before it can run paid actors.
+
+### 1.8.213 private-instance delivery rerun
+
+The live installation remained at catalog revision 154 with 76 project
+registrations, the same service process, and the same settings. The gates
+used the installed stock adapter and a private managed service running the
+same signed 1.8.213 image. The private catalog contained only the Cargo,
+xUnit, and NUnit fixtures. All three indexing jobs succeeded. The private
+Claude Code 2.1.330 profile used the eight absolute stock hook commands with
+the private control directory selected, and
+`hooks.facts.commandReceipts` was on in the private service. The experiment
+looked for the native invocation note in the saved transcript.
+
+| Gate | First switch-on trial | Tool result → final answer | Switch-off control | Claude Code cost |
+| --- | --- | --- | --- | --- |
+| Phase 2, Cargo | 0 of 1 delivered, Bash exit 101 | Rows 23 → 30 | 0 attempted | USD 0.00140182 |
+| Phase 4, `dotnet test` | 0 of 1 delivered, Bash exit 1 | Rows 23 → 33 | 0 attempted | USD 0.00156394 |
+
+Both `claude-haiku-5-5` sessions completed with a foreground Bash run and an
+immediate final answer. Each private service trace recorded the failed
+post-tool event as `nothing_to_add`. Each gate stopped at its first miss,
+leaving 19 switch-on trials and its switch-off control unrun. Total cost
+was USD 0.00296576. Each session had a USD 0.08 cap.
+
+The paid .NET command ran the unfiltered xUnit project, including a 90-second
+test and a large-output failure. Claude recorded exit 1 with a bounded error
+capture of 10,040 UTF-8 bytes. A separate unpaid Git Bash replay filtered to
+`BasicTests` and recorded exit 1 with a complete 1,711-byte console capture,
+two failures, two passes, and one skip.
+
+A listener on the same private control path captured the stock adapter's
+requests for the paid Cargo failure and the compact .NET replay. Each was an
+ordinary `agent_hook` event without `command_result`. The installed adapter
+requires the endpoint to match the live install record before attaching a
+receipt. The private endpoint differs, even though it ran the same signed
+service image. This explains both misses on the authorized private route.
+The replay isolated adapter transport. .NET receipt admission on a matching
+endpoint remains unmeasured. The stock A21 note producer separately requires
+a supported Cargo libtest
+observation. [Installed endpoint check](../../../crates/airkctl/src/install.rs) · [A21 note admission](../../../crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
+
+The native shutdown receipt closed successfully and the private control
+stopped answering. The disposable private instance and catalog were removed,
+and 358,922,286 bytes of owned files were reclaimed. The live snapshot
+matched before and after. The table below identifies the retained private
+evidence in the same `gates-213` directory.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `cargo-01-warm-final.result.json` | `6ea668836f11062f39727d96bbe741ad4dfffa8c40bbc744575d1f75fca8fdca` |
+| `dotnet-01-warm-final.result.json` | `dc56e6b83876cb0381c2b139c793225d1e2c045b7b5a9b3d1beae4ad7ec06516` |
+| `private-wire-replay.json` | `065312f06114d8083cc5467f264020f74e81a1e5ba9dce9b5c7c9bb671007e48` |
+| `private-managed-stop-result.json` | `861e3f56a912e30b3b3aa14b7676d791bc716fdea489f9b9c58a1158979b4c5a` |
+| `private-live-after.json` | `8ef5fed65a5e44c0a6b46ce4c1ed29a40e37a5c20b12cfe38d0c9c8aab6b5e32` |
+| `private-cleanup.json` | `96a16ba9be7d6c022e7f507aae7026855c9c4552fe75be518837764123883c29` |
