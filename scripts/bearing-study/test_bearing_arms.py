@@ -31,6 +31,22 @@ class ArmTests(unittest.TestCase):
                          {"trace.label": "bearing-s1", "hooks.facts.rolloutCompatibility": True,
                           "hooks.facts.upgradePath": True})
 
+    def test_global_only_receipts_belong_to_s1_globals(self):
+        receipt = "hooks.facts.testBoundary"
+        source = SOURCE + f'    fact_boundary: bool = false, "{receipt}", "Hook facts", Limit::Flag, true, "B.";'
+        self.assertEqual(arms.switch_scopes(source),
+                         {"hooks.facts.rolloutCompatibility": False, "hooks.facts.upgradePath": False, receipt: True})
+        switches = SWITCHES + [receipt]
+        global_only = frozenset({receipt})
+        self.assertEqual(arms.write_settings({}, switches, arm="S0", global_only=global_only),
+                         {"trace.level": "summary", "[profile:bearing-s0]": {"trace.label": "bearing-s0"}})
+        self.assertEqual(arms.write_settings({}, switches, arm="S1", global_only=global_only),
+                         {"trace.level": "summary", receipt: True, "[profile:bearing-s1]": {
+                             "trace.label": "bearing-s1", "hooks.facts.rolloutCompatibility": True,
+                             "hooks.facts.upgradePath": True}})
+        with self.assertRaisesRegex(ValueError, "separate S0 and S1"):
+            arms.write_settings({}, switches, global_only=global_only)
+
     def test_anything_that_would_make_s0_non_default_refuses(self):
         for current in ({"find.defaultLimit": 6}, {"profile.active": "small"}, {"hooks.facts.upgradePath": True},
                         {"[repository:D:/x]": {"find.defaultLimit": 6}}, {"trace.label": "x"},

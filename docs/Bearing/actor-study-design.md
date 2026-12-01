@@ -24,7 +24,7 @@ The concrete task texts and their answer keys are sealed outside the checkout, i
 
 Both arms enable summary tracing (`trace.level` and `trace.label`) so that delivery can be checked. Those two keys enter the settings digest, so S0's digest differs from the compiled default. The study tooling (`scripts/bearing-study/bearing_arms.py`) enforces that S0 differs from the defaults only in those two trace keys, and S1 only in those keys plus the frozen Bearing switches.
 
-Before the first counted session, verify each arm's effective settings digest and record both digests. The S0 digest must equal the candidate's default digest. Each session starts in a fresh actor session on a fresh private copy of the pinned checkout, so nothing carries over between arms. The installed candidate comes from the installed-journey runbook; this study cannot start before that journey has passed.
+Before the first counted session, verify each arm's effective settings digest and record both digests. S0's values must match the candidate's defaults apart from the two trace keys. Use a separate settings file for each arm so S1's global-only receipt switches stay off in S0. Each session starts in a fresh actor session on a fresh private copy of the pinned checkout, so nothing carries over between arms. The installed candidate comes from the installed-journey runbook; this study cannot start before that journey has passed.
 
 ## Task sample
 
