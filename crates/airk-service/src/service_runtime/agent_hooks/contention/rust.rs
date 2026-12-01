@@ -2,7 +2,7 @@
 //! Bounded Rust syntax needed to connect SQL literals to an executor and tests.
 
 use super::super::{behavior::syntax, budget::ScanBudget};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
 
 const MAX_FUNCTIONS: usize = 512;
@@ -54,6 +54,7 @@ pub(super) struct Source<'a> {
     tokens: Vec<Token<'a>>,
     functions: Vec<Function<'a>>,
     constants: BTreeMap<(Option<usize>, &'a str), Option<usize>>,
+    shadowed: BTreeSet<&'static str>,
     scan: &'a ScanBudget<'a>,
 }
 
@@ -110,10 +111,28 @@ impl<'a> Source<'a> {
             });
         }
 
+        let roots = ["sqlx", "tokio", "JoinSet", "join_all", "try_join_all", "assert", "assert_eq"];
+        let mut mentioned = BTreeSet::new();
+        for token in scan.iter(&tokens) {
+            let token = token.ok()?;
+            if token.kind == Kind::Word
+                && let Some(&name) = roots.iter().find(|&&name| name == token.value)
+            {
+                mentioned.insert(name);
+            }
+        }
+        let mut shadowed = BTreeSet::new();
+        for name in scan.iter(mentioned) {
+            let name = name.ok()?;
+            if syntax::name_shadowed(source, name, scan)? {
+                shadowed.insert(name);
+            }
+        }
         let mut parsed = Self {
             tokens,
             functions: Vec::new(),
             constants: BTreeMap::new(),
+            shadowed,
             scan,
         };
         for item in scan.iter(0..parsed.tokens.len()) {
@@ -338,7 +357,7 @@ impl<'a> Source<'a> {
         Some(result)
     }
 
-    fn pool_and_tx(&self, f: &Function<'_>) -> Option<(String, String)> {
+    fn pool_and_tx(&self, f: &Function<'_>) -> Option<(String, String, usize)> {
         let mut candidates = self.indices(f.open + 1..f.end).filter_map(|i| {
             if self.tokens[i].parent != Some(f.open)
                 || !self.is(i, "let")
@@ -355,18 +374,42 @@ impl<'a> Source<'a> {
             if !self.is(open, "(") || self.next(open) != open + 2 || !self.is(open + 3, "await") {
                 return None;
             }
-            Some((pool.to_owned(), tx.to_owned()))
+            Some((pool.to_owned(), tx.to_owned(), i + 2))
         });
         let one = candidates.next()?;
         candidates.next().is_none().then_some(one)
     }
 
-    fn tx_changes(&self, f: &Function<'_>, name: &str) -> bool {
-        let rebindings = self
-            .indices(f.open + 1..f.end)
-            .filter(|&i| self.is(i, name) && self.is(i + 1, "=") && !self.is(i + 2, "="))
-            .count();
-        rebindings != 1
+    fn tx_changes(&self, f: &Function<'_>, name: &str, declared: usize) -> bool {
+        self.indices(f.open + 1..f.end).any(|i| {
+            if i == declared
+                || self.word(i) != Some(name)
+                || self.is(i.wrapping_sub(1), ".")
+                || self.is(i.wrapping_sub(1), "::")
+            {
+                return false;
+            }
+            // Only the known declaration, a dereferenced mutable borrow and a
+            // commit/rollback call identify this transaction. A pattern, bare
+            // reassignment or any other use leaves the executor uncertain.
+            let borrow = i - 1 - usize::from(self.is(i - 1, "*"));
+            let borrowed_as_executor = self.is(borrow, "mut")
+                && self.is(borrow.wrapping_sub(1), "&")
+                && self.tokens[i].parent.is_some_and(|open| {
+                    open + 2 == borrow
+                        && self.is(open, "(")
+                        && self.is(i + 1, ")")
+                        && self.is(open.wrapping_sub(2), ".")
+                        && matches!(
+                            self.word(open.wrapping_sub(1)),
+                            Some("execute" | "fetch_one" | "fetch_optional" | "fetch_all" | "fetch")
+                        )
+                });
+            !(borrowed_as_executor
+                || self.is(i + 1, ".")
+                    && matches!(self.word(i + 2), Some("commit" | "rollback"))
+                    && self.is(i + 3, "("))
+        })
     }
 
     fn checked_await(&self, await_at: usize, end: usize) -> bool {
@@ -382,9 +425,9 @@ impl<'a> Source<'a> {
             return None;
         }
         let implementation = self.impl_owner(f)?;
-        if let Some((pool, tx)) = self.pool_and_tx(f)
+        if let Some((pool, tx, declared)) = self.pool_and_tx(f)
             && executed_on == tx
-            && !self.tx_changes(f, &tx)
+            && !self.tx_changes(f, &tx, declared)
         {
             return Some(Owner {
                 implementation,
@@ -499,7 +542,9 @@ impl<'a> Source<'a> {
 
     fn query(&self, f: &Function<'_>, i: usize) -> Option<Query<'a>> {
         if self.tokens[i].opaque
+            || self.shadowed.contains("sqlx")
             || !self.is(i, "sqlx")
+            || self.is(i.wrapping_sub(1), "::")
             || !self.is(i + 1, "::")
             || !matches!(
                 self.word(i + 2),
@@ -627,6 +672,12 @@ impl<'a> Source<'a> {
                 && self.top_any(i + 4, spawn, &[";"]).is_some_and(|end| {
                     self.indices(i + 4..end).any(|j| {
                         self.is(j, "JoinSet")
+                            && (!self.is(j.wrapping_sub(1), "::") && !self.shadowed.contains("JoinSet")
+                                || j >= 4
+                                    && self.is(j - 4, "tokio")
+                                    && self.is(j - 3, "::")
+                                    && self.is(j - 2, "task")
+                                    && !self.is(j.wrapping_sub(5), "::"))
                             && self.is(j + 1, "::")
                             && self.is(j + 2, "new")
                             && self.is(j + 3, "(")
@@ -697,13 +748,18 @@ impl<'a> Source<'a> {
     }
 
     pub(super) fn witness(&self, f: &Function<'_>, aliases: &[String]) -> bool {
-        if !f.test {
+        if !f.test
+            || self.shadowed.contains("tokio")
+            || self.shadowed.contains("assert")
+            || self.shadowed.contains("assert_eq")
+        {
             return false;
         }
         let is_call = |i| aliases.iter().any(|name| self.is(i, name)) && self.is(i + 1, "(");
         self.indices(f.open + 1..f.end).any(|i| {
             if self.tokens[i].opaque
                 || !matches!(self.word(i), Some("spawn" | "join_all" | "try_join_all"))
+                || self.word(i).is_some_and(|name| name != "spawn" && self.shadowed.contains(name))
                 || !self.is(i + 1, "(")
             {
                 return false;
@@ -737,10 +793,12 @@ impl<'a> Source<'a> {
             let joined = if let Some(qualifier) = i.checked_sub(2)
                 && self.is(qualifier + 1, "::")
                 && (self.is(qualifier, "tokio")
+                    && !self.is(qualifier.wrapping_sub(1), "::")
                     || qualifier >= 2
                         && self.is(qualifier, "task")
                         && self.is(qualifier - 1, "::")
-                        && self.is(qualifier - 2, "tokio"))
+                        && self.is(qualifier - 2, "tokio")
+                        && !self.is(qualifier.wrapping_sub(3), "::"))
             {
                 self.tokens[i].parent.and_then(|open| {
                     if open < 3 || !self.is(open - 1, "push") || !self.is(open - 2, ".") {

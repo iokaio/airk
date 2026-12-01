@@ -1346,8 +1346,11 @@ The owner is `airk-service/src/service_runtime/agent_hooks/contention.rs`.
   adapter fails open without retrying.
 - **Evidence.** A returned SQL line must still match its fingerprint in the
   live worktree. The recognizer follows literal SQLx calls to their executor.
-  A sibling must write the same table and share the verified pool or local
-  transaction boundary. The target's bound key columns must agree with the
+  The shared reader excludes source items affected by conditional compilation
+  and normalizes raw identifiers before checking bindings. A possible shadow
+  of the SQLx root or a witness name leaves that evidence unresolved. A sibling
+  must write the same table and share the verified pool or local transaction
+  boundary. A transaction reached by destructuring or rebinding is unresolved. The target's bound key columns must agree with the
   sibling's protection scope. Advisory matching retains column order,
   hash operation, separators and seed. Conflicting signatures leave the
   match unresolved. The supported protections also include row locks,

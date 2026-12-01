@@ -722,3 +722,126 @@ fn contention_truncation_cancellation_and_file_growth_cannot_deliver_partial_evi
         .is_none()
     );
 }
+
+const SWEEP_WRITERS: &str = r##"
+impl QuotaStore {
+    async fn allocate(&self, org: &str, plan: &str, requested: i64) -> Result<()> {
+        self.place(org, plan, requested).await
+    }
+
+    async fn place(&self, org: &str, plan: &str, requested: i64) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        sqlx::query(r#"INSERT INTO credit_reservations (org_id, plan, amount, state)
+            SELECT $1, $2, $3, 'open'
+            WHERE (SELECT COALESCE(SUM(amount),0) FROM credit_reservations
+                WHERE org_id = $1 AND plan = $2 AND day = (now() AT TIME ZONE 'utc')::date) + $3 <= $4"#)
+            .bind(org).bind(plan).bind(requested).bind(100).execute(&mut *tx).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+}
+
+impl QuotaStore {
+    async fn adjust(&self, org: &str, id: &str, amount: i64) -> Result<()> {
+        let mut txn = self.db.begin().await?;
+        let scope = sqlx::query("SELECT plan FROM credit_reservations WHERE org_id = $1 AND row_id = $2")
+            .bind(org).bind(id).fetch_one(&mut *txn).await?;
+        sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1 || '/' || $2, 0))")
+            .bind(org).bind(scope.get::<String, _>("plan")).execute(&mut *txn).await?;
+        sqlx::query("UPDATE credit_reservations SET amount = $3 WHERE org_id = $1 AND row_id = $2")
+            .bind(org).bind(id).bind(amount).execute(&mut *txn).await?;
+        txn.commit().await?;
+        Ok(())
+    }
+}
+"##;
+
+fn sweep_writer(source: &str, witness: &str) -> Option<String> {
+    let tree = tempfile::tempdir().unwrap();
+    put(tree.path(), TEST, witness);
+    resolve(tree.path(), source, "INSERT INTO credit_reservations", &[TEST])
+}
+
+#[test]
+fn sweep_cfg_dead_lock_is_silent() {
+    let witness = WITNESS.replace("PRIVATE_TEST_CANARY", "org");
+    let lock = "        sqlx::query(\"SELECT pg_advisory_xact_lock";
+    assert!(sweep_writer(SWEEP_WRITERS, &witness).unwrap().contains("Same-key sibling `adjust`"));
+    let inactive = SWEEP_WRITERS.replace(lock, &format!("        #[cfg(any())]\n{lock}"));
+    assert!(sweep_writer(&inactive, &witness).is_none());
+
+    let gated = SWEEP_WRITERS
+        .replace(lock, &format!("        if cfg!(any()) {{\n{lock}"))
+        .replace(
+            "        sqlx::query(\"UPDATE credit_reservations",
+            "        }\n        sqlx::query(\"UPDATE credit_reservations",
+        );
+    assert!(sweep_writer(&gated, &witness).is_none());
+}
+
+#[test]
+fn sweep_destructure_transaction_is_silent() {
+    let witness = WITNESS.replace("PRIVATE_TEST_CANARY", "org");
+    let update = "        sqlx::query(\"UPDATE credit_reservations";
+    let rebound = SWEEP_WRITERS.replace(
+        update,
+        &format!("        let (mut txn,) = (self.other_db.begin().await?,);\n{update}"),
+    );
+    assert!(sweep_writer(&rebound, &witness).is_none());
+}
+
+#[test]
+fn sweep_refuses_shadowed_query_or_witness_roots() {
+    for prefix in ["mod r#sqlx {}\n", "use alternate as sqlx;\n", "use alternate::*;\n"] {
+        assert!(sweep_writer(&format!("{prefix}{SWEEP_WRITERS}"), WITNESS).is_none());
+    }
+    for prefix in ["mod tokio {}\n", "use alternate as tokio;\n", "use alternate::*;\n"] {
+        assert!(sweep_writer(SWEEP_WRITERS, &format!("{prefix}{WITNESS}")).is_none());
+    }
+    let nested = WITNESS.replace("    let mut tasks", "    use another_runtime as tokio;\n    let mut tasks");
+    assert!(sweep_writer(SWEEP_WRITERS, &nested).is_none());
+    let join_set = r#"
+#[test]
+async fn persisted_quota_is_bounded_after_concurrent_allocation() {
+    use other_runtime::JoinSet;
+    let mut jobs = JoinSet::new();
+    jobs.spawn(async move { store.allocate("org", "basic", 20).await });
+    while let Some(done) = jobs.join_next().await {
+        done.unwrap().unwrap();
+    }
+    assert_eq!(store.total().await.unwrap(), 100);
+}
+"#;
+    assert!(sweep_writer(SWEEP_WRITERS, join_set).is_none());
+}
+
+#[test]
+fn sweep_qualified_cfg_lock_is_silent() {
+    let lock = "        sqlx::query(\"SELECT pg_advisory_xact_lock";
+    let source = SWEEP_WRITERS.replace(
+        lock,
+        &format!("        #[core::prelude::v1::cfg(any())]\n{lock}"),
+    );
+    let witness = WITNESS.replace("PRIVATE_TEST_CANARY", "org");
+    assert!(sweep_writer(&source, &witness).is_none());
+}
+
+#[test]
+fn sweep_destructured_join_all_does_not_supply_a_witness() {
+    let witness = r##"
+async fn noop<T>(_: T) {}
+#[tokio::test]
+async fn persisted_quota_is_bounded_after_concurrent_allocation() {
+    let (join_all,) = (noop,);
+    let mut tasks = Vec::new();
+    for i in 0..10 {
+        let store = store.clone();
+        tasks.push(async move { store.allocate("org", "basic", 20).await });
+    }
+    join_all(tasks).await;
+    let persisted = store.total().await.unwrap();
+    assert_eq!(persisted, 100);
+}
+"##;
+    assert!(sweep_writer(SWEEP_WRITERS, witness).is_none());
+}
