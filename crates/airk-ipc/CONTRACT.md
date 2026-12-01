@@ -108,7 +108,8 @@ An installed Windows adapter that has verified the I4 pair and matched its
 running executable, version and selected control root to that installation
 uses one I1 request for a hook with a typed command receipt. The method is
 `agent_hook_receipt` with `service_sha256` from the verified pair and the
-original `event`, including `command_result`. The adapter makes this decision
+original `event`, including `command_result`. Cargo, `dotnet test` and pytest
+use this same admission path. The adapter makes this decision
 locally, without a capability read or a shorter deadline. The request uses the
 ordinary hook deadline and frame budgets. If local compatibility is unavailable,
 the adapter sends one ordinary `agent_hook` without the extension. A failed

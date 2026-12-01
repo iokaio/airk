@@ -7,6 +7,8 @@ use airk_core::agent_assist::{
 use airk_ipc::endpoint::{Listener, Stream, endpoint, prepare_root, read_message, write_message};
 use serde_json::json;
 
+mod console;
+
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const TEST_WAIT: Duration = Duration::from_secs(2);
 

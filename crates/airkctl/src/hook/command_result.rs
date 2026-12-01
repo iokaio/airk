@@ -3,8 +3,8 @@
 use airk_core::agent_assist::{
     hook::{HookClient, HookEvent, HookReply},
     receipt::{
-        CaptureState, CargoHookCapture, CommandResultExtension, Termination,
-        parse_cargo_hook_capture,
+        BashHookCapture, CaptureState, CommandResultExtension, Termination, console_test_command,
+        parse_bash_hook_capture,
     },
 };
 use airk_core::identity::Sha256Digest;
@@ -30,7 +30,15 @@ pub(super) fn extract(
     let session_id = input.get("session_id")?.as_str()?;
     let tool_use_id = input.get("tool_use_id")?.as_str()?;
     let args = input.get("tool_input")?;
-    let argv = plain_cargo_test(args.get("command")?.as_str()?)?;
+    let command = args.get("command")?.as_str()?;
+    let console_tokens;
+    let argv = if let Some(argv) = plain_cargo_test(command) {
+        argv
+    } else {
+        console_tokens = plain_console_argv(command)?;
+        let argv: Vec<_> = console_tokens.iter().map(String::as_str).collect();
+        console_test_command(&argv).then_some(argv)?
+    };
     let background_requested = match args.get("run_in_background") {
         Some(value) => value.as_bool()?,
         None => false,
@@ -48,7 +56,7 @@ pub(super) fn extract(
         termination
     };
     Some(
-        parse_cargo_hook_capture(CargoHookCapture {
+        parse_bash_hook_capture(BashHookCapture {
             argv: &argv,
             session_id,
             tool_use_id,
@@ -94,9 +102,12 @@ fn failure_result(input: &Value) -> Option<(&str, Termination, CaptureState)> {
         .trim_end_matches('\r')
         .strip_prefix("Exit code ")
         .and_then(|text| {
-            text.parse::<i32>()
+            let code = text
+                .parse::<i32>()
                 .ok()
-                .filter(|code| *code != 0 && code.to_string() == text)
+                .filter(|code| code.to_string() == text)
+                .or_else(|| (text == "3221225786").then_some(-1_073_741_510))?;
+            (code != 0).then_some(code)
         });
     let termination = if input.get("is_interrupt")?.as_bool()? {
         Termination::Cancellation
@@ -121,6 +132,44 @@ fn plain_cargo_test(command: &str) -> Option<Vec<&str>> {
     }
     let argv: Vec<_> = command.split_ascii_whitespace().collect();
     matches!(argv.as_slice(), ["cargo" | "cargo.exe", "test", ..]).then_some(argv)
+}
+
+/// Recognize direct Bash command words with literal quoting only.
+fn plain_console_argv(command: &str) -> Option<Vec<String>> {
+    if command.len() > MAX_COMMAND_BYTES {
+        return None;
+    }
+    let mut argv = Vec::new();
+    let mut word = None::<String>;
+    let mut quote = None;
+    for ch in command.chars() {
+        match (quote, ch) {
+            (Some(open), close) if open == close => quote = None,
+            (Some('"'), '$' | '`' | '\\') => return None,
+            (Some(_), literal) if !literal.is_control() => word.as_mut()?.push(literal),
+            (None, '\'' | '"') => {
+                quote = Some(ch);
+                word.get_or_insert_with(String::new);
+            }
+            (None, ' ' | '\t') => argv.extend(word.take()),
+            (None, '~') => {
+                let prefix = word.as_mut()?;
+                if prefix.is_empty() || prefix.ends_with(['=', ':']) {
+                    return None;
+                }
+                prefix.push('~');
+            }
+            (None, literal) if literal.is_alphanumeric() || "-_.:/,=+".contains(literal) => {
+                word.get_or_insert_with(String::new).push(literal);
+            }
+            _ => return None,
+        }
+    }
+    if quote.is_some() {
+        return None;
+    }
+    argv.extend(word);
+    Some(argv)
 }
 
 pub(super) fn request_hook(

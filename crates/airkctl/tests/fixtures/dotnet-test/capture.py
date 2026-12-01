@@ -1,4 +1,4 @@
-#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
 """Capture real `dotnet test` console output for the fixture projects.
 
 Usage: python capture.py <work-dir>

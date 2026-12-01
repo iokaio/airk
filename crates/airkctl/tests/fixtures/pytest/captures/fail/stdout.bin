@@ -1,0 +1,33 @@
+============================= test session starts =============================
+platform win32 -- Python 3.13.7, pytest-8.4.1, pluggy-1.6.0
+rootdir: <ROOT>\pytest-receipt-project
+configfile: pytest.ini
+collected 5 items / 2 deselected / 3 selected
+
+test_receipt.py .FF                                                      [100%]
+
+================================== FAILURES ===================================
+______________________________ test_fails[plain] ______________________________
+
+value = 0
+
+    @pytest.mark.parametrize("value", [0, 1], ids=["plain", "has - separator"])
+    def test_fails(value):
+>       assert value > 1
+E       assert 0 > 1
+
+test_receipt.py:14: AssertionError
+_________________________ test_fails[has - separator] _________________________
+
+value = 1
+
+    @pytest.mark.parametrize("value", [0, 1], ids=["plain", "has - separator"])
+    def test_fails(value):
+>       assert value > 1
+E       assert 1 > 1
+
+test_receipt.py:14: AssertionError
+=========================== short test summary info ===========================
+FAILED test_receipt.py::test_fails[plain] - assert 0 > 1
+FAILED test_receipt.py::test_fails[has - separator] - assert 1 > 1
+================== 2 failed, 1 passed, 2 deselected in 0.09s ==================

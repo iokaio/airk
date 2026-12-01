@@ -29,3 +29,9 @@ The source also provides shared developer intent recognition and bounded session
 evidence verification for Bearing case authors. The installed study above
 retains its original identity and results.
 See the [shared activation contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation).
+
+The current source adds opt-in `dotnet test` and pytest receipts for the
+Windows Claude Code Bash hook. The readers record failed names when a reported
+exit and terminal summary agree. An interrupted or cut-off run remains
+incomplete. Installed delivery qualification for these readers is pending.
+See the [console receipt contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#console-failure-lists).
