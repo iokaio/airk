@@ -253,7 +253,9 @@ pub(super) fn hook_failed_suite(
     let invalid = || ParseError::Unknown(UnknownReason::MalformedOutput);
     let mut lines = records(output);
     let profile = format!("Finished \x60{}\x60 profile [", selection.profile);
-    let finished = lines.next().ok_or_else(invalid)?;
+    let finished = lines
+        .find(|line| !hook_build_prelude(line))
+        .ok_or_else(invalid)?;
     if !finished.starts_with(&profile) || !finished.contains("] target(s) in ") {
         return Err(invalid());
     }
@@ -295,6 +297,29 @@ pub(super) fn hook_failed_suite(
         return Err(invalid());
     }
     Ok(row)
+}
+
+fn hook_build_prelude(line: &str) -> bool {
+    if line == "Blocking waiting for file lock on build directory" {
+        return true;
+    }
+    let Some((package, descriptor)) = line
+        .strip_prefix("Compiling ")
+        .and_then(|line| line.split_once(' '))
+    else {
+        return false;
+    };
+    let (version, path) = descriptor
+        .split_once(' ')
+        .map_or((descriptor, None), |(version, path)| (version, Some(path)));
+    code_token(package, MAX_NAME)
+        && version.strip_prefix('v').is_some_and(|version| {
+            version.as_bytes().first().is_some_and(u8::is_ascii_digit)
+                && version
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b".-+".contains(&byte))
+        })
+        && path.is_none_or(|path| path.starts_with('(') && path.ends_with(')'))
 }
 
 fn hook_crate_name(filename: &str) -> Option<&str> {
@@ -461,4 +486,62 @@ fn count(text: &str) -> Result<u32, ParseError> {
             ..Overflow::default()
         })
     })
+}
+
+#[cfg(test)]
+mod hook_capture_tests {
+    use super::*;
+
+    const FAILED_SUITE: &str = "    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.03s\n\
+         Running unittests src\\lib.rs (target\\debug\\deps\\fixture-0123456789abcdef.exe)\n\
+         running 1 test\n\
+         test tests::opens ... FAILED\n\
+         failures:\n\
+         test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\
+         error: test failed, to rerun pass `--lib`\n";
+
+    fn capture(output: &str) -> CommandResultObservation {
+        let result = parse_cargo_hook_capture(CargoHookCapture {
+            argv: &["cargo", "test", "--lib", "tests::opens", "--", "--exact"],
+            session_id: "fixture-session",
+            tool_use_id: "fixture-tool",
+            termination: Termination::Exit { code: 101 },
+            capture: CaptureState::Unknown,
+            merged_output: output,
+        });
+        let CommandResult::Observed(receipt) = result else {
+            panic!("expected a typed exit observation");
+        };
+        *receipt
+    }
+
+    #[test]
+    fn hook_failure_keeps_the_same_receipt_after_a_build_wait_and_compilation() {
+        let baseline = capture(FAILED_SUITE);
+        assert_eq!(baseline.completion, Completion::FinishedTests);
+        for prelude in [
+            "    Blocking waiting for file lock on build directory\r\n",
+            "   Compiling fixture v0.1.0 (C:\\fixture path)\n",
+            "    Blocking waiting for file lock on build directory\n   Compiling dependency v0.2.0\n   Compiling fixture v0.1.0-alpha.1 (C:\\fixture path)\n",
+        ] {
+            assert_eq!(capture(&format!("{prelude}{FAILED_SUITE}")), baseline);
+        }
+    }
+
+    #[test]
+    fn hook_failure_does_not_skip_unrecognized_output_or_late_build_status() {
+        for output in [
+            format!("unrecognized progress\n{FAILED_SUITE}"),
+            format!("Compiling unrelated text\n{FAILED_SUITE}"),
+            FAILED_SUITE.replacen(
+                "Running unittests",
+                "Compiling fixture v0.1.0\nRunning unittests",
+                1,
+            ),
+        ] {
+            let receipt = capture(&output);
+            assert_eq!(receipt.completion, Completion::Unknown);
+            assert!(receipt.targets.is_empty());
+        }
+    }
 }
