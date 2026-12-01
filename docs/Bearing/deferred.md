@@ -93,3 +93,6 @@ These cases landed, and their liveness fixes landed too, but a fresh probe still
 |---|---|---|---|
 | N5 | `hooks.facts.dataSinks` | A closure-parameter rebind of a carried local (`reader_of` checks shadowing only on receivers). | `target-antigravity2/verify-codex-final-d3c193a15.md` |
 | C6 | `hooks.facts.unitBoundaries` | A match-guard rebind (`match other { limits if true => ... }`) bypasses `units.rs:700-709,753`. | `target-antigravity2/verify-codex-final-d3c193a15.md` |
+| C9 | `hooks.facts.contentionSiblings` | A destructured JoinSet witness receiver; a local `macro_rules!` replacing `assert_eq`. | `target-codex4/reviews/liveness-C9.md` |
+
+Shared gap to sweep in 6D: the shared declaration test in `behavior/syntax/liveness.rs:110-129` misses `macro_rules! name`, so a local macro can shadow a standard one.
