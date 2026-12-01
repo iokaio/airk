@@ -184,9 +184,8 @@ fn positive() -> String {
             line(LIMITS_SOURCE, "input.len() as u64 >=")
         ),
         format!(
-            "- known value: `{LIMITS}`:{} = 536870912 bytes; a test pins 268435456 at `{SETTINGS}`:{}; a test pins 20 at `{CHILD_TESTS}`:{}.",
+            "- known value: `{LIMITS}`:{} = 536870912 bytes; a test pins 20 at `{CHILD_TESTS}`:{}.",
             line(LIMITS_SOURCE, "heap_bytes: 512 * MIB"),
-            line(SETTINGS_SOURCE, "assert_eq!(l.heap_bytes"),
             line(CHILD_TESTS_SOURCE, "assert_eq!(parsed.heap_bytes")
         ),
         format!(
@@ -690,4 +689,229 @@ fn module_source_has_no_fixture_literals() {
     for word in ["memory_bytes", "RLIMIT", "IsolatedPdf", "mebibytes"] {
         assert!(!source.contains(word), "{word}");
     }
+}
+
+const SWEEP_SETTINGS: &str = r##"use worker::WorkerLimits;
+const MIB: u64 = 1024 * 1024;
+fn to_bytes(mib: u64) -> u64 { mib * MIB }
+fn number(key: &str, default: u64) -> Result<u64, String> {
+    std::env::var(key).map_or(Ok(default), |v| v.parse().map_err(|_| key.to_owned()))
+}
+pub fn worker_limits_from() -> Result<WorkerLimits, String> {
+    Ok(WorkerLimits {
+        heap_bytes: to_bytes(number("ACME_WORKER_HEAP_MIB", 512)?),
+    })
+}
+"##;
+const SWEEP_WORKER: &str = r##"use std::process::Command;
+const MIB: u64 = 1024 * 1024;
+pub struct WorkerLimits {
+    pub heap_bytes: u64,
+}
+impl WorkerLimits {
+    pub const DEFAULT: Self = Self { heap_bytes: 512 * MIB };
+}
+pub struct Worker { limits: WorkerLimits }
+impl Worker {
+    pub fn spawn(&self, input: &[u8]) -> Option<Command> {
+        if input.len() as u64 >= self.limits.heap_bytes { return None; }
+        let mut cmd = Command::new("worker");
+        cmd.arg("--heap-bytes").arg(self.limits.heap_bytes.to_string());
+        Some(cmd)
+    }
+}
+struct ChildArgs { heap_bytes: u64 }
+impl ChildArgs {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut heap_bytes = None;
+        for arg in args {
+            let (key, value) = arg.split_once('=').ok_or("bad")?;
+            let n: u64 = value.parse().map_err(|_| "bad")?;
+            match key {
+                "--heap-bytes" => heap_bytes = Some(n),
+                _ => return Err("unexpected".into()),
+            }
+        }
+        Ok(Self { heap_bytes: heap_bytes.ok_or("missing")? })
+    }
+}
+"##;
+
+fn sweep_limits(source: &str, first: u32, last: u32) -> Option<String> {
+    let tree = tempfile::tempdir().unwrap();
+    put(tree.path(), SETTINGS, SWEEP_SETTINGS);
+    put(tree.path(), LIMITS, source);
+    run(
+        tree.path(),
+        observed(LIMITS, source, first, last),
+        &[ENV],
+        vec![SETTINGS.to_owned()],
+    )
+}
+
+#[test]
+fn sweep_cfg_dead_writer_is_silent() {
+    assert!(sweep_limits(SWEEP_WORKER, 11, 16).unwrap().contains("--heap-bytes"));
+    let writer = "        cmd.arg(\"--heap-bytes\")";
+    let inactive = SWEEP_WORKER.replace(writer, &format!("        #[cfg(any())]\n{writer}"));
+    assert!(sweep_limits(&inactive, 11, 17).is_none());
+    let gate = "        cmd.arg(\"--heap-bytes\").arg(self.limits.heap_bytes.to_string());";
+    let gated = SWEEP_WORKER.replace(
+        gate,
+        &format!("        if cfg!(any()) {{\n{gate}\n        }}"),
+    );
+    assert!(sweep_limits(&gated, 11, 18).is_none());
+    let conditional_file = format!("#![cfg(any())]\n{SWEEP_WORKER}");
+    assert!(sweep_limits(&conditional_file, 12, 17).is_none());
+}
+
+const SWEEP_TYPED_WORKER: &str = r##"use std::process::Command;
+const MIB: u64 = 1024 * 1024;
+pub struct WorkerLimits {
+    pub heap_bytes: u64,
+}
+impl WorkerLimits {
+    pub const DEFAULT: Self = Self { heap_bytes: 512 * MIB };
+}
+pub struct OtherLimits {
+    pub heap_bytes: u64,
+}
+pub fn spawn(limits: WorkerLimits, other: OtherLimits, input: &[u8]) -> Option<Command> {
+    if input.len() as u64 >= limits.heap_bytes { return None; }
+    let mut cmd = Command::new("worker");
+    cmd.arg("--heap-bytes").arg(limits.heap_bytes.to_string());
+    Some(cmd)
+}
+struct ChildArgs { heap_bytes: u64 }
+impl ChildArgs {
+    fn parse(args: &[String]) -> Result<Self, String> {
+        let mut heap_bytes = None;
+        for arg in args {
+            let (key, value) = arg.split_once('=').ok_or("bad")?;
+            let n: u64 = value.parse().map_err(|_| "bad")?;
+            match key {
+                "--heap-bytes" => heap_bytes = Some(n),
+                _ => return Err("unexpected".into()),
+            }
+        }
+        Ok(Self { heap_bytes: heap_bytes.ok_or("missing")? })
+    }
+}
+"##;
+
+#[test]
+fn sweep_destructure_local_is_silent() {
+    let constructor = "    let mut cmd = Command::new";
+    let rebound = SWEEP_TYPED_WORKER.replace(
+        constructor,
+        &format!("    let (limits,) = (other,);\n{constructor}"),
+    );
+    assert!(sweep_limits(&rebound, 12, 18).is_none());
+}
+
+#[test]
+fn sweep_duration_aliases_and_shadowing_do_not_supply_standard_units() {
+    let tree = tempfile::tempdir().unwrap();
+    for (header, expression) in [
+        ("use std::time::{Duration as StdDuration};", "Duration::from_secs(child.delay_ms)"),
+        ("use std::time::{Instant as Duration};", "Duration::from_secs(child.delay_ms)"),
+        ("mod r#std {}", "std::time::Duration::from_secs(child.delay_ms)"),
+        ("use other_crate as std;", "std::time::Duration::from_secs(child.delay_ms)"),
+        ("use std::time::Duration;", "{ use another_clock::Duration; Duration::from_secs(child.delay_ms) }"),
+    ] {
+        let source = retry_source(header, expression);
+        if let Some(text) = retry(tree.path(), &source) {
+            assert!(!text.contains("reads `delay_ms` (milliseconds) as seconds"), "{text}");
+        }
+    }
+}
+
+#[test]
+fn sweep_generic_type_and_raw_local_do_not_supply_a_boundary() {
+    let rebound = SWEEP_WORKER
+        .replace(
+            "pub struct Worker { limits: WorkerLimits }\nimpl Worker {\n    pub fn spawn(&self, input: &[u8]) -> Option<Command> {",
+            "pub struct OtherLimits { heap_bytes: u64 }\n    pub fn spawn(limits: WorkerLimits, other: OtherLimits, input: &[u8]) -> Option<Command> {",
+        )
+        .replace("self.limits", "limits")
+        .replace("        let mut cmd", "        let r#limits: OtherLimits = other;\n        let mut cmd")
+        .replace("    }\n}\nstruct ChildArgs", "    }\nstruct ChildArgs");
+    assert!(sweep_limits(&rebound, 10, 16).is_none());
+    let generic = rebound
+        .replace("        let r#limits: OtherLimits = other;\n", "")
+        .replace("fn spawn(limits:", "fn spawn<WorkerLimits>(limits:");
+    assert!(sweep_limits(&generic, 10, 16).is_none());
+
+    let source = format!("{SWEEP_WORKER}\nmod alternate {{ pub struct r#WorkerLimits {{ heap_bytes: u64 }} }}");
+    assert!(sweep_limits(&source, 11, 16).is_none());
+}
+
+#[test]
+fn conditional_test_value_does_not_count_as_a_pin() {
+    let tree = worktree();
+    let text = run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).unwrap();
+    assert_eq!(text, positive());
+
+    let settings = SETTINGS_SOURCE.replace("#[cfg(test)]\nmod tests {", "mod tests {");
+    put(tree.path(), SETTINGS, &settings);
+    let text = run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).unwrap();
+    assert!(
+        text.contains(&format!(
+            "a test pins 268435456 at `{SETTINGS}`:{}",
+            line(&settings, "assert_eq!(l.heap_bytes")
+        )),
+        "{text}"
+    );
+    assert!(text.contains("a test pins 20"), "{text}");
+}
+
+#[test]
+fn an_import_of_an_unrelated_type_cannot_supply_the_producer() {
+    let tree = worktree();
+    for import in [
+        "use another_worker::WorkerLimits;",
+        "use another_worker::Limits as WorkerLimits;",
+        "use another_worker::*;",
+    ] {
+        put(tree.path(), SETTINGS, &SETTINGS_SOURCE.replace("use worker::WorkerLimits;", import));
+        assert!(run(tree.path(), spawn_read(LIMITS_SOURCE), &[ENV], follow()).is_none(), "{import}");
+    }
+}
+
+#[test]
+fn qualified_lookalike_field_type_does_not_bind_a_local_declaration() {
+    let tree = worktree();
+    let source = LIMITS_SOURCE.replace("limits: WorkerLimits", "limits: another_worker::WorkerLimits");
+    put(tree.path(), LIMITS, &source);
+    assert!(run(tree.path(), spawn_read(&source), &[ENV], follow()).is_none());
+}
+
+#[test]
+fn sweep_qualified_cfg_writer_is_silent() {
+    let writer = "        cmd.arg(\"--heap-bytes\")";
+    let source = SWEEP_WORKER.replace(
+        writer,
+        &format!("        #[core::prelude::v1::cfg(any())]\n{writer}"),
+    );
+    assert!(sweep_limits(&source, 11, 17).is_none());
+}
+
+#[test]
+fn sweep_second_closure_parameter_shadows_the_writer_receiver() {
+    let writer = r##"    cmd.arg("--heap-bytes").arg(limits.heap_bytes.to_string());"##;
+    let source = SWEEP_TYPED_WORKER.replace(
+        writer,
+        r##"    let run = |_: (), limits: OtherLimits| {
+        cmd.arg("--heap-bytes").arg(limits.heap_bytes.to_string());
+    };
+    run((), other);"##,
+    );
+    let live = source.replace("|_: (), limits: OtherLimits|", "|_: (), _other: OtherLimits|");
+    assert!(sweep_limits(&live, 12, 20).unwrap().contains("--heap-bytes"));
+    assert!(sweep_limits(&source, 12, 20).is_none());
+
+    let local = live
+        .replace("limits: WorkerLimits, other:", "other:")
+        .replace("    if input", "    let limits = WorkerLimits::DEFAULT;\n    if input");
+    assert!(sweep_limits(&local, 12, 21).unwrap().contains("--heap-bytes"));
 }

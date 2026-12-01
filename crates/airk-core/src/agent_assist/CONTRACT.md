@@ -1267,7 +1267,9 @@ is silence, never an inferred answer. Owners are `prompt.rs`, `session.rs`,
   for the prompt's working root until the first edit. A completed read of a
   `.rs` file returns matching line fingerprints.
 - **Code only.** Matching runs on the shared bounded Rust token pass of A18.
-  Comments, string bodies and raw strings are never code. The interior of every
+  Comments, string bodies and raw strings are never code. The shared reader
+  excludes items affected by conditional compilation, including test-only pins
+  under a cfg gate, and normalizes raw identifiers before binding. The interior of every
   macro invocation and every `macro_rules!` definition is opaque, so no writer
   is read inside `format!` or any other macro; only `assert_eq!` arguments are
   read, and only for known values.
@@ -1275,8 +1277,9 @@ is silence, never an inferred answer. Owners are `prompt.rs`, `session.rs`,
   `_ms`, `_millis`, `_secs`, `_seconds`, `_us`, `_ns`), also on environment
   names and command-line flags. Comments do not supply a unit. A `Duration`
   constructor or accessor counts only when it resolves syntactically to
-  `std::time::Duration`: the full path, a `use std::time::Duration` in the
-  file, or a field declared with that exact type on the resolved receiver.
+  `std::time::Duration`: an unshadowed full path, an unaliased direct or
+  singleton-group import, or a field declared with that exact type on the resolved
+  receiver. A possible alternative binding defeats the classification.
 - **Endpoints.** Delivery needs exactly one connected pair: one sender
   `.arg("--flag").arg(<receiver>.field[.to_string()])` and one receiver
   `"--flag" => local = ...` whose local initializes one field of one struct,
@@ -1284,9 +1287,12 @@ is silence, never an inferred answer. Owners are `prompt.rs`, `session.rs`,
   and the opened read touching one of the two structs. Receivers resolve only
   through `self` in an `impl`, exactly one typed parameter, or exactly one
   top-level `let` before the use (from `T::...`, `match T::...`, `T { ... }`
-  or a same-file function returning `T`), and declared field types. A
-  shadowed, nested, closure or `for` binding is unresolved; an unresolved
-  writer refuses the hint and an unresolved consumer is not listed.
+  or a same-file function returning `T`), and concrete declared field types.
+  A generic receiver, destructuring, a shadowed or nested binding, a closure
+  parameter, or a `for` binding is unresolved. An unresolved writer refuses the
+  hint and an unresolved consumer is omitted. Type names must resolve to a
+  concrete declaration in scope. A cross-file producer needs the defining
+  crate's direct import, with no competing binding.
 - **Producer.** Exactly one non-constant, non-test initializer of the sending
   field, reading exactly one environment-style literal with a unit suffix; two
   or more producers are silence. At most one constant default is cited. The
@@ -1326,8 +1332,11 @@ is silence, never an inferred answer. Owners are `prompt.rs`, `session.rs`,
 
 - **Recorded exceptions (closed complete with exceptions, 29 Nov 2026).** From the
   third independent review (`c6-review-attempt3`):
-  1. A matching flag spelling can still be reported as a connected pair: the positive fixture's two-element argv is not what its `=`-splitting parser accepts, parser locals are matched to initializers by spelling across the function, and destructuring `let` shadows are missed.
-  2. Constructor recognition relies on a file-wide `use std::time::Duration`, so an inner `use` of a custom `Duration` can still be classified as standard; the same bit drives unqualified field-type classification.
+  1. A matching flag spelling can still be reported as a connected pair: the
+     positive fixture's two-element argv differs from its `=`-splitting parser,
+     and parser locals are matched to initializers by spelling across the function.
+  2. Duration recognition is conservative across the whole file. An import in
+     a separate scope or an unrelated glob can suppress a mismatch.
   3. The helper check proves `parameter * CONSTANT` on its first parameter but not that the setting reaches that parameter, and the helper is resolved by name across the file rather than in the call's scope.
   4. The `assert_eq!` exception exposes macro interiors to production scans, so a local `macro_rules! assert_eq` that discards its tokens can hide a writer that C6 still reports.
   5. Producer discovery misses member assignments that later override the cited initializer, and accepts an environment-looking literal passed to a function that ignores it.

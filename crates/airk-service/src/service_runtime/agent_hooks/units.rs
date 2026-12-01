@@ -276,6 +276,7 @@ type Fields<'a> = Vec<(&'a str, usize, &'a str, bool)>;
 /// One tokenized Rust source and the item structure C6 needs.
 struct Rust<'a> {
     path: &'a str,
+    source: &'a str,
     t: Vec<Token<'a>>,
     test: Vec<bool>,
     fns: Vec<Fun>,
@@ -283,7 +284,8 @@ struct Rust<'a> {
     structs: BTreeMap<&'a str, Fields<'a>>,
     duplicate_structs: BTreeSet<&'a str>,
     consts: BTreeMap<&'a str, Option<u64>>,
-    /// `use std::time::Duration` (alone or in a group) is in scope for the file.
+    /// An unambiguous standard library root and an unambiguous bare import.
+    std_shadowed: bool,
     std_duration: bool,
 }
 
@@ -316,6 +318,7 @@ impl<'a> Rust<'a> {
             || path.contains("/tests/");
         let mut rust = Self {
             path,
+            source: text,
             test: vec![whole; t.len()],
             t,
             fns: Vec::new(),
@@ -323,9 +326,10 @@ impl<'a> Rust<'a> {
             structs: BTreeMap::new(),
             duplicate_structs: BTreeSet::new(),
             consts: BTreeMap::new(),
+            std_shadowed: true,
             std_duration: false,
         };
-        rust.index(clock)?;
+        rust.index(text, clock)?;
         Some(rust)
     }
 
@@ -343,6 +347,21 @@ impl<'a> Rust<'a> {
 
     fn opens(&self, i: usize) -> bool {
         self.t.get(i).is_some_and(|t| t.kind == Kind::Punct && matches!(t.text, "(" | "[" | "{"))
+    }
+
+    fn grouped_binding(&self, at: usize, body: usize, clock: &Clock<'_>) -> Option<bool> {
+        let mut parent = self.t[at].parent;
+        while let Some(group) = parent.filter(|&group| group > body) {
+            clock.scan.charge_matches(1).ok()?;
+            let after = self.next(group);
+            if ["=", "=>", ":", "in", "if"].iter().any(|text| self.is(after, text))
+                || matches!(self.word(group.saturating_sub(1)), Some("let" | "for"))
+            {
+                return Some(true);
+            }
+            parent = self.t[group].parent;
+        }
+        Some(false)
     }
 
     /// The index after token `i`, skipping a whole group when `i` opens one.
@@ -372,24 +391,53 @@ impl<'a> Rust<'a> {
         (a..b.min(self.t.len())).map(|j| self.t[j].text).collect()
     }
 
-    fn index(&mut self, clock: &Clock<'_>) -> Option<()> {
-        let n = self.t.len();
-        for i in 0..n {
-            if !clock.go() {
-                return None;
+    fn duration_import(&self, clock: &Clock<'_>) -> Option<Option<(usize, usize)>> {
+        for step in clock.scan.iter(0..self.t.len()) {
+            let i = step.ok()?;
+            if self.t[i].parent.is_some()
+                || !self.is(i, "use")
+                || self.texts(i + 1, i + 5) != ["std", "::", "time", "::"]
+            {
+                continue;
             }
-            if self.is(i, "use") && self.texts(i + 1, i + 5) == ["std", "::", "time", "::"] {
-                if self.is(i + 5, "Duration") && self.is(i + 6, ";") {
-                    self.std_duration = true;
-                } else if self.is(i + 5, "{") {
-                    let close = self.t[i + 5].close;
-                    clock.scan.charge_matches(close.saturating_sub(i + 6)).ok()?;
-                    if (i + 6..close).any(|j| self.is(j, "Duration") && self.t[j].parent == Some(i + 5)) {
-                        self.std_duration = true;
-                    }
+            if self.is(i + 5, "Duration") && self.is(i + 6, ";") {
+                return Some(Some((i, i + 6)));
+            }
+            // Only an unaliased singleton group can prove this import.
+            if self.is(i + 5, "{") && self.is(i + 6, "Duration") {
+                let end = i + 7 + usize::from(self.is(i + 7, ","));
+                if self.is(end, "}") && self.is(end + 1, ";") {
+                    return Some(Some((i, end + 1)));
                 }
             }
         }
+        Some(None)
+    }
+
+    fn index(&mut self, source: &str, clock: &Clock<'_>) -> Option<()> {
+        let mut duration = false;
+        for token in clock.scan.iter(&self.t) {
+            let token = token.ok()?;
+            if token.kind == Kind::Word && token.text == "Duration" {
+                duration = true;
+                break;
+            }
+        }
+        if duration {
+            self.std_shadowed = syntax::name_shadowed(source, "std", &clock.scan)?;
+            if !self.std_shadowed
+                && let Some((first, last)) = self.duration_import(clock)?
+            {
+                let start = super::text::span_range(source, self.t[first].raw)?.start;
+                let end = super::text::span_range(source, self.t[last].raw)?.end;
+                // The exact import is the one binding that supports the claim.
+                // The rest of the original source includes conditional bindings.
+                self.std_duration = !syntax::name_shadowed(&source[..start], "Duration", &clock.scan)?
+                    && !syntax::name_shadowed(&source[end..], "Duration", &clock.scan)?;
+            }
+        }
+
+        let n = self.t.len();
         let mut i = 0;
         while i < n {
             if !clock.go() {
@@ -434,7 +482,13 @@ impl<'a> Rust<'a> {
                 if self.structs.contains_key(name) {
                     self.duplicate_structs.insert(name);
                 }
-                let fields = self.fields(open, clock)?;
+                // Preserve the name for ambiguity checks, but generic or
+                // constrained fields do not establish concrete units.
+                let fields = if open == i + 2 && self.t[i].parent.is_none() {
+                    self.fields(open, clock)?
+                } else {
+                    Vec::new()
+                };
                 self.structs.insert(name, fields);
             }
             if self.is(i, "const")
@@ -456,22 +510,28 @@ impl<'a> Rust<'a> {
     }
 
     fn impl_type(&self, from: usize, open: usize, clock: &Clock<'_>) -> Option<&'a str> {
-        clock.scan.charge_matches(open.saturating_sub(from)).ok()?;
-        let start = (from..open).find(|&j| self.is(j, "for")).map_or(from, |j| j + 1);
-        let mut angle = 0i32;
-        for item in clock.scan.iter(start..open) {
-            let j = item.ok()?;
-            match self.t[j].text {
-                "<" => angle += 1,
-                ">" => angle -= 1,
-                "where" => break,
-                _ if angle == 0 && self.t[j].kind == Kind::Word && !self.is(j + 1, "::") => {
-                    return Some(self.t[j].text);
-                }
-                _ => {}
+        let mut target = from;
+        for item in clock.scan.iter(from..open) {
+            let i = item.ok()?;
+            if self.is(i, "for") {
+                target = i + 1;
+            }
+            if self.is(i, "<") || self.is(i, "where") {
+                return None;
             }
         }
-        None
+        (target + 1 == open).then(|| self.word(target)).flatten()
+    }
+
+    fn simple_type(&self, mut start: usize, end: usize) -> Option<&'a str> {
+        if self.is(start, "&") {
+            start += 1;
+            if self.is(start, "'") && self.word(start + 1).is_some() {
+                start += 2;
+            }
+            start += usize::from(self.is(start, "mut"));
+        }
+        (start + 1 == end).then(|| self.word(start)).flatten()
     }
 
     fn fields(&self, open: usize, clock: &Clock<'_>) -> Option<Fields<'a>> {
@@ -486,13 +546,10 @@ impl<'a> Rust<'a> {
                 let end = self.find(j + 2, close, &[","], clock).unwrap_or(close);
                 clock.scan.charge_matches(end.saturating_sub(j + 2).saturating_mul(2)).ok()?;
                 let ty = self.texts(j + 2, end);
-                let last = ty
-                    .iter()
-                    .rev()
-                    .find(|w| w.bytes().next().is_some_and(|b| b.is_ascii_alphabetic()))
-                    .copied()
-                    .unwrap_or("");
-                let standard = ty == ["std", "::", "time", "::", "Duration"] || (ty == ["Duration"] && self.std_duration);
+                let last = self.simple_type(j + 2, end).unwrap_or("");
+                let standard = !self.std_shadowed
+                    && (ty == ["std", "::", "time", "::", "Duration"]
+                        || ty == ["Duration"] && self.std_duration);
                 out.push((self.t[j].text, j, last, standard));
                 j = end;
             }
@@ -589,6 +646,52 @@ impl<'a> World<'a, '_> {
         self.decl(name).is_some()
     }
 
+    /// The type spelling must still identify the unique declaration in this scope.
+    /// Across files this reader supports only the defining crate's direct import.
+    fn type_in_scope(&self, file: usize, at: usize, name: &str) -> Option<bool> {
+        let (defining_file, _) = self.decl(name)?;
+        let r = &self.files[file];
+        let crate_name = self.files[defining_file].path
+            .rsplit_once("/src/")
+            .and_then(|(prefix, _)| prefix.rsplit('/').next());
+        let mut found = file == defining_file;
+        for item in self.clock.scan.iter(r.t.iter().enumerate()) {
+            let (i, token) = item.ok()?;
+            if token.kind != Kind::Word || token.opaque
+                || token.parent.is_some_and(|p| !(p < at && at < r.t[p].close))
+            {
+                continue;
+            }
+            if token.text == name
+                && matches!(r.word(i.wrapping_sub(1)), Some("type" | "enum" | "union" | "trait" | "mod" | "as"))
+            {
+                return Some(false);
+            }
+            if token.text != "use" {
+                continue;
+            }
+            let end = r.find(i + 1, r.t.len(), &[";"], self.clock)?;
+            let direct = token.parent.is_none()
+                && r.word(i + 1).is_some_and(|root| Some(root) == crate_name)
+                && r.is(i + 2, "::")
+                && r.word(i + 3) == Some(name)
+                && end == i + 4;
+            if direct {
+                if found {
+                    return Some(false);
+                }
+                found = true;
+                continue;
+            }
+            let start = super::text::span_range(r.source, token.raw)?.start;
+            let finish = super::text::span_range(r.source, r.t[end].raw)?.end;
+            if syntax::name_shadowed(&r.source[start..finish], name, &self.clock.scan)? {
+                return Some(false);
+            }
+        }
+        Some(found)
+    }
+
     /// The struct a value expression starting at `j` constructs: `T::...`, `match T::...`,
     /// `T { ... }` or a call of a same-file function whose return type names one struct.
     fn value_type(&self, file: usize, mut j: usize, end: usize) -> Option<String> {
@@ -621,12 +724,15 @@ impl<'a> World<'a, '_> {
     /// later binding is unresolved.
     fn local_type(&self, file: usize, k: usize, name: &str) -> Option<String> {
         let r = &self.files[file];
+        self.clock.scan.charge_matches(r.fns.len()).ok()?;
+        let f = r.enclosing_fn(k)?;
+        if f.params.0 != f.name + 1 {
+            return None;
+        }
         if name == "self" {
             self.clock.scan.charge_matches(r.impls.len()).ok()?;
             return r.enclosing_impl(k).map(str::to_owned);
         }
-        self.clock.scan.charge_matches(r.fns.len()).ok()?;
-        let f = r.enclosing_fn(k)?;
         let mut bindings = Vec::new();
         let (open, close) = f.params;
         let mut j = open + 1;
@@ -639,37 +745,66 @@ impl<'a> World<'a, '_> {
             }
             j = r.next(j);
         }
+        let mut has_pipe = false;
         for j in f.body.0..f.body.1 {
             if !self.clock.go() {
                 return None;
             }
+            has_pipe |= r.is(j, "|");
             if r.word(j) != Some(name) {
                 continue;
             }
             if r.is(j.wrapping_sub(1), "let") || (r.is(j.wrapping_sub(1), "mut") && r.is(j.wrapping_sub(2), "let")) {
                 bindings.push((false, j));
+                continue;
             }
-            // A closure parameter or a `for` pattern of the same name shadows in its scope.
-            if r.is(j.wrapping_sub(1), "|") || r.is(j + 1, "|") || r.is(j.wrapping_sub(1), "for") {
+            // Refuse patterns and reassignments the simple binding reader cannot follow.
+            if r.is(j.wrapping_sub(1), "|")
+                || r.is(j + 1, "|")
+                || r.is(j.wrapping_sub(1), "for")
+                || r.is(j + 1, "=")
+                || r.is(j + 1, "=>")
+                || r.is(j + 1, "@")
+                || r.grouped_binding(j, f.body.0, self.clock)?
+            {
                 return None;
             }
         }
         let [(parameter, at)] = bindings.as_slice() else { return None };
         let at = *at;
+        let keyword = if *parameter { None } else {
+            Some(if r.is(at - 1, "mut") { at - 2 } else { at - 1 })
+        };
+        if let Some(keyword) = keyword
+            && (at > k || r.t[keyword].parent != Some(f.body.0))
+        {
+            return None;
+        }
+        if has_pipe {
+            let start = super::text::span_range(r.source, r.t[f.body.0].raw)?.end;
+            let end = super::text::span_range(r.source, r.t[f.body.1].raw)?.start;
+            let scan_body = |body: &str| syntax::name_shadowed(body, name, &self.clock.scan);
+            let shadowed = if keyword.is_some() {
+                // Retain both sides of the body. The accepted top-level let
+                // is the only binding exempt from the shared shadow check.
+                let proven = super::text::span_range(r.source, r.t[at].raw)?;
+                scan_body(&r.source[start..proven.start])?
+                    || scan_body(&r.source[proven.end..end])?
+            } else {
+                scan_body(&r.source[start..end])?
+            };
+            if shadowed {
+                return None;
+            }
+        }
         if *parameter {
             let end = r.find(at + 2, close, &[","], self.clock).unwrap_or(close);
-            self.clock.scan.charge_matches(end.saturating_sub(at + 2)).ok()?;
-            let ty = (at + 2..end).filter_map(|x| r.word(x)).rfind(|w| *w != "mut")?;
+            let ty = r.simple_type(at + 2, end)?;
             return self.is_struct(ty).then(|| ty.to_owned());
-        }
-        let keyword = if r.is(at - 1, "mut") { at - 2 } else { at - 1 };
-        if at > k || r.t[keyword].parent != Some(f.body.0) {
-            return None;
         }
         let eq = r.find(at + 1, f.body.1, &["=", ";"], self.clock)?;
         if r.is(at + 1, ":") {
-            self.clock.scan.charge_matches(eq.saturating_sub(at + 2)).ok()?;
-            return (at + 2..eq).filter_map(|x| r.word(x)).next_back().filter(|w| self.is_struct(w)).map(str::to_owned);
+            return r.simple_type(at + 2, eq).filter(|w| self.is_struct(w)).map(str::to_owned);
         }
         if !r.is(eq, "=") {
             return None;
@@ -704,9 +839,12 @@ impl<'a> World<'a, '_> {
         }
         path.reverse();
         let mut ty = self.local_type(file, k, path[0])?;
+        if !self.type_in_scope(file, k, &ty)? {
+            return None;
+        }
         for step in self.clock.scan.iter(&path[1..]) {
-            let (_, _, field_type, _) = self.field(&ty, step.ok()?)?;
-            if !self.is_struct(&field_type) {
+            let (declaration, field_at, field_type, _) = self.field(&ty, step.ok()?)?;
+            if !self.type_in_scope(declaration, field_at, &field_type)? {
                 return None;
             }
             ty = field_type;
@@ -751,7 +889,8 @@ impl<'a> World<'a, '_> {
     /// Whether the `Duration` word at `j` names the standard type.
     fn standard_duration(&self, file: usize, j: usize) -> bool {
         let r = &self.files[file];
-        r.word(j) == Some("Duration")
+        !r.std_shadowed
+            && r.word(j) == Some("Duration")
             && if r.is(j.wrapping_sub(1), "::") {
                 j >= 4 && r.texts(j - 4, j) == ["std", "::", "time", "::"] && !r.is(j.wrapping_sub(5), "::")
             } else {
@@ -887,13 +1026,25 @@ fn parsers<'a>(world: &World<'a, '_>, file: usize) -> Option<Vec<Parser<'a>>> {
         let local = r.word(j + 2).filter(|_| r.is(j + 3, "="));
         let mut targets = BTreeSet::new();
         if let (Some(local), Some(f)) = (local, r.enclosing_fn(j)) {
+            if f.params.0 != f.name + 1 {
+                return None;
+            }
+            for item in world.clock.scan.iter(f.body.0 + 1..f.body.1) {
+                let at = item.ok()?;
+                if r.word(at) == Some(local) && r.grouped_binding(at, f.body.0, world.clock)? {
+                    return None;
+                }
+            }
             for open in f.body.0..f.body.1 {
                 if !world.clock.go() {
                     return None;
                 }
                 let Some(ty) = r.word(open.wrapping_sub(1)).filter(|_| r.is(open, "{")) else { continue };
                 let ty = if ty == "Self" { r.enclosing_impl(open).unwrap_or("") } else { ty };
-                if !world.is_struct(ty) {
+                if !world.is_struct(ty)
+                    || r.is(open.wrapping_sub(2), "::")
+                    || !world.type_in_scope(file, open, ty)?
+                {
                     continue;
                 }
                 let close = r.t[open].close;
@@ -940,6 +1091,9 @@ fn initializers(world: &World<'_, '_>, ty: &str, field: &str) -> Option<Vec<(usi
                     || r.is(open - 2, "->"));
             if !named || header {
                 continue;
+            }
+            if r.is(open.wrapping_sub(2), "::") || !world.type_in_scope(file, open, ty)? {
+                return None;
             }
             let close = r.t[open].close;
             let mut j = open + 1;
