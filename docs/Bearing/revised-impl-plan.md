@@ -206,7 +206,7 @@ The user accepts all recommended choices in the following:
 8. **Accept the gates and stop rules in sections 4 and 5 before phase 1 starts?** Recommended: yes, so that the decision to stop does not depend on how much has been built.
 9. **When is the decision to retire the frozen cases taken?** Recommended: at phase 8, as one decision, whatever the result. If the fact works, the cases give way to producers of its kind. If it does not, the choice is between the old design and ordinary AIRK alone.
 10. **Who builds the pilot tasks?** Recommended: a seat that does not build the fact, working from the merged cases and proving each check, with the user approving the twelve before any session runs.
-11. **Rewrite the unpushed history before any push?** Earlier commits on `feat/bearing` still contain a file path and a short phrase from a private repository, which a later commit generalized. Recommended: squash those commits before pushing.
+11. **Rewrite the unpushed history before any push?** Earlier commits on `feat/bearing` still contain a file path and a short phrase from a private repository, which a later commit generalized. Recommended: squash those commits before pushing. **Resolved:** the branch had already been pushed, and the user chose to leave history as is.
 
 ## 8. What this plan would supersede
 
