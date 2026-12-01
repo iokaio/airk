@@ -31,7 +31,8 @@ class Client(product_skill_http.http_fixture.McpClient):
 def verify_sources(airkctl: Path, control: Path, index: str, work: Path) -> None:
     common.require(re.fullmatch(r"idx_[a-zA-Z0-9_-]+", index), "expected a single index ID")
     result = subprocess.check_output([str(airkctl), "--service-runtime-dir", str(control), "--output", "json",
-                                      "library", "list", "--kind", "sources", "--index", index, "--all"], timeout=30)
+                                      "library", "list", "--kind", "sources", "--index", index, "--all"],
+                                     stderr=subprocess.PIPE, timeout=30)
     sources = [row["value"] for row in json.loads(result)["page"]["items"] if row["value"]["enabled"]]
     common.require(len(sources) == 1 and sources[0]["index_id"] == index
                    and Path(sources[0]["canonical_path"]).samefile(work),

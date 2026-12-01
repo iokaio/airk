@@ -13,6 +13,7 @@ Python 3.13, standard library only. Run each script as the verified human with `
 | `bearing_arms.py` | Current `agent-settings.json`, the frozen S1 switch list and settings catalog, the candidate's `airkctl` and control folder | A settings file with profiles `bearing-s0` and `bearing-s1`; a probe of each arm's digest; `arms.json` and `product-hooks-S0.json`/`-S1.json` for `agent_cost_run.py --product-hooks`; a per-session check |
 | `bearing_tasks.py` | The sealed task book and keys folder | One `solver.json` per task with a `manifest.json` (no task text), the seeded counterbalanced `schedule.json`, and `freeze.json` with the hashes of every frozen input |
 | `bearing_exposure.py` | A finished session folder and a frozen class file | `exposure.json`: each client-visible addition with its class (a Bearing case, ordinary or unclassified), size, hash and the first newly issued action |
+| `bearing_replay.py` | Finished S1 session folders, their private indexes, the arm pins, the class file and a running candidate pair | Counts by task, arm and S1 case switch, with ordinary additions and native hook outcomes |
 | `bearing_harms.py` | A finished session folder, the pinned checkout and an optional scope file | `harms.json` and a blind Markdown sheet of candidate harms; grader verdicts; attribution after unblinding; the S1 stop rule |
 | `bearing_judge.py` | An actor's `session.json`, its sealed key and a hidden-check result where applicable | One blind packet, charge and verdict in a fresh private judge folder |
 
@@ -48,6 +49,44 @@ Trace settings enter the settings digest. S0's digest therefore cannot equal the
 - **Task book.** Sections `## Main sample`, `## Confirmation reserve` and `## Shakedown`, with main-sample categories as `### Category <letter>: ...`. An entry is `**<id>** · <cases> · <repository> · <reason>` (cases and reason optional), followed by the task text as `>` lines. A pins row is `` | <repository> | `<40-hex commit>` | ``. Text after the quoted lines is never given to the actor.
 - **Class file.** `{"bearing": [{"case": "N4", "pattern": "<regex>"}], "ordinary": [{"kind": "map", "pattern": "<regex>"}]}`, frozen from the candidate's renderers. An addition matching no pattern is `unclassified`, and one matching several is `ambiguous`. Both are reported, never dropped.
 - **Scope file.** `{"edits": "none"}` for a read-only task, or `{"edits": ["src/*", ...]}` with globs relative to the checkout, taken from the sealed key.
+
+## Replay recorded hooks
+
+Start the candidate service in a dedicated, owner-controlled root with a ready
+index over each recorded session's `work` directory. Keep those directories
+and indexes from the same source snapshot for each candidate. Prepare a
+private JSON object mapping S1 session directory names to their index IDs.
+List exactly the sessions to compare, for example all counted S1 sessions.
+
+```powershell
+python -I -B scripts/bearing-study/bearing_replay.py `
+  --airkctl <candidate-airkctl> --service <candidate-airk> --private-control <replay-control> `
+  --sessions <session-parent> --indexes <session-index-map.json> `
+  --arms <arms.json> --classes <exposure-classes.json> --output <new-private-report.json>
+```
+
+Run one replay owner at a time per private service. It checks the running
+service image and each index's source. It applies the ordinary S0 settings
+then the planned S1 switches with summary tracing, verifies their pinned
+digests on every hook response, and restores the previous settings. The tool
+refuses the original study's control root. Keep the original actor folders,
+receipts and solver inputs in place. The replay reads the recorded solver
+file after verifying its hash. It sends prompt text and tool responses only
+to the local hook over stdin. The report holds counts, task IDs and switch
+names.
+
+Both arms use the same recorded S1 input sequence and a fresh hook session.
+The tool submits every recorded hook invocation in source order, including
+ordinary hooks, through `airkctl hook claude-code`. It preserves the prompt
+and session budget boundaries. The native service allocates both the budget
+ordinary context consumed and the budget available to Bearing. `budget_spent`
+counts measure these refusals. Replay runs serially, placing PreToolUse at the
+recorded tool request and successful PostToolUse at the recorded result. It
+checks those counts against the original native session receipt. Parallel
+live arrival timing can differ. Replay executes only hooks and uses the
+already retained source files. It exercises no actor, judge, tool command
+or edit. Treat the report as exposure on recorded actions, while a new actor
+study measures how the actions and outcomes change with exposure.
 
 ## Tests
 
