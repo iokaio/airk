@@ -3363,3 +3363,10 @@ supply a partial fact.
   open. Its original review record is unavailable, and the request lacks
   the explicit base and witness selectors required by this slice. The
   recorded test source there supplies a reading-based witness.
+## Shared Bearing activation
+
+Hook adapters project positive developer requests into a closed intent catalog.
+The event carries typed path, symbol, version and identifier selectors. Quoted
+operands cannot supply action words. A same-clause negation or a credential
+marker suppresses recognition. Cases choose intent and operand kinds through
+the shared projection and apply their own evidence requirements.

@@ -257,7 +257,9 @@ pub(crate) fn translate(
 }
 
 fn prompt_event(prompt: &str) -> HookEventKind {
-    let (names, clues) = airk_core::agent_assist::hook::extract_prompt(prompt);
+    use airk_core::agent_assist::hook::{extract_prompt, intent::RequestIntents};
+    let (names, mut clues) = extract_prompt(prompt);
+    clues.situation = RequestIntents::recognize(prompt);
     HookEventKind::UserPromptSubmit { names, clues }
 }
 

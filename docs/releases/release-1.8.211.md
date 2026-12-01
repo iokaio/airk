@@ -15,3 +15,7 @@ lines when a comparison is unavailable. The study keeps its original results.
 This follow-up has no corresponding installed package. See the
 [hook contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a27-where-a-specification-term-is-defined-bearing-n19)
 and the [1.8.210 record](release-1.8.210.md) for the earlier candidate.
+
+The source also provides shared developer intent recognition for Bearing case
+authors. The installed study above retains its original identity and results.
+See the [shared activation contract](../../crates/airk-core/src/agent_assist/CONTRACT.md#shared-bearing-activation).

@@ -10,6 +10,7 @@ pub use super::prompt::{
     PreparedPrompt, PromptClues, PromptDetector, extract_prompt, extract_prompt_with_detectors,
     prepare_prompt,
 };
+pub use super::prompt::intent;
 
 pub const HOOK_SCHEMA: &str = "airk.agent.hook/1";
 /// Bytes of context one addition after a tool may carry (about 400 tokens).

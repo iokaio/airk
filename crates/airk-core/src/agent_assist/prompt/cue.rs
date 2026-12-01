@@ -6,7 +6,7 @@ use super::{request::RequestView, sentences};
 
 const OPAQUE: &str = "airk-opaque-request-text";
 
-fn normalize(text: &str) -> String {
+pub(super) fn normalize(text: &str) -> String {
     text.chars()
         .map(|ch| match ch {
             '‘' | '’' => '\'',
@@ -25,7 +25,7 @@ fn words(text: &str) -> impl Iterator<Item = &str> {
         .filter(|word| !word.is_empty())
 }
 
-fn negated(word: &str) -> bool {
+pub(super) fn negated(word: &str) -> bool {
     matches!(word, "not" | "no" | "never" | "without" | "skip" | "avoid") || word.ends_with("n't")
 }
 

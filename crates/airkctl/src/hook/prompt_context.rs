@@ -78,7 +78,10 @@ async fn request_before(
             && !detectors.is_empty()
         {
             let mut extended = event.clone();
-            let (names, clues) = prepared.select(&detectors);
+            let (names, mut clues) = prepared.select(&detectors);
+            if let HookEventKind::UserPromptSubmit { clues: base, .. } = &event.event {
+                clues.situation.clone_from(&base.situation);
+            }
             extended.event = HookEventKind::UserPromptSubmit { names, clues };
             if extended.event != event.event && extended.validate().is_ok() {
                 let response = airk_ipc::control::request_once_before(

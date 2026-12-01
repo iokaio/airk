@@ -7,6 +7,7 @@ use super::{
 use serde::{Deserialize, Serialize};
 
 mod cue;
+pub mod intent;
 mod request;
 use request::RequestView;
 
@@ -227,6 +228,8 @@ pub struct PromptClues {
     pub constraints: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub intent: Option<String>,
+    #[serde(skip_serializing_if = "intent::RequestIntents::is_empty")]
+    pub situation: intent::RequestIntents,
 }
 
 impl PromptClues {
@@ -235,7 +238,7 @@ impl PromptClues {
     }
 
     pub fn is_empty(&self) -> bool {
-        self.terms().next().is_none()
+        self.situation.is_empty() && self.terms().next().is_none()
     }
 
     pub fn terms(&self) -> impl Iterator<Item = &str> {
@@ -665,7 +668,7 @@ impl PromptClues {
     }
 
     pub fn valid(&self) -> bool {
-        [
+        self.situation.valid() && [
             &self.identifiers,
             &self.errors,
             &self.symptoms,

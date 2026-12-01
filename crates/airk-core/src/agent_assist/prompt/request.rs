@@ -184,7 +184,7 @@ pub(super) fn finding_review_request(prompt: &str) -> Option<Vec<String>> {
     Some(args)
 }
 
-fn direct_clauses(prompt: &str) -> Vec<&str> {
+pub(super) fn direct_clauses(prompt: &str) -> Vec<&str> {
     let spans = quoted_spans(prompt);
     let mut spans = spans.iter().peekable();
     let mut out = Vec::new();
@@ -224,7 +224,7 @@ fn clause_boundary(clause: &str) -> &str {
         .map_or("", |(at, _)| &clause[at..])
 }
 
-fn reported(clause: &str) -> bool {
+pub(super) fn reported(clause: &str) -> bool {
     let mut direct = String::new();
     let mut from = 0;
     for (start, end, _) in quoted_spans(clause) {
