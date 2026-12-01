@@ -663,3 +663,111 @@ fn ambiguous_or_malformed_structured_input_never_yields_partial_values() {
         ));
     }
 }
+
+#[test]
+fn rust_cfg_masks_literals_and_code_without_changing_live_physical_lines() {
+    let source = concat!(
+        "fn before() {}\n",
+        "# [ cfg(any()) ]\n",
+        "pub mod hidden { fn inside() { read(\"excluded\"); } }\n",
+        "fn branch() { if cfg!(unix) { read(\"left\"); } else { read(\"right\"); } }\n",
+        "fn after() { read(\"kept\"); }\n",
+    );
+    let flag = AtomicBool::new(false);
+    let budget = ScanBudget::new(
+        StopToken::new(&flag, None),
+        ScanLimits {
+            matches: 8192,
+            bytes: 16384,
+        },
+    );
+    let spans = structural_spans(source.as_bytes(), TextFormat::Rust, &budget).unwrap();
+    assert_eq!(
+        spans.live.iter().map(|span| span.line).collect::<Vec<_>>(),
+        [1, 5, 5]
+    );
+    assert_eq!(
+        spans.operands,
+        [OperandSpan {
+            line: 5,
+            text: "\"kept\"",
+            kind: OperandKind::RustString
+        }]
+    );
+    assert!(
+        live_spans(source.as_bytes(), 3..=4, TextFormat::Rust, &budget)
+            .unwrap()
+            .is_empty()
+    );
+    let unrelated = "fn active() { read(\"#[cfg(any())]\"); } // cfg!(any())";
+    assert!(
+        !live_spans(unrelated.as_bytes(), 1..=1, TextFormat::Rust, &budget)
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[test]
+fn csharp_conditional_regions_hide_every_branch_and_keep_ordinary_sources() {
+    let source = concat!(
+        "class Fixture {\n",
+        "  #if FEATURE\n",
+        "  void A() { Read(\"first\"); }\n",
+        "    #if SECONDARY\n",
+        "    void B() { Read(\"nested\"); }\n",
+        "    #endif\n",
+        "  #elif OTHER\n",
+        "  void C() { Read(\"other\"); }\n",
+        "  #else // no evaluation\n",
+        "  void D() { Read(\"fallback\"); }\n",
+        "  #endif\n",
+        "  void Active() { Read(\"kept\"); }\n",
+        "}\n",
+    );
+    let flag = AtomicBool::new(false);
+    let budget = ScanBudget::new(
+        StopToken::new(&flag, None),
+        ScanLimits {
+            matches: 8192,
+            bytes: 16384,
+        },
+    );
+    let spans = structural_spans(source.as_bytes(), TextFormat::CSharp, &budget).unwrap();
+    assert_eq!(
+        spans.live.iter().map(|span| span.line).collect::<Vec<_>>(),
+        [1, 12, 12, 13]
+    );
+    assert_eq!(
+        spans.operands,
+        [OperandSpan {
+            line: 12,
+            text: "kept",
+            kind: OperandKind::CSharpString {
+                verbatim: false,
+                interpolated: false
+            },
+        }]
+    );
+    let literal = "var text = @\"\n#if FEATURE\n\";\nvar active = 1;";
+    assert_eq!(
+        structural_spans(literal.as_bytes(), TextFormat::CSharp, &budget)
+            .unwrap()
+            .operands
+            .len(),
+        1
+    );
+    for malformed in [
+        "#if A\nvar a = 0;",
+        "#else\nvar a = 0;",
+        "#if A\n#else\n#elif B\n#endif",
+        "#if A\n/*\n#endif\n*/\n#endif\nvar a = 0;",
+    ] {
+        assert!(
+            matches!(
+                structural_spans(malformed.as_bytes(), TextFormat::CSharp, &budget),
+                Err(TextError::Unsupported)
+            ),
+            "{malformed}"
+        );
+    }
+}

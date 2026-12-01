@@ -3252,7 +3252,13 @@ A fence closes with the same character, at least the opener's length and
 only whitespace following it.
 Inline code closes with a backtick run of exactly the opener's length.
 The source reader excludes Rust and C-family comments, doc comments and
-supported quoted, raw and verbatim literals. The markup reader excludes
+supported quoted, raw and verbatim literals. The Rust lexer preserves the
+source spelling of a raw identifier and supplies its unprefixed name.
+A conditional Rust attribute or cfg macro removes its owning file-level
+item from evidence, including that item's other statements. A conditional
+inner crate attribute excludes the crate file. The C# reader excludes every
+arm of a conditional directive region. No reader evaluates a predicate.
+The markup reader excludes
 inert elements and descendants hidden by `hidden`, `aria-hidden`, `display` or
 `visibility` attributes and inline styles. Attribute and CSS checks cover
 ASCII case and spacing variations. The markup reader uses explicitly balanced

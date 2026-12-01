@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Opt-in C# string bodies, with interpolation expressions kept opaque.
+//! C# string bodies, with interpolation and conditional compilation kept opaque.
 
 use super::{MAX_DEPTH, OperandKind, Reader, Result, StatementKind, TextError};
 
@@ -28,14 +28,80 @@ fn string_form(bytes: &[u8]) -> Option<StringForm> {
     })
 }
 
+fn directive(line: &str) -> Option<(&str, &str)> {
+    let line = line.trim_start().strip_prefix('#')?.trim_start();
+    let end = line
+        .find(|c: char| c != '_' && !c.is_alphanumeric())
+        .unwrap_or(line.len());
+    let (name, tail) = line.split_at(end);
+    let operand = tail.split_once("//").map_or(tail, |(text, _)| text).trim();
+    Some((name, operand))
+}
+
 impl Reader<'_, '_, '_> {
     pub(super) fn csharp(&mut self) -> Result<()> {
+        let mut regions = Vec::new();
         while !self.rest().is_empty() {
-            if !self.csharp_atom(0, true)? {
-                self.take(1, true)?;
+            if self.at == self.line_start {
+                let (line, width) = self.physical_line()?;
+                if let Some((name, operand)) = directive(line.trim_start_matches('\u{feff}')) {
+                    match (name, operand.is_empty()) {
+                        ("if", false) => {
+                            if regions.len() == MAX_DEPTH {
+                                return Err(TextError::Limit);
+                            }
+                            regions.push(false);
+                        }
+                        ("elif", false) if regions.last() == Some(&false) => {}
+                        ("else", true) if regions.last() == Some(&false) => {
+                            *regions.last_mut().ok_or(TextError::Unsupported)? = true;
+                        }
+                        ("endif", true) if regions.pop().is_some() => {}
+                        ("if" | "elif" | "else" | "endif", _) => {
+                            return Err(TextError::Unsupported);
+                        }
+                        (
+                            "define" | "undef" | "warning" | "error" | "line" | "region"
+                            | "endregion" | "pragma" | "nullable",
+                            _,
+                        ) => {
+                            if regions.is_empty() {
+                                self.take(width, true)?;
+                                continue;
+                            }
+                        }
+                        _ => return Err(TextError::Unsupported),
+                    }
+                    self.skip(width)?;
+                    continue;
+                }
+            }
+            let emit = regions.is_empty();
+            let start = self.at;
+            let line = self.line;
+            if !self.csharp_atom(0, emit)? {
+                // A directive away from a physical line start is ambiguous.
+                if self.see(b"#") {
+                    return Err(TextError::Unsupported);
+                }
+                self.take(1, emit)?;
+            } else if !emit && self.line != line {
+                // Disabled text need not be valid C#. Refuse when an opaque
+                // multiline comment or literal could conceal a directive.
+                let atom = std::str::from_utf8(&self.bytes[start..self.at])
+                    .map_err(|_| TextError::Encoding)?;
+                for line in self.budget.iter(atom.split('\n').skip(1)) {
+                    if directive(line?).is_some() {
+                        return Err(TextError::Unsupported);
+                    }
+                }
             }
         }
-        Ok(())
+        if regions.is_empty() {
+            Ok(())
+        } else {
+            Err(TextError::Unsupported)
+        }
     }
 
     fn csharp_atom(&mut self, depth: usize, emit: bool) -> Result<bool> {

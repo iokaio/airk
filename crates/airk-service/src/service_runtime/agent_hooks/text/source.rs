@@ -2,11 +2,33 @@
 //! Lexical spans for Rust, C, C++, C# and Java source.
 
 use super::{MAX_DEPTH, OperandKind, Reader, Result, TextError};
+use crate::service_runtime::agent_hooks::behavior::syntax::rust_conditional_ranges;
 
 impl Reader<'_, '_, '_> {
     pub(super) fn source(&mut self, rust: bool) -> Result<()> {
+        let mut conditional = if rust {
+            let source = std::str::from_utf8(self.bytes).map_err(|_| TextError::Encoding)?;
+            let Some(ranges) = rust_conditional_ranges(source, self.budget) else {
+                self.budget.checkpoint()?;
+                return Err(TextError::Unsupported);
+            };
+            ranges
+        } else {
+            Vec::new()
+        }
+        .into_iter()
+        .peekable();
         while let Some(&byte) = self.rest().first() {
-            if self.see(b"//") {
+            if conditional
+                .peek()
+                .is_some_and(|range| range.start <= self.at)
+            {
+                let range = conditional.next().ok_or(TextError::Unsupported)?;
+                if range.start != self.at {
+                    return Err(TextError::Unsupported);
+                }
+                self.skip(range.len())?;
+            } else if self.see(b"//") {
                 while self.rest().first().is_some_and(|&at| at != b'\n') {
                     self.skip(1)?;
                 }
@@ -45,6 +67,9 @@ impl Reader<'_, '_, '_> {
                     self.take(1, true)?;
                 }
             }
+        }
+        if conditional.peek().is_some() {
+            return Err(TextError::Unsupported);
         }
         Ok(())
     }

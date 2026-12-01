@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! A bounded reader for literal Rust selector expressions and their branch sites.
 
+mod liveness;
+
+pub(in crate::service_runtime::agent_hooks) use liveness::name_shadowed;
+
 use super::super::{budget::ScanBudget, text::CodeProjection};
 use std::collections::BTreeSet;
+use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const MAX_TOKENS: usize = 32_768;
@@ -31,6 +36,8 @@ pub(in crate::service_runtime::agent_hooks) struct Token<'a> {
     /// Set by `lex_live` when text the live reader removed separates this token from the one
     /// before it, so a reader never joins operands across a hidden gap.
     pub(in crate::service_runtime::agent_hooks) gapped: bool,
+    /// The raw lexer retains an opaque position for excluded conditional tokens.
+    pub(in crate::service_runtime::agent_hooks) conditional: bool,
 }
 
 fn raw_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
@@ -38,7 +45,11 @@ fn raw_prefix(bytes: &[u8]) -> Option<(usize, usize)> {
         .strip_prefix(b"r")
         .or_else(|| bytes.strip_prefix(b"br"))
         .or_else(|| bytes.strip_prefix(b"cr"))?;
-    let hashes = rest.iter().take_while(|&&byte| byte == b'#').count();
+    let hashes = rest
+        .iter()
+        .take(256)
+        .take_while(|&&byte| byte == b'#')
+        .count();
     (hashes <= 255 && rest.get(hashes) == Some(&b'"'))
         .then_some((bytes.len() - rest.len() + hashes + 1, hashes))
 }
@@ -116,21 +127,14 @@ pub(in crate::service_runtime::agent_hooks) fn lex_live<'a>(
                     remaining = &remaining[first.len_utf8()..];
                     continue;
                 }
-                let (kind, width) = if word_char(first) {
-                    let mut width = 0;
-                    for ch in scan.iter(remaining.chars()) {
-                        let ch = ch.ok()?;
-                        if !word_char(ch) {
-                            break;
-                        }
-                        width += ch.len_utf8();
-                    }
-                    (Kind::Word, width)
+                let (kind, width, prefix) = if word_char(first) {
+                    let (width, prefix) = word_width(remaining, scan.token().flag(), Some(scan))?;
+                    (Kind::Word, width, prefix)
                 } else {
-                    (Kind::Punct, punctuation_width(remaining.as_bytes()))
+                    (Kind::Punct, punctuation_width(remaining.as_bytes()), 0)
                 };
                 let (raw, rest) = remaining.split_at_checked(width)?;
-                push_token(&mut tokens, &mut nesting, kind, raw, line, raw)?;
+                push_token(&mut tokens, &mut nesting, kind, &raw[prefix..], line, raw)?;
                 remaining = rest;
             }
         } else {
@@ -165,6 +169,71 @@ fn word_char(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_' || !ch.is_ascii()
 }
 
+fn tick(cancel: &AtomicBool, scan: Option<&ScanBudget<'_>>) -> Option<()> {
+    if let Some(scan) = scan {
+        scan.charge_matches(1).ok()?;
+    }
+    (!cancel.load(Ordering::Relaxed)).then_some(())
+}
+
+fn word_width(
+    source: &str,
+    cancel: &AtomicBool,
+    scan: Option<&ScanBudget<'_>>,
+) -> Option<(usize, usize)> {
+    let prefix =
+        usize::from(source.strip_prefix("r#").is_some_and(|rest| {
+            rest.starts_with(|ch: char| word_char(ch) && !ch.is_ascii_digit())
+        })) * 2;
+    let mut width = prefix;
+    for ch in source.get(prefix..)?.chars() {
+        tick(cancel, scan)?;
+        if !word_char(ch) {
+            break;
+        }
+        width += ch.len_utf8();
+    }
+    Some((width, prefix))
+}
+
+/// Source byte ranges to mask for the structural Rust reader. With no possible
+/// cfg spelling there is no need to tokenize the source to prove an empty mask.
+pub(in crate::service_runtime::agent_hooks) fn rust_conditional_ranges(
+    source: &str,
+    scan: &ScanBudget<'_>,
+) -> Option<Vec<Range<usize>>> {
+    let mut possible = false;
+    let bytes = source.as_bytes();
+    // The structural reader charges these same source bytes as it consumes them.
+    for start in (0..bytes.len()).step_by(1024) {
+        scan.checkpoint().ok()?;
+        let end = (start + 1026).min(bytes.len());
+        if bytes[start..end].windows(3).any(|window| window == b"cfg") {
+            possible = true;
+            break;
+        }
+    }
+    if !possible {
+        return Some(Vec::new());
+    }
+    let cancel = scan.token().flag();
+    let tokens = lex_source(source, cancel, Some(scan))?;
+    let start = source.as_ptr().addr();
+    let mut result = Vec::new();
+    for item in scan.iter(liveness::ranges(&tokens, cancel, Some(scan))?) {
+        let range = item.ok()?;
+        let first = tokens[range.start].raw.as_ptr().addr().checked_sub(start)?;
+        let last = tokens[range.end - 1].raw;
+        let end = last
+            .as_ptr()
+            .addr()
+            .checked_sub(start)?
+            .checked_add(last.len())?;
+        result.push(first..end);
+    }
+    Some(result)
+}
+
 fn punctuation_width(bytes: &[u8]) -> usize {
     if [b"::", b"=>", b"==", b"!=", b"&&", b"||", b"->"]
         .iter()
@@ -190,7 +259,10 @@ pub(in crate::service_runtime::agent_hooks) fn lex_projected<'a>(
     let tokens = lex_with_budget(source.as_str(), budget)?;
     for item in budget.iter(&tokens) {
         let token = item.ok()?;
-        if matches!(token.kind, Kind::Word | Kind::Punct) && !source.is_structural(token.raw) {
+        if !token.conditional
+            && matches!(token.kind, Kind::Word | Kind::Punct)
+            && !source.is_structural(token.raw)
+        {
             return None;
         }
     }
@@ -206,6 +278,25 @@ pub(in crate::service_runtime::agent_hooks) fn lex_budgeted<'a>(
 }
 
 fn lex_checked<'a>(
+    source: &'a str,
+    cancel: &AtomicBool,
+    scan: Option<&ScanBudget<'_>>,
+) -> Option<Vec<Token<'a>>> {
+    let mut tokens = lex_source(source, cancel, scan)?;
+    for range in liveness::ranges(&tokens, cancel, scan)? {
+        for token in &mut tokens[range] {
+            tick(cancel, scan)?;
+            token.conditional = true;
+            token.kind = Kind::Opaque;
+            token.text = "";
+            token.opaque = true;
+            token.gapped = true;
+        }
+    }
+    Some(tokens)
+}
+
+fn lex_source<'a>(
     source: &'a str,
     cancel: &AtomicBool,
     scan: Option<&ScanBudget<'_>>,
@@ -323,11 +414,9 @@ fn lex_checked<'a>(
             i = end;
             (Kind::Opaque, "")
         } else if rest[0].is_ascii_alphanumeric() || rest[0] == b'_' || !rest[0].is_ascii() {
-            i += source[i..]
-                .char_indices()
-                .find_map(|(j, ch)| (!word_char(ch)).then_some(j))
-                .unwrap_or(rest.len());
-            (Kind::Word, &source[start..i])
+            let (width, prefix) = word_width(source.get(i..)?, cancel, scan)?;
+            i += width;
+            (Kind::Word, source.get(start + prefix..i)?)
         } else {
             i += punctuation_width(rest);
             (Kind::Punct, &source[start..i])
@@ -384,6 +473,7 @@ fn push_token<'a>(
         opaque,
         raw,
         gapped: false,
+        conditional: false,
     });
     Some(())
 }
@@ -565,10 +655,13 @@ impl<'a> Rust<'a, '_, '_> {
     }
 
     fn direct_var(&self, at: usize) -> Option<usize> {
+        if self.std_shadowed {
+            return None;
+        }
         if self.matches(at, &["::", "std", "::", "env", "::", "var", "("]) {
             return Some(at + 6);
         }
-        (!self.std_shadowed && self.matches(at, &["std", "::", "env", "::", "var", "("]))
+        self.matches(at, &["std", "::", "env", "::", "var", "("])
             .then_some(at + 5)
     }
 
@@ -912,26 +1005,11 @@ impl<'a> Rust<'a, '_, '_> {
 
 fn parsed<'a, 'b, 't>(text: &'a str, scan: &'b ScanBudget<'t>) -> Option<Rust<'a, 'b, 't>> {
     let tokens = lex_live(text, scan)?;
-    let mut rust = Rust {
+    Some(Rust {
         tokens,
         scan,
-        std_shadowed: false,
-    };
-    for item in scan.iter(0..rust.tokens.len()) {
-        let i = item.ok()?;
-        if rust.matches(i, &["#", "!", "[", "cfg"]) || rust.matches(i, &["#", "!", "[", "cfg_attr"])
-        {
-            return None;
-        }
-        if rust.is(i, "std")
-            && i > 0
-            && (matches!(rust.word(i - 1), Some("mod" | "as"))
-                || rust.is(i - 1, "::") && rust.is(i + 1, ";"))
-        {
-            rust.std_shadowed = true;
-        }
-    }
-    Some(rust)
+        std_shadowed: name_shadowed(text, "std", scan)?,
+    })
 }
 
 pub(super) fn selectors(text: &str, scan: &ScanBudget<'_>) -> Option<Vec<Selector>> {
