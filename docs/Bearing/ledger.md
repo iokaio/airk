@@ -2427,3 +2427,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   | measurer | `tylerje/bearing-delivery-diag` | `a36283a7` | replay harness and delivery fix `81d2e2e1`; private decline-code receipts |
 
   Only the Fable analysis seat stays active. It is expanding `docs/Bearing/analysis/bearing-activation-analysis.md` with a simpler Bearing design: fewer rules, event-first producers, one switch with producer toggles, an implementation plan, how success would be shown, and open questions.
+- **Planned review** (user, 1 December 2026): when the Fable analysis expansion is ready, a fresh Codex seat on **GPT-6.2 Astra** (`gpt-6.2-astra`, packet `astra-review-1.md`) reviews it independently and suggests improvements. It checks evidence and numbers, the diagnosis, the simpler design, the proposed cases, the implementation plan, the evaluation design and clarity. Output: `docs/Bearing/analysis/bearing-activation-analysis-review.md`.
