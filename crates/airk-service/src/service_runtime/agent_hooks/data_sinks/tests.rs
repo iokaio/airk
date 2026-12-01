@@ -131,13 +131,25 @@ fn review_with(
     limits: ScanLimits,
     bytes: usize,
 ) -> Option<String> {
+    review_source(root, field, (TYPES, read.0, read.1), uses, limits, bytes)
+}
+
+fn review_source(
+    root: &Path,
+    field: &Field,
+    read: (&str, u32, u32),
+    uses: &Uses,
+    limits: ScanLimits,
+    bytes: usize,
+) -> Option<String> {
     let cancel = AtomicBool::new(false);
     let first = ScanBudget::new(StopToken::new(&cancel, None), limits);
-    let text = std::fs::read_to_string(root.join(TYPES)).unwrap();
+    let (path, first_line, last_line) = read;
+    let text = std::fs::read_to_string(root.join(path)).unwrap();
     let declaration = prepare(
         root,
         field,
-        &[observed(TYPES, &text, read.0, read.1)],
+        &[observed(path, &text, first_line, last_line)],
         &first,
     )?;
     let budget = ScanBudget::new(StopToken::new(&cancel, None), first.remaining());
@@ -688,4 +700,122 @@ fn data_sinks_module_has_no_evaluation_repository_literals() {
             assert!(!source.contains(name), "{name}");
         }
     }
+}
+
+const SWEEP_CAPTURE: &str = r##"use crate::types::UploadRequest;
+
+pub async fn capture_request(state: &State, req: &UploadRequest, cap: usize) {
+    let content = req.payload_base64.clone();
+    let request = if content.len() <= cap {
+        json!({ "payload_base64": content })
+    } else {
+        json!({ "sha256": request_hash(&content), "bytes_len": content.len() })
+    };
+    let result = sqlx::query(
+        "INSERT INTO audit_log
+           (tenant_id, uid, request, response)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(&state.tenant)
+    .bind(&request)
+    .execute(&state.pool).await;
+    drop(result);
+}
+"##;
+
+fn sweep_capture(capture: &str) -> Option<String> {
+    let root = tempfile::tempdir().unwrap();
+    let path = "src/capture.rs";
+    let types = "src/types.rs";
+    put(root.path(), "Cargo.toml", "[package]\nname = \"sample\"\nversion = \"0.1.0\"\n");
+    put(root.path(), "src/lib.rs", "mod types;\nmod capture;\n");
+    put(root.path(), types, &TYPES_TEXT.replace("body_base64", "payload_base64"));
+    put(root.path(), path, capture);
+    let lines: Vec<_> = capture.lines().collect();
+    let first = lines.iter().position(|line| line.contains("fn capture_request")).unwrap() as u32 + 1;
+    let rows: Vec<_> = lines.iter().enumerate()
+        .filter(|(_, line)| line.contains("payload_base64"))
+        .map(|(i, _)| (path, i as u32 + 1, "capture_request", first, lines.len() as u32))
+        .collect();
+    let request = field(r##"Review whether `UploadRequest.payload_base64` is redacted before it is stored in the audit table."##);
+    let cancel = AtomicBool::new(false);
+    let budget = ScanBudget::new(StopToken::new(&cancel, None), limits());
+    let uses = uses_of(
+        &serde_json::from_value(reply("payload_base64", &rows)).unwrap(),
+        "payload_base64",
+        &budget,
+    ).unwrap();
+    review_source(root.path(), &request, (types, 1, 10), &uses, limits(), 4096)
+}
+
+#[test]
+fn sweep_cfg_dead_sink_is_silent() {
+    assert!(sweep_capture(SWEEP_CAPTURE).unwrap().contains("SQL INSERT into audit_log"));
+    let inactive = SWEEP_CAPTURE
+        .replace("    let result", "    #[cfg(any())]\n    let result")
+        .replace("    drop(result)", "    #[cfg(any())]\n    drop(result)");
+    assert!(sweep_capture(&inactive).is_none());
+
+    let gated = SWEEP_CAPTURE
+        .replace("    let result", "    if cfg!(any()) {\n    let result")
+        .replace("    drop(result);", "    drop(result);\n    }");
+    assert!(sweep_capture(&gated).is_none());
+}
+
+#[test]
+fn sweep_destructure_receiver_is_silent() {
+    let rebound = SWEEP_CAPTURE
+        .replace("use crate::types::UploadRequest;", "use crate::types::{Other, UploadRequest};")
+        .replace(
+            "req: &UploadRequest, cap: usize) {",
+            "req: &UploadRequest, other: &Other, cap: usize) {\n    let (req,) = (other,);",
+        );
+    assert!(sweep_capture(&rebound).is_none());
+}
+
+#[test]
+fn sweep_refuses_raw_receiver_and_shadowed_sink_names() {
+    for body in [
+        "    let r#req: &Other = other;\n",
+        "    use other_crate as sqlx;\n",
+        "    mod r#sqlx {}\n",
+        "    use alternate::*;\n",
+    ] {
+        let source = SWEEP_CAPTURE
+            .replace("use crate::types::UploadRequest;", "use crate::types::{Other, UploadRequest};")
+            .replace(
+                "req: &UploadRequest, cap: usize) {\n",
+                &format!("req: &UploadRequest, other: &Other, cap: usize) {{\n{body}"),
+            );
+        assert!(sweep_capture(&source).is_none(), "{source}");
+    }
+    let generic = SWEEP_CAPTURE.replace("fn capture_request(", "fn capture_request<UploadRequest>(");
+    assert!(sweep_capture(&generic).is_none());
+}
+
+#[test]
+fn sweep_qualified_cfg_sink_is_silent() {
+    let cfg = "#[core::prelude::v1::cfg(any())]";
+    let source = SWEEP_CAPTURE
+        .replace("    let result", &format!("    {cfg}\n    let result"))
+        .replace("    drop(result)", &format!("    {cfg}\n    drop(result)"));
+    assert!(sweep_capture(&source).is_none());
+}
+
+#[test]
+fn sweep_second_closure_parameter_shadows_the_sink_receiver() {
+    let source = r##"use crate::types::{Other, UploadRequest};
+
+pub fn capture_request(_state: &State, _req_in: &UploadRequest, req: &UploadRequest, other: &Other) {
+    let f = |_: (), req: &Other| {
+        let content = req.payload_base64.clone();
+        let _ = serde_json::to_string(&content);
+    };
+    f((), other);
+    let _ = req;
+}
+"##;
+    let live = source.replace("|_: (), req: &Other|", "|_: (), _other: &Other|");
+    assert!(sweep_capture(&live).unwrap().contains("On this path: raw."));
+    assert!(sweep_capture(source).is_none());
 }

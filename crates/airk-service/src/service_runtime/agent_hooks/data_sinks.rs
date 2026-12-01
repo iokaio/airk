@@ -2,9 +2,9 @@
 //! Bearing N5 (decision A37). After an explicit data-handling review that names one Rust struct
 //! field, and a completed read of the file that declares it, follow the index's uses of the field
 //! into at most six reading functions. A reader counts only with typed evidence whose full type path
-//! resolves to the declaring struct: a parameter, `self` inside `impl` of that struct, or a
-//! `Type { field }` pattern. A type that ends in the struct's name but does not resolve to it, or a
-//! receiver the body rebinds, refuses the whole fact. In each reader, a sink from a closed set (an
+//! resolves to the declaring struct: a parameter or `self` in its `impl`. A pattern can locate
+//! a field occurrence but does not supply a carried value. An unresolved type or a rebound
+//! receiver refuses the whole fact. In each reader, a sink from a closed set (an
 //! executed `query(...)` whose SQL statement starts with `INSERT INTO` or `UPDATE .. SET` with the
 //! value in a `.bind(...)`, `serde_json::to_*`, a log macro, `fs::write` or `.write_all`) is reached
 //! when one of its arguments carries the field, either directly or through the single write of a
@@ -403,6 +403,7 @@ const LOG_MACROS: [&str; 10] = [
 /// The token reader over one file.
 struct Rust<'t, 'a> {
     tokens: &'t [Token<'a>],
+    source: &'a str,
     budget: &'t ScanBudget<'t>,
 }
 
@@ -475,6 +476,22 @@ impl<'a> Rust<'_, 'a> {
             }
         }
         Ok(None)
+    }
+
+    /// A name inside a grouped assignment or binding pattern has uncertain provenance.
+    fn grouped_binding(&self, at: usize, body: usize) -> Result<bool, Stop> {
+        let mut parent = self.tokens[at].parent;
+        while let Some(group) = parent.filter(|&group| group > body) {
+            self.budget.charge_matches(1)?;
+            let after = self.next(group);
+            if matches!(self.text(after), "=" | "=>" | ":" | "in" | "if")
+                || matches!(self.word(group.saturating_sub(1)), Some("let" | "for"))
+            {
+                return Ok(true);
+            }
+            parent = self.tokens[group].parent;
+        }
+        Ok(false)
     }
 
     /// One use tree from `at` to `end` under `prefix`.
@@ -814,7 +831,6 @@ struct Reader<'w> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Write {
     Unwritten,
-    Pattern,
     Value(usize, usize),
     Ambiguous,
 }
@@ -864,11 +880,12 @@ impl Walk<'_, '_, '_> {
             if rust.word(j) != Some(name) || rust.before(j, ".") {
                 continue;
             }
-            if self.reader.patterns.get(name) == Some(&j) {
-                if write.replace((j, Write::Pattern)).is_some() {
-                    return Ok(Write::Ambiguous);
-                }
-                continue;
+            if self.reader.patterns.get(name) == Some(&j)
+                || rust.grouped_binding(j, self.reader.body.0)?
+            {
+                // Refuse this source without discarding an independent typed
+                // read passed to the same sink.
+                return Ok(Write::Unwritten);
             }
             let let_binding = rust.word(j.wrapping_sub(1)) == Some("let") || {
                 rust.word(j.wrapping_sub(1)) == Some("mut")
@@ -894,7 +911,6 @@ impl Walk<'_, '_, '_> {
         }
         Ok(match write {
             None => Write::Unwritten,
-            Some((_, Write::Pattern)) => Write::Pattern,
             Some((j, write)) if rust.inside(at, rust.tokens[j].parent)? => write,
             _ => Write::Ambiguous,
         })
@@ -929,8 +945,6 @@ impl Walk<'_, '_, '_> {
         }
         let (start, end) = match self.single_write(name, i)? {
             Write::Unwritten => return Ok(Carry::No),
-            // A `Type { field: local }` pattern binds the raw field.
-            Write::Pattern => return Ok(Carry::Raw),
             Write::Ambiguous => return Ok(Carry::Unknown),
             Write::Value(start, end) => (start, end),
         };
@@ -1073,10 +1087,13 @@ fn sink(rust: &Rust<'_, '_>, i: usize, field: &str) -> Result<Option<Shape>, ()>
     let Some(word) = rust.word(i) else {
         return Ok(None);
     };
-    // `[sqlx::]query[_as|_scalar]("INSERT ...")` with the value in a `.bind(...)`, executed.
+    // A query on the SQLx root, with the value in a `.bind(...)`, executed.
     if matches!(word, "query" | "query_as" | "query_scalar")
         && rust.punct(i + 1, "(")
-        && !rust.before(i, ".")
+        && rust.before(i, "::")
+        && i >= 2
+        && rust.word(i - 2) == Some("sqlx")
+        && !rust.before(i - 2, "::")
         && (rust.close(i + 1) == i + 3 || rust.close(i + 1) == i + 4 && rust.punct(i + 3, ","))
         && let Some(literal) = rust.tokens.get(i + 2)
         && matches!(literal.kind, Kind::Literal | Kind::Opaque)
@@ -1115,10 +1132,16 @@ fn sink(rust: &Rust<'_, '_>, i: usize, field: &str) -> Result<Option<Shape>, ()>
         && rust.punct(i + 3, "(")
     {
         let args = vec![(i + 3, rust.close(i + 3))];
-        if word == "serde_json" && callee.starts_with("to_") && name_ok(callee) {
+        if word == "serde_json" && !rust.before(i, "::") && callee.starts_with("to_") && name_ok(callee) {
             return Ok(Some((SinkKind::Serialize(callee.to_owned()), args)));
         }
-        if word == "fs" && callee == "write" {
+        if word == "fs"
+            && callee == "write"
+            && i >= 2
+            && rust.before(i, "::")
+            && rust.word(i - 2) == Some("std")
+            && !rust.before(i - 2, "::")
+        {
             return Ok(Some((SinkKind::FsWrite("fs::write"), args)));
         }
     }
@@ -1132,6 +1155,9 @@ fn sink(rust: &Rust<'_, '_>, i: usize, field: &str) -> Result<Option<Shape>, ()>
         let module = (i >= 2 && rust.punct(i - 1, "::"))
             .then(|| rust.word(i - 2))
             .flatten();
+        if module.is_some() && rust.before(i - 2, "::") {
+            return Ok(None);
+        }
         let label = match (module, *name) {
             (None, name) => name,
             (Some("tracing"), name) => match name {
@@ -1182,6 +1208,14 @@ fn reader_of<'a>(
     let Some((fn_token, params, body)) = body else {
         return Ok(None);
     };
+    // A generic parameter can bind the same spelling as the imported struct.
+    if rust
+        .find_index(fn_token + 2..params, |i| rust.word(i) == Some(declaration.ty.as_str()))
+        .map_err(|_| ())?
+        .is_some()
+    {
+        return Err(());
+    }
     let mut receivers = rust.typed_parameters(params, scope, declaration)?;
     let self_param = rust.word(params + 1) == Some("self")
         || rust.punct(params + 1, "&")
@@ -1196,6 +1230,24 @@ fn reader_of<'a>(
             Bind::No => {}
         }
     }
+    // The outer signature proves these receivers. Check closure parameters
+    // inside the body without treating that signature as another binding.
+    if !receivers.is_empty()
+        && rust
+            .find_index(body.0 + 1..body.1, |i| rust.punct(i, "|"))
+            .map_err(|_| ())?
+            .is_some()
+    {
+        let start = super::text::span_range(rust.source, rust.tokens[body.0].raw).ok_or(())?.end;
+        let end = super::text::span_range(rust.source, rust.tokens[body.1].raw).ok_or(())?.start;
+        for name in rust.budget.iter(&receivers) {
+            if syntax::name_shadowed(&rust.source[start..end], name.map_err(|_| ())?, rust.budget)
+                .ok_or(())?
+            {
+                return Err(());
+            }
+        }
+    }
     // A receiver the body rebinds cannot be followed.
     for item in rust.budget.iter(body.0 + 1..body.1) {
         let i = item.map_err(|_| ())?;
@@ -1206,7 +1258,8 @@ fn reader_of<'a>(
                 || rust.before(i, "|")
                 || rust.punct(i + 1, "@")
                 || rust.punct(i + 1, "=>")
-                || rust.punct(i + 1, "="))
+                || rust.punct(i + 1, "=")
+                || rust.grouped_binding(i, body.0).map_err(|_| ())?)
         {
             return Err(());
         }
@@ -1288,20 +1341,22 @@ fn trace(
                 }
             }
             let source = code_projection(&text, TextFormat::Rust, budget)?;
-            contents.insert(path.to_owned(), source);
+            contents.insert(path.to_owned(), (text, source));
         }
     }
     let mut lexed = BTreeMap::new();
     for item in budget.iter(&contents) {
-        let (path, source) = item.ok()?;
+        let (path, (_, source)) = item.ok()?;
         let tokens = syntax::lex_projected(source, budget)?;
         lexed.insert(path.as_str(), tokens);
     }
     let mut result = Trace::default();
+    let mut shadowed = BTreeMap::new();
     for entry in budget.iter(&uses.functions) {
         let function = entry.ok()?;
         let tokens = lexed.get(function.path.as_str())?;
-        let rust = Rust { tokens, budget };
+        let (source, projection) = contents.get(&function.path)?;
+        let rust = Rust { tokens, source: projection.as_str(), budget };
         // The lexical index also returns matching string keys. Check that they are
         // still present, without treating them as typed field reads.
         let mut current = BTreeSet::new();
@@ -1347,6 +1402,26 @@ fn trace(
                 continue;
             };
             budget.charge_matches(1).ok()?;
+            let name = match &kind {
+                SinkKind::SqlInsert { .. } | SinkKind::SqlUpdate { .. } => Some("sqlx"),
+                SinkKind::Serialize(_) => Some("serde_json"),
+                SinkKind::FsWrite(_) => Some("std"),
+                SinkKind::Log(label) => Some(label.split_once("::").map_or(*label, |(root, _)| root)),
+                SinkKind::WriteAll => None,
+            };
+            if let Some(name) = name {
+                let key = (function.path.as_str(), name);
+                let hidden = if let Some(hidden) = shadowed.get(&key) {
+                    *hidden
+                } else {
+                    let hidden = syntax::name_shadowed(source, name, budget)?;
+                    shadowed.insert(key, hidden);
+                    hidden
+                };
+                if hidden {
+                    return None;
+                }
+            }
             let whole = matches!(kind, SinkKind::Serialize(_))
                 && ranges.len() == 1
                 && whole_argument(&rust, ranges[0], &reader.receivers);

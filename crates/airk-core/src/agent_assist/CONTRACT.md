@@ -1963,8 +1963,10 @@ no dropped results, no changed files, totals equal to the results, every use
 live, at most 8 files and at most 6 reading functions. The finder discloses a
 list cut for size or an incomplete index page as `limit_reached: size` even
 before its deadline. Every indexed use line must still contain the live identifier or an exact string
-key, or the list is stale. A string key is not a typed field read. Structural
-tokens must be in a live Rust span. One work and byte budget spans the whole resolution: the reader
+key, or the list is stale. A string key is not a typed field read. The shared
+Rust reader excludes items affected by conditional compilation. Raw identifiers
+use their canonical spelling for binding checks. One work and byte budget spans
+the whole resolution: the reader
 stage continues what the declaration stage left, and backward scans charge
 every token they visit.
 
@@ -1976,20 +1978,22 @@ through `crate::`, a single `use` import of the name or an external crate
 prefix, and a bare name declared in the same module resolves there. A path
 that ends in the struct's name but resolves elsewhere or not at all (a glob
 import, `self::`, `super::`, two imports) refuses the whole fact, as does a
-receiver that the body rebinds. Readers are a parameter, `self` in `impl` of
-the struct, or a `Type { field }` `let` or match pattern. Reader files are
+receiver that the body rebinds. Carried evidence starts at a typed parameter or
+`self` in an `impl` of the struct. A pattern can locate a field occurrence.
+Values from destructuring supply no provenance. Reader files are
 opened through the rooted evidence reader and every cited file is reverified
 immediately before admission.
 
 A sink from the closed set is reached when one of its argument ranges carries
 the field, directly or through the single write of a local:
-- an executed `query`, `query_as` or `query_scalar` chain (`execute` or a
-  `fetch` method, then `.await`) whose statement literal starts with
+- an executed `sqlx::query`, `sqlx::query_as` or `sqlx::query_scalar` chain
+  (`execute` or a `fetch` method, then `.await`) whose statement literal starts with
   `INSERT INTO t (cols)` or `UPDATE t SET col =`, with the value in a `.bind`;
 - `serde_json::to_*`;
 - a `tracing::`, `log::` or bare log macro, `println!` or `eprintln!`;
-- `fs::write` or `.write_all`.
+- `std::fs::write` or `.write_all`.
 
+A possible binding of a sink root or a bare logging macro refuses the fact.
 Write keywords elsewhere in an SQL literal, a bound write that is not executed
 in its chain, unreadable columns or table, and a sink shape inside an
 unexpanded macro refuse the fact. Several writes of a local, a write in a block
