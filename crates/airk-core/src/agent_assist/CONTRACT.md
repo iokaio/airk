@@ -3372,6 +3372,10 @@ marker suppresses recognition. Path selectors come from the operands of direct
 requests such as a review or a read. Cases choose intent and operand kinds
 through the shared projection and apply their own evidence requirements.
 
+Path recognition includes a fixed list of conventional filenames, including
+names without extensions. The evaluation-literal ratchet tracks conventional
+names shared with the replay book by source file and exact occurrence count.
+
 The CLI hook adapter projects tool replies into Core's neutral observations.
 The service keeps a bounded, in-memory sample of session evidence candidates
 scoped to the actor and working root. Claude Code Read, numbered Grep and

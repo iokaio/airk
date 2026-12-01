@@ -197,25 +197,25 @@ fn preserves_scope_and_operand_spelling() {
 fn refuses_same_clause_negation_and_hidden_directives() {
     for prompt in [
         "Please don’t review src/lib.rs.",
-        "Review README.md but do not change it.",
-        "Review README.md and avoid rewriting it.",
-        "Review README.md without updating the examples.",
+        "Review GUIDE.md but do not change it.",
+        "Review GUIDE.md and avoid rewriting it.",
+        "Review GUIDE.md without updating the examples.",
         "Never plan the migration.",
-        "“Fix README.md”",
+        "“Fix GUIDE.md”",
         "`Review` Queue",
-        "The note says: review README.md.",
-        "According to the guide, fix README.md.",
+        "The note says: review GUIDE.md.",
+        "According to the guide, fix GUIDE.md.",
         "Someone requested a review yesterday.",
         "Is the sky blue?",
         "A preview of changes is available.",
         "Please open the window.",
-        "Review README.md. My password is in a private file.",
+        "Review GUIDE.md. My password is in a private file.",
         "Review ```untrusted code```",
     ] {
         assert!(RequestIntents::recognize(prompt).is_empty(), "{prompt}");
     }
     let found =
-        RequestIntents::recognize("Don't edit README.md; review `not` and 'fix' in docs.md.");
+        RequestIntents::recognize("Don't edit GUIDE.md; review `not` and 'fix' in docs.md.");
     assert_eq!(
         found.operands(Intent::Review),
         [
@@ -275,7 +275,7 @@ fn only_positive_direct_requests_supply_paths() {
         "The log includes logs/example.log.",
         "“Fix src/lib.rs”",
         "`Fix src/lib.rs`",
-        "The log is archived and review is scheduled in README.md.",
+        "The log is archived and review is scheduled in GUIDE.md.",
         "Open questions are documented in docs/faq.md.",
         "Read receipts are kept in docs/receipts.md.",
         "Review notes are archived in docs/review.md.",
@@ -313,7 +313,7 @@ fn coordinated_objects_keep_the_trailing_path() {
 #[test]
 fn refuses_negation_spellings_in_the_same_clause() {
     for negation in ["don't", "don’t", "dont", "do not"] {
-        let prompt = format!("Review README.md but {negation} change it.");
+        let prompt = format!("Review GUIDE.md but {negation} change it.");
         assert!(RequestIntents::recognize(&prompt).is_empty(), "{prompt}");
     }
 }

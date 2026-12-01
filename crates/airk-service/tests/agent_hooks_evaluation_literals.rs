@@ -9,9 +9,12 @@ use std::path::{Path, PathBuf};
 
 const BOOK: &str = include_str!("../../airk-cli/tests/bearing/cases.toml");
 
-// Worktree-relative file | ASCII-lowercased replay literal | occurrence count at 63daccb2.
+// Worktree-relative file | ASCII-lowercased replay literal | occurrence count.
+// Initial inventory at 63daccb2. The intent recognizer's CONVENTIONAL_FILE_NAMES
+// includes Dockerfile because it is a standard filename without an extension.
 const KNOWN: &str = r#"crates/airk-core/src/agent_assist/prompt.rs|9948345d1d148525f644bc4b8bc5e6da9cf73ca0|1
 crates/airk-core/src/agent_assist/prompt.rs|munarium|1
+crates/airk-core/src/agent_assist/prompt/intent.rs|dockerfile|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|askthefiles|1
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|munarium|2
 crates/airk-service/src/service_runtime/agent_hooks/claims/tests.rs|server/cargo.toml|1

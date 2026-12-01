@@ -15,6 +15,15 @@ use std::collections::BTreeMap;
 
 const MAX_OPERANDS: usize = 16;
 const MAX_OPERAND_BYTES: usize = 256;
+const CONVENTIONAL_FILE_NAMES: &[&str] = &[
+    "Dockerfile",
+    "Makefile",
+    "CODEOWNERS",
+    "LICENSE",
+    "README",
+    ".gitignore",
+    ".editorconfig",
+];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -556,16 +565,7 @@ fn path(value: &str) -> bool {
     }
     let name = relative.rsplit(['/', '\\']).next().unwrap_or("");
     relative.contains(['/', '\\'])
-        || matches!(
-            name,
-            "Dockerfile"
-                | "Makefile"
-                | "CODEOWNERS"
-                | "LICENSE"
-                | "README"
-                | ".gitignore"
-                | ".editorconfig"
-        )
+        || CONVENTIONAL_FILE_NAMES.contains(&name)
         || (!relative.contains(' ')
             && name.rsplit_once('.').is_some_and(|(_, ext)| {
                 [
