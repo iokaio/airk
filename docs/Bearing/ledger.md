@@ -2408,3 +2408,22 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   - the hook budget becomes the binding limit once activation works;
   - a natural-task study would need about 430 pairs to detect a realistic effect.
   It proposes 12 event-triggered cases (P1 to P12). It recommends: finish the probe fix and the per-case funnel trace; count opportunities for P1 to P12 on retained transcripts (free); decide; build event-triggered slices; test on targeted tasks with exposure gates. It recommends **stopping** prompt-phrase repairs and the 6D rebuilds of interpretive cases, and **not** rerunning the 1 December task set as a paid study. Note: its budget figure predates the user's increase to USD 400.
+- **Agents shut down** (user, 1 December 2026: stop paid work; finish the widening agents; reason with the Fable agent about a simpler Bearing). No paid work was running, and **spend stays at USD 32.66**. Every widening, fix, review and measurement seat is stopped and its terminal released, with transcripts archived. Seats holding uncommitted changes saved them first as signed local WIP commits; no build processes remain. Work is preserved on local branches, none merged to feat/bearing:
+
+  | Seat | Branch | Commit | State |
+  |---|---|---|---|
+  | widen-1 | `tylerje/bearing-widen-1` | `9bd6a35d` | commandReceipts approved; 3 cases with changes requested |
+  | widen-2 | `tylerje/bearing-widen-2` | `4fa1d471` | 4 cases, changes requested |
+  | widen-3 | `tylerje/bearing-widen-3` | `79ab6ed4` | 4 review fixes, unverified |
+  | widen-4 | `tylerje/bearing-widen-4` | `382293e8` | 3 cases, changes requested |
+  | widen-5 | `tylerje/bearing-widen-5` | `8795339a` | WIP |
+  | widen-6 | `tylerje/bearing-widen-6` | `f708811e` | 4 cases |
+  | shared | `tylerje/bearing-widen-shared` | `3fc16491` | probe-fix WIP, unvalidated, on top of the reviewed shared stack ending `2ac27da7` |
+  | fix-1 | `tylerje/bearing-fix-1` | `d45447e6` | C5, C8, C7 WIP |
+  | fix-2 | `tylerje/bearing-fix-2` | `a225c9cd` | N5, N6, N8 WIP |
+  | fix-3 | `tylerje/bearing-fix-3` | `735ba76d` | N11, N12, N13 WIP |
+  | fix-4 | `tylerje/bearing-fix-4` | `0b016a2a` | N20, N27, N32 WIP |
+  | fix-5 | `tylerje/bearing-fix-5` | `190a827d` | N33, N40, N41 WIP |
+  | measurer | `tylerje/bearing-delivery-diag` | `a36283a7` | replay harness and delivery fix `81d2e2e1`; private decline-code receipts |
+
+  Only the Fable analysis seat stays active. It is expanding `docs/Bearing/analysis/bearing-activation-analysis.md` with a simpler Bearing design: fewer rules, event-first producers, one switch with producer toggles, an implementation plan, how success would be shown, and open questions.
