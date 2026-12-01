@@ -579,6 +579,7 @@ struct Read<'a> {
 }
 
 struct Rust<'a, 'b, 't> {
+    source: &'a str,
     tokens: Vec<Token<'a>>,
     scan: &'b ScanBudget<'t>,
     std_shadowed: bool,
@@ -899,7 +900,9 @@ impl<'a> Rust<'a, '_, '_> {
         let open = match name {
             "Err" if !self.err_shadowed && self.is(start + 1, "(") => start + 1,
             "bail" | "panic" | "unreachable"
-                if self.is(start + 1, "!") && self.is(start + 2, "(") =>
+                if self.is(start + 1, "!")
+                    && self.is(start + 2, "(")
+                    && !name_shadowed(self.source, name, self.scan)? =>
             {
                 start + 2
             }
@@ -1027,6 +1030,7 @@ impl<'a> Rust<'a, '_, '_> {
 fn parsed<'a, 'b, 't>(text: &'a str, scan: &'b ScanBudget<'t>) -> Option<Rust<'a, 'b, 't>> {
     let tokens = lex_live(text, scan)?;
     Some(Rust {
+        source: text,
         tokens,
         scan,
         std_shadowed: name_shadowed(text, "std", scan)?,

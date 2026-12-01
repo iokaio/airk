@@ -321,7 +321,8 @@ pub(in crate::service_runtime::agent_hooks) fn name_shadowed(
                 || at(&tokens, i + 1, ">")
                 || at(&tokens, i + 1, "=")
                 || at(&tokens, i + 1, ","));
-        if declares_name || import_leaf || import_self || parameter {
+        let declares_macro = i >= 2 && at(&tokens, i - 1, "!") && at(&tokens, i - 2, "macro_rules");
+        if declares_name || declares_macro || import_leaf || import_self || parameter {
             return Some(true);
         }
     }
@@ -521,6 +522,52 @@ mod tests {
                 .unwrap()
                 .iter()
                 .any(|token| token.text == "visible")
+        );
+    }
+
+    #[test]
+    fn local_macro_rules_declarations_shadow_macros() {
+        let flag = AtomicBool::new(false);
+        let source =
+            "macro_rules! panic { () => {} } fn f() { macro_rules! r#assert_eq { () => {} } }";
+        for name in ["panic", "assert_eq"] {
+            assert_eq!(name_shadowed(source, name, &budget(&flag)), Some(true));
+        }
+        let ordinary = "fn f() { panic!(\"macro_rules! panic {{}}\"); assert_eq!(left, right); }";
+        assert_eq!(
+            name_shadowed(ordinary, "panic", &budget(&flag)),
+            Some(false)
+        );
+        assert_eq!(
+            name_shadowed(ordinary, "assert_eq", &budget(&flag)),
+            Some(false)
+        );
+    }
+
+    #[test]
+    fn use_import_shadows_a_macro_name() {
+        let flag = AtomicBool::new(false);
+        for source in [
+            "use crate::hooks::println;",
+            "use crate::hooks::{io::{r#println}};",
+        ] {
+            assert_eq!(name_shadowed(source, "println", &budget(&flag)), Some(true));
+        }
+    }
+
+    #[test]
+    fn pub_use_import_shadows_a_macro_name() {
+        let flag = AtomicBool::new(false);
+        for source in [
+            "pub use crate::hooks::panic;",
+            "pub use crate::hooks::{silent as r#panic};",
+        ] {
+            assert_eq!(name_shadowed(source, "panic", &budget(&flag)), Some(true));
+        }
+        let renamed_away = "pub use crate::hooks::{panic as silent}; fn f() { panic!(); }";
+        assert_eq!(
+            name_shadowed(renamed_away, "panic", &budget(&flag)),
+            Some(false)
         );
     }
 

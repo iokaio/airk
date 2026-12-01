@@ -424,6 +424,7 @@ fn calls(masked: &str, budget: &ScanBudget<'_>) -> Option<Vec<(String, Option<St
 // The expectation.
 
 struct Assertion {
+    rust_macro: Option<&'static str>,
     actual: String,
     expected: String,
     /// The line index where the whole assertion ends.
@@ -484,7 +485,7 @@ fn assertion_at(lines: &[&str], index: usize, literals: &[String], budget: &Scan
         split_comparison(condition, budget)?
     };
     let last = index + text[..consumed].matches('\n').count();
-    Some(Assertion { actual, expected, last })
+    Some(Assertion { rust_macro: name.strip_suffix("!("), actual, expected, last })
 }
 
 fn bare_name(operand: &str) -> bool {
@@ -700,7 +701,8 @@ fn locate_in(
     if numbers.len() > MAX_SPAN_LINES {
         return None;
     }
-    let masked = lex(&text, source_format(doc)?, budget)?;
+    let format = source_format(doc)?;
+    let masked = lex(&text, format, budget)?;
     let located = {
         let lines = budget.iter(masked.text.split('\n')).collect::<Result<Vec<_>, _>>().ok()?;
         let mut chosen = None;
@@ -728,6 +730,12 @@ fn locate_in(
             else {
                 continue;
             };
+            if matches!(format, TextFormat::Rust)
+                && let Some(name) = assertion.rust_macro
+                && super::behavior::syntax::name_shadowed(&text, name, budget)?
+            {
+                return None;
+            }
             chosen = Some(Located { path: doc.to_owned(), line: number, call, qualifier, rows, other_call });
             break;
         }

@@ -695,6 +695,42 @@ fn behavior_cannot_claim_an_error_when_a_match_arm_binds_err() {
 }
 
 #[test]
+fn behavior_requires_an_unshadowed_error_macro() {
+    let tree = tempfile::tempdir().unwrap();
+    let request = scope("What happens with DISPLAY_MODE=wide?");
+    let source = r#"fn display() -> Result<Display, Error> {
+    match std::env::var("DISPLAY_MODE").as_deref().unwrap_or("compact") {
+        "compact" => Ok(Display::Compact),
+        "wide" => Ok(Display::Expanded),
+        other => panic!("{}", other),
+    }
+}
+"#;
+    for binding in [
+        "macro_rules! panic { ($($t:tt)*) => { Ok(Display::Compact) }; }",
+        "use crate::modes::panic;",
+        "pub use crate::modes::{quiet as panic};",
+    ] {
+        let shadowed = format!("{binding}\n{source}");
+        assert!(
+            explain(
+                tree.path(),
+                &shadowed,
+                &request,
+                (2, 8),
+                IndexEvidence::empty(),
+                &ReadLines::new(),
+            )
+            .is_none(),
+            "{binding}"
+        );
+    }
+    let fact = explain(tree.path(), source, &request, (1, 7), IndexEvidence::empty(), &ReadLines::new())
+        .unwrap();
+    assert!(fact.contains("Unknown value => error at src/modes.rs:5."));
+}
+
+#[test]
 fn behavior_nominated_definition_must_be_current_unique_and_guarded() {
     let tree = tempfile::tempdir().unwrap();
     let request = scope("How does the display work with the expanded profile?");

@@ -215,6 +215,34 @@ fn only_equality_assertions_with_a_whole_span_in_view_are_expectations() {
 }
 
 #[test]
+fn a_shadowed_assertion_macro_cannot_supply_an_expectation() {
+    let source = r#"use crate::hint;
+const TABLE: [(&str, Option<(bool, &str)>); 1] = [
+    ("busy", Some((true, "wait_more"))),
+];
+
+#[test]
+fn every_slug_is_classified() {
+    for (slug, expected) in TABLE.iter() {
+        assert_eq!(hint(slug), *expected, "{slug}");
+    }
+}
+"#;
+    for binding in [
+        "macro_rules! assert_eq { ($($t:tt)*) => {}; }",
+        "use crate::shim::assert_eq;",
+        "pub use crate::shim::{quiet as assert_eq};",
+    ] {
+        let shadowed = source.replacen("use crate::hint;\n", &format!("use crate::hint;\n{binding}\n\n"), 1);
+        let tree = worktree(&shadowed);
+        assert!(locate_text(tree.path(), &shadowed, 1, 13).is_none(), "{binding}");
+    }
+    let tree = worktree(source);
+    let located = locate_text(tree.path(), source, 1, 11).unwrap();
+    assert_eq!(located.rows[0].value, "wait_more");
+}
+
+#[test]
 fn a_commented_or_negated_assertion_in_a_table_loop_delivers_nothing() {
     for body in [
         "// assert_eq!(hint(slug), *expected);",
