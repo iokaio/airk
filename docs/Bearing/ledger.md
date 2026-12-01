@@ -2350,3 +2350,18 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
 - **Coordinator error, recorded:** the release study was run and reported without confirming that Bearing reached the actor. The runner's preflight and status checks verified the settings digest but not delivery, and the coordinator summarized grades as a Bearing effect before reading the exposure counts, which were zero. The study measured ordinary AIRK in both arms. **User decision:** stop the Haiku benchmark (its prep seat is stopped; nothing ran or was spent) and rerun the Bearing tests. **Plan:** the delivery diagnosis (Codex, unpaid) finds and fixes the cause and proves facts fire on replayed study inputs. Then a new candidate build if the product changed, a shakedown that must deliver Bearing facts, and the counted rerun under the new delivery gate in `actor-study-design.md`. Budget: USD 77.34 remains under the USD 110 study ceiling; a rerun costs about USD 33.
 - **Sequencing** (user, 1 December 2026): the Haiku benchmark teaches nothing until the full Bearing tests are complete and valid. Haiku is not restarted until a Bearing study with verified delivery has finished.
 - **Reporting instruction** (user, 1 December 2026): when the rerun completes, update `docs/Bearing/reports/actor-study-2026-12-01.md` with an explanation of the zero-delivery failure (its cause and fix), and write the rerun's report as a new file next to it in `docs/Bearing/reports/`.
+- **Delivery diagnosis** (Codex, fix commit `81d2e2e1`, under review):
+  - **Cause 1, prompts don't trigger cases.** Bearing's prompt detectors are too narrow: only 2 of the 34 study prompts (D2, D3) matched any enabled case, and their reads lacked each case's required evidence format.
+  - **Cause 2, end-of-file line.** Claude Code Read results report a virtual line after the final newline, which AIRK treated as a physical line (287 of 433 reads).
+  - **Hook budget:** it was spent in many sessions but was not the main cause.
+  - **What the fix does:** corrects the end-of-file handling and widens the N19 glossary cue. Replayed C5 then delivered one N19 fact in S1 and none in S0.
+  - **Coverage after the fix:** expected 1 of 34 tasks, so a rerun on these tasks would still measure nearly nothing.
+- **User decision:** widen activation, then rerun on the same 34 tasks.
+- **Contamination guard:** implementers never see the sealed tasks. A separate measurer (the diagnosis seat, which has seen task data) reports coverage counts only, per task and case, from replayed recorded S1 inputs under the real hook budget.
+- **Seats** (packet `activation-widen-1.md`, base `81d2e2e1`):
+  - `bearing-widen-1`: acceptanceCriteria, callerRegressions, captionMeasures, commandReceipts, demoCheckpoints, dependencyTargets, findingReview.
+  - `bearing-widen-2`: generatedOwner, incidentTimeline, measureDenominators, planPrerequisites, proseInvariants, releaseParameters, renderedAccessibility.
+  - `bearing-widen-3`: requirementObligations, researchSources, revertedChange, rolloutCompatibility, speakerAttribution, supportSources, termDefinitions, testMatrix.
+  - A fresh Codex reviewer reviews `81d2e2e1`.
+- **Rules:** safety refusals stay; adversarial, liveness and HTML-block suites must hold.
+- **Next:** rebuild and reinstall, then the paid rerun under the delivery gate once replay coverage reaches most tasks.
