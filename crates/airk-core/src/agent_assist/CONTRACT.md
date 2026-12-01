@@ -1181,9 +1181,14 @@ cannot establish a complete list. See the [VSTest captures](../../../airkctl/tes
 The `pytest` runner reads `pytest_terminal_text`. The `rootdir` line of the
 session header supplies the project folder's leaf name when present. The
 reader checks `FAILED` node IDs in the short summary against the final failure
-count. It preserves pytest's relative node IDs, including unambiguous
-parameter labels. A quiet run can supply those IDs with the project label
-`unknown`. The executable label is `pytest`. See the [pytest captures](../../../airkctl/tests/fixtures/pytest/README.md).
+count. A compact progress display must reach `100%`. The reader reconciles the
+final outcomes with the selected and deselected collection counts when the
+header is present. For a quiet run it reconciles the outcomes and failures
+with the progress marks. The project label is
+`unknown` when the root banner is absent. The executable label is `pytest`.
+The reader preserves relative node IDs verbatim. If literal brackets or
+separators make the boundary between an ID and its message ambiguous, the
+failure list remains incomplete. See the [pytest captures](../../../airkctl/tests/fixtures/pytest/README.md).
 
 ## Decision A22: bounded Git evidence for Bearing N32
 

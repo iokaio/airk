@@ -1,0 +1,1 @@
+python -m pytest --color=no -p no:cacheprovider -q -rA test_ids.py

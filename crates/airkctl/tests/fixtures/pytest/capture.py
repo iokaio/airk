@@ -22,6 +22,10 @@ CASES = {
     "ctrl-break": (SLOW, 0xC000013A),
     "timeout": (f"timeout 5 {SLOW}", 124),
 }
+REVIEW_CASES = {
+    "review-ambiguous-id": (f"python -m {PYTEST} -q -rA test_ids.py", 1),
+    "review-early-exit": (f"python -m {PYTEST} test_early.py", 1),
+}
 
 
 def normalize(data, work):
@@ -77,6 +81,8 @@ def run_case(name, command, expected_exit, project, output, work, env):
 def main(work, output):
     project = work / "pytest-receipt-project"
     shutil.copytree(HERE / "project", project, dirs_exist_ok=True)
+    review_project = work / "pytest-review-project"
+    shutil.copytree(HERE / "review", review_project, dirs_exist_ok=True)
     env = dict(os.environ, PYTEST_DISABLE_PLUGIN_AUTOLOAD="1", PYTHONUNBUFFERED="1",
                PYTHONDONTWRITEBYTECODE="1")
     env.pop("PYTEST_ADDOPTS", None)
@@ -88,6 +94,8 @@ def main(work, output):
     )
     for name, (command, status) in CASES.items():
         run_case(name, command, status, project, output / name, work, env)
+    for name, (command, status) in REVIEW_CASES.items():
+        run_case(name, command, status, review_project, output / name, work, env)
 
 
 if __name__ == "__main__":

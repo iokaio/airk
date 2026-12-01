@@ -212,6 +212,72 @@ fn command_result_pytest_captures() {
 }
 
 #[test]
+fn command_result_pytest_refuses_an_ambiguous_parameter_boundary() {
+    let fixture = fixture!("pytest/captures/review-ambiguous-id");
+    let ambiguous = "test_ids.py::test_case[item] - variant]";
+    let unambiguous = "test_ids.py::test_case[item] variant]";
+    assert!(
+        fixture
+            .stdout
+            .contains("PASSED test_ids.py::test_case[item]")
+    );
+    assert!(fixture.stdout.contains(&format!("FAILED {ambiguous}")));
+
+    let mut input = fixture.envelope();
+    let result = observation(&input);
+    assert_eq!(result.termination, Termination::Exit { code: 1 });
+    assert_eq!(result.completion, Completion::Unknown);
+    assert_eq!(result.target_coverage, Coverage::Unknown);
+    assert!(result.targets.is_empty());
+
+    // A literal bracket alone leaves the full ID intact when the split is unique.
+    let stdout = fixture.stdout.replace(ambiguous, unambiguous);
+    input["error"] = json!(format!("Exit code 1\n{stdout}"));
+    failed(&observation(&input), "unknown", &[unambiguous]);
+}
+
+#[test]
+fn command_result_pytest_cut_after_early_exit_statistics_remains_incomplete() {
+    let fixture = fixture!("pytest/captures/review-early-exit");
+    let (prefix, diagnostic) = fixture.stdout.trim_end().rsplit_once('\n').unwrap();
+    assert!(prefix.contains("collected 3 items"));
+    assert!(prefix.lines().last().unwrap().contains("1 failed in "));
+    assert!(diagnostic.contains("Exit: stop the fixture"));
+
+    let mut input = fixture.envelope();
+    for result in [observation(&input), {
+        input["error"] = json!(format!("Exit code 1\n{prefix}\n"));
+        observation(&input)
+    }] {
+        assert_eq!(result.capture.state, CaptureState::Unknown);
+        incomplete(
+            &result,
+            "pytest-review-project",
+            Termination::Exit { code: 1 },
+            Completion::Unknown,
+        );
+    }
+
+    // A matching item count still needs evidence that the test loop finished.
+    let matching_count = prefix.replace("collected 3 items", "collected 1 item");
+    input["error"] = json!(format!("Exit code 1\n{matching_count}\n"));
+    incomplete(
+        &observation(&input),
+        "pytest-review-project",
+        Termination::Exit { code: 1 },
+        Completion::Unknown,
+    );
+
+    // Quiet output loses the collection count, so it needs completed progress.
+    let (_, after_progress) = prefix.split_once("test_early.py F").unwrap();
+    input["tool_input"]["command"] = json!(format!("{} -q", fixture.command.trim_end()));
+    input["error"] = json!(format!("Exit code 1\nF{after_progress}\n"));
+    let quiet = observation(&input);
+    assert_eq!(quiet.completion, Completion::Unknown);
+    assert!(quiet.targets.is_empty());
+}
+
+#[test]
 fn command_result_console_requires_exit_and_a_reconciled_summary() {
     for (fixture, conflicting, target) in [
         (&XUNIT_FAIL, "Failed!  - Failed:     2", "FixtureTests"),
