@@ -16,6 +16,7 @@ Python 3.13, standard library only. Run each script as the verified human with `
 | `bearing_replay.py` | Finished S1 session folders, their private indexes, the arm pins, the class file and a running candidate pair | Counts by task, arm and S1 case switch, with ordinary additions and native hook outcomes |
 | `bearing_harms.py` | A finished session folder, the pinned checkout and an optional scope file | `harms.json` and a blind Markdown sheet of candidate harms; grader verdicts; attribution after unblinding; the S1 stop rule |
 | `bearing_judge.py` | An actor's `session.json`, its sealed key and a hidden-check result where applicable | One blind packet, charge and verdict in a fresh private judge folder |
+| `bearing_opportunities.py` | Retained Arbiter streams, verifier receipts and starting snapshots | Phase 1 failure-link counts by task, repository and runner |
 
 ## Arms and the settings digest
 
@@ -97,10 +98,59 @@ it before the detectors are returned. For a small-catalog experiment, use
 disjoint index maps in separate private controls and combine counts by task.
 Record the catalog layout with the experiment.
 
+## Count retained failure links
+
+Use Python 3.13 and the .NET 10 SDK. The companion analyzer uses the Roslyn
+assemblies in the installed SDK. Its build needs no NuGet packages or test
+repository build. Use the verified human shell and a private output directory
+with `TEMP`, `TMP`, `DOTNET_CLI_HOME` and `NUGET_PACKAGES` inside it.
+
+```powershell
+dotnet build scripts/bearing-study/opportunity-dotnet/Opportunity.csproj `
+  --artifacts-path <private-output> -p:RestoreSources=<private-output> --disable-build-servers
+
+python -I -B scripts/bearing-study/bearing_opportunities.py `
+  --agent-cost <arbiter-agent-cost> --snapshots <egret-starting-snapshots> `
+  --gecko-snapshots <gecko-starting-snapshots> `
+  --dotnet-analyzer <private-output>/bin/Opportunity/debug/Opportunity.dll
+```
+
+Use the Egret snapshots for Egret and Firefly, and the Gecko snapshots for
+Gecko, Heron Part 1 (r5 and r6) and Ibis. Each task snapshot contains the
+recorded solver identity and a `tree` directory. Keep the original verifier
+log timestamps. The counter uses them to order edits that Claude requested
+alongside a test. A copied log with a new timestamp cannot support that proof.
+
+The counter consumes successful edit results in stream order. It checks the
+frozen verification profile, the log digest and the transcript response
+against the recorded run. It uses the selectors the verifier actually ran.
+Only test definitions in the selected target are eligible. The .NET analyzer
+uses exact qualified names and requires a matching source-located frame for
+custom test attributes. It resolves references with Roslyn over the event's
+local SDK project sources. Pytest uses path-qualified nodes, Python ASTs,
+static import bindings and direct receivers. Cargo failures enter the event
+count. Rust reference binding is outside this counter's coverage.
+
+An exposure requires a returned Read or content Grep line matching the replayed
+file and line. The counter preserves the association when an edit moves the
+same line. A run counts once if it has any qualified link and once if any
+qualified witness is still unseen. The gate uses distinct sessions, and task
+identity is the repository plus its task slot.
+
+The JSON output contains aggregate counts and reason codes. Append
+`--audit-sample` in a private terminal to select 20 sessions with zero
+verified links. The sample selection uses seed 20261201. Report only aggregate
+audit findings. The count issues no actor calls, executes no retained tests
+and reads the retained inputs in place. See the
+[Phase 1 count](../../docs/Bearing/analysis/phase1-opportunity-count.md).
+
 ## Tests
 
 ```powershell
 python -I -B -m unittest discover -s scripts/bearing-study
 ```
 
-The tests use synthetic books, transcripts and stub hook processes only. Point `TMP` and `TEMP` at a private folder. Passing tests do not establish a valid study: the freeze checklist in the design does that.
+The tests use synthetic books, transcripts and stub hook processes only.
+Point `TMP` and `TEMP` at a private folder. Set
+`BEARING_OPPORTUNITY_DOTNET` to the built analyzer DLL to include the Roslyn
+tests. The study freeze checklist is in the design.
