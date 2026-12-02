@@ -1,0 +1,140 @@
+/* SPDX-License-Identifier: Apache-2.0 */
+
+.wb-search {
+  display: grid;
+  gap: 1rem;
+  max-width: 72rem;
+  min-width: 0;
+  margin-inline: auto;
+  overflow-wrap: anywhere;
+}
+
+.wb-search h1,
+.wb-search h2,
+.wb-search h3,
+.wb-search p,
+.wb-search pre {
+  margin-block: 0;
+}
+
+.wb-search h2,
+.wb-search h3 {
+  font-size: 1.05rem;
+}
+
+.wb-search .wb-activities,
+.wb-search .wb-actions,
+.wb-search-input {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.wb-search .wb-activities {
+  border-block-end: 1px solid var(--airk-border);
+  padding-block-end: 0.75rem;
+}
+
+.wb-search .wb-form,
+.wb-coverage,
+.wb-scope {
+  display: grid;
+  gap: 0.5rem;
+}
+
+.wb-search .wb-form > label {
+  font-weight: 650;
+}
+
+.wb-search-input input {
+  flex: 1 1 12rem;
+  min-width: 0;
+  padding: 0.5rem;
+}
+
+.wb-search .wb-status:empty {
+  display: none;
+}
+
+.wb-search .wb-status {
+  font-weight: 650;
+}
+
+.wb-search .wb-guides,
+.wb-search .wb-citation,
+.wb-search .wb-viewer {
+  background: var(--airk-surface);
+  border: 1px solid var(--airk-border);
+  border-radius: 0.45rem;
+  padding: 0.85rem;
+}
+
+.wb-guides ul,
+.wb-citations {
+  display: grid;
+  gap: 0.75rem;
+  padding-inline: 0;
+  list-style: none;
+}
+
+.wb-guides ul {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.wb-search :is(.wb-guides li, .wb-citation, .wb-viewer) > * + * {
+  margin-block-start: 0.5rem;
+}
+
+.wb-search .wb-viewer-header,
+.wb-search .wb-coverage section li {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.wb-search .wb-coverage section li + li {
+  margin-block-start: 0.4rem;
+}
+
+.wb-search .wb-locator,
+.wb-search .wb-muted {
+  color: var(--airk-muted);
+}
+
+.wb-search .wb-viewer pre {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.wb-search button[aria-pressed='true'] {
+  border-color: var(--airk-accent);
+  border-width: 2px;
+}
+
+.wb-search :focus-visible,
+.wb-search :is(h1, h2)[tabindex]:focus {
+  outline: 2px solid var(--airk-accent);
+  outline-offset: 2px;
+}
+
+@media (forced-colors: active) {
+  .wb-search :is(.wb-guides, .wb-citation, .wb-viewer, .wb-activities) {
+    border-color: CanvasText;
+  }
+
+  .wb-search :is(.wb-locator, .wb-muted) {
+    color: CanvasText;
+  }
+
+  .wb-search :focus-visible,
+  .wb-search :is(h1, h2)[tabindex]:focus {
+    outline-color: Highlight;
+  }
+
+  .wb-search button[aria-current='page'],
+  .wb-search button[aria-pressed='true'] {
+    border: 2px solid Highlight;
+  }
+}

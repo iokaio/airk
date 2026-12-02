@@ -1,0 +1,87 @@
+// SPDX-License-Identifier: Apache-2.0
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { exporterLine, importerLine, indexes, packet, project, query, settlement, workspace } from './fixtures/workbenchSearch.mjs';
+
+const { build } = createRequire(new URL('../../admin/package.json', import.meta.url))('esbuild');
+const output = await build({ entryPoints: [fileURLToPath(new URL('../src/workbench/search.ts', import.meta.url))],
+  bundle: true, platform: 'node', format: 'esm', write: false });
+const owner = await import('data:text/javascript;base64,' + Buffer.from(output.outputFiles[0].contents).toString('base64'));
+const roots = indexes.map(index => ({ ...index,
+  roots: new Map([[index.rootId, { path: index.root, primary: true, aliases: [] }]]),
+  projects: new Map([[project, [{ root: index.rootId, kind: 'subtree', path: '' }]]]),
+}));
+
+test('the developer guide, code leads and workbook cell follow the Workbench role fixture', () => {
+  const steps = readFileSync(new URL('../../../fixtures/workbench-v2/developer/steps.md', import.meta.url), 'utf8');
+  assert.match(steps, /settlement date[\s\S]+Payouts.*D18/);
+  assert.deepEqual(owner.ROLE_GUIDES.map(role => role.role), ['Architect', 'Developer', 'QA', 'Writer']);
+  assert.equal(owner.ROLE_GUIDES[1].query, query);
+  const code = owner.projectCode(packet('find_code'), roots.slice(0, 2));
+  assert.equal(code.partial, false);
+  assert.deepEqual(code.citations.map(cite => [cite.indexName, cite.relative, cite.range.start]), [
+    ['Exporter', 'src/csv.rs', exporterLine], ['Exporter', 'src/csv.rs', 88],
+    ['Exporter', 'checks/test_csv_export.py', 1], ['Importer', 'tests/payout.rs', importerLine],
+  ]);
+  const documentPacket = packet('document_facts', indexes);
+  const document = owner.projectDocuments(documentPacket, roots);
+  assert.equal(document.partial, false);
+  documentPacket.cursor = 'opaque-native-cursor';
+  documentPacket.members[2].result.structuredContent.cursor = 'opaque-member-cursor';
+  const bounded = owner.projectDocuments(documentPacket, roots);
+  assert.equal(bounded.partial, true);
+  assert.deepEqual(bounded.coverage[2].reasons, ['more document results']);
+  const [cell] = document.citations;
+  assert.equal(cell.label, 'Payouts!D18');
+  assert.equal(cell.relative, 'Payments.xlsx');
+  assert.equal(cell.revision, indexes[2].publication.token);
+  const read = packet('read_file', [indexes[2]], { path: cell.path, start_line: 2, end_line: 2 });
+  assert.deepEqual(owner.citedText(read, cell), { text: settlement, truncated: false });
+  read.publication_vector.members[0].publication = indexes[1].publication;
+  assert.equal(owner.citedText(read, cell), undefined, 'a different indexed revision cannot fill the viewer');
+});
+
+test('code citations keep collisions distinct and reject foreign roots, traversals and crossed pointers', () => {
+  const raw = packet('find_code');
+  raw.members[1].result.structuredContent.results[0].path = 'src/csv.rs';
+  raw.agent_evidence.members[1].locations[0].origin.source_relative_path = 'src/csv.rs';
+  const valid = owner.projectCode(raw, roots.slice(0, 2)).citations.filter(cite => cite.relative === 'src/csv.rs');
+  assert.equal(new Set(valid.map(cite => cite.key)).size, 3);
+  const mutations = [
+    copy => { copy.agent_evidence.members[0].locations[0].origin.source_root_id = indexes[1].rootId; },
+    copy => { copy.agent_evidence.members[0].locations[0].origin.publication_ref.member = 1; },
+    copy => { copy.agent_evidence.members[0].locations[0].result_pointer = '/members/1/result/structuredContent/results/0'; },
+    copy => { copy.members[0].result.structuredContent.results[0].path = '../csv.rs'; },
+    copy => { copy.agent_evidence.members[0].locations[0].origin.project_ids = ['prj_' + 'cc'.repeat(16)]; },
+  ];
+  for (const mutate of mutations) {
+    const copy = structuredClone(raw);
+    mutate(copy);
+    const projected = owner.projectCode(copy, roots.slice(0, 2));
+    assert.equal(projected.partial, true);
+    assert.ok(projected.coverage[0].reasons.includes('unverified citation'));
+    assert.equal(projected.citations.some(cite => cite.title === 'write_payout_row'), false);
+    assert.ok(projected.citations.some(cite => cite.indexName === 'Importer'));
+  }
+});
+
+test('missing indexes can only select validated children of the confirmed workspace', () => {
+  assert.equal(owner.absoluteRoot('\\\\?\\C:\\workbench-fixture'), workspace);
+  for (const path of ['../payments', 'C:\\fixture\\..\\payments', '\\\\?\\GLOBALROOT\\Device', '/tmp/../fixture', 'C:\\fixture\\nul.txt']) {
+    assert.equal(owner.absoluteRoot(path), undefined, path);
+  }
+  assert.deepEqual(owner.browseChild(workspace, { path: indexes[2].root, name: 'payments', kind: 'folder' }),
+    { path: indexes[2].root, name: 'payments' });
+  for (const entry of [
+    { path: 'C:\\other\\payments', name: 'payments', kind: 'folder' },
+    { path: workspace + '\\nested\\payments', name: 'payments', kind: 'folder' },
+    { path: indexes[2].root, name: 'payments', kind: 'link' },
+    { path: indexes[2].root, name: 'payments', kind: 'folder', indexes: [{ use: 'index_data' }] },
+  ]) assert.equal(owner.browseChild(workspace, entry), undefined);
+  assert.equal(owner.rootContains('C:\\work', 'C:\\workspace'), false);
+  assert.equal(owner.searchQuery('é'.repeat(2049)), undefined);
+  assert.equal(owner.searchQuery('  ' + query + '  '), query);
+});

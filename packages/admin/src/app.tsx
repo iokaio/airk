@@ -19,6 +19,7 @@ import {BROWSER_EVIDENCE_ROUTES,isBrowserEvidenceRoute} from './browserEvidenceR
 import { PreparedActions } from './preparedActions';
 import { onPreparationChange } from './api';
 import { PageVisible } from './pageVisibility';
+import { WorkbenchSearchScreen } from './WorkbenchSearchScreen';
 
 const PAGES = [
   ['overview', 'Overview'],
@@ -32,6 +33,7 @@ const PAGES = [
   ['logs', 'Logs'],
   ['usage', 'Usage'],
   ['search', 'Search'],
+  ['workbench', 'AIRK Workbench'],
   ['help', 'Help'],
 ] as const;
 
@@ -43,7 +45,7 @@ export type PageId = (typeof PAGES)[number][0];
  * prefills fields; it never starts an action. `seq` changes on every route so
  * a page can apply the same prefill again.
  */
-export type Route = { page: PageId; params: URLSearchParams; seq: number };
+export type Route = { page: PageId; params: URLSearchParams; seq: number; fromWorkbench?: true };
 /** Agent settings is a second view of the Agents destination, so the rail keeps its twelve entries. */
 const destinationOf = (page: string) => browserDestination(page === 'agent-settings' ? 'agents' : page);
 /** Browser hub is inert: unavailable guided editor operations stay explicitly limited. */
@@ -65,7 +67,7 @@ function parseRoute(text: string, seq: number): Route | null {
   const id = mark < 0 ? fragment : fragment.slice(0, mark);
   if (isBrowserEvidenceRoute(id)) return { page: 'search', params: new URLSearchParams({ view: 'tools', tool: id }), seq };
   const entry = PAGES.find(([page]) => page === id);
-  if (entry === undefined) return null;
+  if (entry === undefined || (entry[0] === 'workbench' && mark !== -1)) return null;
   return { page: entry[0], params: new URLSearchParams(mark < 0 ? '' : fragment.slice(mark + 1)), seq };
 }
 
@@ -172,7 +174,7 @@ export function App(props: { initialGate: Gate }): JSX.Element {
     return (initial === null ? null : parseRoute(initial, 1)) ?? { page: 'overview', params: new URLSearchParams(), seq: 0 };
   });
   const page = route.page;
-  const pageTitle = page === 'search' ? null : PAGES.find(([id]) => id === page)?.[1];
+  const pageTitle = page === 'search' || page === 'workbench' ? null : PAGES.find(([id]) => id === page)?.[1];
   const retained = useRef({ generation: sessionOwner.current.generation, routes: new Map<PageId, Route>() });
   if (retained.current.generation !== sessionOwner.current.generation) retained.current = { generation: sessionOwner.current.generation, routes: new Map() };
   if (session !== null) retained.current.routes.set(page, route);
@@ -202,9 +204,16 @@ export function App(props: { initialGate: Gate }): JSX.Element {
   };
   const navigateCatalogItem = (selection?: { index?: string; set?: string }): void => {
     const params = new URLSearchParams(selection?.index ? { index: selection.index } : selection?.set ? { set: selection.set } : {});
-    setRoute(current => ({ page: 'index-library', params, seq: current.seq + 1 }));
+    setRoute(current => ({ page: 'index-library', params, seq: current.seq + 1, fromWorkbench: current.fromWorkbench }));
     const destination = `#index-library${params.size ? '?' + params : ''}`;
     if (window.location.hash !== destination) window.history.pushState(null, '', destination);
+  };
+  const navigateWorkbenchIndex = (root?: string): void => {
+    // The trusted folder prefill stays in this document. The fragment is only a route ID.
+    const params = new URLSearchParams(root ? { root } : {});
+    setRoute(current => ({ page: 'index-library', params, seq: current.seq + 1, fromWorkbench: true }));
+    window.history.pushState(null, '', '#index-library');
+    content.current?.focus();
   };
   const navigateHelp = (params: URLSearchParams, replace: boolean): void => {
     setRoute(current => ({ page: 'help', params, seq: current.seq + 1 }));
@@ -260,6 +269,8 @@ export function App(props: { initialGate: Gate }): JSX.Element {
       <header>
         <span class="brand">AIRK Admin</span>
         <span class="muted instance">Local service · Signed in</span>
+        <button type="button" class="small secondary" aria-current={page === 'workbench' ? 'page' : undefined}
+          onClick={() => { setPage('workbench'); setMenuOpen(false); content.current?.focus(); }}>Workbench</button>
         <button class="secondary console-menu" type="button" aria-controls="console-navigation" aria-expanded={menuOpen} onClick={() => setMenuOpen(open => !open)}>Menu</button>
         <button type="button" class="small secondary" onClick={() => endWith({ kind: 'logged_out' })}>
           Sign out
@@ -301,8 +312,12 @@ export function App(props: { initialGate: Gate }): JSX.Element {
         {destinationOf(page) === 'service' ? <div class="actions" aria-label="Service views">{(['service', 'storage', 'recovery'] as const).map(id =>
           <button type="button" class={page === id ? '' : 'secondary'} aria-current={page === id ? 'page' : undefined} onClick={() => setPage(id)}>{PAGES.find(entry => entry[0] === id)![1]}</button>)}</div> : null}
         {view('overview', <Overview />)}
-        {view('index-library', <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
-          onActivity={() => setPage('activity')} onOpenItem={navigateCatalogItem} />)}
+        {view('index-library', <>
+          {pageRoute('index-library').fromWorkbench ? <button type="button" class="secondary"
+            onClick={() => { setPage('workbench'); content.current?.focus(); }}>Return to Workbench</button> : null}
+          <IndexLibrary params={pageRoute('index-library').params} seq={pageRoute('index-library').seq}
+            onActivity={() => setPage('activity')} onOpenItem={navigateCatalogItem} />
+        </>)}
         {view('activity', <Activity onLogs={navigateLogs} />)}
         {view('agents', <Agents />)}
         {view('agent-settings', <AgentSettings />)}
@@ -311,6 +326,7 @@ export function App(props: { initialGate: Gate }): JSX.Element {
         {view('service', <ServiceWorkspace onLifecycle={action => endWith({ kind: action === 'stop' ? 'stopped' : 'restarted' })} />)}
         {view('logs', <Logs target={{ job: logId('job'), project: logId('project') }} />)}
         {view('usage', <Usage />)}
+        {view('workbench', <WorkbenchSearchScreen onIndexFolder={navigateWorkbenchIndex} onIndexLibrary={navigateWorkbenchIndex} />)}
         {view('search', <SearchWorkspace route={pageRoute('search')} onView={navigateSearch} />)}
         {view('help', <Help params={pageRoute('help').params} seq={pageRoute('help').seq} onNavigate={navigateHelp} />)}
       </main>

@@ -1,0 +1,291 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { AgentCoverage, AgentEvidence, AgentLocation, LineRange, RankedOrigin } from '../../../contracts-gen/i3';
+
+export const ROLE_GUIDES = [
+  { role: 'Architect', question: 'Which behavior governs when the contract and implementation disagree?', query: 'Manuscript DOCX' },
+  { role: 'Developer', question: 'Which date should the v2 payout export write?', query: 'settlement date' },
+  { role: 'QA', question: 'What proves the patched export omitted the Cut scene?', query: 'Cut scene' },
+  { role: 'Writer', question: 'What can the compatibility guide safely say?', query: 'omit scenes marked Cut' },
+] as const;
+
+export type Fields = Record<string, unknown>;
+export const fields = (value: unknown): Fields =>
+  value !== null && typeof value === 'object' && !Array.isArray(value) ? value as Fields : {};
+export const array = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+export const string = (value: unknown): string => typeof value === 'string' ? value : '';
+const utf8 = (value: string): number => new TextEncoder().encode(value).length;
+const control = /[\u0000-\u001f\u007f]/;
+const drive = /^[A-Za-z]:\\/;
+const id = (prefix: string, value: unknown): boolean => new RegExp('^' + prefix + '_[a-f0-9]{32}$').test(string(value));
+const safeSegment = (part: string): boolean => !!part && part !== '.' && part !== '..' && !control.test(part);
+const windowsSegment = (part: string): boolean => safeSegment(part)
+  && !/[:*?"<>|]|[ .]$|^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(part);
+
+export function searchQuery(value: string): string | undefined {
+  const query = value.trim();
+  return query && !control.test(query) && utf8(query) <= 4096 ? query : undefined;
+}
+
+/** A canonical indexed path is only ever sent as a JSON field to a scoped I3 read. */
+export function relativePath(value: unknown): string | undefined {
+  const path = string(value);
+  return path && utf8(path) <= 4096 && !/[\\:]/.test(path) && path.split('/').every(safeSegment) ? path : undefined;
+}
+
+/** Check absolute folder spellings before treating any catalog or browse row as a root. */
+export function absoluteRoot(value: unknown): string | undefined {
+  const raw = string(value);
+  const path = raw.startsWith("\\\\?\\UNC\\") ? '\\\\' + raw.slice(8)
+    : /^\\\\\?\\[A-Za-z]:\\/.test(raw) ? raw.slice(4) : raw;
+  if (!path || utf8(path) > 4096 || control.test(path)) return undefined;
+  if (drive.test(path)) return !path.includes('/') && (path.length === 3 || path.slice(3).split('\\').every(windowsSegment)) ? path : undefined;
+  if (path.startsWith('\\\\')) {
+    const segments = path.slice(2).split('\\');
+    return segments.length >= 2 && !path.includes('/') && segments.every(windowsSegment) ? path : undefined;
+  }
+  return path === '/' || (path.startsWith('/') && !path.includes('\\') && path.slice(1).split('/').every(safeSegment)) ? path : undefined;
+}
+
+export function rootKey(root: string): string {
+  return root.startsWith('/') ? root : root.toLowerCase();
+}
+
+export function rootContains(parent: string, child: string): boolean {
+  const outer = rootKey(parent), inner = rootKey(child);
+  const separator = outer.startsWith('/') ? '/' : '\\';
+  return inner === outer || inner.startsWith(outer.endsWith(separator) ? outer : outer + separator);
+}
+
+export function directFolderPath(parent: string, name: string, value: unknown): string | undefined {
+  const path = absoluteRoot(value);
+  const separator = parent.startsWith('/') ? '/' : '\\';
+  const expected = (parent.endsWith(separator) ? parent : parent + separator) + name;
+  return path && safeSegment(name) && !/[\\/]/.test(name) && rootKey(path) === rootKey(expected) ? path : undefined;
+}
+
+/** Only exact, visible, direct children from the selected folder listing are index actions. */
+export function browseChild(parent: string, value: unknown): { name: string; path: string } | undefined {
+  const entry = fields(value), name = string(entry.name), path = directFolderPath(parent, name, entry.path);
+  if (!path || name.startsWith('.') || entry.hidden === true
+      || entry.kind !== 'folder' || entry.airk_location !== undefined
+      || array(entry.indexes).some(mark => ['index_data', 'indexed_root'].includes(string(fields(mark).use)))) return undefined;
+  return { name, path };
+}
+
+export type SourceFolder = { path: string; primary: boolean; aliases: readonly string[] };
+export type SourceScope = { root: string; kind: 'exact' | 'subtree'; path: string };
+export type SearchIndex = {
+  id: string;
+  name: string;
+  collection: string;
+  roots: ReadonlyMap<string, SourceFolder>;
+  projects: ReadonlyMap<string, readonly SourceScope[]>;
+};
+export type SearchCitation = {
+  key: string;
+  indexId: string;
+  indexName: string;
+  rootId: string;
+  projects: readonly string[];
+  path: string;
+  relative: string;
+  revision: string;
+  range: LineRange;
+  liveRange?: LineRange;
+  title: string;
+  label: string;
+  kind: string;
+  sourceState: AgentLocation['source_state'] | 'document';
+  text?: string;
+  hash?: string;
+};
+export type SearchCoverage = {
+  indexId: string;
+  name: string;
+  kind: 'Code' | 'Documents' | 'Scope';
+  state: AgentCoverage;
+  reasons: readonly string[];
+};
+export type SearchProjection = { citations: SearchCitation[]; coverage: SearchCoverage[]; partial: boolean };
+
+const positive = (value: unknown): value is number => Number.isSafeInteger(value) && Number(value) > 0;
+function range(value: unknown): LineRange | undefined {
+  const { start, end } = fields(value);
+  return positive(start) && positive(end) && start <= end ? { start, end } : undefined;
+}
+
+function indexedRevision(body: Fields, ref: unknown, position: number, index: SearchIndex): string | undefined {
+  if (fields(ref).member !== position) return undefined;
+  const entry = fields(array(fields(body.publication_vector).members)[position]);
+  const { token, collection, generation, incarnation, revision } = fields(entry.publication);
+  const match = /^airk-r1:([a-f0-9]{32}):(0|[1-9][0-9]{0,19}):([a-f0-9]{64})$/.exec(string(token));
+  if (entry.index_id !== index.id || collection !== index.collection || !match || incarnation !== match[1]
+      || revision !== match[3] || !Number.isSafeInteger(generation) || String(generation) !== match[2]) return undefined;
+  return match[0];
+}
+
+function authorizedPath(value: unknown, index: SearchIndex, candidate: unknown) {
+  const origin = fields(value) as Partial<RankedOrigin>;
+  const rootId = string(origin.source_root_id), relative = relativePath(origin.source_relative_path);
+  const root = index.roots.get(rootId), path = relativePath(candidate), projects = origin.project_ids;
+  if (origin.index_id !== index.id || !id('src', rootId) || !root || !relative || !path
+      || !Array.isArray(projects) || !projects.length || new Set(projects).size !== projects.length) return undefined;
+  const validPath = root.primary ? path === relative
+    && ![...index.roots.values()].some(other => other.aliases.some(alias => path.startsWith('@' + alias + '/')))
+    : root.aliases.some(alias => path === '@' + alias + '/' + relative);
+  if (!validPath || (!root.path.startsWith('/') && !relative.split('/').every(windowsSegment))) return undefined;
+  if (!projects.every(project => index.projects.get(project)?.some(atom => atom.root === rootId
+      && (atom.path === relative || (atom.kind === 'subtree' && (!atom.path || relative.startsWith(atom.path + '/'))))))) return undefined;
+  return { rootId, relative, path, projects };
+}
+
+function pointerTarget(body: Fields, pointer: string): unknown {
+  // Only the fixed native pointer shapes below are passed here.
+  return pointer.slice(1).split('/').reduce<unknown>((current, segment) => Array.isArray(current)
+    ? current[Number(segment)] : fields(current)[segment], body);
+}
+
+function lineLabel(lines: LineRange): string {
+  return lines.start === lines.end ? 'Line ' + lines.start : 'Lines ' + lines.start + '–' + lines.end;
+}
+
+function sourceLabel(native: Fields, lines: LineRange): string {
+  const loc = fields(fields(native.citation).location);
+  const worksheet = fields(loc.WorksheetRow);
+  if (typeof worksheet.sheet === 'string' && worksheet.sheet && !control.test(worksheet.sheet) && positive(worksheet.row)) {
+    const table = fields(fields(native.document).table), cells = array(table.cells);
+    const cell = fields(cells[0]);
+    const address = /^([A-Z]{1,3})([1-9][0-9]{0,6})$/.exec(string(cell.address));
+    return native.kind === 'table_cell' && table.sheet === worksheet.sheet && table.row === worksheet.row
+      && cells.length === 1 && address && Number(address[2]) === worksheet.row
+      ? worksheet.sheet + '!' + address[0]
+      : worksheet.sheet + ' · row ' + worksheet.row;
+  }
+  for (const kind of ['Page', 'Slide', 'Block']) {
+    const number = fields(loc[kind]).number;
+    if (positive(number)) return kind + ' ' + number;
+  }
+  const row = fields(loc.TableRow);
+  if (positive(row.table) && positive(row.row)) return 'Table ' + row.table + ' · row ' + row.row;
+  return lineLabel(lines);
+}
+
+const citationKey = (citation: Omit<SearchCitation, 'key'>): SearchCitation => ({
+  ...citation,
+  key: JSON.stringify([citation.indexId, citation.rootId, citation.relative, citation.revision,
+    citation.range.start, citation.range.end, citation.label]),
+});
+
+export function projectCode(body: Fields, indexes: readonly SearchIndex[]): SearchProjection {
+  const evidence = fields(body.agent_evidence) as Partial<AgentEvidence>;
+  if (evidence.schema !== 'airk.combined.agent-evidence/1' || evidence.operation !== 'find_code'
+      || !Array.isArray(evidence.members)) throw Error('The service returned no versioned code coverage.');
+  const citations: SearchCitation[] = [], coverage: SearchCoverage[] = [];
+  const byId = new Map(indexes.map(index => [index.id, index]));
+  const members = array(body.members);
+  if (evidence.members.length !== indexes.length || evidence.members.length !== members.length) {
+    throw Error('Code coverage differs from the accepted index scope.');
+  }
+  let partial = body.partial === true || body.truncated === true || evidence.continuation?.state !== 'complete';
+  for (const [position, member] of evidence.members.entries()) {
+    const index = byId.get(member?.index_id);
+    if (!index || fields(members[position]).index_id !== index.id || coverage.some(row => row.indexId === index.id)
+        || !['complete', 'partial', 'unavailable', 'unqueried'].includes(member.coverage)
+        || !Array.isArray(member.locations) || !Array.isArray(member.reasons)) throw Error('The service returned invalid code coverage.');
+    let invalid = false;
+    const nativeMember = fields(members[position]);
+    for (const item of member.locations) {
+      const location = fields(item), pointer = string(location.result_pointer);
+      const match = new RegExp('^/members/' + position + '/result(?:/structuredContent)?/results/(?:0|[1-9][0-9]*)(?:/(first_uses|tests)/(?:0|[1-9][0-9]*))?$').exec(pointer);
+      const origin = fields(location.origin);
+      const revision = indexedRevision(body, origin.publication_ref, position, index);
+      const lines = range(location.indexed_range), liveRange = range(location.live_range);
+      const sourceState = location.source_state as AgentLocation['source_state'];
+      const target = match ? pointerTarget(body, pointer) : undefined;
+      const row = fields(target), supporting = match?.[1];
+      const use = supporting === 'first_uses' ? /^(.*):([1-9][0-9]*)$/.exec(string(target)) : null;
+      const path = authorizedPath(origin, index, supporting === 'tests' ? target : supporting ? use?.[1] : row.path);
+      if (!path || !revision || !lines || nativeMember.outcome !== 'complete' || nativeMember.is_error === true
+          || !array(member.admitted_source_root_ids).includes(path.rootId)
+          || !['current', 'moved', 'unchecked', 'indexed_only'].includes(sourceState)
+          || (sourceState === 'current' && (liveRange?.start !== lines.start || liveRange.end !== lines.end))
+          || (sourceState === 'moved' && !liveRange)
+          || (['unchecked', 'indexed_only'].includes(sourceState) && location.live_range != null)
+          || (use && (Number(use[2]) !== lines.start || lines.start !== lines.end))) {
+        invalid = true;
+        continue;
+      }
+      citations.push(citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines, liveRange,
+        title: string(row.name) || path.relative, label: lineLabel(lines),
+        kind: supporting === 'tests' ? 'Covering test' : supporting ? 'First use' : string(row.role) || 'Code',
+        sourceState, text: string(row.why) || string(row.signature) || undefined }));
+    }
+    const state = invalid && member.coverage === 'complete' ? 'partial' : member.coverage;
+    coverage.push({ indexId: index.id, name: index.name, kind: 'Code', state,
+      reasons: [...member.reasons.filter(reason => typeof reason === 'string'), ...(invalid ? ['unverified citation'] : [])] });
+    partial ||= invalid || state !== 'complete';
+  }
+  return { citations, coverage, partial };
+}
+
+export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]): SearchProjection {
+  const citations: SearchCitation[] = [];
+  const members = array(body.members), ranking = array(body.ranking);
+  const coverage: SearchCoverage[] = [];
+  for (const [position, value] of members.entries()) {
+    const member = fields(value), index = indexes.find(item => item.id === member.index_id);
+    if (!index) throw Error('Document coverage differs from the accepted index scope.');
+    const visible = ranking.map(fields).filter(row => row.index_id === index.id);
+    const nativeBody = fields(fields(member.result).structuredContent ?? member.result);
+    let invalid = false;
+    for (const row of visible) {
+      const pointer = string(row.result_pointer);
+      const valid = new RegExp('^/members/' + position + '/result(?:/structuredContent)?/facts/(?:0|[1-9][0-9]*)$').test(pointer);
+      const fact = fields(valid ? pointerTarget(body, pointer) : undefined), native = fields(fact.citation);
+      const origin = fields(row.origin), path = authorizedPath(origin, index, native.path);
+      const revision = indexedRevision(body, origin.publication_ref, position, index);
+      const lines = range({ start: native.start_line, end: native.end_line });
+      const hash = /^[a-f0-9]{64}$/.test(string(native.content_hash)) ? String(native.content_hash) : undefined;
+      if (!path || !revision || !lines || !hash || member.outcome !== 'complete' || member.is_error === true) {
+        invalid = true;
+        continue;
+      }
+      citations.push(citationKey({ ...path, indexId: index.id, indexName: index.name, revision, range: lines,
+        title: string(fact.name) || path.relative, label: sourceLabel(fact, lines), kind: string(fact.kind) || 'Document',
+        sourceState: 'document', hash }));
+    }
+    const error = string(fields(nativeBody.error).code), cutoff = string(member.cutoff);
+    const more = typeof nativeBody.cursor === 'string';
+    const incomplete = invalid || nativeBody.truncated === true || more
+      || visible.length < array(nativeBody.facts).length || !!cutoff;
+    const state = member.outcome === 'unqueried' ? 'unqueried'
+      : member.outcome !== 'complete' || member.is_error === true ? 'unavailable'
+        : incomplete ? 'partial' : 'complete';
+    coverage.push({ indexId: index.id, name: index.name, kind: 'Documents', state,
+      reasons: [error, cutoff, more ? 'more document results' : '', invalid ? 'unverified citation' : ''].filter(Boolean) });
+  }
+  return { citations, coverage, partial: body.partial === true || body.truncated === true || typeof body.cursor === 'string'
+    || typeof body.continuation_unavailable === 'string' || coverage.some(row => row.state !== 'complete') };
+}
+
+/** Only text for the exact indexed publication, path and lines reaches the viewer. */
+export function citedText(body: Fields, citation: SearchCitation): { text: string; truncated: boolean } | undefined {
+  const member = fields(array(body.members)[0]);
+  if (member.index_id !== citation.indexId || member.outcome !== 'complete' || member.is_error === true) return undefined;
+  const packet = fields(fields(member.result).structuredContent ?? member.result);
+  const publication = fields(array(fields(body.publication_vector).members)[0]);
+  const read = fields(packet.read);
+  if (publication.index_id !== citation.indexId || fields(publication.publication).token !== citation.revision
+      || read.status !== 'content' || read.requested_path !== citation.path || read.resolved_path !== citation.path) return undefined;
+  const hits = array(packet.hits).map(fields);
+  const matching = hits.filter(hit => {
+    const observed = fields(hit.citation);
+    return observed.path === citation.path && observed.start_line === citation.range.start
+      && positive(observed.end_line) && observed.end_line >= observed.start_line && observed.end_line <= citation.range.end
+      && (!citation.hash || observed.content_hash === citation.hash) && typeof hit.text === 'string';
+  });
+  if (!matching.length || matching.length !== hits.length) return undefined;
+  return { text: matching.map(hit => string(hit.text)).join('\n'),
+    truncated: body.partial === true || body.truncated === true || packet.truncated === true
+      || matching.some(hit => hit.truncated === true) || fields(matching.at(-1)?.citation).end_line !== citation.range.end };
+}

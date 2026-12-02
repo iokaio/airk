@@ -1,4 +1,6 @@
 /* SPDX-License-Identifier: Apache-2.0 */
+@import './workbenchSearch.css';
+
 /* AIRK admin shell. --airk-* tokens (split §10.4); no external assets. */
 :root {
   color-scheme: light dark;
@@ -1005,6 +1007,7 @@ button.nav { display: flex; align-items: center; gap: .65rem; }
 .console-menu { display: none; }
 @media (max-width: 720px) {
   .console-menu { display: inline-flex; }
+  .admin-console > header { flex-wrap: wrap; gap: 0.5rem; }
   .admin-console > nav:not(.menu-open) { display: none; }
   .admin-console { grid-template-columns: minmax(0, 1fr); }
   .admin-console > nav {

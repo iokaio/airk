@@ -1,0 +1,245 @@
+// SPDX-License-Identifier: Apache-2.0
+import type { JSX } from 'preact';
+import { useContext, useLayoutEffect, useRef, useState } from 'preact/hooks';
+import { ROLE_GUIDES, searchQuery, absoluteRoot, type SearchCitation } from '../../ui/src/workbench/search';
+import { FolderPicker } from './folderPicker';
+import { PageVisible } from './pageVisibility';
+import { currentSession } from './session';
+import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult } from './workbenchSearch';
+
+type Activity = 'Search' | 'Context' | 'Brief';
+type Curation = 'Context' | 'Brief';
+type Viewer = {
+  citation: SearchCitation;
+  status: 'loading' | 'ready' | 'error';
+  text?: string;
+  error?: string;
+  truncated?: boolean;
+  native?: unknown;
+};
+
+export function WorkbenchSearchScreen(props: {
+  onIndexFolder(path: string): void;
+  onIndexLibrary(): void;
+}): JSX.Element {
+  const [query, setQuery] = useState('');
+  const [workspace, setWorkspace] = useState<string>();
+  const [picker, setPicker] = useState(false);
+  const [activity, setActivity] = useState<Activity>('Search');
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<WorkbenchSearchResult>();
+  const [problem, setProblem] = useState('');
+  const [kept, setKept] = useState<Record<Curation, SearchCitation[]>>({ Context: [], Brief: [] });
+  const [viewer, setViewer] = useState<Viewer>();
+  const input = useRef<HTMLInputElement>(null);
+  const opener = useRef<HTMLElement>();
+  const viewerTitle = useRef<HTMLHeadingElement>(null);
+  const session = useRef(currentSession());
+  const serial = useRef(0);
+  const visible = useContext(PageVisible);
+  const active = useRef(visible);
+  active.current = visible;
+  const [port] = useState(() => browserWorkbenchSearch());
+  const current = (ticket: number) => active.current && ticket === serial.current && session.current === currentSession();
+
+  useLayoutEffect(() => {
+    if (!visible) {
+      serial.current++;
+      setBusy(false);
+      setViewer(undefined);
+    }
+    return () => { serial.current++; };
+  }, [visible]);
+
+  useLayoutEffect(() => {
+    if (viewer?.status === 'loading') viewerTitle.current?.focus();
+  }, [viewer?.citation.key, viewer?.status]);
+
+  function navigate(next: Activity) {
+    setActivity(next);
+    setViewer(undefined);
+    if (!busy) serial.current++;
+  }
+
+  async function search() {
+    if (busy || !active.current) return;
+    const requested = searchQuery(query);
+    if (!requested) {
+      setProblem('Enter a search query of up to 4,096 bytes.');
+      input.current?.focus();
+      return;
+    }
+    const ticket = ++serial.current;
+    const check = () => { if (!current(ticket)) throw Error('Search was superseded.'); };
+    setBusy(true);
+    setProblem('');
+    setViewer(undefined);
+    setResult(undefined);
+    try {
+      const next = await port.search(requested, workspace, check);
+      if (current(ticket)) setResult(next);
+    } catch (error) {
+      if (current(ticket)) setProblem(error instanceof Error ? error.message : 'Search is unavailable.');
+    } finally {
+      if (current(ticket)) setBusy(false);
+    }
+  }
+
+  async function open(citation: SearchCitation, button: HTMLButtonElement) {
+    if (!result || busy || viewer?.status === 'loading') return;
+    const ticket = ++serial.current;
+    const check = () => { if (!current(ticket)) throw Error('This viewer was closed.'); };
+    opener.current = button;
+    setViewer({ citation, status: 'loading' });
+    try {
+      const next = await port.open(result, citation, check);
+      if (current(ticket)) {
+        setViewer({ citation, status: next.content ? 'ready' : 'error', ...next.content, error: next.error, native: next.native });
+      }
+    } catch (error) {
+      if (current(ticket)) setViewer({ citation, status: 'error', error: error instanceof Error ? error.message : 'The source viewer is unavailable.' });
+    }
+  }
+
+  function closeViewer() {
+    serial.current++;
+    setViewer(undefined);
+    if (opener.current?.isConnected) opener.current.focus();
+  }
+
+  function toggle(target: Curation, citation: SearchCitation) {
+    setKept(prior => ({
+      ...prior,
+      [target]: prior[target].some(item => item.key === citation.key)
+        ? prior[target].filter(item => item.key !== citation.key) : [...prior[target], citation],
+    }));
+  }
+
+  function chooseWorkspace(path: string) {
+    setPicker(false);
+    const chosen = absoluteRoot(path);
+    if (!chosen) { setProblem('The service returned an invalid workspace folder.'); return; }
+    setWorkspace(chosen);
+    setProblem('');
+    setResult(undefined);
+    setViewer(undefined);
+  }
+
+  function card(citation: SearchCitation): JSX.Element {
+    const inContext = kept.Context.some(value => value.key === citation.key);
+    const pinned = kept.Brief.some(value => value.key === citation.key);
+    const found = result?.citations.find(value => value.key === citation.key);
+    return <li class="wb-citation" key={citation.key}>
+      <h3>{citation.title}</h3>
+      <p class="wb-locator">{citation.indexName} · <code>{citation.relative}</code> · {citation.label}</p>
+      <p class="wb-muted">{citation.kind}{citation.sourceState !== 'document' ? ' · ' + citation.sourceState.replaceAll('_', ' ') : ''}</p>
+      {citation.text ? <p>{citation.text}</p> : null}
+      <div class="wb-actions">
+        <button type="button" class="secondary" disabled={!found} aria-disabled={busy || viewer?.status === 'loading' || undefined}
+          onClick={event => { if (found) void open(found, event.currentTarget); }}>Open citation</button>
+        <button type="button" class="secondary" aria-pressed={inContext} onClick={() => toggle('Context', citation)}>
+          {inContext ? 'Remove from context' : 'Add to context'}
+        </button>
+        <button type="button" class="secondary" aria-pressed={pinned} onClick={() => toggle('Brief', citation)}>
+          {pinned ? 'Unpin from brief' : 'Pin to brief'}
+        </button>
+      </div>
+      {!found ? <p class="wb-muted">Search again to reopen this indexed citation.</p> : null}
+    </li>;
+  }
+
+  return <section class="wb-search" aria-labelledby="wb-title">
+    <h1 id="wb-title">AIRK Workbench</h1>
+    <div class="wb-activities" role="navigation" aria-label="Workbench activities">
+      {(['Search', 'Context', 'Brief'] as const).map(label =>
+        <button key={label} type="button" class={activity === label ? '' : 'secondary'}
+          aria-current={activity === label ? 'page' : undefined} onClick={() => navigate(label)}>{label}</button>)}
+    </div>
+    {activity === 'Search' ? <>
+      <form class="wb-form" onSubmit={event => { event.preventDefault(); void search(); }}>
+        <label for="wb-query">Search across indexes</label>
+        <div class="wb-search-input">
+          <input id="wb-query" ref={input} type="search" autocomplete="off" value={query}
+            onInput={event => setQuery(event.currentTarget.value)} />
+          <button type="submit" aria-disabled={busy || undefined}>{busy ? 'Searching…' : 'Search'}</button>
+        </div>
+      </form>
+      <details class="wb-guides">
+        <summary>Role guide</summary>
+        <ul>{ROLE_GUIDES.map(guide => <li key={guide.role}>
+          <strong>{guide.role}</strong>
+          <p>{guide.question}</p>
+          <button type="button" class="secondary" onClick={() => { setQuery(guide.query); input.current?.focus(); }}>
+            Use {guide.role} search
+          </button>
+        </li>)}</ul>
+      </details>
+      <div class="wb-scope">
+        <p>{workspace ? <>Check for missing indexes in <code>{workspace}</code></>
+          : 'Choose a workspace folder to check for missing indexes.'}</p>
+        <div class="wb-actions">
+          <button type="button" class="secondary" disabled={busy} onClick={() => setPicker(true)}>
+            {workspace ? 'Change workspace folder' : 'Choose workspace folder'}
+          </button>
+          <button type="button" class="secondary" onClick={props.onIndexLibrary}>Index library</button>
+        </div>
+      </div>
+      {picker ? <FolderPicker title="Choose a workspace folder" initial={workspace ?? ''} readListing={browseWorkbenchFolders} onPick={chooseWorkspace}
+        onClose={() => setPicker(false)} /> : null}
+      {problem ? <p role="alert" class="error">{problem}</p> : null}
+      <p class="wb-status" role="status">{busy ? 'Searching available indexes…' : result
+        ? (result.partial ? 'Partial coverage' : 'Complete coverage') + ' · ' + result.citations.length + ' results for “' + result.query + '”'
+        : ''}</p>
+      {result ? <div class="wb-coverage">
+        {result.notices.map(notice => <p key={notice}>{notice}</p>)}
+        {result.missing.length ? <section aria-labelledby="wb-missing">
+          <h2 id="wb-missing">Missing indexes</h2>
+          <ul>{result.missing.map(folder => <li key={folder.path}>
+            <strong>{folder.name}</strong>
+            <button type="button" class="secondary" onClick={() => {
+              if (active.current && session.current === currentSession()) props.onIndexFolder(folder.path);
+            }}>Index this folder</button>
+          </li>)}</ul>
+        </section> : null}
+        {result.coverage.length ? <details open={result.partial || undefined}>
+          <summary>Coverage by index</summary>
+          <ul>{result.coverage.map(row => <li key={row.kind + row.indexId}>
+            {row.name} · {row.kind} · {row.state}{row.reasons.length ? ' — ' + row.reasons.map(reason => reason.replaceAll('_', ' ')).join(', ') : ''}
+          </li>)}</ul>
+        </details> : null}
+      </div> : null}
+    </> : null}
+    {viewer ? <section class="wb-viewer" aria-labelledby="wb-viewer-title" onKeyDown={event => {
+      if (event.key === 'Escape') { event.stopPropagation(); closeViewer(); }
+    }}>
+      <div class="wb-viewer-header">
+        <h2 id="wb-viewer-title" ref={viewerTitle} tabIndex={-1}>Indexed source</h2>
+        <button type="button" class="secondary" onClick={closeViewer}>Close viewer</button>
+      </div>
+      <p class="wb-locator">{viewer.citation.indexName} · <code>{viewer.citation.relative}</code> · {viewer.citation.label}</p>
+      {viewer.citation.liveRange && viewer.citation.sourceState === 'moved'
+        ? <p>Working source moved to lines {viewer.citation.liveRange.start}–{viewer.citation.liveRange.end}.</p> : null}
+      {viewer.status === 'loading' ? <p role="status">Opening the cited revision…</p> : null}
+      {viewer.error ? <p role="alert" class="error">{viewer.error}</p> : null}
+      {viewer.text !== undefined ? <pre>{viewer.text}</pre> : null}
+      {viewer.truncated ? <p>Only part of the cited span fits the response budget.</p> : null}
+      <details>
+        <summary>Indexed publication</summary>
+        <code class="wb-locator">{viewer.citation.revision}</code>
+        {viewer.native ? <pre>{JSON.stringify(viewer.native, null, 2)}</pre> : null}
+      </details>
+    </section> : null}
+    {activity === 'Search' && result ? <section aria-labelledby="wb-results">
+      <h2 id="wb-results">Search results</h2>
+      {result.citations.length ? <ul class="wb-citations">{result.citations.map(card)}</ul> : <p>No cited locations were returned.</p>}
+      {result.native.length ? <details><summary>Complete native search responses</summary>
+        <pre>{JSON.stringify(result.native, null, 2)}</pre>
+      </details> : null}
+    </section> : null}
+    {activity !== 'Search' ? <section aria-label={activity}>
+      <h2>{activity === 'Brief' ? 'Pinned to brief' : 'Selected context'}</h2>
+      {kept[activity].length ? <ul class="wb-citations">{kept[activity].map(card)}</ul>
+        : <p>{activity === 'Brief' ? 'Pin a search result to keep it in this brief.' : 'Add a search result to keep it in this context.'}</p>}
+    </section> : null}
+  </section>;
+}

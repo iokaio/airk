@@ -110,10 +110,12 @@ export function FolderPicker(props: {
   initial: string;
   /** Whether a new subfolder may be named (index storage that setup creates). */
   allowNew?: boolean;
+  readListing?: typeof browse;
   onPick: (path: string) => void;
   onClose: () => void;
 }): JSX.Element {
   const visible = useContext(PageVisible);
+  const readListing = props.readListing ?? browse;
   const [starts, setStarts] = useState<FolderEntry[]>([]);
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [typed, setTyped] = useState(props.initial);
@@ -189,7 +191,7 @@ export function FolderPicker(props: {
     if (!current()) return;
     const mine = ++ticket.current;
     setBusy(true);
-    const answer = await browse(path, showHidden, after);
+    const answer = await readListing(path, showHidden, after);
     if (!current() || mine !== ticket.current) return;
     setBusy(false);
     if ('error' in answer) {
@@ -213,7 +215,7 @@ export function FolderPicker(props: {
     const mine = ++ticket.current;
     const accepted = (): boolean => current() && mine === ticket.current;
     void (async () => {
-      const first = await browse(null, false, null);
+      const first = await readListing(null, false, null);
       if (!accepted()) return;
       if ('listing' in first) setStarts(first.listing.entries);
       const initial = props.initial.trim();
@@ -222,7 +224,7 @@ export function FolderPicker(props: {
         else setError(first.error);
         return;
       }
-      const opened = await browse(initial, false, null);
+      const opened = await readListing(initial, false, null);
       if (!accepted()) return;
       if ('listing' in opened) {
         setListing(opened.listing);
@@ -230,7 +232,7 @@ export function FolderPicker(props: {
       }
       // A folder that does not exist yet: show its nearest listed parent.
       const parent = parentOf(initial);
-      const up = parent !== '' && parent !== initial ? await browse(parent, false, null) : opened;
+      const up = parent !== '' && parent !== initial ? await readListing(parent, false, null) : opened;
       if (!accepted()) return;
       if ('listing' in up && props.allowNew) {
         // Index storage that does not exist yet is expected: setup creates it.
