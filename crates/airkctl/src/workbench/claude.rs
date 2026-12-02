@@ -15,6 +15,16 @@ use std::{
 const MAX_LINE: usize = 256 * 1024;
 const OUTPUT_WINDOW: usize = 16;
 
+#[cfg(test)]
+#[derive(Default)]
+pub(super) struct CanaryObservations {
+    pub input: Vec<Vec<u8>>,
+    pub result: Option<Value>,
+}
+
+#[cfg(test)]
+pub(super) type Canary = std::sync::Arc<std::sync::Mutex<CanaryObservations>>;
+
 pub(super) struct Launch {
     pub executable: PathBuf,
     pub cwd: PathBuf,
@@ -22,6 +32,8 @@ pub(super) struct Launch {
     pub content: Vec<String>,
     #[cfg(test)]
     pub fixture_args: Option<Vec<String>>,
+    #[cfg(test)]
+    pub canary: Option<Canary>,
 }
 
 impl Launch {
@@ -60,6 +72,19 @@ impl Launch {
         .into_iter()
         .map(str::to_owned)
         .collect();
+        #[cfg(test)]
+        if self.canary.is_some() {
+            let tools = args.iter().position(|arg| arg == "--tools").unwrap();
+            args[tools + 1].clear();
+            args.extend(
+                [
+                    "--model=claude-haiku-5-5",
+                    "--max-turns=1",
+                    "--max-budget-usd=0.50",
+                ]
+                .map(str::to_owned),
+            );
+        }
         match history {
             History::Fresh => args.push("--no-session-persistence".into()),
             History::Resume { vendor_session_id } => {
@@ -107,15 +132,40 @@ impl Link {
             .stderr
             .take()
             .ok_or_else(|| anyhow::anyhow!("agent stderr unavailable"))?;
+        // The libtest fixture reserves stderr for protocol frames and leaves
+        // its test runner's stdout on the discarded diagnostics pipe.
+        #[cfg(test)]
+        let (stdout, stderr) = if launch.fixture_args.is_some() {
+            (stderr, stdout)
+        } else {
+            (stdout, stderr)
+        };
         let (writer, writes) = mpsc::sync_channel(4);
         let (events, reader) = mpsc::sync_channel(OUTPUT_WINDOW);
         let writer_events = events.clone();
+        #[cfg(test)]
+        let (input_audit, output_audit) = (launch.canary.clone(), launch.canary.clone());
         thread::Builder::new()
             .name("workbench-agent-stdin".into())
-            .spawn(move || write_loop(stdin, writes, writer_events))?;
+            .spawn(move || {
+                write_loop(
+                    stdin,
+                    writes,
+                    writer_events,
+                    #[cfg(test)]
+                    input_audit,
+                )
+            })?;
         thread::Builder::new()
             .name("workbench-agent-stdout".into())
-            .spawn(move || read_loop(stdout, events))?;
+            .spawn(move || {
+                read_loop(
+                    stdout,
+                    events,
+                    #[cfg(test)]
+                    output_audit,
+                )
+            })?;
         thread::Builder::new()
             .name("workbench-agent-stderr".into())
             .spawn(move || {
@@ -153,7 +203,7 @@ impl Link {
     }
 }
 
-fn read_loop(stdout: impl Read, events: SyncSender<Event>) {
+fn read_loop(stdout: impl Read, events: SyncSender<Event>, #[cfg(test)] audit: Option<Canary>) {
     let mut reader = BufReader::new(stdout);
     loop {
         let mut bytes = Vec::new();
@@ -166,6 +216,16 @@ fn read_loop(stdout: impl Read, events: SyncSender<Event>) {
                 let Ok(frame) = serde_json::from_slice::<Value>(&bytes) else {
                     break;
                 };
+                #[cfg(test)]
+                if let Some(audit) = &audit
+                    && frame["type"] == "result"
+                {
+                    audit.lock().unwrap().result = Some(json!({
+                        "total_cost_usd":frame["total_cost_usd"],"usage":frame["usage"],
+                        "modelUsage":frame["modelUsage"],"is_error":frame["is_error"],
+                        "num_turns":frame["num_turns"],"result":frame["result"],
+                    }));
+                }
                 if events.send(Event::Frame(frame)).is_err() {
                     return;
                 }
@@ -176,7 +236,12 @@ fn read_loop(stdout: impl Read, events: SyncSender<Event>) {
     let _ = events.send(Event::Closed);
 }
 
-fn write_loop(mut stdin: impl Write, writes: Receiver<PendingWrite>, events: SyncSender<Event>) {
+fn write_loop(
+    mut stdin: impl Write,
+    writes: Receiver<PendingWrite>,
+    events: SyncSender<Event>,
+    #[cfg(test)] audit: Option<Canary>,
+) {
     for pending in writes {
         let Ok(data) = serde_json::to_vec(&pending.frame) else {
             break;
@@ -187,6 +252,12 @@ fn write_loop(mut stdin: impl Write, writes: Receiver<PendingWrite>, events: Syn
             || stdin.flush().is_err()
         {
             break;
+        }
+        #[cfg(test)]
+        if let Some(audit) = &audit
+            && pending.frame["type"] == "user"
+        {
+            audit.lock().unwrap().input.push(data);
         }
         if let Some(response_id) = pending.response_id
             && events.send(Event::Written { response_id }).is_err()
@@ -208,6 +279,22 @@ pub(super) fn reported_permission_mode(mode: EditMode) -> &'static str {
 
 pub(super) fn initialize(id: &str) -> Value {
     json!({"type":"control_request","request_id":id,"request":{"subtype":"initialize"}})
+}
+
+pub(super) fn turn_content(packet: &airk_core::workbench_packet::TurnRequest) -> Vec<String> {
+    let mut content = vec![packet.prompt().to_owned()];
+    if !packet.history().is_empty() {
+        content.push(json!({"history":packet.history()}).to_string());
+    }
+    if let Some(skill) = packet.skill() {
+        content.push(json!({"skill":skill}).to_string());
+    }
+    if !packet.attachment_bytes().is_empty() {
+        let attachment =
+            std::str::from_utf8(packet.attachment_bytes()).expect("TurnRequest stores UTF-8");
+        content.push(attachment.to_owned());
+    }
+    content
 }
 
 pub(super) fn user_message(id: &str, content: Vec<String>) -> Value {

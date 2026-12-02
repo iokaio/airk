@@ -49,6 +49,10 @@ impl ConversationScope {
         self.active_file.as_deref()
     }
 
+    pub fn read_scope_id(&self) -> crate::identity::Sha256Digest {
+        self.read.selection.scope_identity
+    }
+
     pub fn intended_write_folder(&self) -> &str {
         &self.intended_write_folder
     }

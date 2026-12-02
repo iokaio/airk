@@ -33,3 +33,14 @@ cargo nextest run --profile ci -p airkctl --test workbench_lifecycle_cases --loc
 
 The output uses the test-fixture schema `airk.i2.workbench-lifecycle-cases/1`.
 It introduces no persisted runtime format.
+
+## Native admission proposal
+
+`native-admission-claim-proposal.json` holds draft I2 and I3 transfers with
+receipt projections and single-use refusal scenarios. The vectors use the
+committed 1A and 1B value types and remain separate from the accepted lifecycle
+cases. Runtime handoff testing awaits wire approval.
+
+Use the same checked procedure and write switch with the selector
+`test(=workbench_native_admission_claim_proposal_vectors)` to regenerate this
+file. Preflight and audit this proposal JSON as the output.

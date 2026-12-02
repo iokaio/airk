@@ -631,6 +631,112 @@ fn workbench_lifecycle_semantic_cases() {
     assert_eq!(saved, rendered);
 }
 
+#[test]
+fn workbench_native_admission_claim_proposal_vectors() {
+    use airk_core::{
+        combined_reads::{QualifiedOrigin, SelectedScopeObservation},
+        identity::Incarnation,
+        workbench_packet::TurnRequest,
+    };
+
+    let packet_vectors: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../airk-core/tests/fixtures/workbench_packet/cases-v1.json"
+    )))
+    .unwrap();
+    let vector = &packet_vectors["cases"][0];
+    assert_eq!(vector["name"], "unicode_and_line_boundaries");
+    let origin: QualifiedOrigin = serde_json::from_value(packet_vectors["origin"].clone()).unwrap();
+    let transfer = |plane, operation, owner, instance: &str, scope_byte: &str| {
+        let id = |prefix| format!("{prefix}00000000000000000000000000000{instance}");
+        let scope = json!({
+            "project_ids":origin.project_ids,"index_ids":[origin.index_id],
+            "selection":{"owner":owner,"scope_identity":scope_byte.repeat(32),"catalog_revision":1},
+            "member_availability":"report","identity":(if plane == "I2" { "37" } else { "38" }).repeat(32),
+        });
+        let claim = json!({
+            "schema":"airk.workbench.admission-claim/1",
+            "claim_id":id(7),"conversation_id":id(2),"click_id":id(3),"owner_generation":id(1),
+            "packet":{
+                "schema":"airk.workbench.turn-request/1",
+                "packet_id":id(5),"read_scope_id":scope["selection"]["scope_identity"],
+                "destination":"fixture-provider","prompt":"Canary","history":[],"skill":null,
+                "context_enabled":true,"attachment_budget_bytes":4096,
+                "attachment_utf8":vector["expected"]["attachment"],"packet_sha256":vector["expected"]["sha256"],
+            },
+            "captured_scope":scope,"current_scope":scope,"qualified_origins":[origin],
+            "binding":{
+                "adapter_id":"claude","adapter_version":"fixture/1","executable":"C:/fixture/claude.exe",
+                "destination":"fixture-provider","working_directory":"C:/fixture/repo",
+                "intended_write_folder":"C:/fixture/repo","history":{"kind":"fresh"},
+                "turn_kind":"work","effective_edit_mode":"ask_before_editing",
+            },
+        });
+        for field in [
+            "claim_id",
+            "conversation_id",
+            "click_id",
+            "owner_generation",
+        ] {
+            let _: Incarnation = serde_json::from_value(claim[field].clone()).unwrap();
+        }
+        let captured: SelectedScopeObservation =
+            serde_json::from_value(claim["captured_scope"].clone()).unwrap();
+        let current: SelectedScopeObservation =
+            serde_json::from_value(claim["current_scope"].clone()).unwrap();
+        let packet: TurnRequest = serde_json::from_value(claim["packet"].clone()).unwrap();
+        assert_eq!(captured, current);
+        assert_eq!(packet.read_scope_id(), current.selection.scope_identity);
+        assert_eq!(
+            Some(packet.destination()),
+            claim["binding"]["destination"].as_str()
+        );
+        packet
+            .validate_with_origins(|candidate| candidate == &origin)
+            .unwrap();
+        json!({
+            "plane":plane,"operation":operation,"claim":claim,
+            "expect":{
+                "transfers":1,"ui_claim_fields":0,
+                "receipt_fields":{
+                    "owner_id":claim["owner_generation"],"conversation_id":claim["conversation_id"],
+                    "click_id":claim["click_id"],"packet_id":claim["packet"]["packet_id"],
+                    "read_scope_id":claim["packet"]["read_scope_id"],"packet_sha256":claim["packet"]["packet_sha256"],
+                },
+            },
+        })
+    };
+    let document = json!({
+        "schema":"airk.workbench.admission-claim-proposal-vectors/1",
+        "status":"proposal",
+        "transfers":[
+            transfer("I2", "workbench_admission_claim", "window", "01", "51"),
+            transfer("I3", "workbench.admission.claim", "admin", "02", "52"),
+        ],
+        "cases":[
+            {"name":"racing claims from bound host","steps":["claim","claim"],
+                "expect":{"transfers":1,"refused":"workbench_packet_binding_mismatch","retryable":false}},
+            {"name":"scope replaced after preview","steps":["capture","reselect","claim"],
+                "expect":{"transfers":0,"refused":"workbench_packet_binding_mismatch","retryable":false}},
+            {"name":"wrong browser generation","steps":["confirm in page A","claim from page B"],
+                "expect":{"transfers":0,"refused":"workbench_owner_unverified","retryable":false}},
+            {"name":"crash after claim consumption before receipt",
+                "steps":["consume","host exits before receipt","replacement offers public click ID"],
+                "expect":{"transfers_total":1,"replacement_transfers":0,"replacement_receipts":0,
+                    "prior_outcome":"unknown","refused":"workbench_owner_unverified","retryable":false}},
+        ],
+    });
+    let rendered = serde_json::to_string_pretty(&document).unwrap() + "\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/split/i2/workbench_lifecycle/native-admission-claim-proposal.json");
+    if std::env::var_os("AIRK_WRITE_WORKBENCH_LIFECYCLE_CASES").as_deref() == Some(OsStr::new("1"))
+    {
+        std::fs::write(&path, &rendered).unwrap();
+    }
+    let saved = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    assert_eq!(saved, rendered);
+}
+
 #[cfg(windows)]
 struct FixtureChild(std::process::Child);
 

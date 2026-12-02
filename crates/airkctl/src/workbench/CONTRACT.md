@@ -24,7 +24,13 @@ packet identity, intended write folder, the canonical 1A
 `ScopeSelectionObservation.scope_identity` (`Sha256Digest`, 64 lowercase hex
 characters), resolved executable, adapter version, destination and effective edit mode
 in the receipt. Pin the turn kind and history mode, including the approved
-vendor session ID on resume. Revalidate that binding before vendor dispatch. Fresh vendor history is the default. A resume requires the exact adapter
+vendor session ID on resume. Revalidate that binding before vendor dispatch. The admission owner supplies
+the approved 1B request, captured and current 1A observations, and the exact
+qualified origins from the native reads. Compare the whole submitted request
+to the approved preview and validate its canonical attachment, digest, scope,
+origins, destination and working folder before reserving the turn. Standalone
+open requires a verified owner handoff to supply that context.
+Fresh vendor history is the default. A resume requires the exact adapter
 and vendor session binding, eligible history, and a visible choice before Send.
 Record unpreviewable vendor history and offer a fresh session with curated
 history. The trusted bridge gives each click its stable ID and binds it to
@@ -234,6 +240,79 @@ completion accounts for active children before releasing the process owner.
 There are no descendants between turns, even when the software cannot observe
 a child's exact vendor result. If the adapter cannot enforce off or separate
 children safely, it cannot advertise the corresponding mode.
+
+## Proposal for native admission handoff
+
+Wire decision pending. The framed Send remains the submission. Standalone
+`workbench open` refuses until it has an authenticated admission owner.
+
+### Private claim schema
+
+The proposed schema ID is `airk.workbench.admission-claim/1`. The suffix
+selects version 1. The native transfer contains exactly these fields. Refuse unknown fields and unsupported versions.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | The literal `airk.workbench.admission-claim/1`. |
+| `claim_id` | A fresh canonical Incarnation used as a private, one-use locator. The transport authenticates the claimant independently. |
+| `conversation_id`, `click_id` | The canonical Incarnations of the human-confirmed conversation and click. |
+| `owner_generation` | The exact Workbench generation identified by the host's `hello.owner_id`, as a canonical Incarnation. |
+| `packet` | The complete frozen 1B `TurnRequest` (`airk.workbench.turn-request/1`) from the approved preview. |
+| `captured_scope`, `current_scope` | Complete 1A `SelectedScopeObservation` values. The native scope owner takes the first at preview capture and samples the second when consuming the claim. The observations must match, and both nested `selection.scope_identity` digests must equal `packet.read_scope_id`. |
+| `qualified_origins` | The unique 1A `QualifiedOrigin` values for the included items, in first attachment appearance order. Use an empty list for an empty attachment. |
+| `binding` | An object with exactly `adapter_id`, `adapter_version`, `executable`, `destination`, `working_directory`, `intended_write_folder`, `history`, `turn_kind` and `effective_edit_mode`. Paths are resolved absolute paths. The intended write folder is null for read-only turns. History, turn kind and edit mode use the lifecycle shapes. |
+
+W1 window leases and W4 selection leases are never part of the claim, even
+inside nested values. The respective scope owner keeps those leases and the
+selection grant. The expiry deadline and expected native process identity
+stay at the claim issuer.
+
+### Handoff and consumption
+
+- **VS Code via I2 (`workbench_admission_claim`, proposed).** The window's
+  scope-owning `airkctl session` supplies the claim to the separate
+  `airkctl workbench open` host. Verify the current W1/W4 authority in the
+  session and the same-user peer and panel generation on transfer. The VSIX
+  requests the action through I2 and receives only its status.
+- **Browser via I3 (`workbench.admission.claim`, proposed).** The service's
+  Admin plane verifies the per-page authenticated session and anti-forgery
+  proof for confirmation. Its native bridge transfers the claim directly
+  to the `airkctl workbench open` host bound to that page. Match the same-user
+  peer and retained process identity on the native leg. Keep the claim and
+  locator out of page responses, URLs, browser state and logs.
+
+The native issuer checks liveness and the current scope and consumes the
+claim atomically before releasing the payload. A claim has one winner. The
+issuer revokes unconsumed claims on expiry, scope change, view closure or
+owner replacement. `Host::prepare` compares the full submitted binding and
+validates the 1B packet against the native evidence before dispatch. The
+receipt pins the verified scope digest, packet ID and attachment SHA-256.
+A matching repeated click can read a receipt from the original live host.
+
+A consumed claim stays unusable even if the host dies before issuing a
+receipt. Version 1 has no replacement-host transfer or recovery receipt.
+Report the prior outcome as unknown when there is no receipt. A public click
+ID never authorizes another transfer. Any new dispatch requires a new human
+click and confirmation. Reject claims from an earlier issuer or host
+incarnation after restart.
+
+| Refusal | Condition |
+| --- | --- |
+| `workbench_owner_unverified` | The native peer, view generation or owner binding fails. |
+| `workbench_owner_expired` | The bound owner lease expires. |
+| `workbench_packet_binding_mismatch` | The claim is absent, consumed, revoked or expired, or the schema, click, scope, packet or qualified evidence differs. |
+| `workbench_route_unavailable` | The verified adapter, destination or executable binding is unavailable. |
+| `workbench_click_conflict` | A repeated click changes its frozen binding. |
+
+These refusals are non-retryable. The [draft vectors](../../../../fixtures/split/i2/workbench_lifecycle/native-admission-claim-proposal.json)
+pin the common payload and proposed behavior for wire review.
+
+Open questions for the wire review
+
+- Which private connection and correlation mechanism carries each named
+  handoff between the issuer and host?
+- What is the claim lifetime within the owner lease, and how does the issuer
+  serialize scope replacement with claim consumption?
 
 ## Qualification
 

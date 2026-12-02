@@ -161,6 +161,12 @@ impl TurnRequest {
     /// Validate the wire request by comparing its attachment to canonical bytes.
     /// The host separately verifies the live click, route and scope binding.
     pub fn validate(&self) -> Result<()> {
+        self.validate_with_origins(|_| true)
+    }
+
+    /// Validate the 1B bytes and check each included origin against the native
+    /// read evidence the caller retained with the 1A selection.
+    pub fn validate_with_origins(&self, admitted: impl Fn(&QualifiedOrigin) -> bool) -> Result<()> {
         self.validate_sections()?;
         ensure!(
             self.attachment_bytes().len() <= self.attachment_budget_bytes as usize
@@ -177,7 +183,8 @@ impl TurnRequest {
             for item in &parsed.items {
                 validate_origin(&item.origin, item.lines)?;
                 ensure!(
-                    item.text.len() <= MAX_ITEM_TEXT_BYTES
+                    admitted(&item.origin)
+                        && item.text.len() <= MAX_ITEM_TEXT_BYTES
                         && secrets::detect(&item.origin, &item.text).is_none(),
                     "invalid Workbench attachment evidence"
                 );

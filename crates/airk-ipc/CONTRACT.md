@@ -58,6 +58,9 @@ The same-user local transport between `airk` and its clients:
   refuse. These functions neither open/traverse nor pin a path, change ACLs,
   establish native identity or prove publication/durability; the caller owns
   those boundaries. They add no record format or archive writer.
+- `endpoint::process_handle_user` (Windows) reads the user SID of a retained
+  process handle. The caller owns peer and process-lifetime verification.
+  The SID read uses that exact handle and requires no PID lookup.
 - `frame`: the 4-byte big-endian length-prefixed JSON codec shared by the
   control, query and session protocols.
 - `control`: one framed I1 control request per connection with bounded

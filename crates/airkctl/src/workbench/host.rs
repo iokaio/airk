@@ -11,7 +11,12 @@ use crate::contract::{
     MAX_BUFFERED_EVENT_BYTES, MAX_BUFFERED_EVENTS, MAX_REQUEST_FRAME_BYTES,
     MAX_RESPONSE_FRAME_BYTES,
 };
-use airk_core::identity::{Incarnation, Sha256Digest};
+use airk_core::{
+    combined_reads::{QualifiedOrigin, SelectedScopeObservation},
+    identity::Incarnation,
+    workbench::ConversationScope,
+    workbench_packet::{MAX_TURN_REQUEST_JSON_BYTES, TurnRequest},
+};
 use airk_ipc::frame::{read_frame_limited, write_frame_limited};
 use serde_json::{Value, json};
 use std::{
@@ -32,22 +37,23 @@ const DRAIN_LIMIT: Duration = Duration::from_millis(250);
 type Refusal = &'static str;
 type TurnKey = (Incarnation, Incarnation);
 
-/// Values supplied by the native 1A/1B admission owner, independently of
-/// caller JSON. A fake preparer exists only in Rust tests.
+/// The native owner supplies the confirmed preview, live 1A observation and
+/// admitted origins independently of the Send frame.
 struct Prepared {
     launch: Launch,
-    packet_id: Incarnation,
-    packet_sha256: Sha256Digest,
-    read_scope_id: Sha256Digest,
+    confirmed: TurnRequest,
+    conversation: ConversationScope,
+    current_scope: SelectedScopeObservation,
+    origins: Vec<QualifiedOrigin>,
     adapter_version: String,
     destination: String,
 }
 
-type Prepare<'a> = dyn Fn(&SendTurn) -> Result<Prepared, Refusal> + 'a;
+type NativeAdmission<'a> = dyn Fn(TurnKey) -> Result<Prepared, Refusal> + 'a;
 
-fn pending_packet_owner(_: &SendTurn) -> Result<Prepared, Refusal> {
-    // The 1B producer is not available on this base. Caller-supplied bytes,
-    // paths, digests, and authorization are not a replacement for that owner.
+fn pending_packet_owner(_: TurnKey) -> Result<Prepared, Refusal> {
+    // Standalone open has no native selection/preview handoff yet. Caller
+    // frames contain observations and bytes, never a native grant.
     Err("workbench_packet_binding_mismatch")
 }
 
@@ -178,13 +184,16 @@ struct Host<'a> {
     hello: bool,
     closed: bool,
     expired: bool,
-    prepare: &'a Prepare<'a>,
+    admission: &'a NativeAdmission<'a>,
     turns: BTreeMap<TurnKey, Turn>,
     outcomes: Vec<Value>,
 }
 
 impl<'a> Host<'a> {
-    fn new(authenticated_kind: OwnerKind, prepare: &'a Prepare<'a>) -> Result<Self, Refusal> {
+    fn new(
+        authenticated_kind: OwnerKind,
+        admission: &'a NativeAdmission<'a>,
+    ) -> Result<Self, Refusal> {
         Ok(Self {
             owner_id: new_id()?,
             authenticated_kind,
@@ -192,7 +201,7 @@ impl<'a> Host<'a> {
             hello: false,
             closed: false,
             expired: false,
-            prepare,
+            admission,
             turns: BTreeMap::new(),
             outcomes: Vec::new(),
         })
@@ -347,11 +356,44 @@ impl<'a> Host<'a> {
         {
             return Err("workbench_history_binding_mismatch");
         }
-        let prepared = (self.prepare)(&input)?;
+        let prepared = self.prepare(&input)?;
         let turn = Turn::admit(self.owner_id, input, prepared, now)?;
         let initial = turn.reply();
         self.turns.insert(key, turn);
         Ok(initial)
+    }
+
+    fn prepare(&self, input: &SendTurn) -> Result<Prepared, Refusal> {
+        let mismatch = "workbench_packet_binding_mismatch";
+        let raw = input.packet.get();
+        if raw.len() > MAX_TURN_REQUEST_JSON_BYTES {
+            return Err(mismatch);
+        }
+        let submitted: TurnRequest = serde_json::from_str(raw).map_err(|_| mismatch)?;
+        let mut native = (self.admission)((input.conversation_id, input.click_id))?;
+        if submitted != native.confirmed
+            || submitted.read_scope_id() != native.conversation.read_scope_id()
+        {
+            return Err(mismatch);
+        }
+        native
+            .conversation
+            .require_read_scope(&native.current_scope)
+            .map_err(|_| mismatch)?;
+        submitted
+            .validate_with_origins(|origin| native.origins.contains(origin))
+            .map_err(|_| mismatch)?;
+        if submitted.destination() != native.destination {
+            return Err("workbench_route_unavailable");
+        }
+        let folder = Path::new(native.conversation.intended_write_folder());
+        if folder.canonicalize().ok().as_ref() != Some(&native.launch.cwd)
+            || !native.launch.cwd.is_dir()
+        {
+            return Err(mismatch);
+        }
+        native.launch.content = claude::turn_content(&submitted);
+        Ok(native)
     }
 }
 
@@ -399,11 +441,11 @@ impl Turn {
             click_id: input.click_id,
             process_owner_id,
             adapter_id: input.adapter_id.clone(),
-            packet_id: prepared.packet_id,
-            packet_sha256: prepared.packet_sha256,
+            packet_id: prepared.confirmed.packet_id(),
+            packet_sha256: prepared.confirmed.packet_sha256(),
             intended_write_folder: (input.turn_kind == TurnKind::Work)
                 .then(|| prepared.launch.cwd.display().to_string()),
-            read_scope_id: prepared.read_scope_id,
+            read_scope_id: prepared.conversation.read_scope_id(),
             executable: prepared.launch.executable.display().to_string(),
             adapter_version: prepared.adapter_version,
             destination: prepared.destination,
@@ -627,6 +669,22 @@ impl Turn {
                 {
                     self.lost(now, outcomes);
                     return;
+                }
+                #[cfg(test)]
+                if self
+                    .prepared
+                    .as_ref()
+                    .is_some_and(|launch| launch.canary.is_some())
+                {
+                    let account = &response["response"]["account"];
+                    if account["apiProvider"] != "firstParty"
+                        || account["subscriptionType"]
+                            .as_str()
+                            .is_none_or(str::is_empty)
+                    {
+                        self.lost(now, outcomes);
+                        return;
+                    }
                 }
                 if let Some(launch) = self.prepared.take() {
                     // The receipt is already in the actor ledger. Record the

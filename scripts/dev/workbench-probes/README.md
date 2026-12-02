@@ -67,11 +67,24 @@ The Rust host tests launch the fake client through the same Windows Job
 Object and stream reader used by the Claude Code adapter. The fixture speaks
 Claude stream-json and supports a held stream, active fake descendants,
 an edit approval and a dropped acknowledgment. It sends no model prompts.
-The tests find an absolute python.exe on PATH and report a skip if it is
-absent. Run the focused tests after scoped Clippy in the checked PowerShell shell.
+The tests start the Rust test binary as the fake CLI. Run the focused tests
+after scoped Clippy in the checked PowerShell shell.
 
 ~~~powershell
 cargo nextest run --profile ci -p airkctl --lib --test workbench_lifecycle_cases --locked --offline --timings -E 'test(workbench::host::tests::) | binary(workbench_lifecycle_cases)'
+~~~
+
+The ignored paid Haiku canary uses the framed Rust host with an injected
+native admission owner. Set AIRK_WORKBENCH_CANARY_ROOT to a new verified
+throwaway directory under the worktree's temp folder. Set
+AIRK_WORKBENCH_CANARY_PROFILE to the verified Claude configuration
+directory. The throwaway directory permits one attempt. The test projects
+usage and compares the attachment at the
+native stdin writer with the approved 1B preview. Run the paid case only
+under an explicit operator authorization and recorded ceiling.
+
+~~~powershell
+cargo nextest run --profile ci -p airkctl --lib --locked --offline --timings --run-ignored ignored-only --retries 0 --no-capture -E 'test(=workbench::host::tests::paid_haiku_canary_through_framed_host)'
 ~~~
 
 ## Codex app-server startup
