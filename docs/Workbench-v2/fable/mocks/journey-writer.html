@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Writer journey, step 5 Check · AIRK Workbench v2 mock</title><style>
+:root{--bg:#f6f7f9;--panel:#ffffff;--ink:#1c2330;--muted:#5d6878;--line:#d9dee6;--accent:#1f5fbf;--accent-ink:#ffffff;
+--ok:#1b7a43;--warn:#9a5b00;--bad:#b3261e;--soft:#eef2f8;--okbg:#e5f4ea;--warnbg:#fcf1dc;--badbg:#fbe6e4;--code:#f1f3f6}
+@media (prefers-color-scheme:dark){:root{--bg:#14171c;--panel:#1c2027;--ink:#e6e9ee;--muted:#9aa5b5;--line:#2f3641;--accent:#6ea8ff;--accent-ink:#0d1117;
+--ok:#6fd195;--warn:#f0b65a;--bad:#ff8a80;--soft:#232a35;--okbg:#17301f;--warnbg:#33290f;--badbg:#3a1b19;--code:#232831}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.45 "Segoe UI",system-ui,-apple-system,sans-serif}
+.mockbar{background:var(--ink);color:var(--bg);padding:6px 16px;font-size:12px;display:flex;gap:16px;flex-wrap:wrap;align-items:center}
+.mockbar b{font-weight:600}.mockbar .h{border:1px solid currentColor;border-radius:10px;padding:0 8px;opacity:.9}
+.app{display:grid;grid-template-columns:200px 1fr;min-height:calc(100vh - 30px)}
+.rail{background:var(--panel);border-right:1px solid var(--line);padding:14px 10px}
+.brand{font-weight:700;font-size:15px;padding:4px 8px 12px}
+.rail h4{margin:14px 8px 4px;font-size:11px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:600}
+.rail a{display:block;padding:6px 8px;border-radius:6px;color:var(--ink);text-decoration:none}
+.rail a.on{background:var(--soft);font-weight:600;border-left:3px solid var(--accent);padding-left:5px}
+.main{min-width:0;display:flex;flex-direction:column}
+.top{display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 20px;border-bottom:1px solid var(--line);background:var(--panel)}
+.top h1{font-size:16px;margin:0 8px 0 0}
+.content{padding:18px 20px;min-width:0}
+.chip{display:inline-block;border:1px solid var(--line);border-radius:12px;padding:1px 9px;font-size:12px;background:var(--panel);white-space:nowrap}
+.chip.ok{color:var(--ok);background:var(--okbg);border-color:transparent}.chip.warn{color:var(--warn);background:var(--warnbg);border-color:transparent}
+.chip.bad{color:var(--bad);background:var(--badbg);border-color:transparent}.chip.off{color:var(--muted)}
+.btn{display:inline-block;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:6px;padding:5px 12px;font-size:13px}
+.btn.pri{background:var(--accent);color:var(--accent-ink);border-color:var(--accent);font-weight:600}
+.btn.sm{padding:2px 8px;font-size:12px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:14px 16px;margin-bottom:14px}
+.card h2{font-size:14px;margin:0 0 8px}.card h3{font-size:13px;margin:12px 0 6px}
+.grid4{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(320px,1fr));gap:14px}
+.muted{color:var(--muted)}.small{font-size:12px}
+.mono,code,pre{font-family:Consolas,"Cascadia Mono",ui-monospace,monospace;font-size:12.5px}
+pre{background:var(--code);border:1px solid var(--line);border-radius:6px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere}
+code{background:var(--code);padding:0 4px;border-radius:3px}
+table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:6px 8px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-size:12px;color:var(--muted);font-weight:600}
+.scroll{overflow-x:auto}
+.split{display:grid;grid-template-columns:190px minmax(0,1fr) 310px;gap:0;flex:1}
+.split.two{grid-template-columns:minmax(0,1fr) 330px}
+.steps{border-right:1px solid var(--line);padding:16px 12px;background:var(--panel)}
+.steps ol{list-style:none;margin:0;padding:0}
+.steps li{padding:7px 8px;border-radius:6px;margin-bottom:2px;display:flex;gap:8px;align-items:center}
+.steps li .n{width:20px;height:20px;border-radius:50%;border:1px solid var(--line);display:inline-flex;align-items:center;justify-content:center;font-size:11px}
+.steps li.done .n{background:var(--okbg);color:var(--ok);border-color:transparent}
+.steps li.on{background:var(--soft);font-weight:600}.steps li.on .n{background:var(--accent);color:var(--accent-ink);border-color:var(--accent)}
+.side{border-left:1px solid var(--line);background:var(--panel);padding:14px;min-width:0}
+.side h2{font-size:13px;margin:0 0 8px}.side h3{font-size:12px;margin:14px 0 6px;color:var(--muted);text-transform:uppercase;letter-spacing:.05em}
+.item{border:1px solid var(--line);border-radius:6px;padding:7px 9px;margin-bottom:7px;font-size:12.5px;overflow-wrap:anywhere}.mono{overflow-wrap:anywhere}.app.bare{grid-template-columns:1fr}
+.meter{height:8px;border-radius:4px;background:var(--soft);overflow:hidden;margin:6px 0}.meter i{display:block;height:100%;background:var(--accent)}
+.note{border-left:3px solid var(--warn);background:var(--warnbg);padding:7px 10px;border-radius:0 6px 6px 0;margin:8px 0;font-size:12.5px}
+.note.bad{border-color:var(--bad);background:var(--badbg)}.note.info{border-color:var(--accent);background:var(--soft)}
+.msg{max-width:760px;margin:0 0 14px}.msg .who{font-size:12px;color:var(--muted);margin-bottom:3px}
+.msg .b{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:9px 12px}
+.msg.user .b{background:var(--soft)}
+.tool{font-size:12.5px;color:var(--muted);padding:2px 0 2px 12px;border-left:2px solid var(--line);margin:4px 0}
+.composer{border-top:1px solid var(--line);background:var(--panel);padding:10px 20px}
+.composer .box{border:1px solid var(--line);border-radius:8px;padding:9px 12px;color:var(--muted);min-height:44px;background:var(--bg)}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.tl{font-size:12.5px}.tl .t{padding:4px 0;border-bottom:1px dashed var(--line);display:flex;gap:8px}.tl .t .k{width:62px;color:var(--muted);flex:none}
+.rolecard h2{font-size:16px}.rolecard ul{margin:6px 0 12px;padding-left:18px}
+.frame{width:380px;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:var(--panel)}
+.tabs{display:flex;border-bottom:1px solid var(--line);font-size:12.5px;overflow-x:auto}.tabs span{padding:7px 10px;white-space:nowrap}.tabs .on{border-bottom:2px solid var(--accent);font-weight:600}
+.drawer{border-top:1px solid var(--line);padding:7px 12px;font-size:12.5px;display:flex;justify-content:space-between}
+@media (max-width:1000px){.app{grid-template-columns:1fr}.rail{display:none}.split,.split.two{grid-template-columns:1fr}.steps,.side{border:0;border-top:1px solid var(--line)}}
+</style></head>
+<body>
+<div class="mockbar"><b>Mock: Writer journey, step 5 Check</b><span>Appears in: <span class="h">Web UI</span> <span class="h">VS Code</span></span><span>Placeholder data only. Static page, no scripts.</span></div>
+<div class="app"><nav class="rail" aria-label="Workbench"><div class="brand">AIRK Workbench</div><div style="height:8px"></div><a href="home.html">Home</a><h4>Roles</h4><a href="journey-architect.html">Architect</a><a href="journey-developer.html">Developer</a><a href="journey-qa.html">QA</a><a class="on" href="journey-writer.html">Writer</a><h4>Work</h4><a href="chat.html">Agent chat</a><a href="trail.html">Trail</a><a href="#">Evidence search</a><div style="height:8px"></div><a href="help.html">Help</a><a href="settings.html">Settings</a></nav>
+<div class="main"><div class="top"><h1>Writer · Check a document against the source</h1><span class="chip">Indexes: sample-app, sample-docs</span><span class="chip">Agent: Codex</span></div><div class="split"><aside class="steps"><div class="small muted" style="margin:0 8px 8px">Journey steps</div><ol><li class="done"><span class="n">✓</span>Frame</li><li class="done"><span class="n">✓</span>Gather</li><li class="done"><span class="n">✓</span>Brief</li><li class="done"><span class="n">✓</span>Run</li><li class="on"><span class="n">5</span>Check</li><li class=""><span class="n">6</span>Record</li></ol>
+    <div class="small muted" style="margin:14px 8px 0">A step can be reopened at any time. Skipping one is allowed and is shown in the record.</div></aside>
+<div class="content">
+<div class="card"><h2>Task</h2><div>Update the pricing guide for tiered discounts.</div><div class="small muted">Draft: <span class="mono">docs/guides/pricing.md</span> · 14 sentences</div></div>
+<div class="row" style="margin-bottom:12px"><span class="chip ok">9 cited, current</span><span class="chip warn">2 moved</span><span class="chip bad">1 not found</span><span class="chip off">2 with no citation</span></div>
+<div class="card"><h2>Citation check</h2><div class="scroll"><table>
+<tr><th>#</th><th>Sentence in the draft</th><th>Cited source</th><th>State</th></tr>
+<tr><td>1</td><td>A tier applies when the subtotal reaches its threshold.</td><td><span class="mono">docs/pricing-rules.docx · page 4</span><br><span class="muted">“A tier applies when the order subtotal reaches its threshold.”</span></td><td><span class="chip ok">Current</span></td></tr>
+<tr><td>2</td><td>Totals are rounded to the currency's minor unit.</td><td><span class="mono">src/orders/total.py:41-58</span></td><td><span class="chip warn">Moved to 44–61</span></td></tr>
+<tr><td>3</td><td>Tiers combine with promotional codes.</td><td><span class="mono">docs/pricing-rules.docx · page 5</span><br><span class="muted">“Tiers do not combine with promotional codes.”</span></td><td><span class="chip ok">Current</span> <span class="chip">Read and compare</span></td></tr>
+<tr><td>4</td><td>Discounts are capped at 30 percent.</td><td class="muted">None</td><td><span class="chip off">No citation</span></td></tr>
+<tr><td>5</td><td>Thresholds are set per region.</td><td><span class="mono">docs/regions.md:10-14</span></td><td><span class="chip bad">Not found in the index</span></td></tr>
+</table></div>
+<p class="small muted">“Current” means the cited lines still exist as indexed. It does not mean the sentence is right: AIRK shows the source beside the sentence, and you judge.</p></div>
+<div class="row"><span class="btn pri">Ask the agent to cite or remove sentences 4 and 5</span><span class="btn">Export the report (Markdown)</span><span class="btn">Export (JSON)</span><span class="btn">Next: Record</span></div>
+</div>
+<aside class="side"><h2>Sources used</h2>
+<div class="item"><span class="mono">docs/pricing-rules.docx</span><br><span class="muted">sample-docs · r-81d0 · pages 4–6</span></div>
+<div class="item"><span class="mono">src/orders/total.py</span><br><span class="muted">sample-app · r-4f2a → live file differs</span></div>
+<h3>What the agent did</h3>
+<table class="small"><tr><td>Edited</td><td class="mono">docs/guides/pricing.md</td></tr><tr><td>AIRK tool calls</td><td>4 (search_passages, read_indexed_range)</td></tr></table>
+<h3>Not recorded for this client</h3><div class="note">Codex reads and searches through its shell, so they appear as commands.</div>
+</aside></div></div></div>
+</body></html>
