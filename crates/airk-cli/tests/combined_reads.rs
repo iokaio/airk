@@ -288,7 +288,6 @@ impl AgentParitySession {
         let mut options =
             airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
         options.control_root = Some(fixture.control.clone());
-        options.full_responses = true;
         options.capabilities = vec!["window-scope/1".into(), "admin-management/1".into()];
         let thread = std::thread::spawn(move || {
             airkctl::cli::session::serve_streams(reader, server, options)
@@ -348,6 +347,334 @@ impl Drop for AgentParitySession {
     }
 }
 
+/// Run the search step of each role with the committed fictional inputs.
+/// Dispositions, claims, and saved-record reads have separate owners.
+#[tokio::test]
+async fn workbench_role_fixture_searches_preserve_complete_cli_i2_and_native_results() -> Result<()>
+{
+    let fixture = Fixture::with_indexes(true, 6)?;
+    let role_sources =
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fixtures/workbench-v2/workspace");
+    let roots = [
+        ("exporter", &["docs/export.md", "src/csv.rs"][..]),
+        ("payments", &["payments-spec.md", "Payments.xlsx"][..]),
+        ("importer", &["tests/payout.rs"][..]),
+        ("contracts", &["export-contract.docx"][..]),
+        (
+            "manuscript",
+            &["docs/compatibility.md", "src/docx_writer.rs"][..],
+        ),
+        ("qa-exports", &["runs/qa-17.md", "runs/qa-18.md"][..]),
+    ];
+    for (registration, (directory, files)) in fixture.registrations.iter().zip(roots) {
+        let root = Path::new(&registration.root);
+        for name in files {
+            let destination = root.join(name);
+            fs::create_dir_all(destination.parent().context("fixture source parent")?)?;
+            fs::copy(role_sources.join(directory).join(name), destination)?;
+        }
+        let kernel = airk_kernel::Kernel::open_service_collection(
+            root,
+            Some(PathBuf::from(&registration.data_root)),
+            &registration.collection,
+        )?;
+        kernel.configure_vectors(false)?;
+        kernel.index()?;
+    }
+    let _service = fixture.start().await?;
+    let mut i2 = AgentParitySession::start(&fixture)?;
+    for (id, role, query, expected, members) in [
+        (
+            2,
+            "architect",
+            "Manuscript DOCX",
+            "export-contract.docx",
+            [3, 4],
+        ),
+        (
+            3,
+            "developer",
+            "settlement date",
+            "payments-spec.md",
+            [0, 1],
+        ),
+        (4, "qa", "BLUE HARBOR", "runs/qa-18.md", [3, 5]),
+        (
+            5,
+            "writer",
+            "All exports omit scenes marked Cut",
+            "docs/compatibility.md",
+            [3, 4],
+        ),
+    ] {
+        let args = json!({"query":query,"mode":"lexical","limit":24});
+        let indexes = members.map(|index| fixture.indexes[index]);
+        let mut argv = vec![
+            "workbench".to_owned(),
+            "search".into(),
+            "--args".into(),
+            args.to_string(),
+            "--json".into(),
+        ];
+        for index in indexes {
+            argv.extend(["--index".into(), index.to_string()]);
+        }
+        let local = Ctl::new()
+            .arg("--service-runtime-dir")
+            .arg(&fixture.control)
+            .args(&argv)
+            .output()?;
+        ensure!(
+            local.status.success(),
+            "{role} CLI search failed: {}",
+            String::from_utf8_lossy(&local.stderr),
+        );
+        let wire = String::from_utf8(local.stdout)?;
+        assert_eq!(
+            wire.lines().count(),
+            1,
+            "{role}: Search must emit one NDJSON record"
+        );
+        let local = body(&serde_json::from_str(&wire)?)?;
+        ensure!(
+            local.to_string().contains(expected),
+            "{role} search missing {expected}: {local}"
+        );
+        let invoke = i2.call(json!({"invoke":{"argv":argv,"deadline_ms":25000}}))?;
+        ensure!(
+            invoke["exit_code"] == 0,
+            "{role} I2 search failed: {invoke}"
+        );
+        let session = body(&serde_json::from_str(
+            invoke["stdout"].as_str().context("I2 stdout missing")?,
+        )?)?;
+        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes))?;
+        let native = body(&mcp.pipe(&fixture, "airk_search", &args).await?)?;
+        assert_parity(role, &local, &session)?;
+        assert_parity(role, &local, &native)?;
+        // Passage Search has a native route and a public MCP refusal.
+        let excluded = mcp.call_mcp(id, "search_passages", args)?;
+        assert_eq!(
+            excluded["result"]["structuredContent"]["error"]["code"], "UNKNOWN_TOOL",
+            "{excluded}"
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn workbench_preview_i2_accepts_only_inline_stdin() -> Result<()> {
+    let fixture = Fixture::with_indexes(false, 3)?;
+    let mut i2 = AgentParitySession::start(&fixture)?;
+    let private = fixture.owner.path().join("private-workbench-prompt.txt");
+    let secret = "local preview must not read this file";
+    fs::write(&private, secret)?;
+    let scope = "12".repeat(32);
+    let destination = "claude";
+    let invoke = i2.call(json!({"invoke":{
+        "argv":["workbench","preview","--prompt-file",private,"--scope-id",scope,
+            "--destination",destination,"--json"],"deadline_ms":15000
+    }}))?;
+    assert_eq!(invoke["status"], "invoked", "{invoke}");
+    assert_eq!(invoke["exit_code"], 1, "{invoke}");
+    assert_eq!(
+        invoke["error"]["code"], "workbench_owner_unverified",
+        "{invoke}"
+    );
+    assert_eq!(invoke["stdout"], "", "{invoke}");
+    assert!(!invoke.to_string().contains(secret));
+
+    let direct = Ctl::new()
+        .args(["workbench", "preview", "--prompt-file"])
+        .arg(private)
+        .args(["--scope-id", &scope, "--destination", destination, "--json"])
+        .output()?;
+    assert!(
+        direct.status.success(),
+        "{}",
+        String::from_utf8_lossy(&direct.stderr)
+    );
+    let direct_preview: Value = serde_json::from_slice(&direct.stdout)?;
+    assert_eq!(direct_preview["outcome"]["request"]["prompt"], secret);
+
+    let stdin = "inline prompt chosen by the I2 caller";
+    let invoke = i2.call(json!({"invoke":{
+        "argv":["workbench","preview","--scope-id",scope,"--destination",destination,"--json"],
+        "stdin":stdin,"deadline_ms":15000
+    }}))?;
+    assert_eq!(invoke["exit_code"], 0, "{invoke}");
+    assert!(
+        invoke["stdout"]
+            .as_str()
+            .context("preview stdout")?
+            .contains(stdin)
+    );
+    Ok(())
+}
+
+#[tokio::test]
+async fn workbench_projection_preserves_refusals_and_help_continuations() -> Result<()> {
+    let fixture = Fixture::with_indexes(false, 3)?;
+    let _service = fixture.start().await?;
+    let mut i2 = AgentParitySession::start(&fixture)?;
+    let indexes = [fixture.indexes[0], fixture.indexes[2]];
+    let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes))?;
+    let [index, second_index] = indexes.map(|index| index.to_string());
+    for (id, command, native, public, args) in [
+        (
+            11,
+            "search",
+            "airk_search",
+            None,
+            json!({"query":"boundaryneedle","limit":0}),
+        ),
+        (
+            12,
+            "find",
+            "airk_find_code",
+            Some("find_code"),
+            json!({"query":"   ","kind":"definition"}),
+        ),
+        (
+            13,
+            "related",
+            "airk_related_code",
+            Some("related_code"),
+            json!({"target":"   ","purpose":"trace"}),
+        ),
+    ] {
+        let args_text = args.to_string();
+        let argv = [
+            "workbench",
+            command,
+            "--args",
+            &args_text,
+            "--index",
+            &index,
+            "--index",
+            &second_index,
+            "--json",
+        ];
+        let local = Ctl::new()
+            .arg("--service-runtime-dir")
+            .arg(&fixture.control)
+            .args(argv)
+            .output()?;
+        let invoke = i2.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
+        let canonical = mcp.pipe(&fixture, native, &args).await?;
+        assert_eq!(canonical["isError"], true, "{command}: {canonical}");
+        let canonical = body(&canonical)
+            .with_context(|| format!("{command} native refusal envelope: {canonical}"))?;
+        let native_error = &canonical["error"];
+        let code = native_error["code"]
+            .as_str()
+            .context("native refusal code")?;
+        assert_eq!(local.status.code(), Some(1), "{command}: {invoke}");
+        assert_eq!(invoke["status"], "invoked", "{invoke}");
+        assert_eq!(invoke["exit_code"], 1, "{invoke}");
+        assert_eq!(
+            invoke["error"]["code"],
+            code.to_ascii_lowercase(),
+            "{invoke}"
+        );
+        assert_eq!(&invoke["error"]["native"], native_error, "{invoke}");
+        let local_error: Value = serde_json::from_slice(&local.stderr).with_context(|| {
+            format!(
+                "{command} CLI stderr: {}",
+                String::from_utf8_lossy(&local.stderr)
+            )
+        })?;
+        assert_eq!(local_error, invoke["error"]);
+        let local_stdout: Value = serde_json::from_slice(&local.stdout).with_context(|| {
+            format!(
+                "{command} CLI stdout: {}",
+                String::from_utf8_lossy(&local.stdout)
+            )
+        })?;
+        let invoke_stdout: Value =
+            serde_json::from_str(invoke["stdout"].as_str().context("I2 refusal stdout")?)?;
+        assert_parity(command, &body(&local_stdout)?, &canonical)?;
+        assert_parity(command, &body(&invoke_stdout)?, &canonical)?;
+        if let Some(public) = public {
+            let remote = mcp.call_mcp(id, public, args)?;
+            let remote_body = body(&remote["result"])
+                .with_context(|| format!("{public} MCP refusal envelope: {remote}"))?;
+            assert_parity(command, &remote_body, &canonical)?;
+        }
+    }
+
+    let mut start_line = 1;
+    for id in [20, 21] {
+        let args = json!({"tool":"airk_code_facts","max_bytes":4096,"start_line":start_line});
+        let args_text = args.to_string();
+        let argv = [
+            "workbench",
+            "help",
+            "--args",
+            &args_text,
+            "--index",
+            &index,
+            "--index",
+            &second_index,
+        ];
+        let ctl = || {
+            let mut command = Ctl::new();
+            command
+                .arg("--service-runtime-dir")
+                .arg(&fixture.control)
+                .args(argv);
+            command
+        };
+        let human = ctl().output()?;
+        let json = ctl().arg("--json").output()?;
+        let json_argv = [argv.as_slice(), &["--json"]].concat();
+        let invoke = i2.call(json!({"invoke":{"argv":json_argv,"deadline_ms":15000}}))?;
+        let remote = mcp.call_mcp(id, "airk_help", args)?;
+        assert!(
+            human.status.success(),
+            "{}",
+            String::from_utf8_lossy(&human.stderr)
+        );
+        assert!(
+            json.status.success(),
+            "{}",
+            String::from_utf8_lossy(&json.stderr)
+        );
+        assert_eq!(invoke["exit_code"], 0, "{invoke}");
+        let wire = String::from_utf8(json.stdout)?;
+        assert_eq!(
+            wire.lines().count(),
+            1,
+            "machine output must be one NDJSON record"
+        );
+        let local = body(&serde_json::from_str(&wire)?).context("Workbench Help result body")?;
+        assert_eq!(local["start_line"], start_line);
+        assert_parity(
+            "human Help",
+            &serde_json::from_slice(&human.stdout)?,
+            &local,
+        )?;
+        assert_parity(
+            "I2 Help",
+            &body(&serde_json::from_str(
+                invoke["stdout"].as_str().context("I2 Help stdout")?,
+            )?)?,
+            &local,
+        )?;
+        assert_parity(
+            "MCP Help",
+            &body(&remote["result"]).with_context(|| format!("public Help result: {remote}"))?,
+            &local,
+        )?;
+        if id == 20 {
+            assert_eq!(local["truncated"], true);
+            start_line = local["next_line"].as_u64().context("Help continuation")?;
+            assert!(start_line > 1);
+        }
+    }
+    Ok(())
+}
+
 #[tokio::test]
 async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_members() -> Result<()>
 {
@@ -386,16 +713,14 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
             (
                 9,
                 "find_code",
-                json!({"query":"wb_probe","kind":"definition","path":"api/probe.rs","response_mode":"full","reply_detail":"rich"}),
+                json!({"query":"wb_probe","kind":"definition","path":"api/probe.rs","reply_detail":"rich"}),
             ),
-            (
-                10,
-                "related_code",
-                json!({"target":"wb_probe","response_mode":"full"}),
-            ),
+            (10, "related_code", json!({"target":"wb_probe"})),
         ] {
+            let mut full = args.clone();
+            full["response_mode"] = json!("full");
             let invoked = session.call(json!({"invoke":{
-                "argv":["tools","call",operation,"--args",args.to_string()],
+                "argv":["tools","call",operation,"--args",full.to_string()],
                 "deadline_ms":15000
             }}))?;
             ensure!(
@@ -404,6 +729,29 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
             );
             let window: Value =
                 serde_json::from_str(invoked["stdout"].as_str().context("I2 stdout missing")?)?;
+            let alias = match operation {
+                "find_code" => "find",
+                "related_code" => "related",
+                _ => unreachable!("fixture uses the two agent-code reads"),
+            };
+            let invoked_alias = session.call(json!({"invoke":{
+                "argv":["workbench",alias,"--args",args.to_string(),"--json"],
+                "deadline_ms":15000
+            }}))?;
+            ensure!(
+                invoked_alias["status"] == "invoked" && invoked_alias["exit_code"] == 0,
+                "I2 Workbench read failed: {invoked_alias}"
+            );
+            let window_alias: Value = serde_json::from_str(
+                invoked_alias["stdout"]
+                    .as_str()
+                    .context("I2 Workbench stdout missing")?,
+            )?;
+            assert_parity(
+                "complete Workbench and legacy I2 bodies",
+                &body(&window)?,
+                &body(&window_alias)?,
+            )?;
             let admin = session.admin("search.call", json!({"tools_call":{
                 "tool":operation,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown",
             }}))?;
@@ -411,12 +759,46 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 admin["result"]["status"] == "tool_result",
                 "I3 read failed: {admin}"
             );
-            let mcp_result = mcp.call_mcp(id, operation, args.clone())?;
-            let open = mcp.pipe(&fixture, operation, &args).await?;
+            let mcp_result = mcp.call_mcp(id, operation, full.clone())?;
+            let open = mcp.pipe(&fixture, operation, &full).await?;
             assert_parity(
                 "MCP and pipe open agent-code body",
                 &body(&mcp_result["result"])?,
                 &body(&open)?,
+            )?;
+            let mut argv = vec![
+                "workbench".to_owned(),
+                alias.into(),
+                "--args".into(),
+                args.to_string(),
+                "--json".into(),
+            ];
+            for index in &indexes {
+                argv.extend(["--index".into(), index.to_string()]);
+            }
+            let workbench = Ctl::new()
+                .arg("--service-runtime-dir")
+                .arg(&fixture.control)
+                .args(&argv)
+                .output()?;
+            let i2_open = session.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
+            assert_eq!(i2_open["exit_code"], 0, "{i2_open}");
+            let i2_open: Value =
+                serde_json::from_str(i2_open["stdout"].as_str().context("I2 open tool result")?)?;
+            assert_parity(
+                "complete Workbench open I2 and MCP bodies",
+                &body(&i2_open)?,
+                &body(&mcp_result["result"])?,
+            )?;
+            ensure!(
+                workbench.status.success(),
+                "Workbench CLI failed: {}",
+                String::from_utf8_lossy(&workbench.stderr)
+            );
+            assert_parity(
+                "complete Workbench open CLI and MCP bodies",
+                &body(&serde_json::from_slice(&workbench.stdout)?)?,
+                &body(&mcp_result["result"])?,
             )?;
             let mut window = stable(logical_comparison_copy(&body(&window)?)?)?;
             let mut admin = stable(logical_comparison_copy(&body(&admin["result"]["result"])?)?)?;
@@ -475,6 +857,14 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                     assert_eq!(origin.source_relative_path, "api/probe.rs");
                 }
                 assert_ne!(origins[0].publication.token, origins[1].publication.token);
+                assert_eq!(
+                    result["agent_evidence"]["continuation"]["state"],
+                    if include_unpublished {
+                        "unavailable"
+                    } else {
+                        "complete"
+                    },
+                );
                 if include_unpublished {
                     assert_eq!(
                         result["agent_evidence"]["members"][1]["coverage"],
@@ -483,10 +873,6 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                     assert_eq!(
                         result["members"][1]["result"]["error"]["code"],
                         "index_unavailable"
-                    );
-                    assert_eq!(
-                        result["agent_evidence"]["continuation"]["state"],
-                        "unavailable"
                     );
                 }
             }

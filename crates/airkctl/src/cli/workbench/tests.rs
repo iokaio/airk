@@ -1,0 +1,183 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::super::{Io, run_command_line};
+use serde_json::Value;
+use std::ffi::OsString;
+
+fn invoke(args: &[&str], input: &[u8], native_owner: bool) -> (u8, Vec<u8>, Vec<u8>) {
+    let argv = std::iter::once("airkctl")
+        .chain(args.iter().copied())
+        .map(OsString::from)
+        .collect();
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut input = input;
+    let mut streams = Io {
+        read_attempt: None,
+        stdin: &mut input,
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let code = crate::install::with_fixture_discovery(
+        || crate::install::Discovery::NotFound,
+        || run_command_line(argv, &mut streams, native_owner),
+    );
+    (code, stdout, stderr)
+}
+
+#[test]
+fn workbench_preview_uses_core_bytes_with_no_owner_or_send() {
+    let argv = [
+        "workbench",
+        "preview",
+        "--scope-id",
+        "1111111111111111111111111111111111111111111111111111111111111111",
+        "--destination",
+        "fixture-route",
+        "--json",
+    ];
+    let (exit, stdout, stderr) = invoke(&argv, "two lines\r\nΩ".as_bytes(), true);
+    assert_eq!(exit, 0, "{}", String::from_utf8_lossy(&stderr));
+    let preview: Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(preview["schema"], "airk.workbench.turn-result/1");
+    assert_eq!(preview["outcome"]["request"]["prompt"], "two lines\r\nΩ");
+    assert_eq!(preview["outcome"]["receipt"]["attachment_bytes"], 0);
+    assert_eq!(
+        preview["outcome"]["receipt"]["destination"],
+        "fixture-route"
+    );
+    assert_eq!(
+        preview["outcome"]["receipt"]["packet_sha256"],
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert!(preview["outcome"].get("claim").is_none());
+
+    let (exit, stdout, stderr) = invoke(&argv, &vec![b'a'; 8193], true);
+    assert_eq!(exit, 1);
+    let preview: Value = serde_json::from_slice(&stdout).unwrap();
+    assert_eq!(preview["outcome"]["status"], "blocked");
+    let refusal: Value = serde_json::from_slice(&stderr).unwrap();
+    assert_eq!(refusal["code"], preview["outcome"]["reason"]);
+}
+
+#[test]
+fn workbench_public_reads_and_private_commands_have_distinct_i2_admission() {
+    let (exit, _, stderr) = invoke(
+        &[
+            "workbench",
+            "search",
+            "query",
+            "--index",
+            "fixture",
+            "--json",
+        ],
+        &[],
+        false,
+    );
+    assert_eq!(exit, 3);
+    let refusal: Value = serde_json::from_slice(&stderr).unwrap();
+    assert_eq!(refusal["class"], "service_missing");
+
+    let (exit, stdout, stderr) = invoke(&["workbench", "chat", "--json"], &[], false);
+    assert_eq!(exit, 1);
+    assert!(stdout.is_empty());
+    let refusal: Value = serde_json::from_slice(&stderr).unwrap();
+    assert_eq!(refusal["code"], "workbench_owner_unverified");
+}
+
+#[test]
+fn workbench_preview_file_cannot_supply_send_authority() {
+    let (exit, stdout, stderr) = invoke(
+        &[
+            "workbench",
+            "--json",
+            "send",
+            "--preview-file",
+            "not-read.json",
+        ],
+        &[],
+        true,
+    );
+    assert_eq!(exit, 5);
+    assert!(stdout.is_empty());
+    let refusal: Value = serde_json::from_slice(&stderr).unwrap();
+    assert_eq!(refusal["code"], "workbench_terminal_owner_unavailable");
+    assert_eq!(refusal["retryable"], false);
+}
+
+#[test]
+fn workbench_json_alias_preserves_typed_parse_refusals() {
+    let (exit, stdout, stderr) = invoke(
+        &["workbench", "search", "query", "--args", "{}", "--json"],
+        &[],
+        true,
+    );
+    assert_eq!(exit, 2);
+    assert!(stdout.is_empty());
+    let refusal: Value = serde_json::from_slice(&stderr).unwrap();
+    assert_eq!(refusal["code"], "usage");
+}
+
+#[test]
+fn workbench_read_json_keeps_retry_and_truncation_on_one_line() {
+    use super::super::{Context, Output};
+    use airk_core::service::ControlResponse;
+    use serde_json::json;
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/wire/read_retry_decisions.json"
+    ))
+    .unwrap();
+    let case = fixture["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "structured_selection_busy")
+        .unwrap();
+    let retry = &case["expected"];
+    let failure = json!({"isError":true,"structuredContent":case["input"]});
+    let help = json!({"isError":false,"structuredContent":{
+        "content":"chapter 1\nchapter 2","truncated":true,"next_line":3
+    }});
+    let mut stdout = Vec::new();
+    let mut stderr = Vec::new();
+    let mut streams = Io {
+        read_attempt: None,
+        stdin: &mut std::io::empty(),
+        stdout: &mut stdout,
+        stderr: &mut stderr,
+        full_responses: false,
+        window: None,
+    };
+    let mut context = Context {
+        output: Output::Json,
+        io: &mut streams,
+    };
+    for (result, code) in [(&failure, 1), (&help, 0)] {
+        assert_eq!(
+            super::read_response(
+                &mut context,
+                ControlResponse::ToolResult {
+                    result: result.clone()
+                }
+            ),
+            code
+        );
+    }
+    let frames = String::from_utf8(stdout).unwrap();
+    let frames: Vec<Value> = frames
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(frames, [failure, help]);
+    let refusal: Value = serde_json::from_slice(&stderr).unwrap();
+    assert_eq!(refusal["code"], retry["code"]);
+    assert_eq!(refusal["retryable"], true);
+    assert_eq!(refusal["retry_after_ms"], retry["retry_after_ms"]);
+    let result_pointer = retry["result_pointer"].as_str().unwrap();
+    assert_eq!(
+        &refusal["native"],
+        case["input"].pointer(result_pointer).unwrap()
+    );
+}

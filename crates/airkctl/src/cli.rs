@@ -118,8 +118,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Open a private Workbench view or address its coordinating process.
+    /// Workbench evidence, indexing, records and terminal chat.
     Workbench {
+        /// Emit complete JSON results and typed JSON errors.
+        #[arg(long, global = true)]
+        json: bool,
         #[command(subcommand)]
         action: crate::workbench::Command,
     },
@@ -1017,6 +1020,7 @@ fn print_json(cx: &mut Context, value: &Value) -> u8 {
 }
 
 /// The global options that select a service and a project.
+#[derive(Clone)]
 struct Selection {
     control: Option<PathBuf>,
     project: Option<ProjectBinding>,
@@ -2516,19 +2520,25 @@ fn projects(cx: &mut Context, selection: Selection, runtime_dir: Option<PathBuf>
     written(cx, result)
 }
 
-/// One M3 call printed as the pre-split CLI printed it: the complete envelope
-/// as pretty JSON, then a refusal when the envelope reports an error.
+#[derive(Clone, Copy)]
+enum ReadProjection {
+    Legacy,
+    Workbench,
+}
+
+/// One native read route with an output projection selected by its caller.
 fn call(
     cx: &mut Context,
     selection: &Selection,
     tool: String,
     arguments: Map<String, Value>,
+    projection: ReadProjection,
 ) -> u8 {
     let (control, selection) = match resolve_call(cx, selection, &tool) {
         Ok(resolved) => resolved,
         Err(code) => return code,
     };
-    call_resolved(cx, control, selection, tool, arguments)
+    call_resolved(cx, control, selection, tool, arguments, projection)
 }
 
 /// `tools call --index/--set/--workspace` (U105): M3 `ToolSelection::Open`,
@@ -2540,6 +2550,7 @@ fn open_call(
     tool: String,
     arguments: Map<String, Value>,
     open: ToolSelection,
+    projection: ReadProjection,
 ) -> u8 {
     if selection.project.is_some() {
         return usage(
@@ -2554,7 +2565,7 @@ fn open_call(
         Ok(control) => control,
         Err(code) => return code,
     };
-    call_resolved(cx, control, open, tool, arguments)
+    call_resolved(cx, control, open, tool, arguments, projection)
 }
 
 fn read_budget(
@@ -2574,6 +2585,7 @@ fn call_resolved(
     selection: ToolSelection,
     tool: String,
     arguments: Map<String, Value>,
+    projection: ReadProjection,
 ) -> u8 {
     let read_attempt = match read_budget(cx) {
         Ok(budget) => budget,
@@ -2583,7 +2595,7 @@ fn call_resolved(
         selection,
         ToolSelection::Unselected | ToolSelection::Project { .. } | ToolSelection::Open { .. }
     ) && matches!(tool.as_str(), "airk_help" | "help");
-    let response_mode = if cx.io.full_responses {
+    let response_mode = if cx.io.full_responses || matches!(projection, ReadProjection::Workbench) {
         ToolResponseMode::Full
     } else {
         ToolResponseMode::Terse
@@ -2617,7 +2629,10 @@ fn call_resolved(
     {
         route.refused = Some(code.clone());
     }
-    tool_call_response(cx, response, local_help)
+    match projection {
+        ReadProjection::Legacy => tool_call_response(cx, response, local_help),
+        ReadProjection::Workbench => workbench::read_response(cx, response),
+    }
 }
 
 /// The exact I2 result projection, including the original failure streams.
@@ -2670,7 +2685,13 @@ fn evidence(cx: &mut Context, mut selection: Selection, command: EvidenceCommand
         Ok(arguments) => arguments,
         Err(error) => return usage(cx, &format!("{error:#}")),
     };
-    call(cx, &selection, tool.into(), arguments)
+    call(
+        cx,
+        &selection,
+        tool.into(),
+        arguments,
+        ReadProjection::Legacy,
+    )
 }
 
 /// The compact JSON line `airk service health|shutdown` printed.
@@ -3408,7 +3429,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
 
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
     match command {
-        Command::Workbench { action } => crate::workbench::run(action, cx.io.stdout),
+        Command::Workbench { action, .. } => workbench::run(cx, selection, action),
         Command::Version => version(cx),
         Command::Service { action } => service(cx, selection, action),
         Command::Init => init(cx, selection),
@@ -3512,7 +3533,7 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     && workspace.is_none()
                     && tool != airk_core::agent_scope::LIST_SCOPES =>
             {
-                call(cx, &selection, tool, arguments)
+                call(cx, &selection, tool, arguments, ReadProjection::Legacy)
             }
             Ok(arguments) => {
                 let open = ToolSelection::Open {
@@ -3520,7 +3541,14 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
                     index_set_ids: sets,
                     workspace,
                 };
-                open_call(cx, &selection, tool, arguments, open)
+                open_call(
+                    cx,
+                    &selection,
+                    tool,
+                    arguments,
+                    open,
+                    ReadProjection::Legacy,
+                )
             }
             Err(error) => usage(cx, &format!("{error:#}")),
         },
@@ -3535,7 +3563,17 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
 /// The output mode, read before parsing so an argument error can honor it.
 fn requested_output(arguments: &[OsString]) -> Output {
     let mut iterator = arguments.iter().filter_map(|argument| argument.to_str());
+    let mut workbench = false;
     while let Some(argument) = iterator.next() {
+        if argument == "--" {
+            break;
+        }
+        if argument == "workbench" {
+            workbench = true;
+        }
+        if workbench && argument == "--json" {
+            return Output::Json;
+        }
         if argument == "--output" {
             if iterator.next() == Some("json") {
                 return Output::Json;
@@ -3641,11 +3679,12 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
             };
         }
     };
-    cx.output = if cli.output == "json" {
-        Output::Json
-    } else {
-        Output::Text
-    };
+    cx.output =
+        if cli.output == "json" || matches!(&cli.command, Command::Workbench { json: true, .. }) {
+            Output::Json
+        } else {
+            Output::Text
+        };
     let selection = Selection {
         control: cli.service_runtime_dir,
         project: cli.service_project,
@@ -3653,7 +3692,9 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
         data_dir: cli.data_dir,
         collection: cli.collection,
     };
-    if !native_owner && matches!(&cli.command, Command::Workbench { .. }) {
+    if !native_owner
+        && matches!(&cli.command, Command::Workbench { action, .. } if action.needs_native_owner())
+    {
         return fail(
             &mut cx,
             &ErrorLine::new(
@@ -3677,3 +3718,4 @@ mod storage;
 mod tests;
 #[cfg(test)]
 mod ui_pilot_cases;
+mod workbench;
