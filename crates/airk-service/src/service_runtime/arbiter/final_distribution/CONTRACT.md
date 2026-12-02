@@ -442,3 +442,23 @@ retained files. Both canonical outputs are create-new siblings of the original
 protected raw-run document. Emission does not populate any approved-SHA set;
 separate post-result source/metric review and RecordedDecision remain mandatory.
 Raw execution, stdout, journal and both canonical projections remain distinct.
+
+## Proposed Workbench scoring-only distribution
+
+WB-4-SCORING proposes a successor proof and release gate for the exact
+profile roster for each package target. The image projects the catalog,
+task, each CUDA or WebGPU profile and its provider/backend/fit and logical
+asset/part roster. The signed manifest carries Radeon WebGPU `unverified`
+status while the row remains ineligible for an offer. Require a separate
+passing proof row for every offer and refuse cross-row qualification.
+The detached qualification and
+Sigstore v0.3 bundle bind the current release, exact tested pair, build
+identity, immutable evidence and full offer. The native setup and resident
+roles independently verify the bundle with their embedded public-good root
+and release workflow identity. The service hashes the held running-image
+file and verifies the binding offline before publishing an offer. Direct
+packaging, wrappers and signed assembly refuse missing or mismatched
+proof, older-release or different-image proof, and any edited legacy roster,
+including when outer metadata has been resealed. This proposal
+leaves predecessor proof identities intact. [Proposed proof and package
+contract](../../../../../../docs/Workbench-v2/scoring-contract.md#service-package-and-editor-bootstrap)

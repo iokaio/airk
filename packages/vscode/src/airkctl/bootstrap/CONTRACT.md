@@ -25,3 +25,20 @@ Mac automatic bootstrap additionally requires built-in `/usr/sbin/spctl --assess
 Historical publication /2 validation retains its complete roster and headless semantics. /3 adds only the exact opaque Rust-emitted optional publication projection bound into the existing release.js bundle. TypeScript does not decode Profile or reimplement native publication policy. It compares the entire projection with the sealed build input, adds exactly its part basename/SHA entries, and validates the unchanged complete /2 base inventory. Hypothetical owner injection is a pure test seam; the application uses only its compiled binding.
 
 The owning Node build binds publication_catalog.json, exact compiled native catalog bytes, version and release parser source into the release bundle. Missing production capture is allowed for development output and makes /3 automatic offers unavailable; manual/defer continue. Final packaging invokes --verify-release-stdin on already captured bytes and requires the actual native production projection for this version/catalog. It never substitutes an evaluation or hypothetical capture. Both release and provenance verification compare exact deterministic source compilation and reject added executable/static/dynamic import code; source labels alone are insufficient. Native model qualification and actual released-byte installation remain separate required evidence.
+
+## Proposed Workbench successor bootstrap
+
+WB-4-SCORING proposes a successor bootstrap projection and release record
+for the Workbench service. The VSIX verifies the supported bootstrap and
+operation ranges, strict installer inventory, exact installer hash,
+platform signatures/notarization, GitHub/Sigstore provenance and its
+deterministically built bootstrap and UI bytes. The VSIX retains its single
+`extension/out/help-manifest.json` entry for offline IDE Help and authenticated
+published Help extraction. It reads optional scoring
+capability from the authenticated installed service through the existing native
+client paths. Render its typed unverified status for Radeon WebGPU. Service
+capability drives UI availability. The service owns the scoring roster,
+qualification, status,
+acquisition and execution. Retain the full existing Publication /3 checks
+and supported predecessor decode and trust routes. [Proposed service package
+and bootstrap contract](../../../../../docs/Workbench-v2/scoring-contract.md#service-package-and-editor-bootstrap)

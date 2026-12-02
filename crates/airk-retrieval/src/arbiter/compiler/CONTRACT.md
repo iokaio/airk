@@ -445,3 +445,21 @@ changes, while the pair policy and the closed CPU Focus row stay put.
 
 **Plan limit.** `select` takes the request's `max_sub_needs` (clamped to
 1..=4); Plan never chooses more (review M2).
+
+## Proposed Workbench passage-relevance compiler
+
+WB-4-SCORING reuses the maintained `QwenRerankYesNoV1` pair construction for
+the pinned Qwen3-Reranker-4B tokenizer under a new task-policy identity.
+The proposed closed ABI takes masked left-padded question/window pairs
+with 1–8 rows of 1,024 tokens and returns the two finite float32 logits in
+no/yes order at the final live token. It preserves the fixed publisher
+wrapper, exact token binding and injective model-view escaping, and refuses
+a pair that exceeds the token width. Export authenticates the 11 checkpoint
+files and separate license offline, recording exact length/SHA-256 pins
+along with prefix and suffix digests. Rust emits independently checked
+compiler/ABI cases that verify exact token alignment before use. Windows
+and Linux CUDA W8/FP16 and native WebGPU/Dawn W4/FP16 retain the shared
+pair ABI. Each target proves its exact numeric readout and provider
+placement independently. Legacy Focus compilation or source-policy
+evidence supplies no Workbench qualification. [Proposed profiles and
+readout](../../../../../docs/Workbench-v2/scoring-contract.md#target-scoring-profiles)

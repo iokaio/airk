@@ -241,3 +241,9 @@ Decision 20 and 21 trust steps 1 to 4 accepted (wb-native ctx_04091c0186f7): Hos
 Settings refusal at the browser boundary returns 409 settings_owner_required with a CLI or VS Code hint (coordinator decision resolving the INT-11 and INT-12 conflict).
 
 rustfmt applied to two files during integration.
+
+Scoring contract adopted (wb-scoring ctx_2427873e6d9b and follow-ups): service-owned Qwen3-Reranker-4B scoring with owner-channel-only settings, acquisition and cache management (decisions 20 and 21); a pinned Sigstore bundle v0.3 proof verified offline against the pinned trust root and release workflow identity; kernel-backed running-image binding; per-target package proof; separate CUDA W8/FP16 profiles for Windows and Linux x64 and native ONNX Runtime and Dawn WebGPU W4/FP16 profiles elsewhere (decision 23), the WebGPU profile qualified only after its own frozen-suite quality run and a head-to-head comparison against CUDA W8/FP16 within a frozen degradation ceiling; Radeon through WebGPU only and unverified until the deferred, separately authorized Azure NGads V620 run; WinML, DirectML and ROCm never built or admitted; plain search as the fallback. Antigravity WB-REV-SCORING REVISE, -2 APPROVE, -3 REVISE; the two -3 amendments were confirmed by the coordinator. Numeric limits must be frozen before results are collected.
+
+User direction, 2 December 2026: WebGPU 4-bit results below the CUDA comparison do not block the release; the measured gap is recorded and shown, and native per-platform solutions follow in a later release. The profile still must not make search or context worse than plain search to be offered.
+
+User note, 2 December 2026: WebGPU can be tested on this Windows machine (RTX A6000), which serves as the D3D12 WebGPU qualification host and runs the W4 quality and CUDA comparison runs through a test-only forced profile selection; production selection on NVIDIA stays CUDA.

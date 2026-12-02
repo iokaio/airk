@@ -2422,3 +2422,32 @@ remaining one Arbiter (change-log entries 56 and 62).
 - **Holds:** `device::migration::tests` (6 tests) on hand-written /4 bytes;
   the service's retained-fixture tests on the bytes the build before LH
   wrote; the store's migration test on a real configuration store.
+
+## Proposed Workbench scoring-only contract
+
+WB-4-SCORING proposes separately qualified Qwen3-Reranker-4B profiles for
+decision 23. CUDA W8/FP16 covers NVIDIA on Windows and Linux x64. Native
+WebGPU W4/FP16 covers other supported hardware scenarios. AMD Radeon uses
+only WebGPU and reports `unverified` in capability and status until its
+exact row qualifies. An unverified row has no scoring offer or download
+authority. All profiles share the `airk.workbench.passage-relevance/1` task
+and `qwen_no_yes_logits/1` readout.
+Core owns the versioned descriptor, policy and identity rules, target/fit
+binding, independent disabled-by-default Search and Screen context settings,
+and the versioned service capability, offer and result types. Provision and
+configuration mutations bind the expected revision. A provision request
+also binds the offered profile digest. Decisions 20 and 21 confine changes
+to both scoring toggles, model acquisition, provisioning, import, removal
+and cache management to authenticated I1 owner-channel calls from CLI or
+VS Code. The cookieless browser and Admin web surface refuse those mutations
+and may read scoring status/availability and consume scoped ordinary or
+scored results. Legacy configuration, stage consent, task and proof grant
+no scoring authority. [Decisions 20 and 21](../../../../docs/Workbench-v2/decisions.md)
+
+A scored result is an additive scoped projection with stable candidate IDs,
+ordinary ranks, scores, coverage and omissions. Service owns the values and
+preserves the full canonical retrieval result. Freeze the exact fields,
+canonical digest vectors and refusal cases at review. Generate shared types
+and semantic cases from Rust. Preserve established state formats and retained
+decoding required for supported predecessors. [Proposed identity, settings and
+read contract](../../../../docs/Workbench-v2/scoring-contract.md)

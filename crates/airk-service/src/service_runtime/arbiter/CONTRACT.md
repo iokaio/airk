@@ -1,5 +1,36 @@
 # Native Arbiter lifecycle contract
 
+## Proposed Workbench single resident scorer
+
+WB-4-SCORING proposes one service-owned Qwen3-Reranker-4B scorer, sharing
+one admitted resident instance across enabled Search and Screen context
+reads and all clients. The service alone selects among verified target rows.
+Bind the actual adapter, driver, provider/backend and live resource fit
+before load. Decision 23 routes NVIDIA on Windows/Linux x64 to CUDA and
+the other supported GPU scenarios to native WebGPU. WinML, DirectML and
+ROCm providers are never built, linked, probed or admitted. Radeon uses only
+WebGPU, with an `unverified` capability and status and ordinary retrieval until
+the exact row qualifies. Report ordinary retrieval whenever no qualified
+route is available. Settle the existing session before any profile change.
+A first eligible read can load the verified model using single-flight admission. Discovery, status, acquisition and settings do not
+load it. Require the authenticated I1 owner channel from CLI or VS Code for
+both scoring toggles and all acquisition, provisioning, import, removal and
+cache management. Refuse those calls on the cookieless browser and Admin web
+surface before effects, including retained aliases. Scoring-related browser
+and Admin reads may inspect status and availability and consume scoped
+ordinary or scored results. The current-revision owner request acquires the
+exact offered profile through the checked asset owner. Preserve joined
+cancellation, cache authentication, recovery and shutdown custody.
+[Decisions 20 and 21](../../../../../docs/Workbench-v2/decisions.md)
+
+The scoring owner consumes the canonical bounded candidates and deadlines
+and emits only relevance order/selection within that scope. Recheck the
+original publication, authorization and settings cut before delivery. Return
+ordinary results if optional scoring fails and the canonical result remains
+deliverable. Keep cohort sharing and actual cancellation/release observable.
+The lightweight client links no inference runtime. [Proposed lifecycle and
+delivery rules](../../../../../docs/Workbench-v2/scoring-contract.md#native-reads-settings-and-lifetime)
+
 ## Actual outer delivery policy cut
 
 The original ReadAttemptContext retains one aggregate expected-policy guard

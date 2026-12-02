@@ -232,3 +232,41 @@ EvaluationOwner route. Legacy CPU compatibility, if activated, needs a separatel
 reviewed exact native ExecutionProfile-owned row; metadata regeneration alone
 cannot bypass current policy or CAL validation. Historical evidence retains its
 original policies and hashes.
+
+## Proposed Workbench scoring qualification
+
+WB-4-SCORING proposes fresh scoring-specific proof for each offered
+target/fit, runtime and profile. Native evidence binds the exact profile,
+task and catalog plus provider/graph/input closure, independent reference,
+exact service/client images, bounded resource observations, frozen human
+ranking and selection comparisons, the offline-authenticated checkpoint and
+license closure, and exact prefix/suffix alignment. Require separate provider
+placement, numeric and resource evidence on Windows and Linux CUDA and on
+each native WebGPU/Dawn backend, OS/architecture, driver and hardware fit.
+
+Before any WebGPU offer, the exact frozen W4/FP16 export must pass the
+step 2 ordinary-search and screen-context comparison on munarium,
+askthefiles and ServiceWire. Require zero required-evidence loss on critical
+cases and zero aggregate regression for either use. Equal results meet the
+ordinary-retrieval floor. Always run and record both head-to-head comparisons
+on the same suite against qualified CUDA W8/FP16 and the pinned FP16 publisher
+reference. Record search nDCG@8 and first-useful-rank deltas, top-8 rank and
+screen-context selection agreement, and critical-passage loss delta against the
+frozen degradation ceilings and agreement floors for each reference. Missing
+limits or comparison evidence leaves qualification incomplete. Offer an
+otherwise qualified profile that breaches a comparison limit as
+`qualified-with-noted-gap`. Bind the disposition and observed gap to the
+profile in the signed release record. Capability, status, release notes and
+Help disclose the measured gap. A recorded reference gap permits the offer
+and release.
+
+Each Metal, D3D12, Vulkan and Radeon V620 batch must then prove native logit
+and ranking parity against the reference for that exact W4/FP16 export under
+frozen tolerances. A changed export or out-of-tolerance drift blocks the row
+and requires fresh step 2 evidence followed by target requalification.
+
+An unmatched or CPU-only route uses ordinary retrieval. Radeon WebGPU
+stays unverified, with no offer, until the deferred V620 batch qualifies
+the exact row. Private evaluation and legacy stage evidence confer no release
+authority. A base-only target has an explicit absent offer. [Proposed qualification and evidence
+requirements](../../../../../../docs/Workbench-v2/scoring-contract.md#qualification-and-release-disposition)
