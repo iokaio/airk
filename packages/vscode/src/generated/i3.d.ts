@@ -241,6 +241,14 @@ export type RankedOrigin = {
 };
 
 /**
+ * The fixed Detail operation accepts one saved record in one project member.
+ */
+export type RecordDetailsRequest = {
+    index_id: string;
+    ref: WorkReadRef;
+};
+
+/**
  * Observe the same prepared operation without repeating its mutation.
  */
 export type RecoverMutationCall = {
@@ -485,6 +493,13 @@ export type SuccessEnvelope = {
 
 export type Surface = "pipe" | "airkctl" | "session" | "admin";
 
+export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence";
+
+export type WorkReadRef = {
+    class: WorkReadClass;
+    id: WorkbenchId;
+};
+
 export type WorkbenchChildSnapshot = {
     adapter_id: string;
     child_id: string;
@@ -538,6 +553,8 @@ export type WorkbenchEventStreamRequest = {
 };
 
 export type WorkbenchEventSubscription = WorkbenchEventResume | WorkbenchEventStart;
+
+export type WorkbenchId = string;
 
 export type WorkbenchNativeEvent = {
     event: WorkbenchOwnerEvent;

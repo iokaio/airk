@@ -328,6 +328,17 @@ fn admin_selection_reader(
                 read.mode,
                 read.client,
                 context,
+                match read.caller {
+                    airk_https::admin_plane::SelectedReadCaller::Browser => {
+                        crate::workbench_records::reads::Caller::Browser
+                    }
+                    airk_https::admin_plane::SelectedReadCaller::BrowserDetail(reference) => {
+                        crate::workbench_records::reads::Caller::BrowserDetail(reference)
+                    }
+                    airk_https::admin_plane::SelectedReadCaller::NativeOwner => {
+                        crate::workbench_records::reads::Caller::Owner
+                    }
+                },
             )
             .await
             {
@@ -1465,6 +1476,7 @@ fn admin_dispatch(
             if matches!(
                 &method,
                 ControlMethod::AgentSettingsApplyOwner { .. }
+                    | ControlMethod::AgentSettingsApply { .. }
                     | ControlMethod::WorkbenchRecordDisclosure { .. }
             ) {
                 return Ok(ControlResponse::Failure {
@@ -1725,6 +1737,14 @@ async fn serve_owned(
         instance,
     )
     .with_scope_check(admin_scope_check(root.canonicalize()?));
+    let catalog_state = reader_state.clone();
+    let admin = admin.with_browser_catalog(Arc::new(move || {
+        let state = catalog_state.get().and_then(std::sync::Weak::upgrade);
+        Box::pin(async move {
+            let state = state.ok_or("service_draining")?;
+            open_reads::listing(&state, true).await
+        })
+    }));
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |expected, context| {
         let state = policy_state
@@ -1982,6 +2002,24 @@ mod connection_failure_tests {
         service::RequestKey,
     };
     use tokio::io::AsyncReadExt;
+
+    #[tokio::test]
+    async fn web_forwarder_rejects_record_policy_before_opening_owner_pipe() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let forward = admin_dispatch(
+            temp.path().join("unavailable-owner-control"),
+            Incarnation::from_bytes([15; 16]),
+        );
+        let denied = forward(ControlMethod::WorkbenchRecordDisclosure {
+            full_text: Some(true),
+        })
+        .await?;
+        assert!(matches!(
+            denied,
+            ControlResponse::Failure { ref code } if code == "owner_control_required"
+        ));
+        Ok(())
+    }
 
     fn native_read_gate() -> Result<(
         airk_catalog_control::catalog_admission::NativeCatalogAdmission,

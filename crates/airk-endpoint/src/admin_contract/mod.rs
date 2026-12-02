@@ -15,6 +15,7 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
+pub mod local;
 mod schema;
 pub use schema::document as schema_document;
 pub mod workbench_events;
@@ -949,7 +950,8 @@ fn json_content_type(values: &[String]) -> bool {
         .is_some_and(|essence| essence.trim().eq_ignore_ascii_case("application/json")))
 }
 
-fn session_valid(request: &RequestFacts, session: Option<&SessionFacts>) -> bool {
+/// Retained cookie and token checks for the predecessor endpoints only.
+pub fn legacy_session_valid(request: &RequestFacts, session: Option<&SessionFacts>) -> bool {
     session.is_some_and(|session| {
         admin_cookies(&request.cookie).len() == 1
             && session.same_instance
@@ -1024,7 +1026,7 @@ pub fn admit(request: &RequestFacts, session: Option<&SessionFacts>) -> Admissio
         return refuse(AdminCode::AdminBearerRefused);
     }
     let exchange = route == Route::Exchange;
-    if !exchange && !session_valid(request, session) {
+    if !exchange && !legacy_session_valid(request, session) {
         return refuse(AdminCode::AdminSessionInvalid);
     }
     if !json_content_type(&request.content_type) {

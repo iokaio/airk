@@ -11,11 +11,58 @@
 //! sockets of processes whose effective uid is the service's (`peer/macos.rs`
 //! enumerates them; `macos_found_among` decides). Other platforms make no
 //! observation, so the proof is `Unavailable` and the API is refused.
-use airk_endpoint::admin_contract::{PeerObservation, PeerProof, peer_proof};
+#[cfg(windows)]
+mod workbench;
+
+use airk_endpoint::admin_contract::{AdminCode, PeerObservation, PeerProof, peer_proof};
 use std::{
     net::{SocketAddr, SocketAddrV4},
     sync::{Arc, OnceLock},
 };
+
+/// Observations from an accepted connection with a retained process proof.
+#[derive(Clone)]
+pub struct WorkbenchPeer {
+    pub client: SocketAddr,
+    pub listener: SocketAddr,
+    #[cfg(any(windows, test))]
+    _proof: WorkbenchProof,
+    #[cfg(not(any(windows, test)))]
+    _unavailable: std::convert::Infallible,
+}
+
+#[cfg(any(windows, test))]
+#[derive(Clone)]
+enum WorkbenchProof {
+    #[cfg(windows)]
+    Windows(Arc<workbench::Process>),
+    #[cfg(test)]
+    Fixture,
+}
+
+#[cfg(windows)]
+impl WorkbenchPeer {
+    /// The retained process was observed from the socket and checked against
+    /// the service's user.
+    pub fn process_live(&self) -> bool {
+        match &self._proof {
+            WorkbenchProof::Windows(process) => process.live(),
+            #[cfg(test)]
+            WorkbenchProof::Fixture => false,
+        }
+    }
+
+    /// A new connection may use a different socket from the same live browser.
+    pub fn same_live_process(&self, other: &Self) -> bool {
+        match (&self._proof, &other._proof) {
+            (WorkbenchProof::Windows(original), WorkbenchProof::Windows(current)) => {
+                original.same_live_process(current)
+            }
+            #[cfg(test)]
+            _ => false,
+        }
+    }
+}
 
 /// The TCP 4-tuple of one accepted connection and its cached proof.
 #[derive(Clone)]
@@ -23,6 +70,8 @@ pub(crate) struct ConnectionPeer {
     client: SocketAddr,
     server: SocketAddr,
     proof: Arc<OnceLock<PeerProof>>,
+    #[cfg(test)]
+    workbench_fixture: bool,
 }
 
 impl ConnectionPeer {
@@ -32,6 +81,8 @@ impl ConnectionPeer {
             client,
             server,
             proof: Arc::new(OnceLock::new()),
+            #[cfg(test)]
+            workbench_fixture: false,
         }
     }
 
@@ -45,14 +96,51 @@ impl ConnectionPeer {
             client: unspecified,
             server: unspecified,
             proof: Arc::new(cell),
+            workbench_fixture: false,
         }
     }
 
-    pub(super) fn workbench_peer(&self) -> super::workbench::WorkbenchPeer {
-        super::workbench::WorkbenchPeer {
-            client: self.client,
-            listener: self.server,
+    /// Use a synthetic retained proof for tests of the page provider.
+    #[cfg(test)]
+    pub(super) fn workbench_fixture() -> Self {
+        Self {
+            workbench_fixture: true,
+            ..Self::proven(PeerProof::SameUser)
         }
+    }
+
+    pub(super) async fn workbench_peer(&self) -> Result<WorkbenchPeer, AdminCode> {
+        #[cfg(test)]
+        if self.workbench_fixture {
+            return Ok(WorkbenchPeer {
+                client: self.client,
+                listener: self.server,
+                _proof: WorkbenchProof::Fixture,
+            });
+        }
+
+        #[cfg(windows)]
+        {
+            let (client, listener) = (self.client, self.server);
+            let process =
+                tokio::task::spawn_blocking(move || workbench::Process::observe(client, listener))
+                    .await
+                    .ok()
+                    .flatten()
+                    .filter(workbench::Process::live)
+                    .ok_or(AdminCode::AdminPeerRefused)?;
+            Ok(WorkbenchPeer {
+                client,
+                listener,
+                _proof: WorkbenchProof::Windows(Arc::new(process)),
+            })
+        }
+        #[cfg(not(windows))]
+        Err(AdminCode::AdminPeerRefused)
+    }
+
+    pub(super) fn is_loopback(&self) -> bool {
+        self.client.ip().is_loopback() && self.server.ip().is_loopback()
     }
 
     /// The connection's proof, observed once and then cached.

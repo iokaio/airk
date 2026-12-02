@@ -332,12 +332,23 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
         exchange(port, http_request("POST", target, &headers, body))
     };
 
-    // The static shell needs no session; a bearer is refused on /admin.
+    // Admitted root navigation redirects to the cookieless project picker.
     let shell = exchange(
         port,
         http_request("GET", "/admin/", &[("Host", host.as_str())], ""),
     )?;
-    assert_eq!(shell.status, 200);
+    if !PEER_PROOF {
+        assert_eq!(
+            (shell.status, shell.code().as_str()),
+            (403, "admin_peer_refused")
+        );
+        return service.shutdown_reviewed();
+    }
+    assert_eq!(shell.status, 308);
+    assert_eq!(
+        shell.header("location"),
+        Some("/admin/spaces/service/manage/index-library")
+    );
     assert_eq!(shell.header("cache-control"), Some("no-store"));
     let bearer = exchange(
         port,
@@ -355,13 +366,6 @@ fn admin_sign_in_reads_and_cross_plane_refusals() -> Result<()> {
 
     let session_body = json!({ "code": launch_code }).to_string();
     let signed_in = api("/admin/api/v1/session", &[], &session_body)?;
-    if !PEER_PROOF {
-        assert_eq!(
-            (signed_in.status, signed_in.code().as_str()),
-            (403, "admin_peer_refused")
-        );
-        return service.shutdown_reviewed();
-    }
     assert_eq!(
         signed_in.status,
         200,

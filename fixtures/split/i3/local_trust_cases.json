@@ -1,0 +1,555 @@
+{
+  "admission": [
+    [
+      "GET",
+      "/admin/spaces/prj_01010101010101010101010101010101/workbench/search",
+      [
+        "127.0.0.1:1234"
+      ],
+      [],
+      "same_user",
+      true,
+      true,
+      1234,
+      "accepted"
+    ],
+    [
+      "GET",
+      "/admin/assets/app.a.js",
+      [
+        "localhost:1234"
+      ],
+      [
+        "http://localhost:1234"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "accepted"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost"
+      ],
+      [
+        "http://localhost"
+      ],
+      "same_user",
+      true,
+      true,
+      80,
+      "accepted"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost:80"
+      ],
+      [
+        "http://localhost:80"
+      ],
+      "same_user",
+      true,
+      true,
+      80,
+      "admin_origin_refused"
+    ],
+    [
+      "GET",
+      "/admin/spaces/prj_01010101010101010101010101010101/workbench/search",
+      [
+        "localhost:1234"
+      ],
+      [],
+      "unavailable",
+      true,
+      true,
+      1234,
+      "admin_peer_refused"
+    ],
+    [
+      "GET",
+      "/admin/spaces/prj_01010101010101010101010101010101/workbench/search",
+      [
+        "127.0.0.1:1234"
+      ],
+      [],
+      "other_user",
+      true,
+      true,
+      1234,
+      "admin_peer_refused"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost:1234"
+      ],
+      [],
+      "same_user",
+      false,
+      true,
+      1234,
+      "admin_host_refused"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost:1234"
+      ],
+      [],
+      "same_user",
+      true,
+      false,
+      1234,
+      "admin_host_refused"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost.:1234"
+      ],
+      [],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_host_refused"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost.attacker:1234"
+      ],
+      [],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_host_refused"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost:1235"
+      ],
+      [],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_host_refused"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost:1234",
+        "localhost:1234"
+      ],
+      [],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_host_refused"
+    ],
+    [
+      "GET",
+      "/admin/",
+      [
+        "localhost:1234"
+      ],
+      [
+        "null"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_origin_refused"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/events",
+      [
+        "127.0.0.1:1234"
+      ],
+      [
+        "http://127.0.0.1:1234"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "accepted"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/events",
+      [
+        "localhost:1234"
+      ],
+      [
+        "http://localhost:1234"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "accepted"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [
+        "http://localhost:1234"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "accepted"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [
+        "http://127.0.0.1:1234"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_origin_refused"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [
+        "https://localhost:1234"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_origin_refused"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_origin_refused"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [
+        "http://localhost:1234",
+        "http://localhost:1234"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_origin_refused"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [
+        "http://localhost:1234, http://localhost:1234"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_origin_refused"
+    ],
+    [
+      "POST",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [
+        "http://localhost:1234"
+      ],
+      "unavailable",
+      true,
+      true,
+      1234,
+      "admin_peer_refused"
+    ],
+    [
+      "GET",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_method_not_allowed"
+    ],
+    [
+      "OPTIONS",
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      [
+        "localhost:1234"
+      ],
+      [
+        "http://elsewhere"
+      ],
+      "same_user",
+      true,
+      true,
+      1234,
+      "admin_preflight_refused"
+    ]
+  ],
+  "events": [
+    [
+      "service",
+      {},
+      "management"
+    ],
+    [
+      "project",
+      {},
+      "management"
+    ],
+    [
+      "project",
+      {
+        "workbench": {
+          "scope": {
+            "click_id": "03030303030303030303030303030303",
+            "conversation_id": "03030303030303030303030303030303",
+            "kind": "turn"
+          }
+        }
+      },
+      "workbench"
+    ],
+    [
+      "service",
+      {
+        "workbench": {
+          "scope": {
+            "click_id": "03030303030303030303030303030303",
+            "conversation_id": "03030303030303030303030303030303",
+            "kind": "turn"
+          }
+        }
+      },
+      "malformed"
+    ],
+    [
+      "project",
+      {
+        "workbench": {
+          "cursor": "03030303030303030303030303030303",
+          "scope": {
+            "click_id": "03030303030303030303030303030303",
+            "conversation_id": "03030303030303030303030303030303",
+            "kind": "turn"
+          },
+          "start_at": "current"
+        }
+      },
+      "malformed"
+    ]
+  ],
+  "invalid_detail": [
+    [
+      "idx_02020202020202020202020202020202",
+      {
+        "class": "decision",
+        "id": "03030303030303030303030303030303"
+      }
+    ],
+    {
+      "index_id": "idx_02020202020202020202020202020202",
+      "ref": [
+        "decision",
+        "03030303030303030303030303030303"
+      ]
+    },
+    {
+      "index_id": "idx_02020202020202020202020202020202",
+      "ref": [
+        {
+          "class": "decision",
+          "id": "03030303030303030303030303030303"
+        }
+      ]
+    },
+    {
+      "caller": "owner",
+      "index_id": "idx_02020202020202020202020202020202",
+      "ref": {
+        "class": "decision",
+        "id": "03030303030303030303030303030303"
+      }
+    },
+    {
+      "cursor": "extra",
+      "index_id": "idx_02020202020202020202020202020202",
+      "ref": {
+        "class": "decision",
+        "id": "03030303030303030303030303030303"
+      }
+    },
+    {
+      "index_id": "idx_02020202020202020202020202020202",
+      "ref": {
+        "class": "decision",
+        "id": "03030303030303030303030303030303"
+      },
+      "view": "trace"
+    },
+    {
+      "index_id": "idx_02020202020202020202020202020202",
+      "ref": {
+        "class": "decision",
+        "id": "00000000000000000000000000000000"
+      }
+    }
+  ],
+  "routes": [
+    [
+      "/admin",
+      "picker"
+    ],
+    [
+      "/admin/",
+      "picker"
+    ],
+    [
+      "/admin/spaces/service/manage/index-library",
+      "service_shell"
+    ],
+    [
+      "/admin/spaces/service/workbench/search",
+      "missing"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/workbench/search",
+      "workbench_shell"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/manage/activity",
+      "project_shell"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/workbench/records/03030303030303030303030303030303",
+      "workbench_shell"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/workbench/records/00000000000000000000000000000000",
+      "missing"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/manage/search/extra",
+      "missing"
+    ],
+    [
+      "/admin/spaces/prj_ABC/workbench/search",
+      "missing"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/workbench/search?path=x",
+      "missing"
+    ],
+    [
+      "/admin/spaces/prj_01010101010101010101010101010101/workbench/search/%2e%2e",
+      "missing"
+    ],
+    [
+      "/admin/assets/app.a.js",
+      "asset"
+    ],
+    [
+      "/admin/api/v1/call/project.describe",
+      "service_call"
+    ],
+    [
+      "/admin/api/v1/call/workbench.record.details",
+      "missing"
+    ],
+    [
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/call/workbench.record.details",
+      "project_call"
+    ],
+    [
+      "/admin/api/v1/events",
+      "service_events"
+    ],
+    [
+      "/admin/api/v1/spaces/prj_01010101010101010101010101010101/events",
+      "project_events"
+    ],
+    [
+      "/admin/launch",
+      "missing"
+    ],
+    [
+      "/admin/api/v1/session",
+      "missing"
+    ],
+    [
+      "/admin/api/v1/session/logout",
+      "missing"
+    ],
+    [
+      "/admin/api/v1/workbench/bootstrap",
+      "missing"
+    ],
+    [
+      "/admin/api/v1/workbench/renew",
+      "missing"
+    ]
+  ],
+  "schema": "airk.admin.local-admission-cases/1",
+  "valid_detail": {
+    "index_id": "idx_02020202020202020202020202020202",
+    "ref": {
+      "class": "decision",
+      "id": "03030303030303030303030303030303"
+    }
+  }
+}

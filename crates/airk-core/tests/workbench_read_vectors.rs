@@ -23,6 +23,48 @@ use airk_core::{
 use serde_json::{Value, json};
 use std::{fs, path::Path};
 
+#[test]
+fn browser_saved_work_text_is_pinned_to_the_expanded_record() {
+    let note = WorkRecord::decode(WORK_ROWS.lines().next().unwrap().as_bytes()).unwrap();
+    let evidence = WorkRecord::decode(WORK_ROWS.lines().nth(1).unwrap().as_bytes()).unwrap();
+    let root = "src_0000000000000000000000000000000c".parse().unwrap();
+    let detail = |class, id| {
+        serde_json::from_value::<ReadWork>(json!({"ref":{"class":class,"id":id},"view":"detail"}))
+            .unwrap()
+    };
+    let request = detail("review_note", note.id);
+    let other = detail("selected_evidence", evidence.id);
+    let roots = [root];
+    let mut disclosure = WorkDisclosure {
+        index: note.index_id,
+        roots: &roots,
+        access: Some(WorkAccess::BrowserTitles),
+    };
+    let now = note.saved_at_ms;
+    let (_, title) = project_saved_work(&request, &disclosure, Some(&note), now);
+    assert!(title.unwrap().full_text.is_none());
+
+    disclosure.access = Some(WorkAccess::BrowserDetail {
+        reference: request.reference,
+    });
+    let (_, expanded) = project_saved_work(&request, &disclosure, Some(&note), now);
+    let text = serde_json::to_string(&expanded.unwrap().full_text.unwrap()).unwrap();
+    assert!(text.contains("Hold until the second export check completes."));
+    assert!(!text.contains("The export requires a separate archive check."));
+    assert!(
+        project_saved_work(&other, &disclosure, Some(&evidence), now)
+            .1
+            .is_none()
+    );
+    let mut trace = request;
+    trace.view = Some(WorkView::Trace);
+    assert!(
+        project_saved_work(&trace, &disclosure, Some(&note), now)
+            .1
+            .is_none()
+    );
+}
+
 const FIXTURE: &str = include_str!("fixtures/workbench_reads/cases-v1.json");
 const TRAIL_ROWS: &str = include_str!("fixtures/workbench_records/trail-event-v1.jsonl");
 const WORK_ROWS: &str = include_str!("fixtures/workbench_records/record-v1.jsonl");

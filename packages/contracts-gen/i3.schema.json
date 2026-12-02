@@ -815,6 +815,24 @@
       ],
       "type": "object"
     },
+    "RecordDetailsRequest": {
+      "additionalProperties": false,
+      "description": "The fixed Detail operation accepts one saved record in one project member.",
+      "properties": {
+        "index_id": {
+          "pattern": "^idx_[0-9a-f]{32}$",
+          "type": "string"
+        },
+        "ref": {
+          "$ref": "#/$defs/WorkReadRef"
+        }
+      },
+      "required": [
+        "index_id",
+        "ref"
+      ],
+      "type": "object"
+    },
     "RecoverMutationCall": {
       "additionalProperties": false,
       "description": "Observe the same prepared operation without repeating its mutation.",
@@ -1410,6 +1428,31 @@
       ],
       "type": "string"
     },
+    "WorkReadClass": {
+      "enum": [
+        "decision",
+        "brief",
+        "review_note",
+        "selected_evidence"
+      ],
+      "type": "string"
+    },
+    "WorkReadRef": {
+      "additionalProperties": false,
+      "properties": {
+        "class": {
+          "$ref": "#/$defs/WorkReadClass"
+        },
+        "id": {
+          "$ref": "#/$defs/WorkbenchId"
+        }
+      },
+      "required": [
+        "class",
+        "id"
+      ],
+      "type": "object"
+    },
     "WorkbenchChildSnapshot": {
       "additionalProperties": false,
       "properties": {
@@ -1642,6 +1685,10 @@
           "$ref": "#/$defs/WorkbenchEventStart"
         }
       ]
+    },
+    "WorkbenchId": {
+      "pattern": "^(0{0}[1-9a-f][0-9a-f]{31}|0{1}[1-9a-f][0-9a-f]{30}|0{2}[1-9a-f][0-9a-f]{29}|0{3}[1-9a-f][0-9a-f]{28}|0{4}[1-9a-f][0-9a-f]{27}|0{5}[1-9a-f][0-9a-f]{26}|0{6}[1-9a-f][0-9a-f]{25}|0{7}[1-9a-f][0-9a-f]{24}|0{8}[1-9a-f][0-9a-f]{23}|0{9}[1-9a-f][0-9a-f]{22}|0{10}[1-9a-f][0-9a-f]{21}|0{11}[1-9a-f][0-9a-f]{20}|0{12}[1-9a-f][0-9a-f]{19}|0{13}[1-9a-f][0-9a-f]{18}|0{14}[1-9a-f][0-9a-f]{17}|0{15}[1-9a-f][0-9a-f]{16}|0{16}[1-9a-f][0-9a-f]{15}|0{17}[1-9a-f][0-9a-f]{14}|0{18}[1-9a-f][0-9a-f]{13}|0{19}[1-9a-f][0-9a-f]{12}|0{20}[1-9a-f][0-9a-f]{11}|0{21}[1-9a-f][0-9a-f]{10}|0{22}[1-9a-f][0-9a-f]{9}|0{23}[1-9a-f][0-9a-f]{8}|0{24}[1-9a-f][0-9a-f]{7}|0{25}[1-9a-f][0-9a-f]{6}|0{26}[1-9a-f][0-9a-f]{5}|0{27}[1-9a-f][0-9a-f]{4}|0{28}[1-9a-f][0-9a-f]{3}|0{29}[1-9a-f][0-9a-f]{2}|0{30}[1-9a-f][0-9a-f]{1}|0{31}[1-9a-f][0-9a-f]{0})$",
+      "type": "string"
     },
     "WorkbenchNativeEvent": {
       "oneOf": [
@@ -2411,6 +2458,7 @@
     "ExchangeResponse",
     "StreamLine",
     "EventStreamRequest",
+    "RecordDetailsRequest",
     "AdminEventStreamRequest",
     "WorkbenchEventStreamRequest",
     "WorkbenchStreamLine",

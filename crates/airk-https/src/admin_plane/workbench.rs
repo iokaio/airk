@@ -9,15 +9,8 @@ use contract::workbench_events::{
     WorkbenchPageBootstrapResult, WorkbenchPageRenewRequest, WorkbenchPageRenewResult,
     WorkbenchStreamResync,
 };
-use std::{net::SocketAddr, time::Instant};
+use std::time::Instant;
 use subtle::ConstantTimeEq;
-
-/// Observations from the accepted HTTP connection, never from the request body.
-#[derive(Clone, Copy)]
-pub struct WorkbenchPeer {
-    pub client: SocketAddr,
-    pub listener: SocketAddr,
-}
 
 /// The trusted launcher retains this exact lifetime in its native owner.
 pub struct WorkbenchPageLease(Mutex<Option<Instant>>);
@@ -275,7 +268,7 @@ pub(super) fn bootstrap(
                 secrets::digest(&bootstrap),
                 (plane.clock)(),
             )?;
-            let source = match launcher(peer, lease.clone()) {
+            let source = match launcher(peer.clone(), lease.clone()) {
                 Ok(source) if source.is_live() && source.admits_peer(peer) => source,
                 result => {
                     lease.revoke();

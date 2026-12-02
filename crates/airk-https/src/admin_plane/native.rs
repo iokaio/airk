@@ -346,6 +346,7 @@ impl AdminPlane {
             scope_check: self.scope_check.clone(),
             selection: self.selection.clone(),
             selection_reader,
+            browser_catalog: None,
             workbench_launcher: None,
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(read_context.clone()),
@@ -368,6 +369,7 @@ impl AdminPlane {
                 &operation,
                 Some(session.cookie()),
                 http_body_util::Full::new(Bytes::copy_from_slice(body.get().as_bytes())),
+                SelectedReadCaller::NativeOwner,
             )
             .await
         {

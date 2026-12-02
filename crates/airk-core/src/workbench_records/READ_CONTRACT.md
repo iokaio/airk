@@ -167,10 +167,14 @@ policy revision change invalidates prior loopback cursors, including
 after re-enabling the setting. Synchronize final disclosure with policy
 updates. If the revision changed while assembling the first page,
 reproject using the current mode before releasing any result. A stale
-continuation returns cursor_expired. Authenticated owner-private CLI/I2
-sessions, Admin and Workbench receive full text from verified same-human
-scope without using the loopback setting. Public inputs cannot choose
-their disclosure mode.
+continuation returns cursor_expired. Authenticated owner-private CLI and
+I2 sessions receive full text from verified same-human scope without the
+loopback setting. Admin web discovery and ordinary record views use
+titles-only projection, independently of the MCP setting. The admitted
+I3 record expander can request the saved text of one exact record in Detail
+mode. The native projection binds this access to its class and identity and
+rejects a different record, a trace, or a continuation. No public input
+selects the owner-private caller. [I3 disclosure boundary](../../../../docs/Workbench-v2/local-trust.md#browser-record-disclosure)
 
 Full text includes the admitted class-specific body fields, save time
 and retention. The root record carries its original locator or

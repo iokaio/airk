@@ -99,6 +99,7 @@ struct TestOwner {
 
 struct Fixture {
     launches: AtomicUsize,
+    peer_checks: AtomicUsize,
     reads: AtomicUsize,
     observed: Notify,
     count: u32,
@@ -128,6 +129,7 @@ impl WorkbenchPageSource for Source {
         self.owner.alive.load(Ordering::SeqCst)
     }
     fn admits_peer(&self, peer: WorkbenchPeer) -> bool {
+        self.fixture.peer_checks.fetch_add(1, Ordering::SeqCst);
         peer.client.ip().is_loopback()
     }
     fn scope_live(&self, scope: &WorkbenchEventScope, grant: Option<SelectionScopeRef>) -> bool {
@@ -228,6 +230,7 @@ fn workbench_plane(count: u32) -> (AdminPlane, Arc<Fixture>) {
     });
     let fixture = Arc::new(Fixture {
         launches: AtomicUsize::new(0),
+        peer_checks: AtomicUsize::new(0),
         reads: AtomicUsize::new(0),
         observed: Notify::new(),
         count,
@@ -269,6 +272,27 @@ async fn post(
     credential: Option<&str>,
     body: Value,
 ) -> HttpResponse {
+    post_from(
+        plane,
+        cookie,
+        csrf,
+        path,
+        credential,
+        body,
+        ConnectionPeer::workbench_fixture(),
+    )
+    .await
+}
+
+async fn post_from(
+    plane: &AdminPlane,
+    cookie: &str,
+    csrf: &str,
+    path: &str,
+    credential: Option<&str>,
+    body: Value,
+    peer: ConnectionPeer,
+) -> HttpResponse {
     let mut request = api_call(cookie, csrf, "events", &body.to_string());
     *request.uri_mut() = path.parse().unwrap();
     if let Some(secret) = credential {
@@ -276,14 +300,7 @@ async fn post(
             .headers_mut()
             .insert(WORKBENCH_PAGE_HEADER, secret.parse().unwrap());
     }
-    plane
-        .handle(
-            request,
-            Some(ConnectionPeer::proven(PeerProof::SameUser)),
-            PORT,
-            false,
-        )
-        .await
+    plane.handle(request, Some(peer), PORT, false).await
 }
 
 async fn json_body(response: HttpResponse) -> Value {
@@ -356,6 +373,108 @@ async fn wait_reads(fixture: &Fixture, count: usize) {
     })
     .await
     .unwrap();
+}
+
+async fn assert_missing_process_proof(response: HttpResponse) {
+    assert_eq!(response.status(), 403);
+    assert_eq!(
+        json_body(response).await["error"]["code"],
+        "admin_peer_refused"
+    );
+}
+
+#[tokio::test]
+async fn workbench_prepare_refuses_missing_process_proof_before_launch() {
+    let (plane, fixture) = workbench_plane(2);
+    let (cookie, csrf) = sign_in(&plane).await;
+    let draws = fixture.draws.load(Ordering::SeqCst);
+    let response = post_from(
+        &plane,
+        &cookie,
+        &csrf,
+        WORKBENCH_PAGE_BOOTSTRAP_PATH,
+        None,
+        json!({"kind":"prepare"}),
+        ConnectionPeer::proven(PeerProof::SameUser),
+    )
+    .await;
+    assert_missing_process_proof(response).await;
+    assert_eq!(fixture.launches.load(Ordering::SeqCst), 0);
+    assert_eq!(fixture.draws.load(Ordering::SeqCst), draws);
+}
+
+#[tokio::test]
+async fn workbench_bind_renew_and_events_refuse_missing_process_proof() {
+    let (plane, fixture) = workbench_plane(2);
+    let (cookie, csrf) = sign_in(&plane).await;
+    let prepared = post(
+        &plane,
+        &cookie,
+        &csrf,
+        WORKBENCH_PAGE_BOOTSTRAP_PATH,
+        None,
+        json!({"kind":"prepare"}),
+    )
+    .await;
+    assert_eq!(prepared.status(), 200);
+    let bootstrap = json_body(prepared).await["result"]["bootstrap"].clone();
+    let bind = json!({"kind":"bind","bootstrap":bootstrap});
+    let unproven = || ConnectionPeer::proven(PeerProof::SameUser);
+    let peer_checks = fixture.peer_checks.load(Ordering::SeqCst);
+    let refused = post_from(
+        &plane,
+        &cookie,
+        &csrf,
+        WORKBENCH_PAGE_BOOTSTRAP_PATH,
+        None,
+        bind.clone(),
+        unproven(),
+    )
+    .await;
+    assert_missing_process_proof(refused).await;
+    assert_eq!(fixture.peer_checks.load(Ordering::SeqCst), peer_checks);
+
+    let bound = post(
+        &plane,
+        &cookie,
+        &csrf,
+        WORKBENCH_PAGE_BOOTSTRAP_PATH,
+        None,
+        bind,
+    )
+    .await;
+    assert_eq!(bound.status(), 200);
+    let body = json_body(bound).await;
+    let credential = body["result"]["page_credential"].as_str().unwrap();
+    let peer_checks = fixture.peer_checks.load(Ordering::SeqCst);
+    let lease = fixture.owner(0).lease;
+    let deadline = lease.test_deadline();
+    for (path, body) in [
+        (
+            WORKBENCH_PAGE_RENEW_PATH,
+            json!({"schema":"airk.workbench.page-renew/1"}),
+        ),
+        (
+            "/admin/api/v1/events",
+            json!({"workbench":{"scope":turn_scope()}}),
+        ),
+    ] {
+        let refused = post_from(
+            &plane,
+            &cookie,
+            &csrf,
+            path,
+            Some(credential),
+            body,
+            unproven(),
+        )
+        .await;
+        assert_missing_process_proof(refused).await;
+    }
+    assert_eq!(fixture.launches.load(Ordering::SeqCst), 1);
+    assert_eq!(fixture.peer_checks.load(Ordering::SeqCst), peer_checks);
+    assert_eq!(fixture.reads.load(Ordering::SeqCst), 0);
+    assert_eq!(lease.test_deadline(), deadline);
 }
 
 #[tokio::test]

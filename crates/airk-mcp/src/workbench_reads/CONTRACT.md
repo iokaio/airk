@@ -28,9 +28,10 @@ locators with revisions. Bodies and excerpts require the user's
 full-text setting, which defaults off and warns that local programs
 running as the user can read saved records. The setting applies only to
 admitted indexes and roots. Disabling it revokes full text immediately
-and invalidates prior loopback cursors. Verified same-human private
-CLI/I2 sessions, Admin and Workbench use owner-private disclosure. All
-modes enforce retention and exclude conversations. Wire advertisement
+and invalidates prior loopback cursors. Verified private CLI and I2
+sessions use owner disclosure. Browser discovery and detail use the
+separate Decision 21 I3 admission and disclosure boundary. All modes
+enforce retention and exclude conversations. Wire advertisement
 follows reviewed callable native handlers. Compare the five names,
 alias refusals, request and result schemas, and complete results over
 real MCP, CLI/session, Workbench and Admin for equivalent admission. [Core read contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md)

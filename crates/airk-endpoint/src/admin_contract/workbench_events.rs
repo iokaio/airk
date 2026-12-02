@@ -146,3 +146,5 @@ pub enum WorkbenchPageRenewResult {
 
 #[cfg(test)]
 mod cases;
+#[cfg(test)]
+mod launch_proposal;

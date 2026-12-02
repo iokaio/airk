@@ -11,6 +11,7 @@
 mod assets;
 mod confirm;
 mod events;
+mod local;
 mod mutations;
 mod native;
 mod operations;
@@ -22,11 +23,11 @@ mod workbench;
 
 /// The embedded admin bundle's I4 digests `(inventory, bundle)` (split Phase 7).
 pub use assets::digests as embedded_asset_digests;
+pub use local::BrowserCatalog;
 pub use native::{NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
-pub use workbench::{
-    WorkbenchLauncher, WorkbenchPageLease, WorkbenchPageSource, WorkbenchPeer, WorkbenchRead,
-};
+pub use peer::WorkbenchPeer;
+pub use workbench::{WorkbenchLauncher, WorkbenchPageLease, WorkbenchPageSource, WorkbenchRead};
 
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -37,10 +38,10 @@ use airk_core::{
     },
 };
 use airk_endpoint::admin_contract::{
-    self as contract, AdminCode, Admission, CLEAR_SESSION_COOKIE, CSRF_HEADER, Effect, ErrorBody,
-    ErrorClass, ExchangeResponse, FailureEnvelope, KeyMode, MAX_EXCHANGE_BODY_BYTES,
-    MAX_REQUEST_BODY_BYTES, PathMatch, PeerProof, RequestFacts, RequestKeyRule, RequestProgress,
-    ResponseKind, ReviewedCall, Route, SESSION_ABSOLUTE_MS, SESSION_IDLE_MS, SuccessEnvelope,
+    self as contract, AdminCode, CLEAR_SESSION_COOKIE, CSRF_HEADER, Effect, ErrorBody, ErrorClass,
+    ExchangeResponse, FailureEnvelope, KeyMode, MAX_EXCHANGE_BODY_BYTES, MAX_REQUEST_BODY_BYTES,
+    PeerProof, RequestFacts, RequestKeyRule, RequestProgress, ResponseKind, ReviewedCall, Route,
+    SESSION_ABSOLUTE_MS, SESSION_IDLE_MS, SuccessEnvelope,
 };
 use airk_mcp::remote::http::HttpResponse;
 use bytes::Bytes;
@@ -97,7 +98,15 @@ pub struct SelectionAuthority {
 /// One A2 read (selection authority S2): the session's checked grant and
 /// the browser's tools call. The nonce inside `selection_ref` reaches only
 /// the in-process admission; the answer never carries it (N3).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectedReadCaller {
+    Browser,
+    BrowserDetail(airk_core::workbench_records::reads::WorkReadRef),
+    NativeOwner,
+}
+
 pub struct SelectedRead {
+    pub caller: SelectedReadCaller,
     /// Native carrier and an earlier same-process Admin parent, never output.
     pub read_attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
     pub parent_context: Option<airk_mcp::read_attempt::ReadAttemptContext>,
@@ -156,6 +165,7 @@ pub struct AdminPlane {
     selection: Option<SelectionAuthority>,
     /// Without it a search under an A2 grant answers `not_yet_served`.
     selection_reader: Option<SelectionReader>,
+    browser_catalog: Option<BrowserCatalog>,
     workbench_launcher: Option<WorkbenchLauncher>,
     delivery_guard_factory: Option<airk_mcp::read_attempt::ReadDeliveryGuardFactory>,
     read_parent: Option<airk_mcp::read_attempt::ReadAttemptContext>,
@@ -302,6 +312,7 @@ impl AdminPlane {
             scope_check: None,
             selection: None,
             selection_reader: None,
+            browser_catalog: None,
             workbench_launcher: None,
             delivery_guard_factory: None,
             read_parent: None,
@@ -331,6 +342,7 @@ impl AdminPlane {
             scope_check: self.scope_check.clone(),
             selection: self.selection.clone(),
             selection_reader: self.selection_reader.clone(),
+            browser_catalog: self.browser_catalog.clone(),
             workbench_launcher: self.workbench_launcher.clone(),
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(parent),
@@ -422,17 +434,35 @@ impl AdminPlane {
             .uri()
             .path_and_query()
             .map_or_else(String::new, |target| target.as_str().to_owned());
-        let api = matches!(
-            contract::route(target.as_bytes()),
-            PathMatch::Route { route } if route.is_api()
-        );
-        // Static GETs need no proof; it is observed once per connection.
-        let proof = match (&peer, api) {
-            (Some(peer), true) => peer.proof().await,
+        if target.starts_with("/admin/spaces/") || target.starts_with("/admin/api/v1/spaces/") {
+            return self
+                .handle_project(request, peer.as_ref(), port, draining)
+                .await;
+        }
+        // Admission applies to static routes too. The TCP observation is
+        // cached per accepted connection.
+        let proof = match &peer {
+            Some(peer) if peer.is_loopback() => peer.proof().await,
             _ => PeerProof::Unavailable,
         };
         let now = (self.clock)();
         let facts = request_facts(&request, target, port, now, proof);
+        let route = match contract::route(facts.target.as_bytes()) {
+            contract::PathMatch::Route { route } => Some(route),
+            _ => None,
+        };
+        let request_transport = local::transport_facts(&facts, request.uri(), peer.as_ref());
+        if let Err(code) =
+            contract::local::admit_transport(&request_transport, route.as_ref().map(Route::is_api))
+        {
+            return refusal(code);
+        }
+        let Some(route) = route else {
+            return refusal(AdminCode::AdminNotFound);
+        };
+        if facts.authorization > 0 {
+            return refusal(AdminCode::AdminBearerRefused);
+        }
         let cookies: Vec<String> = contract::admin_cookies(&facts.cookie)
             .into_iter()
             .map(str::to_owned)
@@ -443,28 +473,18 @@ impl AdminPlane {
             .iter()
             .filter_map(|value| value.to_str().ok().map(str::to_owned))
             .collect();
-        let admission = {
+        if route.is_api() && route != Route::Exchange {
             let mut secrets = self.secrets();
             let cookie_refs: Vec<&str> = cookies.iter().map(String::as_str).collect();
             let csrf_refs: Vec<&str> = csrf.iter().map(String::as_str).collect();
             let session = secrets.sessions.facts(&cookie_refs, &csrf_refs, now);
-            let admission = contract::admit(&facts, session.as_ref());
-            if let (
-                Admission::Admit {
-                    touches_idle: true, ..
-                },
-                [cookie],
-            ) = (&admission, cookies.as_slice())
-            {
+            if !contract::legacy_session_valid(&facts, session.as_ref()) {
+                return refusal(AdminCode::AdminSessionInvalid);
+            }
+            if let (Route::Call { .. }, [cookie]) = (&route, cookies.as_slice()) {
                 secrets.sessions.touch(cookie, now);
             }
-            admission
-        };
-        let route = match admission {
-            Admission::Admit { route, .. } => route,
-            Admission::Refuse { code, .. } => return refusal(code),
-            Admission::NotAdmin => return refusal(AdminCode::AdminNotFound),
-        };
+        }
         if draining && route.is_api() {
             return refusal(AdminCode::ServiceDraining);
         }
@@ -477,8 +497,15 @@ impl AdminPlane {
             None
         };
         match route {
-            Route::Redirect => respond(308, ResponseKind::Redirect, None, None, Bytes::new()),
-            Route::Shell | Route::Launch => static_asset(assets::SHELL, ResponseKind::Shell),
+            Route::Redirect | Route::Shell => {
+                let mut response = respond(308, ResponseKind::Redirect, None, None, Bytes::new());
+                response.headers_mut().insert(
+                    http::header::LOCATION,
+                    http::HeaderValue::from_static(contract::local::PROJECT_PICKER),
+                );
+                response
+            }
+            Route::Launch => static_asset(assets::SHELL, ResponseKind::Shell),
             Route::Asset { name } => static_asset(&name, ResponseKind::Asset),
             Route::Exchange => match self.exchange(request.into_body()).await {
                 Ok(response) => response,
@@ -500,7 +527,15 @@ impl AdminPlane {
                     [cookie] => Some(cookie.as_str()),
                     _ => None,
                 };
-                match self.call(&operation, cookie, request.into_body()).await {
+                match self
+                    .call(
+                        &operation,
+                        cookie,
+                        request.into_body(),
+                        SelectedReadCaller::Browser,
+                    )
+                    .await
+                {
                     Ok(response) => response,
                     Err(code) => refusal(code),
                 }
@@ -511,11 +546,16 @@ impl AdminPlane {
                 };
                 let (parts, body) = request.into_parts();
                 let result = match read_body(body, MAX_REQUEST_BODY_BYTES).await {
-                    Ok(body) if route == Route::WorkbenchBootstrap => {
-                        workbench::bootstrap(self, cookie, peer.workbench_peer(), &body)
-                    }
                     Ok(body) => {
-                        workbench::renew(self, cookie, &parts.headers, peer.workbench_peer(), &body)
+                        let peer = match peer.workbench_peer().await {
+                            Ok(peer) => peer,
+                            Err(code) => return refusal(code),
+                        };
+                        if route == Route::WorkbenchBootstrap {
+                            workbench::bootstrap(self, cookie, peer, &body)
+                        } else {
+                            workbench::renew(self, cookie, &parts.headers, peer, &body)
+                        }
                     }
                     Err(code) => Err(code),
                 };
@@ -570,10 +610,13 @@ impl AdminPlane {
         match decode_event_stream_request(&bytes)? {
             AdminEventStreamRequest::Management(request) => events::open(self, cookie, request),
             AdminEventStreamRequest::Workbench(request) => {
+                let peer = peer
+                    .ok_or(AdminCode::AdminPeerRefused)?
+                    .workbench_peer()
+                    .await?;
                 if self.workbench_launcher.is_none() {
                     return Err(AdminCode::NotYetServed);
                 }
-                let peer = peer.ok_or(AdminCode::AdminSessionInvalid)?.workbench_peer();
                 let access = workbench::page_access(self, cookie, &parts.headers, peer)?;
                 events::open_workbench(self, cookie, access, request.workbench)
             }
@@ -615,12 +658,16 @@ impl AdminPlane {
         operation: &str,
         cookie: Option<&str>,
         body: B,
+        caller: SelectedReadCaller,
     ) -> Result<HttpResponse, AdminCode>
     where
         B: Body<Data = Bytes> + Send + 'static,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
         self.require_native_admission()?;
+        if caller != SelectedReadCaller::NativeOwner && browser_owner_policy(operation) {
+            return Ok(settings_owner_required(operation));
+        }
         let table = operations::table().map_err(|_| AdminCode::AdminInternal)?;
         let row = table
             .admin_row(operation)
@@ -744,7 +791,7 @@ impl AdminPlane {
         if row.effect == Effect::Read {
             let Some(mut generated) = generated else {
                 return self
-                    .read(operation, cookie, method, restored.as_ref())
+                    .read(operation, cookie, method, restored.as_ref(), caller)
                     .await;
             };
             // A draft or preview: the identity stays in the session.
@@ -1097,6 +1144,7 @@ impl AdminPlane {
         cookie: Option<&str>,
         method: ControlMethod,
         identity: Option<&secrets::Review>,
+        caller: SelectedReadCaller,
     ) -> Result<HttpResponse, AdminCode> {
         if let ControlMethod::ToolsCall {
             selection,
@@ -1150,7 +1198,9 @@ impl AdminPlane {
                     };
                     let context =
                         airk_mcp::read_attempt::admit_tool_context(tool, arguments, parent);
-                    return self.granted_read(operation, cookie, method, context).await;
+                    return self
+                        .granted_read(operation, cookie, method, context, caller)
+                        .await;
                 }
                 _ => return Err(AdminCode::AdminMalformedRequest),
             }
@@ -1170,6 +1220,7 @@ impl AdminPlane {
         cookie: Option<&str>,
         method: ControlMethod,
         context: airk_mcp::read_attempt::ReadAttemptContext,
+        caller: SelectedReadCaller,
     ) -> Result<HttpResponse, AdminCode> {
         let now = (self.clock)();
         let grant = cookie.and_then(|cookie| self.secrets().sessions.grant(cookie, now));
@@ -1199,6 +1250,7 @@ impl AdminPlane {
                     return Err(AdminCode::AdminMalformedRequest);
                 };
                 let response = reader(SelectedRead {
+                    caller,
                     read_attempt,
                     parent_context: Some(context),
                     selection: grant.selection,
@@ -1646,6 +1698,28 @@ fn static_asset(name: &str, kind: ResponseKind) -> HttpResponse {
         }
         None => refusal(AdminCode::AdminNotFound),
     }
+}
+
+fn browser_owner_policy(operation: &str) -> bool {
+    matches!(
+        operation,
+        "agents.settings_apply" | "workbench.record.disclosure"
+    )
+}
+
+fn settings_owner_required(operation: &str) -> HttpResponse {
+    let code = "settings_owner_required";
+    native_value(
+        operation,
+        serde_json::json!({
+            "status": "failure",
+            "code": code,
+            "hint": "Use the AIRK CLI or VS Code to change these settings.",
+        }),
+        None,
+        None,
+        mutations::NativeOutcome::Refused(code.into()),
+    )
 }
 
 fn snake_code(code: &str) -> bool {

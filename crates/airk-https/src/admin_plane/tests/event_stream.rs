@@ -81,7 +81,24 @@ async fn reserved_workbench_events_cannot_dispatch_native_reads() {
         "admin_malformed_request"
     );
 
-    let mut pending = open(&plane, &cookie, &csrf, json!({"workbench":{"scope":scope}})).await;
+    let subscription = json!({"workbench":{"scope":scope}});
+    let mut unproven = open(&plane, &cookie, &csrf, subscription.clone()).await;
+    assert_eq!(unproven.status(), 403);
+    assert_eq!(
+        frame(&mut unproven).await["error"]["code"],
+        "admin_peer_refused"
+    );
+
+    let mut request = api_call(&cookie, &csrf, "events", &subscription.to_string());
+    *request.uri_mut() = "/admin/api/v1/events".parse().unwrap();
+    let mut pending = plane
+        .handle(
+            request,
+            Some(ConnectionPeer::workbench_fixture()),
+            PORT,
+            false,
+        )
+        .await;
     assert_eq!(pending.status(), 503);
     assert_eq!(frame(&mut pending).await["error"]["code"], "not_yet_served");
     assert!(sent.lock().unwrap().is_empty());

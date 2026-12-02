@@ -50,6 +50,8 @@ pub(crate) fn not_indexed(args: Map<String, Value>) -> Result<Value> {
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Caller {
     Loopback,
+    Browser,
+    BrowserDetail(WorkReadRef),
     Owner,
 }
 
@@ -130,7 +132,11 @@ impl Owner {
             Ok(())
         };
         live()?;
-        let result = match airk_core::tool_names::operation(tool) {
+        let operation = airk_core::tool_names::operation(tool);
+        if matches!(caller, Caller::BrowserDetail(_)) && operation != READ_WORK_TOOL {
+            bail!("Browser detail requires a single saved record");
+        }
+        let result = match operation {
             TRAIL_QUERY_TOOL => {
                 let query = serde_json::from_value(Value::Object(args))?;
                 serde_json::to_value(repo.read_snapshot(|snapshot| {
@@ -138,23 +144,30 @@ impl Owner {
                 })?)?
             }
             READ_WORK_TOOL => {
-                let request = serde_json::from_value(Value::Object(args))?;
+                let request: ReadWork = serde_json::from_value(Value::Object(args))?;
                 // Release and setting mutation are serialized in the service.
-                let mut policy = if caller == Caller::Loopback {
-                    Some(
-                        self.disclosure
+                let mut policy;
+                let access = match caller {
+                    Caller::Loopback => {
+                        policy = self
+                            .disclosure
                             .lock()
-                            .map_err(|_| anyhow!("Workbench policy unavailable"))?,
-                    )
-                } else {
-                    None
-                };
-                let access = match policy.as_mut() {
-                    Some(policy) => policy.observe(
-                        airk_core::agent_assist::settings::store()
-                            .is_some_and(|settings| settings.loopback_full_text()),
-                    )?,
-                    None => WorkAccess::OwnerPrivate,
+                            .map_err(|_| anyhow!("Workbench policy unavailable"))?;
+                        policy.observe(
+                            airk_core::agent_assist::settings::store()
+                                .is_some_and(|settings| settings.loopback_full_text()),
+                        )?
+                    }
+                    Caller::Browser => WorkAccess::BrowserTitles,
+                    Caller::BrowserDetail(reference)
+                        if request.reference == reference
+                            && request.view == Some(WorkView::Detail)
+                            && request.cursor.is_none() =>
+                    {
+                        WorkAccess::BrowserDetail { reference }
+                    }
+                    Caller::BrowserDetail(_) => bail!("Browser detail scope changed"),
+                    Caller::Owner => WorkAccess::OwnerPrivate,
                 };
                 let result = serde_json::to_value(repo.read_snapshot(|snapshot| {
                     work::query(&self.cursors, &snapshot, scope, access, &request, &live)

@@ -427,6 +427,77 @@ async fn real_loopback_http_gateway_serves_tokenless_canonical_json_and_drains()
     Ok(())
 }
 
+#[cfg(windows)]
+#[tokio::test]
+async fn admin_local_trust_admits_project_bookmarks_on_real_loopback() -> anyhow::Result<()> {
+    use crate::admin_plane::AdminPlane;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    const PROJECT: &str = "prj_01010101010101010101010101010101";
+    let held = BoundEndpoint::bind(None)?;
+    let port = held.port()?;
+    let f = fixture(port)?;
+    f.gateway.set_admin(Arc::new(
+        AdminPlane::new(
+            Arc::new(|_| Box::pin(async { anyhow::bail!("unexpected native dispatch") })),
+            Incarnation::from_bytes([5; 16]),
+        )
+        .with_browser_catalog(Arc::new(|| {
+            Box::pin(async {
+                Ok(airk_core::agent_scope::CatalogListing {
+                    namespace: Incarnation::from_bytes([6; 16]),
+                    revision: Some(CatalogRevision::INITIAL),
+                    indexes: vec![],
+                    projects: vec![],
+                    memberships: vec![],
+                    sources: vec![],
+                })
+            })
+        })),
+    ));
+
+    let shutdown = CancellationToken::new();
+    let stop = shutdown.clone();
+    let gateway = f.gateway.clone();
+    let serve = tokio::spawn(async move { gateway.run(held, stop).await });
+    let client = async {
+        let authority = format!("localhost:{port}");
+        let origin = format!("Origin: http://{authority}\r\n");
+        let cross_alias = format!("Origin: http://127.0.0.1:{port}\r\n");
+        let path = format!("/admin/api/v1/spaces/{PROJECT}/call/project.describe");
+        for (method, path, host, origin, status, expected) in [
+            ("GET", "/admin/", authority.as_str(), "", "308", "/admin/spaces/service/manage/index-library"),
+            ("POST", path.as_str(), authority.as_str(), origin.as_str(), "200", "\"state\":\"not_found\""),
+            ("POST", path.as_str(), authority.as_str(), cross_alias.as_str(), "403", "admin_origin_refused"),
+            ("POST", path.as_str(), authority.as_str(), "", "403", "admin_origin_refused"),
+            ("POST", path.as_str(), "other.invalid", origin.as_str(), "403", "admin_host_refused"),
+        ] {
+            let mut socket = tokio::net::TcpStream::connect((std::net::Ipv4Addr::LOCALHOST, port)).await?;
+            let (headers, body) = if method == "POST" {
+                ("Content-Type: application/json\r\nContent-Length: 2\r\n", "{}")
+            } else {
+                ("", "")
+            };
+            let wire = format!(
+                "{method} {path} HTTP/1.1\r\nHost: {host}\r\n{origin}{headers}Connection: close\r\n\r\n{body}"
+            );
+            socket.write_all(wire.as_bytes()).await?;
+            let mut bytes = Vec::new();
+            tokio::time::timeout(Duration::from_secs(5), socket.read_to_end(&mut bytes)).await??;
+            let response = String::from_utf8(bytes)?;
+            anyhow::ensure!(response.starts_with(&format!("HTTP/1.1 {status}")), "{response}");
+            anyhow::ensure!(response.contains(expected), "{response}");
+            anyhow::ensure!(!response.contains("set-cookie:"), "{response}");
+        }
+        Ok::<_, anyhow::Error>(())
+    }
+    .await;
+
+    shutdown.cancel();
+    tokio::time::timeout(Duration::from_secs(5), serve).await???;
+    client
+}
+
 #[tokio::test]
 async fn output_lifetime_cannot_extend_original_deadline_and_drop_cancels_only_that_request()
 -> anyhow::Result<()> {

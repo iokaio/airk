@@ -1,0 +1,318 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::*;
+use airk_core::index_catalog::QueryProject;
+use http_body_util::Full;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+const PROJECT: &str = "prj_01010101010101010101010101010101";
+const OTHER: &str = "prj_02020202020202020202020202020202";
+const INDEX: &str = "idx_03030303030303030303030303030303";
+const RECORD: &str = "04040404040404040404040404040404";
+const PORT: u16 = 9332;
+
+fn fixture() -> CatalogListing {
+    CatalogListing {
+        namespace: Incarnation::from_bytes([8; 16]),
+        revision: Some(CatalogRevision::INITIAL),
+        indexes: vec![],
+        projects: vec![QueryProject {
+            id: PROJECT.parse().unwrap(),
+            name: "Current project label".into(),
+            definition_revision: CatalogRevision::INITIAL,
+            scope_revision: CatalogRevision::INITIAL,
+            defaults_revision: CatalogRevision::INITIAL,
+            default_indexes: vec![],
+            description: None,
+        }],
+        memberships: vec![],
+        sources: vec![],
+    }
+}
+
+fn plane() -> AdminPlane {
+    AdminPlane::new(
+        Arc::new(|_| Box::pin(async { panic!("unexpected original control dispatch") })),
+        Incarnation::from_bytes([9; 16]),
+    )
+    .with_browser_catalog(Arc::new(|| Box::pin(async { Ok(fixture()) })))
+}
+
+fn post(path: String, origin: &str, body: Value) -> Request<Full<Bytes>> {
+    Request::post(path)
+        .header("host", "localhost:9332")
+        .header("origin", origin)
+        .header("content-type", "application/json")
+        .body(Full::new(Bytes::from(body.to_string())))
+        .unwrap()
+}
+
+#[tokio::test]
+async fn project_scope_describes_the_selected_bookmark_without_cookie() {
+    let plane = plane();
+    for (project, state) in [(PROJECT, "unindexed"), (OTHER, "not_found")] {
+        let request = post(
+            format!("/admin/api/v1/spaces/{project}/call/project.describe"),
+            "http://localhost:9332",
+            json!({}),
+        );
+        let response = plane
+            .handle(
+                request,
+                Some(ConnectionPeer::proven(PeerProof::SameUser)),
+                PORT,
+                false,
+            )
+            .await;
+        assert_eq!(response.status(), 200);
+        let response: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(response["result"]["state"], state);
+        assert_eq!(response["result"]["project_id"], project);
+    }
+}
+
+#[test]
+fn project_bookmark_keeps_its_identity_when_the_registered_root_moves() {
+    use airk_core::{
+        catalog_management::CatalogSource,
+        index_catalog::{IndexDefinition, Membership, PathScope, ScopeAtom},
+        service::ProjectRegistration,
+    };
+    let project: QueryProjectId = PROJECT.parse().unwrap();
+    let index: IndexId = INDEX.parse().unwrap();
+    let root = "src_05050505050505050505050505050505".parse().unwrap();
+    let mut listing = fixture();
+    let old = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("absent-project-source");
+    let current = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+    let old = old.to_str().unwrap().to_owned();
+    let current = current.to_str().unwrap().to_owned();
+    listing.indexes.push(IndexDefinition {
+        id: index,
+        name: "Project index".into(),
+        backing: ProjectRegistration::new(old.clone(), old.clone(), "fixture".into()).unwrap(),
+        definition_revision: CatalogRevision::INITIAL,
+        source_revision: CatalogRevision::INITIAL,
+        policy: None,
+        tombstone: false,
+        source_import: SourceImportState::Complete,
+        description: None,
+    });
+    listing.memberships.push(Membership {
+        project_id: project,
+        index_id: index,
+        revision: CatalogRevision::INITIAL,
+        scope: vec![ScopeAtom {
+            source_root_id: root,
+            kind: PathScope::Subtree,
+            path: String::new(),
+        }],
+    });
+    listing.sources.push(CatalogSource {
+        id: root,
+        index_id: index,
+        canonical_path: old,
+        owner: true,
+        enabled: true,
+        aliases: vec![],
+    });
+    let missing = describe(&listing, project);
+    assert_eq!(missing["state"], "partial");
+    assert_eq!(missing["members"][0]["roots"][0]["state"], "missing");
+    listing.sources[0].canonical_path = current.clone();
+    let moved = describe(&listing, project);
+    assert_eq!(moved["project_id"], PROJECT);
+    assert_eq!(moved["state"], "catalogued");
+    assert_eq!(moved["members"][0]["roots"][0]["path"], current);
+    listing.indexes[0].source_import = SourceImportState::PendingMetadata;
+    assert_eq!(describe(&listing, project)["state"], "unindexed");
+    assert_eq!(moved["members"][0]["roots"][0]["state"], "present");
+}
+
+#[tokio::test]
+async fn project_search_derives_browser_caller_from_http_even_with_cli_usage_label() {
+    let calls = Arc::new(AtomicUsize::new(0));
+    let observed = calls.clone();
+    let plane = plane()
+        .with_scope_check(Arc::new(|_, _| {
+            Box::pin(async { Ok((Sha256Digest::from_bytes([6; 32]), CatalogRevision::INITIAL)) })
+        }))
+        .with_selection_authority(SelectionAuthority {
+            register: Arc::new(|_| true),
+            revoke: Arc::new(|_| {}),
+        })
+        .with_selection_reader(Arc::new(move |read| {
+            assert_eq!(read.caller, SelectedReadCaller::Browser);
+            assert_eq!(read.client, airk_core::usage::ClientFamily::Cli);
+            observed.fetch_add(1, Ordering::SeqCst);
+            Box::pin(async {
+                ControlResponse::Failure {
+                    code: "titles_selected".into(),
+                }
+            })
+        }));
+    let request = post(
+        format!("/admin/api/v1/spaces/{PROJECT}/call/search.call"),
+        "http://localhost:9332",
+        json!({
+            "selection":{
+                "namespace":Incarnation::from_bytes([8;16]),
+                "expected_catalog_revision":1,
+                "index_ids":[INDEX],
+                "project_ids":[PROJECT]
+            },
+            "method":{"tools_call":{
+                "selection":"admin",
+                "tool":"read_work",
+                "arguments":{"ref":{"class":"decision","id":RECORD}},
+                "response_mode":"full",
+                "usage_client":"cli"
+            }}
+        }),
+    );
+    let response = plane
+        .handle(
+            request,
+            Some(ConnectionPeer::proven(PeerProof::SameUser)),
+            PORT,
+            false,
+        )
+        .await;
+    let body: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(body["error"]["code"], "titles_selected");
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn scoped_web_policy_gate_refuses_before_dispatch_and_explains_owner_channel() {
+    let plane = plane();
+    for (operation, status, code) in [
+        ("agents.settings_apply", 409, "settings_owner_required"),
+        (
+            "workbench.record.disclosure",
+            409,
+            "settings_owner_required",
+        ),
+        ("workbench.not_an_operation", 404, "admin_operation_unknown"),
+    ] {
+        let request = post(
+            format!("/admin/api/v1/spaces/{PROJECT}/call/{operation}"),
+            "http://localhost:9332",
+            json!({"prepared":"01010101010101010101010101010101"}),
+        );
+        let response = plane
+            .handle(
+                request,
+                Some(ConnectionPeer::workbench_fixture()),
+                PORT,
+                false,
+            )
+            .await;
+        assert_eq!(response.status(), status);
+        let envelope: Value =
+            serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes())
+                .unwrap();
+        assert_eq!(envelope["error"]["code"], code);
+        if status == 409 {
+            assert_eq!(
+                envelope["error"]["native"]["hint"],
+                "Use the AIRK CLI or VS Code to change these settings."
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn project_detail_requires_retained_peer_and_binds_non_owner_single_record() {
+    let scopes = Arc::new(AtomicUsize::new(0));
+    let registers = scopes.clone();
+    let revokes = scopes.clone();
+    let plane = plane()
+        .with_scope_check(Arc::new(|selection, _| {
+            assert_eq!(
+                selection.project_ids,
+                vec![PROJECT.parse::<QueryProjectId>().unwrap()]
+            );
+            assert_eq!(selection.index_ids, vec![INDEX.parse::<IndexId>().unwrap()]);
+            Box::pin(async { Ok((Sha256Digest::from_bytes([6; 32]), CatalogRevision::INITIAL)) })
+        }))
+        .with_selection_authority(SelectionAuthority {
+            register: Arc::new(move |_| {
+                registers.fetch_add(1, Ordering::SeqCst);
+                true
+            }),
+            revoke: Arc::new(move |ids| {
+                assert_eq!(ids.len(), 1);
+                revokes.fetch_sub(1, Ordering::SeqCst);
+            }),
+        })
+        .with_selection_reader(Arc::new(|read| {
+            let SelectedReadCaller::BrowserDetail(reference) = read.caller else {
+                panic!("detail did not carry a browser-only single-record audience")
+            };
+            assert_eq!(reference.id.to_string(), RECORD);
+            assert_eq!(read.tool, "read_work");
+            assert_eq!(read.arguments["view"], "detail");
+            assert!(read.arguments["cursor"].is_null());
+            use airk_core::workbench_records::reads::{
+                WorkDisclosureLevel, WorkPage, WorkStatus, WorkView,
+            };
+            Box::pin(async move {
+                let result = ReadWorkResult::from_page(WorkPage {
+                    status: WorkStatus::NotFound,
+                    view: WorkView::Detail,
+                    reference,
+                    disclosure: WorkDisclosureLevel::FullText,
+                    record: None,
+                    references: vec![],
+                    next_cursor: None,
+                });
+                ControlResponse::ToolResult {
+                    result: airk_mcp::unified::success(serde_json::to_value(result).unwrap()),
+                }
+            })
+        }));
+    let request = |origin| {
+        post(
+            format!("/admin/api/v1/spaces/{PROJECT}/call/workbench.record.details"),
+            origin,
+            json!({"index_id":INDEX,"ref":{"class":"decision","id":RECORD}}),
+        )
+    };
+    let foreign = plane
+        .handle(
+            request("http://127.0.0.1:9332"),
+            Some(ConnectionPeer::workbench_fixture()),
+            PORT,
+            false,
+        )
+        .await;
+    assert_eq!(foreign.status(), 403);
+    let missing = plane
+        .handle(
+            request("http://localhost:9332"),
+            Some(ConnectionPeer::proven(PeerProof::SameUser)),
+            PORT,
+            false,
+        )
+        .await;
+    assert_eq!(missing.status(), 403);
+    assert_eq!(scopes.load(Ordering::SeqCst), 0);
+    let response = plane
+        .handle(
+            request("http://localhost:9332"),
+            Some(ConnectionPeer::workbench_fixture()),
+            PORT,
+            false,
+        )
+        .await;
+    assert_eq!(scopes.load(Ordering::SeqCst), 1);
+    let outcome: Value =
+        serde_json::from_slice(&response.into_body().collect().await.unwrap().to_bytes()).unwrap();
+    assert_eq!(outcome["result"]["schema"], "airk.workbench.read-work/1");
+    assert_eq!(outcome["result"]["result"]["ref"]["id"], RECORD);
+    assert_eq!(outcome["result"]["result"]["status"], "not_found");
+    assert!(outcome["result"].get("structuredContent").is_none());
+    assert_eq!(scopes.load(Ordering::SeqCst), 0);
+}

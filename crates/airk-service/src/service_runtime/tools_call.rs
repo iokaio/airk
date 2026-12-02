@@ -174,7 +174,18 @@ pub(super) async fn window_response(
         scope_identity: read.grant.scope_identity,
         selection_ref: read.grant.selection_ref,
     };
-    let result = match selection_read(state, &grant, tool, arguments, mode, client, context).await {
+    let result = match selection_read(
+        state,
+        &grant,
+        tool,
+        arguments,
+        mode,
+        client,
+        context,
+        crate::workbench_records::reads::Caller::Owner,
+    )
+    .await
+    {
         Ok(result) => result,
         Err(SelectionRead::Refused(code)) => {
             return ControlResponse::Failure { code: code.into() };
@@ -218,6 +229,7 @@ pub(super) enum SelectionRead {
 /// connect re-runs admission (exact revision, live nonce, authority build).
 /// Several indexes read through the combined facade (§3.6), whose members
 /// are such connections and whose final receipt is issued in process.
+#[allow(clippy::too_many_arguments)]
 pub(super) async fn selection_read(
     state: &Arc<super::State>,
     grant: &SelectionGrant,
@@ -226,6 +238,7 @@ pub(super) async fn selection_read(
     mode: ToolResponseMode,
     client: airk_core::usage::ClientFamily,
     context: ReadAttemptContext,
+    caller: crate::workbench_records::reads::Caller,
 ) -> std::result::Result<Value, SelectionRead> {
     let mut context = admit_context(&tool, &arguments, context).map_err(SelectionRead::Failed)?;
     require_live(&context).map_err(SelectionRead::Failed)?;
@@ -238,7 +251,7 @@ pub(super) async fn selection_read(
             indexes: &grant.selection.index_ids,
             identity: grant.scope_identity,
             revision: grant.selection.expected_catalog_revision,
-            caller: crate::workbench_records::reads::Caller::Owner,
+            caller,
             related: super::workbench_reads::RelatedScope::Private { grant, client },
         };
         return super::workbench_reads::call(state, admitted, tool, arguments, context).await;

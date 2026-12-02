@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Scoped cookieless routes. Browser queries acquire native scope per request.
+#[cfg(test)]
+mod tests;
+
+use super::*;
+use airk_core::{
+    agent_scope::CatalogListing,
+    index_catalog::{IndexId, MAX_SELECTION, QueryProjectId, SourceImportState},
+    workbench_records::reads::{ReadWorkOutcome, ReadWorkResult, WorkView},
+};
+use contract::local::{self, LocalRequest, LocalRoute, Space};
+use http_body_util::combinators::BoxBody;
+use serde::Deserialize;
+use serde_json::json;
+
+pub type BrowserCatalog = Arc<
+    dyn Fn() -> Pin<Box<dyn Future<Output = Result<CatalogListing, &'static str>> + Send>>
+        + Send
+        + Sync,
+>;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct BrowserSearch {
+    selection: WindowScopeSelection,
+    method: ControlMethod,
+}
+
+struct SelectionHold {
+    authority: SelectionAuthority,
+    nonce: Incarnation,
+}
+
+impl Drop for SelectionHold {
+    fn drop(&mut self) {
+        (self.authority.revoke)(vec![self.nonce]);
+    }
+}
+
+struct ScopedBody {
+    inner: BoxBody<Bytes, std::convert::Infallible>,
+    _scope: SelectionHold,
+}
+
+impl Body for ScopedBody {
+    type Data = Bytes;
+    type Error = std::convert::Infallible;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<Frame<Bytes>, Self::Error>>> {
+        Pin::new(&mut self.inner).poll_frame(cx)
+    }
+
+    fn size_hint(&self) -> SizeHint {
+        self.inner.size_hint()
+    }
+}
+
+pub(super) fn transport_facts<'a>(
+    facts: &'a RequestFacts,
+    uri: &http::Uri,
+    peer: Option<&ConnectionPeer>,
+) -> LocalRequest<'a> {
+    LocalRequest {
+        target: &facts.target,
+        origin_form: uri.scheme().is_none() && uri.authority().is_none(),
+        loopback_connection: peer.is_some_and(ConnectionPeer::is_loopback),
+        listener_port: facts.listener_port,
+        method: &facts.method,
+        host: &facts.host,
+        origin: &facts.origin,
+        content_type: &facts.content_type,
+        content_length: facts.content_length,
+        upgrade: facts.upgrade,
+        peer: facts.peer,
+    }
+}
+
+impl AdminPlane {
+    pub fn with_browser_catalog(mut self, reader: BrowserCatalog) -> Self {
+        self.browser_catalog = Some(reader);
+        self
+    }
+
+    pub(super) async fn handle_project<B>(
+        &self,
+        request: Request<B>,
+        peer: Option<&ConnectionPeer>,
+        port: u16,
+        draining: bool,
+    ) -> HttpResponse
+    where
+        B: Body<Data = Bytes> + Send + 'static,
+        B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
+    {
+        let Some(peer) = peer else {
+            return refusal(AdminCode::AdminPeerRefused);
+        };
+        let uri = request.uri();
+        let target = uri.path_and_query().map_or("", |value| value.as_str());
+        let facts = request_facts(
+            &request,
+            target.to_owned(),
+            port,
+            (self.clock)(),
+            peer.proof().await,
+        );
+        let checked = transport_facts(&facts, uri, Some(peer));
+        let route = match local::admit(&checked) {
+            Ok(route) => route,
+            Err(code) => return refusal(code),
+        };
+        if facts.authorization > 0 {
+            return refusal(AdminCode::AdminBearerRefused);
+        }
+        if route.requires_retained_peer()
+            && let Err(code) = peer.workbench_peer().await
+        {
+            return refusal(code);
+        }
+        if draining && route.is_api() {
+            return refusal(AdminCode::ServiceDraining);
+        }
+        let result = match route {
+            LocalRoute::Shell { .. } => return static_asset(assets::SHELL, ResponseKind::Shell),
+            LocalRoute::Call {
+                space: Space::Project(project),
+                operation,
+            } => {
+                let permit = match self.admit_admin_request(false) {
+                    Ok(permit) => permit,
+                    Err(code) => return refusal(code),
+                };
+                let result = match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
+                    Ok(body) => self.project_call(project, operation, &body).await,
+                    Err(code) => Err(code),
+                };
+                drop(permit);
+                result
+            }
+            LocalRoute::Events {
+                space: Space::Project(project),
+            } => match read_body(request.into_body(), MAX_REQUEST_BODY_BYTES).await {
+                Ok(body) => project_events(project, peer, &body).await,
+                Err(code) => Err(code),
+            },
+            _ => Err(AdminCode::AdminNotFound),
+        };
+        result.unwrap_or_else(refusal)
+    }
+
+    async fn project_call(
+        &self,
+        project: QueryProjectId,
+        operation: &str,
+        body: &[u8],
+    ) -> Result<HttpResponse, AdminCode> {
+        if browser_owner_policy(operation) {
+            return Ok(settings_owner_required(operation));
+        }
+        match operation {
+            "project.describe" => {
+                if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{')
+                    || serde_json::from_slice::<Value>(body).ok() != Some(json!({}))
+                {
+                    return Err(AdminCode::AdminMalformedRequest);
+                }
+                let catalog = self
+                    .browser_catalog
+                    .as_ref()
+                    .ok_or(AdminCode::NotYetServed)?;
+                match catalog().await {
+                    Ok(listing) => {
+                        let value =
+                            tokio::task::spawn_blocking(move || describe(&listing, project))
+                                .await
+                                .map_err(|_| AdminCode::AdminInternal)?;
+                        Ok(success(operation, value, None))
+                    }
+                    Err(code) => Ok(native(
+                        operation,
+                        ControlResponse::Failure { code: code.into() },
+                    )),
+                }
+            }
+            local::RECORD_DETAILS_OPERATION => {
+                let request = local::decode_record_details(body)?;
+                let reference = request.reference;
+                let index = request.index_id;
+                let catalog = self
+                    .browser_catalog
+                    .as_ref()
+                    .ok_or(AdminCode::NotYetServed)?;
+                let listing = match catalog().await {
+                    Ok(listing) => listing,
+                    Err(code) => {
+                        return Ok(native(
+                            operation,
+                            ControlResponse::Failure { code: code.into() },
+                        ));
+                    }
+                };
+                let Some(revision) = listing.revision else {
+                    return Ok(scope_refusal(operation));
+                };
+                let selection = WindowScopeSelection {
+                    namespace: listing.namespace,
+                    expected_catalog_revision: revision,
+                    index_ids: vec![index],
+                    project_ids: vec![project],
+                };
+                let arguments = serde_json::to_value(request.into_read_work())
+                    .map_err(|_| AdminCode::AdminInternal)?;
+                let Value::Object(arguments) = arguments else {
+                    return Err(AdminCode::AdminInternal);
+                };
+                let method = ControlMethod::ToolsCall {
+                    tool: "read_work".into(),
+                    arguments,
+                    selection: ToolSelection::Admin,
+                    response_mode: airk_core::service::ToolResponseMode::Full,
+                    usage_client: airk_core::usage::ClientFamily::Unknown,
+                    read_attempt: None,
+                };
+                self.browser_read(
+                    operation,
+                    selection,
+                    method,
+                    SelectedReadCaller::BrowserDetail(reference),
+                )
+                .await
+            }
+            "search.call" => {
+                if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+                    return Err(AdminCode::AdminMalformedRequest);
+                }
+                let request: BrowserSearch =
+                    serde_json::from_slice(body).map_err(|_| AdminCode::AdminMalformedRequest)?;
+                if request.selection.project_ids.as_slice() != [project] {
+                    return Ok(scope_refusal(operation));
+                }
+                self.browser_read(
+                    operation,
+                    request.selection,
+                    request.method,
+                    SelectedReadCaller::Browser,
+                )
+                .await
+            }
+            _ => Err(AdminCode::AdminOperationUnknown),
+        }
+    }
+
+    async fn browser_read(
+        &self,
+        operation: &str,
+        selection: WindowScopeSelection,
+        method: ControlMethod,
+        caller: SelectedReadCaller,
+    ) -> Result<HttpResponse, AdminCode> {
+        let ControlMethod::ToolsCall {
+            tool,
+            arguments,
+            response_mode,
+            usage_client,
+            selection: ToolSelection::Admin,
+            read_attempt: None,
+            ..
+        } = method
+        else {
+            return Err(AdminCode::AdminMalformedRequest);
+        };
+        let check = self.scope_check.as_ref().ok_or(AdminCode::NotYetServed)?;
+        let authority = self.selection.as_ref().ok_or(AdminCode::NotYetServed)?;
+        let reader = self
+            .selection_reader
+            .as_ref()
+            .ok_or(AdminCode::NotYetServed)?;
+        let parent =
+            airk_mcp::read_attempt::ReadAttemptContext::for_tool(&tool, Default::default());
+        let parent = match &self.delivery_guard_factory {
+            Some(factory) => parent.with_delivery_guard_factory(factory.clone()),
+            None => parent,
+        };
+        let context = airk_mcp::read_attempt::admit_tool_context(&tool, &arguments, parent);
+        let (scope_identity, catalog_revision) =
+            match check(selection.clone(), Some(context.clone())).await {
+                Ok(checked) => checked,
+                Err(code) => return Ok(native(operation, ControlResponse::Failure { code })),
+            };
+        let random = (self.random)().ok_or(AdminCode::AdminInternal)?;
+        let mut nonce = [0; 16];
+        nonce.copy_from_slice(&random[..16]);
+        let selection_ref = SelectionScopeRef {
+            owner: SelectionOwnerKind::Admin,
+            grant_nonce: Incarnation::from_bytes(nonce),
+            service_instance: self.instance,
+            scope_identity,
+            catalog_revision,
+        };
+        if !(authority.register)(&selection_ref) {
+            return Ok(scope_refusal(operation));
+        }
+        let hold = SelectionHold {
+            authority: authority.clone(),
+            nonce: selection_ref.grant_nonce,
+        };
+        let response = reader(SelectedRead {
+            caller,
+            read_attempt: None,
+            parent_context: Some(context),
+            selection,
+            scope_identity,
+            selection_ref,
+            tool,
+            arguments,
+            mode: response_mode,
+            client: usage_client,
+        })
+        .await;
+        let response = match (caller, response) {
+            (
+                SelectedReadCaller::BrowserDetail(reference),
+                ControlResponse::ToolResult { mut result },
+            ) if result["isError"].as_bool() == Some(false) => {
+                let result: ReadWorkResult =
+                    serde_json::from_value(result["structuredContent"].take())
+                        .map_err(|_| AdminCode::AdminInternal)?;
+                if let ReadWorkOutcome::Page(page) = &result.result
+                    && (page.reference != reference
+                        || page.view != WorkView::Detail
+                        || !page.references.is_empty()
+                        || page.next_cursor.is_some())
+                {
+                    return Err(AdminCode::AdminInternal);
+                }
+                let result = serde_json::to_value(result).map_err(|_| AdminCode::AdminInternal)?;
+                success(operation, result, None)
+            }
+            (_, response) => native(operation, response),
+        };
+        Ok(response.map(|inner| {
+            ScopedBody {
+                inner,
+                _scope: hold,
+            }
+            .boxed()
+        }))
+    }
+}
+
+async fn project_events(
+    project: QueryProjectId,
+    peer: &ConnectionPeer,
+    body: &[u8],
+) -> Result<HttpResponse, AdminCode> {
+    let request = local::decode_events(Space::Project(project), body)?;
+    if matches!(
+        request,
+        contract::workbench_events::AdminEventStreamRequest::Workbench(_)
+    ) {
+        peer.workbench_peer().await?;
+    }
+    Err(AdminCode::NotYetServed)
+}
+
+fn scope_refusal(operation: &str) -> HttpResponse {
+    native(
+        operation,
+        ControlResponse::Failure {
+            code: "scoped_read_unavailable".into(),
+        },
+    )
+}
+
+fn describe(listing: &CatalogListing, project: QueryProjectId) -> Value {
+    let Some(definition) = listing
+        .projects
+        .iter()
+        .find(|candidate| candidate.id == project)
+    else {
+        return json!({"state":"not_found","project_id":project});
+    };
+    let mut membership = listing
+        .memberships
+        .iter()
+        .filter(|row| row.project_id == project);
+    let members: Vec<_> = membership
+        .by_ref()
+        .take(MAX_SELECTION)
+        .map(|row| member_description(listing, row.index_id, &row.scope))
+        .collect();
+    let members_truncated = membership.next().is_some();
+    let state = if !members_truncated && members.iter().all(|member| member["state"] == "unindexed")
+    {
+        "unindexed"
+    } else if !members_truncated && members.iter().all(|member| member["state"] == "catalogued") {
+        "catalogued"
+    } else {
+        "partial"
+    };
+    json!({"state":state,"project_id":project,"name":definition.name,
+        "namespace":listing.namespace,"catalog_revision":listing.revision,"members":members,
+        "members_truncated":members_truncated})
+}
+
+fn member_description(
+    listing: &CatalogListing,
+    id: IndexId,
+    admitted: &[airk_core::index_catalog::ScopeAtom],
+) -> Value {
+    let Some(index) = listing
+        .indexes
+        .iter()
+        .find(|index| index.id == id && !index.tombstone)
+    else {
+        return json!({"index_id":id,"state":"missing"});
+    };
+    let roots: Vec<_> = listing.sources.iter()
+        .filter(|source| source.enabled && source.index_id == id
+            && admitted.iter().any(|atom| atom.source_root_id == source.id))
+        .map(|source| {
+            let exists = std::fs::metadata(&source.canonical_path).is_ok_and(|info| info.is_dir());
+            json!({"id":source.id,"path":source.canonical_path,"state":if exists {"present"} else {"missing"}})
+        })
+        .collect();
+    let state = if index.source_import == SourceImportState::PendingMetadata || roots.is_empty() {
+        "unindexed"
+    } else if roots.iter().any(|root| root["state"] == "missing") {
+        "missing"
+    } else {
+        "catalogued"
+    };
+    json!({"index_id":id,"name":index.name,"state":state,"roots":roots})
+}

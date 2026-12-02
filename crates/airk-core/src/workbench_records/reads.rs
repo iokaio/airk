@@ -454,10 +454,12 @@ impl WorkAccess {
     pub fn level(self) -> WorkDisclosureLevel {
         match self {
             Self::OwnerPrivate
+            | Self::BrowserDetail { .. }
             | Self::Loopback {
                 full_text: true, ..
             } => WorkDisclosureLevel::FullText,
-            Self::Loopback {
+            Self::BrowserTitles
+            | Self::Loopback {
                 full_text: false, ..
             } => WorkDisclosureLevel::TitlesOnly,
         }

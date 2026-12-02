@@ -407,10 +407,20 @@ async fn sign_in(plane: &AdminPlane) -> (String, String) {
 #[tokio::test]
 async fn static_routes_need_no_session_and_carry_the_contract_headers() {
     let (plane, _) = plane(1);
-    let (status, headers, body) = answer(
+    let (status, _, refusal) = answer(
         &plane,
         request("GET", "/admin/", &[HOST], ""),
         PeerProof::Unavailable,
+    )
+    .await;
+    assert_eq!(
+        (status, code_of(&refusal).as_str()),
+        (403, "admin_peer_refused")
+    );
+    let (status, headers, body) = answer(
+        &plane,
+        request("GET", contract::local::PROJECT_PICKER, &[HOST], ""),
+        PeerProof::SameUser,
     )
     .await;
     assert_eq!(status, 200);
@@ -418,6 +428,23 @@ async fn static_routes_need_no_session_and_carry_the_contract_headers() {
         assert_eq!(headers[name], value, "{name}");
     }
     assert_eq!(&body[..], assets::find(assets::SHELL).unwrap().bytes);
+    let localhost_host = format!("localhost:{PORT}");
+    let localhost_origin = format!("http://localhost:{PORT}");
+    let numeric_origin = format!("http://127.0.0.1:{PORT}");
+    for (origin, expected) in [(&localhost_origin, 200), (&numeric_origin, 403)] {
+        let (status, _, _) = answer(
+            &plane,
+            request(
+                "GET",
+                contract::local::PROJECT_PICKER,
+                &[("host", &localhost_host), ("origin", origin)],
+                "",
+            ),
+            PeerProof::SameUser,
+        )
+        .await;
+        assert_eq!(status, expected);
+    }
     let (status, _, launch_page) = answer(
         &plane,
         request(
@@ -426,24 +453,26 @@ async fn static_routes_need_no_session_and_carry_the_contract_headers() {
             &[HOST, ("sec-fetch-site", "cross-site")],
             "",
         ),
-        PeerProof::Unavailable,
+        PeerProof::SameUser,
     )
     .await;
     assert_eq!((status, launch_page), (200, body));
-    let (status, headers, _) = answer(
-        &plane,
-        request("GET", "/admin", &[HOST], ""),
-        PeerProof::Unavailable,
-    )
-    .await;
-    assert_eq!(
-        (status, headers["location"].to_str().unwrap()),
-        (308, "/admin/")
-    );
+    for path in ["/admin", "/admin/"] {
+        let (status, headers, _) = answer(
+            &plane,
+            request("GET", path, &[HOST], ""),
+            PeerProof::SameUser,
+        )
+        .await;
+        assert_eq!(
+            (status, headers["location"].to_str().unwrap()),
+            (308, "/admin/spaces/service/manage/index-library")
+        );
+    }
     let (status, _, body) = answer(
         &plane,
         request("GET", "/admin/assets/missing.js", &[HOST], ""),
-        PeerProof::Unavailable,
+        PeerProof::SameUser,
     )
     .await;
     assert_eq!((status, code_of(&body).as_str()), (404, "admin_not_found"));
@@ -451,7 +480,7 @@ async fn static_routes_need_no_session_and_carry_the_contract_headers() {
     let (status, _, body) = answer(
         &plane,
         request("GET", "/admin/", &[HOST, ("authorization", "Bearer x")], ""),
-        PeerProof::Unavailable,
+        PeerProof::SameUser,
     )
     .await;
     assert_eq!(
@@ -460,6 +489,28 @@ async fn static_routes_need_no_session_and_carry_the_contract_headers() {
     );
     // No launch code was issued by any of this.
     assert_eq!(plane.outstanding_codes(), 0);
+}
+
+#[tokio::test]
+async fn legacy_browser_settings_mutation_refuses_before_prepared_custody() {
+    let (plane, sent, _) = r04_recovery_plane(vec![]);
+    let (cookie, csrf) = sign_in(&plane).await;
+    for method in [
+        json!({"prepared":"01010101010101010101010101010101"}),
+        json!({"agent_settings_apply":{"request":{}}}),
+    ] {
+        let (status, _, body) = answer(
+            &plane,
+            api_call(&cookie, &csrf, "agents.settings_apply", &method.to_string()),
+            PeerProof::SameUser,
+        )
+        .await;
+        assert_eq!(
+            (status, code_of(&body).as_str()),
+            (409, "settings_owner_required")
+        );
+    }
+    assert!(sent.lock().unwrap().is_empty());
 }
 
 #[tokio::test]
@@ -873,6 +924,7 @@ async fn custody_envelope(
             operation,
             Some(cookie),
             Full::new(Bytes::from(body.to_string())),
+            SelectedReadCaller::Browser,
         )
         .await
         .unwrap_or_else(refusal);
@@ -888,6 +940,7 @@ async fn custody_envelope(
                 operation,
                 Some(cookie),
                 Full::new(Bytes::from(json!({"prepared":retained}).to_string())),
+                SelectedReadCaller::Browser,
             )
             .await
             .unwrap_or_else(refusal);
@@ -2932,6 +2985,7 @@ async fn invalid_original_read_parent_observes_no_scope_or_backend() {
                     }),
                 },
                 None,
+                SelectedReadCaller::Browser,
             )
             .await;
         assert!(result.is_ok(), "typed canonical read failure response");

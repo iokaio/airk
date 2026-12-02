@@ -1,0 +1,464 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "agent_starts": 0,
+        "launch_deadline_ms": 31000,
+        "native_return": {
+          "launch": "1111111111111111111111111111111111111111111111111111111111111111"
+        },
+        "owner_generation": "01010101010101010101010101010101",
+        "resident_process_starts": 0
+      },
+      "input": {
+        "connection": "native_fixture",
+        "host_hello_owner_id": "01010101010101010101010101010101",
+        "issued_at_ms": 1000,
+        "launcher": "human",
+        "live_same_user": true
+      },
+      "name": "helper_registers_before_browser_prepare"
+    },
+    {
+      "expected": {
+        "agent_starts": 0,
+        "consumed_launch": true,
+        "fresh_admin_session": true,
+        "helper_starts": 0,
+        "response_no_store": true,
+        "result": {
+          "bootstrap": "2222222222222222222222222222222222222222222222222222222222222222",
+          "csrf": "4444444444444444444444444444444444444444444444444444444444444444",
+          "expires_in_ms": 29000,
+          "kind": "prepared"
+        }
+      },
+      "input": {
+        "at_ms": 2000,
+        "body": {
+          "launch": "1111111111111111111111111111111111111111111111111111111111111111",
+          "schema": "airk.workbench.browser-launch/1"
+        },
+        "delivery": "verified_top_level_document",
+        "has_live_admin_cookie": false,
+        "navigation": "/admin/workbench",
+        "post": "/admin/api/v1/workbench/launch"
+      },
+      "name": "same_origin_fetch_redeems_an_out_of_url_launch"
+    },
+    {
+      "expected": {
+        "distinct_page_csrf_proof": true,
+        "existing_a2_grant_retained": true,
+        "existing_admin_cookie_valid": true,
+        "existing_admin_proof_valid": true,
+        "page_proof_authorizes_generic_admin_mutation": false,
+        "sibling_lease_renewed": false,
+        "sibling_page_credential_valid": true
+      },
+      "input": {
+        "delivery": "verified_top_level_document",
+        "live_pages_before": 1,
+        "owner_id": "01010101010101010101010101010101",
+        "same_session": true,
+        "sibling_owner_id": "02020202020202020202020202020202"
+      },
+      "name": "launch_reuses_shared_admin_session_without_rebinding_siblings"
+    },
+    {
+      "expected": {
+        "agent_starts": 0,
+        "consumed_bootstrap": true,
+        "page_deadline_ms": 60999,
+        "result": {
+          "kind": "bound",
+          "lease_ms": 30000,
+          "owner_id": "01010101010101010101010101010101",
+          "page_credential": "3333333333333333333333333333333333333333333333333333333333333333"
+        }
+      },
+      "input": {
+        "at_ms": 30999,
+        "body": {
+          "bootstrap": "2222222222222222222222222222222222222222222222222222222222222222",
+          "kind": "bind"
+        },
+        "current_admin_and_page_proof": true,
+        "post": "/admin/api/v1/workbench/bootstrap",
+        "same_live_browser": true
+      },
+      "name": "bind_uses_the_host_hello_generation_and_starts_page_lease"
+    },
+    {
+      "expected": {
+        "agent_starts": 0,
+        "chat": {
+          "available": false,
+          "command": "airkctl workbench open"
+        },
+        "helper_starts": 0,
+        "search_and_records_available_with_admin_access": true
+      },
+      "input": {
+        "legacy_prepare": {
+          "kind": "prepare"
+        },
+        "native_launch": null,
+        "navigation": "/admin/workbench"
+      },
+      "name": "direct_navigation_and_legacy_prepare_cannot_start_a_helper"
+    },
+    {
+      "expected": {
+        "code": "admin_session_invalid",
+        "helper_shutdown_started": true,
+        "page_credentials_issued": 0,
+        "reserved_owner_released": true,
+        "status": 401
+      },
+      "input": {
+        "bind_at_ms": 31000,
+        "exchange_at_ms": 30000,
+        "launch_issued_at_ms": 1000
+      },
+      "name": "bootstrap_refused_at_original_launch_deadline"
+    },
+    {
+      "expected": {
+        "agent_starts": 0,
+        "intended_launch_consumed": false,
+        "intended_owner_unchanged": true,
+        "page_claimed": false
+      },
+      "input": {
+        "same_admin_cookie": true,
+        "same_browser_process": true,
+        "sibling_received_bootstrap": false,
+        "sibling_received_launch": false,
+        "sibling_received_page_credential": false
+      },
+      "name": "sibling_without_document_proof_cannot_claim_the_page"
+    },
+    {
+      "expected": {
+        "resident_process_starts": 0,
+        "service_registration_refused_without_new_reservation": true,
+        "session_attach_refused_without_replacing_a_sibling": true
+      },
+      "input": {
+        "service_pending_and_live": 16,
+        "target_session_live": 2
+      },
+      "name": "launch_reservation_respects_total_and_session_caps"
+    },
+    {
+      "expected": {
+        "cookie_contains_page_credential": false,
+        "secret_values_in_browser_storage": 0,
+        "secret_values_in_history": 0,
+        "secret_values_in_logs_or_diagnostics": 0,
+        "secret_values_in_navigation_urls": 0,
+        "secret_values_in_referer": 0
+      },
+      "input": {
+        "bind_exchange": "same_origin_fetch_post",
+        "launch_exchange": "same_origin_fetch_post",
+        "navigation": "/admin/workbench"
+      },
+      "name": "launch_secret_channels_leave_no_history_or_referrer"
+    },
+    {
+      "expected": {
+        "agent_chat_available": false,
+        "agent_starts": 0,
+        "launch_redeemable_from_url": false,
+        "secrets_in_url": 0
+      },
+      "input": {
+        "document_bound_secret_delivery_qualified": false,
+        "mechanism": "ordinary_default_browser_url_open"
+      },
+      "name": "unqualified_document_delivery_fails_closed"
+    },
+    {
+      "expected": {
+        "claim_bytes_in_page_response": 0,
+        "claim_fields_in_ui_body": 0,
+        "native_order": [
+          "claim",
+          "send"
+        ],
+        "native_target_generation": "01010101010101010101010101010101",
+        "resident_agent_jobs": 0,
+        "response_fields": [
+          "status"
+        ],
+        "temporary_helper_agent_jobs": 1,
+        "w1_or_w4_lease_fields_in_claim": 0
+      },
+      "input": {
+        "body": {
+          "click_id": "04040404040404040404040404040404",
+          "conversation_id": "03030303030303030303030303030303"
+        },
+        "bound_page_credential": "3333333333333333333333333333333333333333333333333333333333333333",
+        "post": "/admin/api/v1/call/workbench.admission.claim",
+        "staged_owner_generation": "01010101010101010101010101010101",
+        "staged_scope_matches_current_a2": true
+      },
+      "name": "explicit_confirmation_only_sends_the_native_staged_preview"
+    },
+    {
+      "expected": {
+        "claims_transferred": 0,
+        "code": "admin_session_invalid",
+        "status": 401,
+        "vendor_sends": 0
+      },
+      "input": {
+        "body": {
+          "click_id": "04040404040404040404040404040404",
+          "conversation_id": "03030303030303030303030303030303"
+        },
+        "page_owner_generation": "02020202020202020202020202020202",
+        "staged_owner_generation": "01010101010101010101010101010101",
+        "staged_scope_matches_current_a2": true
+      },
+      "name": "other_page_refuses_before_native_transfer"
+    },
+    {
+      "expected": {
+        "claims_transferred": 0,
+        "result": {
+          "status": "workbench_packet_binding_mismatch"
+        },
+        "vendor_sends": 0
+      },
+      "input": {
+        "click_id": "04040404040404040404040404040404",
+        "owner_id": "01010101010101010101010101010101",
+        "staged_scope_matches_current_a2": false
+      },
+      "name": "changed_a2_scope_invalidates_the_staged_click"
+    },
+    {
+      "expected": {
+        "claims_transferred": 0,
+        "result": {
+          "status": "unknown"
+        },
+        "vendor_sends": 0
+      },
+      "input": {
+        "already_transferred": true,
+        "click_id": "04040404040404040404040404040404",
+        "owner_id": "01010101010101010101010101010101",
+        "receipt_retained": false
+      },
+      "name": "repeated_confirmation_cannot_transfer_or_send_again"
+    },
+    {
+      "expected": {
+        "claims_transferred": 0,
+        "result": {
+          "status": "workbench_packet_binding_mismatch"
+        },
+        "vendor_sends": 0
+      },
+      "input": {
+        "click_id": "04040404040404040404040404040404",
+        "launch_and_page_live": true,
+        "owner_id": "01010101010101010101010101010101",
+        "private_claim_deadline_ms": 3000,
+        "send_at_ms": 3000
+      },
+      "name": "elapsed_private_claim_refuses_on_the_bound_host"
+    },
+    {
+      "expected": {
+        "claims_transferred": 0,
+        "code": "admin_malformed_request",
+        "status": 400,
+        "vendor_sends": 0
+      },
+      "input": {
+        "closed_confirmation_body_fields": [
+          "conversation_id",
+          "click_id"
+        ],
+        "unexpected_fields_checked": [
+          "claim_id",
+          "packet",
+          "owner_generation",
+          "grant",
+          "window_lease"
+        ]
+      },
+      "name": "attempted_packet_or_claim_substitution_is_malformed"
+    },
+    {
+      "expected": {
+        "code": "admin_launch_code_invalid",
+        "page_credentials_issued": 0,
+        "status": 401
+      },
+      "input": {
+        "failure": "replayed_launch",
+        "launch": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "name": "replayed_launch"
+    },
+    {
+      "expected": {
+        "code": "admin_launch_code_invalid",
+        "page_credentials_issued": 0,
+        "status": 401
+      },
+      "input": {
+        "failure": "foreign_native_connection",
+        "launch": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "name": "foreign_native_connection"
+    },
+    {
+      "expected": {
+        "code": "admin_launch_code_invalid",
+        "page_credentials_issued": 0,
+        "status": 401
+      },
+      "input": {
+        "failure": "expired_launch",
+        "launch": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "name": "expired_launch"
+    },
+    {
+      "expected": {
+        "code": "admin_launch_code_invalid",
+        "page_credentials_issued": 0,
+        "status": 401
+      },
+      "input": {
+        "failure": "helper_replaced_before_exchange",
+        "launch": "1111111111111111111111111111111111111111111111111111111111111111"
+      },
+      "name": "helper_replaced_before_exchange"
+    },
+    {
+      "expected": {
+        "automatic_vendor_sends": 0,
+        "helper_drains_own_agent_tree": true,
+        "helper_exits_after_teardown": true,
+        "other_session_rebound": false,
+        "owner_authority_revoked": true,
+        "pending_claims_discarded": true,
+        "resident_process_kills": 0,
+        "unconfirmed_outcome": "unknown"
+      },
+      "input": {
+        "other_owner_id": "02020202020202020202020202020202",
+        "owner_id": "01010101010101010101010101010101",
+        "trigger": "helper_channel_eof"
+      },
+      "name": "helper_channel_eof"
+    },
+    {
+      "expected": {
+        "automatic_vendor_sends": 0,
+        "helper_drains_own_agent_tree": true,
+        "helper_exits_after_teardown": true,
+        "other_session_rebound": false,
+        "owner_authority_revoked": true,
+        "pending_claims_discarded": true,
+        "resident_process_kills": 0,
+        "unconfirmed_outcome": "unknown"
+      },
+      "input": {
+        "other_owner_id": "02020202020202020202020202020202",
+        "owner_id": "01010101010101010101010101010101",
+        "trigger": "browser_process_lost"
+      },
+      "name": "browser_process_lost"
+    },
+    {
+      "expected": {
+        "automatic_vendor_sends": 0,
+        "helper_drains_own_agent_tree": true,
+        "helper_exits_after_teardown": true,
+        "other_session_rebound": false,
+        "owner_authority_revoked": true,
+        "pending_claims_discarded": true,
+        "resident_process_kills": 0,
+        "unconfirmed_outcome": "unknown"
+      },
+      "input": {
+        "other_owner_id": "02020202020202020202020202020202",
+        "owner_id": "01010101010101010101010101010101",
+        "trigger": "admin_logout"
+      },
+      "name": "admin_logout"
+    },
+    {
+      "expected": {
+        "automatic_vendor_sends": 0,
+        "helper_drains_own_agent_tree": true,
+        "helper_exits_after_teardown": true,
+        "other_session_rebound": false,
+        "owner_authority_revoked": true,
+        "pending_claims_discarded": true,
+        "resident_process_kills": 0,
+        "unconfirmed_outcome": "unknown"
+      },
+      "input": {
+        "other_owner_id": "02020202020202020202020202020202",
+        "owner_id": "01010101010101010101010101010101",
+        "trigger": "service_replaced"
+      },
+      "name": "service_replaced"
+    },
+    {
+      "expected": {
+        "automatic_vendor_sends": 0,
+        "helper_drains_own_agent_tree": true,
+        "helper_exits_after_teardown": true,
+        "other_session_rebound": false,
+        "owner_authority_revoked": true,
+        "pending_claims_discarded": true,
+        "resident_process_kills": 0,
+        "unconfirmed_outcome": "unknown"
+      },
+      "input": {
+        "other_owner_id": "02020202020202020202020202020202",
+        "owner_id": "01010101010101010101010101010101",
+        "trigger": "owner_replaced"
+      },
+      "name": "owner_replaced"
+    },
+    {
+      "expected": {
+        "automatic_vendor_sends": 0,
+        "helper_drains_own_agent_tree": true,
+        "helper_exits_after_teardown": true,
+        "other_session_rebound": false,
+        "owner_authority_revoked": true,
+        "pending_claims_discarded": true,
+        "resident_process_kills": 0,
+        "unconfirmed_outcome": "unknown"
+      },
+      "input": {
+        "other_owner_id": "02020202020202020202020202020202",
+        "owner_id": "01010101010101010101010101010101",
+        "trigger": "tab_silent_through_page_deadline"
+      },
+      "name": "tab_silent_through_page_deadline"
+    }
+  ],
+  "limits": {
+    "bound_page_ms": 30000,
+    "launch_and_bind_ms": 30000,
+    "per_admin_session": 2,
+    "service_including_pending": 16
+  },
+  "schema": "airk.workbench.browser-launch.proposal-cases/1",
+  "status": "proposal"
+}

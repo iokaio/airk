@@ -26,6 +26,10 @@ pub struct CursorScope {
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum WorkAccess {
     OwnerPrivate,
+    BrowserTitles,
+    BrowserDetail {
+        reference: WorkReadRef,
+    },
     Loopback {
         full_text: bool,
         policy_revision: u64,

@@ -9,6 +9,96 @@ the browser adapter (split plan §7; [contracts](../../../../docs/split/contract
 C5: types, pure decisions and fixtures only. Its one consumer is the Phase 5
 handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
+## Proposed local trust under decision 20
+
+The scoped routes and transport admission below are implemented for review.
+The helper relay awaits INT-10. The legacy interface remains active until
+qualification and removal of those callers.
+
+- Accept the actual loopback listener only. For a listener port other than
+  80, require exactly one `Host` of `127.0.0.1:<port>` or
+  `localhost:<port>` with the actual port. Port 80 also accepts the
+  portless spelling. Derive the canonical HTTP Origin from the accepted
+  Host name and actual port, omitting the default port. Names and ports
+  use their exact canonical spelling. Refuse other names, wrong ports,
+  duplicates, forwarded authority, and non-origin-form targets.
+- Static shell, redirects and named assets accept GET with no Origin or
+  exactly the derived Origin. Every API call and event subscription
+  accepts POST with exactly that Origin and existing JSON bounds.
+  Apply the same rule to non-browser HTTP clients. Refuse any present
+  foreign, null, joined or repeated Origin. Refuse OPTIONS and upgrades.
+  Fetch Metadata, credentials and user-agent strings grant no authority.
+- Require verified same-account native peer proof for every served
+  route. Require the retained process proof on Workbench shells,
+  operations and subscriptions. Refuse unavailable or mismatched proof
+  with `admin_peer_refused` before a launcher or provider lookup.
+  Preserve `admin_host_refused` and `admin_origin_refused`.
+- Route project shells to
+  `/admin/spaces/<space>/{workbench,manage}/<view>`, with closed screen and
+  typed optional record or conversation segments. A project space is the
+  canonical catalog `QueryProjectId`. The explicit `service` space owns
+  installation-wide Admin screens under `manage`. Root navigation
+  redirects to its picker. Shell navigation embeds no project data and
+  triggers no native operation.
+- Keep `POST /admin/api/v1/call/<operation>` and
+  `POST /admin/api/v1/events` as the service-space paths. Add
+  `POST /admin/api/v1/spaces/<space>/call/<operation>` and
+  `POST /admin/api/v1/spaces/<space>/events` for explicitly scoped work.
+  The service-space event path keeps the existing management body.
+  The scoped event path admits the closed Workbench wrapper in a
+  catalog project. Preserve mixed cursor and start-at refusal.
+  The scoped draft operation relays a generated `WorkbenchPrepareTurn`
+  to the registered helper. That helper owns freeze and retains the
+  preview. The page receives its preview outcome. Confirm a Send with
+  the closed `{conversation_id,click_id}` body at the project-scoped
+  `workbench.admission.claim` operation. Return status. Claim-by-preview
+  and Send travel in order on the native helper connection.
+- Retire `/admin/launch`, exchange, logout, bootstrap and renewal
+  routes. Browser cookies, CSRF and page credentials create no
+  authority. Remove their browser-only DTOs and refusal/session-expiry
+  shapes once the replacement vectors pass. Keep typed project,
+  selection, event and mutation-recovery identities. They have exact
+  native scope and resource custody. No ID authenticates a browser.
+
+The retained Rust cases must pin both Host aliases and cross-alias
+refusals, wrong ports and suffixes, missing Origin for static and API
+paths, foreign/duplicate/null Origin, missing peer proof, service/project
+event separation and the retired paths. Browser and non-browser HTTP
+requests with the same facts must produce the same admission result.
+[Design and deletion inventory](../../../../docs/Workbench-v2/local-trust.md)
+
+### Browser record disclosure under decision 21
+
+Apply titles-only projection to every browser list, search result and
+ordinary record view. The allowlisted record summary contains existence,
+class, title, status, owner, citations and locators, with their native IDs
+and revisions. Full text, excerpts and text-derived previews are absent.
+Derive the caller at ingress. HTTP A2 reads use the Admin web caller,
+and the wire accepts no caller or disclosure override. The MCP setting
+cannot change the browser summary projection.
+
+The sole saved-text exception is
+`POST /admin/api/v1/spaces/<project>/call/workbench.record.details`. Its
+closed JSON body is `{index_id,ref:{class,id}}` using the native index ID and
+`WorkReadRef`. Apply the scoped Workbench POST rules above, including one
+matching Host and exact Origin, same-account proof and a retained
+process observation. Recheck the named project, its current member index,
+admitted roots and record visibility and retention. Use the canonical
+`ReadWorkResult` Detail response with no followed record bodies and null
+continuation under the existing native byte bound. Refuse arrays, cursors,
+trace, unknown fields and caller-supplied disclosure before native read.
+An unavailable or out-of-scope record yields no text. Return details
+with `no-store`.
+
+Browser UI invokes this operation once when the user explicitly opens
+that record's checkbox-style expander. Admission authenticates the
+connection. The contract does not infer a human click from the header
+or body. The HTTP allowlist excludes every policy mutation, including
+decision 8 disclosure and child-limit or caution settings, on both
+service and project paths and through generic or reviewed wrappers.
+Only the separately authenticated native owner channel may update them.
+[Disclosure design and checks](../../../../docs/Workbench-v2/local-trust.md#browser-record-disclosure)
+
 ## Interface
 
 - **Constants**: envelope schema `airk-admin/1`, cookie `airk_admin` (`HttpOnly; SameSite=Strict; Path=/`; local trust plan C dropped the `__Host-` prefix and `Secure` for plain-HTTP loopback, since Safari keeps no `Secure` cookie on `http://127.0.0.1`; cookies are not port-scoped, so another local HTTP service on 127.0.0.1 could read or overwrite it, which `HttpOnly` and the server-side session binding limit), origin and launch URL `http://127.0.0.1:<port>`,

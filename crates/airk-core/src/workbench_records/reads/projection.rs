@@ -214,6 +214,13 @@ pub fn project_saved_work(
     let Some(access) = disclosure.access else {
         return (WorkStatus::NotFound, None);
     };
+    if let WorkAccess::BrowserDetail { reference } = access
+        && (request.reference != reference
+            || request.view != Some(crate::workbench_records::reads::WorkView::Detail)
+            || request.cursor.is_some())
+    {
+        return (WorkStatus::NotFound, None);
+    }
     let Some(row) = retained.filter(|row| {
         row.index_id == disclosure.index
             && row.id == request.reference.id
