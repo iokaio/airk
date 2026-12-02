@@ -1,0 +1,471 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Literal TypeScript schemas, byte vectors and immutable Send semantics.
+
+use airk_core::{
+    combined_reads::QualifiedOrigin,
+    identity::{Incarnation, Sha256Digest},
+    workbench_packet::{
+        BlockReason, EvidenceDraft, EvidenceEdit, ExcerptLines, HistoryChoice, HistoryDraft,
+        HistoryEntry, OmissionReason, SecretRule, TurnDraft, TurnOutcome, TurnRequest, TurnResult,
+        VisibleSkill, freeze_turn, schema_document,
+    },
+};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    sync::{Arc, Mutex, mpsc},
+    thread,
+    time::Duration,
+};
+
+const FIXTURE: &str = include_str!("fixtures/workbench_packet/cases-v1.json");
+const DEADLINE: Duration = Duration::from_secs(10);
+
+#[derive(Deserialize)]
+struct Fixtures {
+    schema: String,
+    origin: QualifiedOrigin,
+    cases: Vec<Case>,
+    race: Race,
+}
+
+#[derive(Deserialize)]
+struct Case {
+    name: String,
+    #[serde(default = "enabled")]
+    context_enabled: bool,
+    budget: Option<u32>,
+    #[serde(default)]
+    prompt: String,
+    #[serde(default)]
+    history: Vec<History>,
+    skill: Option<VisibleSkill>,
+    evidence: Vec<Item>,
+    expected: Expected,
+}
+
+fn enabled() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+struct History {
+    #[serde(flatten)]
+    entry: HistoryEntry,
+    keep: bool,
+}
+
+#[derive(Deserialize)]
+struct Item {
+    id: u8,
+    #[serde(default)]
+    text: String,
+    repeat: Option<(String, usize)>,
+    path: Option<String>,
+    trim: Option<[usize; 2]>,
+    replace: Option<String>,
+    #[serde(default)]
+    removed: bool,
+    #[serde(default)]
+    pinned: bool,
+}
+
+#[derive(Deserialize)]
+struct Omitted {
+    id: u8,
+    reason: OmissionReason,
+    rule: Option<SecretRule>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Expected {
+    Ready {
+        attachment: String,
+        sha256: Sha256Digest,
+        included: Vec<u8>,
+        omissions: Vec<Omitted>,
+        #[serde(default)]
+        history: Vec<HistoryEntry>,
+        #[serde(default)]
+        prompt: String,
+        skill: Option<VisibleSkill>,
+    },
+    Blocked {
+        reason: BlockReason,
+        pin_ids: Vec<u8>,
+        required_bytes: Option<u32>,
+        budget: Option<u32>,
+        omissions: Vec<Omitted>,
+    },
+}
+
+#[derive(Deserialize)]
+struct Race {
+    viewed_text: String,
+    refreshed_text: String,
+    expected_attachment: String,
+    expected_attachment_sha256: Sha256Digest,
+    next_attachment: String,
+    next_attachment_sha256: Sha256Digest,
+    stale_reason: BlockReason,
+}
+
+fn id(last_byte: u8) -> Incarnation {
+    let mut bytes = [0; 16];
+    bytes[15] = last_byte;
+    Incarnation::from_bytes(bytes)
+}
+
+fn empty_draft() -> TurnDraft {
+    TurnDraft {
+        revision: id(40),
+        read_scope_id: Sha256Digest::from_bytes([4; 32]),
+        destination: "Verified fixture route".into(),
+        prompt: String::new(),
+        history: Vec::new(),
+        skill: None,
+        context_enabled: true,
+        attachment_budget_bytes: None,
+        evidence: Vec::new(),
+    }
+}
+
+fn item(origin: QualifiedOrigin, text: String) -> EvidenceDraft {
+    EvidenceDraft {
+        id: id(1),
+        origin,
+        lines: Some(ExcerptLines { first: 2, last: 5 }),
+        original_text: text,
+        edit: EvidenceEdit::Original,
+        removed: false,
+        pinned: false,
+    }
+}
+
+fn draft(case: &Case, origin: &QualifiedOrigin) -> TurnDraft {
+    let mut result = empty_draft();
+    result.context_enabled = case.context_enabled;
+    result.attachment_budget_bytes = case.budget;
+    result.prompt.clone_from(&case.prompt);
+    result.skill.clone_from(&case.skill);
+    result.history = case
+        .history
+        .iter()
+        .map(|h| HistoryDraft {
+            entry: h.entry.clone(),
+            choice: if h.keep {
+                HistoryChoice::Keep
+            } else {
+                HistoryChoice::Exclude
+            },
+        })
+        .collect();
+    for spec in &case.evidence {
+        let mut evidence = item(
+            origin.clone(),
+            spec.repeat
+                .as_ref()
+                .map_or_else(|| spec.text.clone(), |(s, count)| s.repeat(*count)),
+        );
+        evidence.id = id(spec.id);
+        if let Some(path) = &spec.path {
+            evidence.origin.source_relative_path.clone_from(path);
+        }
+        if let Some([start, end]) = spec.trim {
+            evidence.edit = EvidenceEdit::Trim { start, end };
+        }
+        if let Some(replacement) = &spec.replace {
+            evidence.edit = EvidenceEdit::Replace(replacement.clone());
+        }
+        evidence.removed = spec.removed;
+        evidence.pinned = spec.pinned;
+        result.evidence.push(evidence);
+    }
+    result
+}
+
+fn assert_omissions(actual: &[airk_core::workbench_packet::Omission], expected: &[Omitted]) {
+    let actual: Vec<_> = actual
+        .iter()
+        .map(|x| (x.item_id, x.reason, x.secret_rule))
+        .collect();
+    let expected: Vec<_> = expected
+        .iter()
+        .map(|x| (id(x.id), x.reason, x.rule))
+        .collect();
+    assert_eq!(actual, expected);
+}
+
+fn assert_case(case: &Case, base: &QualifiedOrigin) -> TurnResult {
+    let draft = draft(case, base);
+    let result = freeze_turn(&draft, draft.revision, id(90));
+    match (&result.outcome, &case.expected) {
+        (
+            TurnOutcome::Ready { request, receipt },
+            Expected::Ready {
+                attachment,
+                sha256,
+                included,
+                omissions,
+                history,
+                prompt,
+                skill,
+            },
+        ) => {
+            assert_eq!(
+                request.attachment_bytes(),
+                attachment.as_bytes(),
+                "{}",
+                case.name
+            );
+            assert_eq!(request.packet_sha256(), *sha256);
+            assert_eq!(receipt.packet_sha256, *sha256);
+            assert_eq!(receipt.attachment_bytes as usize, attachment.len());
+            assert_eq!(receipt.attachment_budget_bytes, case.budget.unwrap_or(4096));
+            assert_eq!(receipt.context_enabled, case.context_enabled);
+            assert_eq!(receipt.destination, "Verified fixture route");
+            assert_eq!(receipt.packet_id, id(90));
+            assert_eq!(receipt.draft_revision, draft.revision);
+            assert_eq!(
+                receipt.included_item_ids,
+                included.iter().copied().map(id).collect::<Vec<_>>()
+            );
+            assert_omissions(&receipt.omissions, omissions);
+            let wire = serde_json::to_value(request).unwrap();
+            assert_eq!(wire["history"], serde_json::to_value(history).unwrap());
+            assert_eq!(wire["prompt"], *prompt);
+            assert_eq!(wire["skill"], serde_json::to_value(skill).unwrap());
+            let checked: TurnRequest = serde_json::from_value(wire).unwrap();
+            checked.validate().unwrap();
+            assert_eq!(checked.attachment_bytes(), attachment.as_bytes());
+        }
+        (
+            TurnOutcome::Blocked {
+                reason,
+                pin_ids,
+                required_bytes,
+                attachment_budget_bytes,
+                omissions,
+            },
+            Expected::Blocked {
+                reason: expected_reason,
+                pin_ids: expected_pins,
+                required_bytes: expected_size,
+                budget,
+                omissions: expected_omissions,
+            },
+        ) => {
+            assert_eq!(reason, expected_reason, "{}", case.name);
+            assert_eq!(
+                *pin_ids,
+                expected_pins.iter().copied().map(id).collect::<Vec<_>>()
+            );
+            assert_eq!(required_bytes, expected_size);
+            assert_eq!(attachment_budget_bytes, budget);
+            assert_omissions(omissions, expected_omissions);
+        }
+        _ => panic!("unexpected preparation disposition for {}", case.name),
+    }
+    result
+}
+
+fn assert_race(base: &QualifiedOrigin, race: &Race) -> Value {
+    let mut original = empty_draft();
+    original
+        .evidence
+        .push(item(base.clone(), race.viewed_text.clone()));
+    let visible_revision = original.revision;
+    let mut newer = original.clone();
+    newer.revision = id(41);
+    newer.evidence[0]
+        .original_text
+        .clone_from(&race.refreshed_text);
+    let active = Mutex::new(Arc::new(original));
+    let (captured_tx, captured_rx) = mpsc::sync_channel(1);
+    let (refresh_tx, refresh_rx) = mpsc::sync_channel(1);
+    let frozen = thread::scope(|threads| {
+        let active_ref = &active;
+        let worker = threads.spawn(move || {
+            let snapshot = Arc::clone(&active_ref.lock().unwrap());
+            captured_tx.send(()).unwrap();
+            refresh_rx.recv_timeout(DEADLINE).unwrap();
+            freeze_turn(&snapshot, visible_revision, id(91))
+        });
+        captured_rx.recv_timeout(DEADLINE).unwrap();
+        *active.lock().unwrap() = Arc::new(newer);
+        refresh_tx.send(()).unwrap();
+        worker.join().unwrap()
+    });
+    let TurnOutcome::Ready { request, receipt } = &frozen.outcome else {
+        panic!("captured turn changed during refresh");
+    };
+    let preview = request.attachment_bytes();
+    let host_request: TurnRequest =
+        serde_json::from_slice(&serde_json::to_vec(request).unwrap()).unwrap();
+    host_request.validate().unwrap();
+    // Model an adapter extracting and writing the exact inner attachment.
+    let mut released = Vec::new();
+    std::io::Write::write_all(&mut released, host_request.attachment_bytes()).unwrap();
+    assert_eq!(released, race.expected_attachment.as_bytes());
+    assert_eq!(preview, released.as_slice());
+    assert_eq!(receipt.packet_sha256, race.expected_attachment_sha256);
+    assert_eq!(host_request.packet_sha256(), receipt.packet_sha256);
+
+    let live = active.into_inner().unwrap();
+    let stale = freeze_turn(&live, visible_revision, id(92));
+    assert!(
+        matches!(stale.outcome, TurnOutcome::Blocked { reason, .. } if reason == race.stale_reason)
+    );
+    let next = freeze_turn(&live, live.revision, id(93));
+    let TurnOutcome::Ready { request, receipt } = &next.outcome else {
+        panic!("next turn blocked");
+    };
+    assert_eq!(request.attachment_bytes(), race.next_attachment.as_bytes());
+    assert_eq!(receipt.packet_sha256, race.next_attachment_sha256);
+    json!({"captured": frozen, "stale": stale, "next": next})
+}
+
+#[test]
+fn workbench_packet_vectors() {
+    let fixtures: Fixtures = serde_json::from_str(FIXTURE).unwrap();
+    assert_eq!(fixtures.schema, "airk.workbench.packet-semantic-cases/1");
+    assert_eq!(fixtures.cases.len(), 11);
+    let cases: Vec<_> = fixtures
+        .cases
+        .iter()
+        .map(|case| {
+            json!({
+                "name": case.name, "result": assert_case(case, &fixtures.origin),
+            })
+        })
+        .collect();
+    let race = assert_race(&fixtures.origin, &fixtures.race);
+    if let Some(path) = std::env::var_os("AIRK_WORKBENCH_PACKET_CASES_OUTPUT") {
+        let emitted = serde_json::to_string_pretty(&json!({
+            "schema": fixtures.schema, "cases": cases, "race": race,
+        }))
+        .unwrap();
+        std::fs::write(path, emitted + "\n").unwrap();
+    }
+}
+
+#[test]
+fn workbench_packet_schema() {
+    let schema = schema_document();
+    if let Some(path) = std::env::var_os("AIRK_WORKBENCH_PACKET_SCHEMA_OUTPUT") {
+        std::fs::write(path, serde_json::to_string_pretty(&schema).unwrap() + "\n").unwrap();
+    } else {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../packages/contracts-gen/workbench_packet.schema.json");
+        let existing: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        assert_eq!(schema, existing);
+    }
+}
+
+fn valid_request_wire() -> Value {
+    let fixture: Fixtures = serde_json::from_str(FIXTURE).unwrap();
+    let case = &fixture.cases[0];
+    assert_eq!(case.name, "unicode_and_line_boundaries");
+    let result = assert_case(case, &fixture.origin);
+    let TurnOutcome::Ready { request, .. } = result.outcome else {
+        panic!("canonical request fixture blocked");
+    };
+    serde_json::to_value(request).unwrap()
+}
+
+fn set_attachment_with_digest(wire: &mut Value, attachment: String) {
+    use sha2::{Digest, Sha256};
+
+    wire["packet_sha256"] = json!(format!("{:x}", Sha256::digest(attachment.as_bytes())));
+    wire["attachment_utf8"] = json!(attachment);
+}
+
+fn assert_validation_refusal(wire: Value, expected: &str) {
+    let request: TurnRequest = serde_json::from_value(wire).unwrap();
+    assert_eq!(request.validate().unwrap_err().to_string(), expected);
+}
+
+#[test]
+fn workbench_packet_validate_rejects_untrusted_wire() {
+    let valid = valid_request_wire();
+    let attachment = valid["attachment_utf8"].as_str().unwrap();
+
+    let mut wrong_digest = valid.clone();
+    wrong_digest["packet_sha256"] = json!("00".repeat(32));
+    assert_validation_refusal(
+        wrong_digest,
+        "invalid Workbench attachment length, capture or hash",
+    );
+
+    let mut injected = valid.clone();
+    let secret = attachment.replacen("line one", "WORKBENCH_API_KEY=fixture", 1);
+    assert_ne!(secret, attachment);
+    set_attachment_with_digest(&mut injected, secret);
+    assert_validation_refusal(injected, "invalid Workbench attachment evidence");
+
+    let mut unchecked = valid.clone();
+    unchecked["context_enabled"] = json!(false);
+    assert_validation_refusal(
+        unchecked,
+        "invalid Workbench attachment length, capture or hash",
+    );
+
+    for budget in [4095, 32769] {
+        let mut bad_budget = valid.clone();
+        bad_budget["attachment_budget_bytes"] = json!(budget);
+        assert_validation_refusal(bad_budget, "invalid Workbench turn sections");
+    }
+}
+
+#[test]
+fn workbench_packet_validate_rejects_noncanonical_attachment_bytes() {
+    let valid = valid_request_wire();
+    let attachment = valid["attachment_utf8"].as_str().unwrap();
+    let parsed: Value = serde_json::from_str(attachment).unwrap();
+    let reordered = format!(
+        r#"{{"items":{},"schema":"airk.workbench.attachment/1"}}"#,
+        serde_json::to_string(&parsed["items"]).unwrap()
+    );
+    for noncanonical in [
+        format!(" {attachment}"),
+        attachment.replace("Résumé", r"R\u00e9sum\u00e9"),
+        reordered,
+    ] {
+        assert_ne!(noncanonical, attachment);
+        assert_eq!(
+            serde_json::from_str::<Value>(&noncanonical).unwrap(),
+            parsed
+        );
+        let mut wire = valid.clone();
+        set_attachment_with_digest(&mut wire, noncanonical);
+        assert_validation_refusal(wire, "Workbench attachment is not canonical compact JSON");
+    }
+}
+
+#[test]
+fn workbench_packet_deserialization_requires_exact_fields() {
+    let valid = valid_request_wire();
+    assert!(valid["skill"].is_null());
+
+    let mut missing_skill = valid.clone();
+    assert!(
+        missing_skill
+            .as_object_mut()
+            .unwrap()
+            .remove("skill")
+            .is_some()
+    );
+    assert!(matches!(
+        serde_json::from_value::<TurnRequest>(missing_skill),
+        Err(error) if error.to_string().contains("missing field") && error.to_string().contains("skill")
+    ));
+
+    let mut unknown_field = valid;
+    unknown_field["unexpected"] = json!(true);
+    assert!(matches!(
+        serde_json::from_value::<TurnRequest>(unknown_field),
+        Err(error) if error.to_string().contains("unknown field") && error.to_string().contains("unexpected")
+    ));
+}

@@ -1,0 +1,353 @@
+{
+  "schema": "airk.workbench.packet-semantic-cases/1",
+  "origin": {
+    "index_id": "idx_00000000000000000000000000000001",
+    "source_root_id": "src_00000000000000000000000000000002",
+    "project_ids": [
+      "prj_00000000000000000000000000000003"
+    ],
+    "source_relative_path": "docs/report.md",
+    "publication": {
+      "collection": "fixture",
+      "incarnation": "00000000000000000000000000000004",
+      "generation": 2,
+      "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      "token": "airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "cases": [
+    {
+      "name": "unicode_and_line_boundaries",
+      "evidence": [
+        {
+          "id": 1,
+          "text": "line one\r\nRésumé 🔎\nlast"
+        }
+      ],
+      "expected": {
+        "attachment": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"original\",\"text\":\"line one\\r\\nRésumé 🔎\\nlast\"}]}",
+        "included": [
+          1
+        ],
+        "omissions": [],
+        "sha256": "1666a10dadfc892442e722d9241205b25f60cbabc0002d8858a316dae36a55f5"
+      }
+    },
+    {
+      "name": "trim_and_edit",
+      "evidence": [
+        {
+          "id": 1,
+          "text": "skip\r\nRésumé 🔎\nend",
+          "trim": [
+            6,
+            20
+          ]
+        },
+        {
+          "id": 2,
+          "path": "docs/second.md",
+          "text": "replace this",
+          "replace": "edited \"line\"\n"
+        }
+      ],
+      "expected": {
+        "attachment": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"trimmed\",\"text\":\"Résumé 🔎\\n\"},{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/second.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"edited\",\"text\":\"edited \\\"line\\\"\\n\"}]}",
+        "included": [
+          1,
+          2
+        ],
+        "omissions": [],
+        "sha256": "57d784a0f9b881003eeb4b798115484ef2bb919e0bb129a6ec7b0181b887214d"
+      }
+    },
+    {
+      "name": "trim_cannot_split_crlf",
+      "evidence": [
+        {
+          "id": 1,
+          "text": "x\r\ny",
+          "trim": [
+            2,
+            4
+          ]
+        }
+      ],
+      "expected": {
+        "reason": "invalid_draft",
+        "pin_ids": [],
+        "required_bytes": null,
+        "budget": null,
+        "omissions": []
+      }
+    },
+    {
+      "name": "trim_cannot_split_utf8",
+      "evidence": [
+        {
+          "id": 1,
+          "text": "aéb",
+          "trim": [
+            2,
+            4
+          ]
+        }
+      ],
+      "expected": {
+        "reason": "invalid_draft",
+        "pin_ids": [],
+        "required_bytes": null,
+        "budget": null,
+        "omissions": []
+      }
+    },
+    {
+      "name": "unchecked_context",
+      "context_enabled": false,
+      "evidence": [
+        {
+          "id": 1,
+          "repeat": [
+            "z",
+            4096
+          ],
+          "pinned": true,
+          "path": "private/.env"
+        }
+      ],
+      "expected": {
+        "attachment": "",
+        "included": [],
+        "omissions": [],
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "literal_mentions_in_other_sections",
+      "prompt": "Discuss docs/report.md and literal copy.",
+      "history": [
+        {
+          "role": "user",
+          "text": "Keep the literal copy from docs/report.md.",
+          "keep": true
+        },
+        {
+          "role": "assistant",
+          "text": "Excluded history text.",
+          "keep": false
+        }
+      ],
+      "skill": {
+        "name": "Citations",
+        "text": "Review the literal copy."
+      },
+      "evidence": [
+        {
+          "id": 1,
+          "text": "literal copy",
+          "removed": true
+        }
+      ],
+      "expected": {
+        "attachment": "",
+        "included": [],
+        "omissions": [
+          {
+            "id": 1,
+            "reason": "user_removed",
+            "rule": null
+          }
+        ],
+        "history": [
+          {
+            "role": "user",
+            "text": "Keep the literal copy from docs/report.md."
+          }
+        ],
+        "prompt": "Discuss docs/report.md and literal copy.",
+        "skill": {
+          "name": "Citations",
+          "text": "Review the literal copy."
+        },
+        "sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      }
+    },
+    {
+      "name": "oversized_pin",
+      "evidence": [
+        {
+          "id": 1,
+          "repeat": [
+            "z",
+            4096
+          ],
+          "pinned": true
+        }
+      ],
+      "expected": {
+        "reason": "oversized_pins",
+        "pin_ids": [
+          1
+        ],
+        "required_bytes": 4717,
+        "budget": 4096,
+        "omissions": []
+      }
+    },
+    {
+      "name": "whole_items_fit_around_reserved_pins",
+      "evidence": [
+        {
+          "id": 1,
+          "repeat": [
+            "z",
+            3550
+          ]
+        },
+        {
+          "id": 2,
+          "text": "pinned item",
+          "pinned": true
+        },
+        {
+          "id": 3,
+          "text": "fits later"
+        }
+      ],
+      "expected": {
+        "attachment": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"original\",\"text\":\"pinned item\"},{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"original\",\"text\":\"fits later\"}]}",
+        "included": [
+          2,
+          3
+        ],
+        "omissions": [
+          {
+            "id": 1,
+            "reason": "budget",
+            "rule": null
+          }
+        ],
+        "sha256": "b8ff487314ed07b9599265464d982c7a8b4821e45a5f1970eb19be3abf61816d"
+      }
+    },
+    {
+      "name": "redaction_before_preview",
+      "evidence": [
+        {
+          "id": 1,
+          "text": "Api_Key = specimen",
+          "pinned": true
+        },
+        {
+          "id": 2,
+          "path": "private/.env.example",
+          "text": "ordinary example"
+        },
+        {
+          "id": 3,
+          "text": "-----BEGIN FIXTURE PRIVATE KEY-----"
+        },
+        {
+          "id": 4,
+          "text": "fixture ghp_abcdefghijklmnop"
+        },
+        {
+          "id": 5,
+          "text": "public result"
+        },
+        {
+          "id": 6,
+          "path": "docs/report.md",
+          "text": "unrelated",
+          "replace": "Authorization: fixture authorization"
+        },
+        {
+          "id": 7,
+          "text": "WORKBENCH_API_KEY = fixture value"
+        }
+      ],
+      "expected": {
+        "attachment": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"original\",\"text\":\"public result\"}]}",
+        "included": [
+          5
+        ],
+        "omissions": [
+          {
+            "id": 1,
+            "reason": "secret_redaction",
+            "rule": "credential_key"
+          },
+          {
+            "id": 2,
+            "reason": "secret_redaction",
+            "rule": "sensitive_path"
+          },
+          {
+            "id": 3,
+            "reason": "secret_redaction",
+            "rule": "private_key_marker"
+          },
+          {
+            "id": 4,
+            "reason": "secret_redaction",
+            "rule": "credential_prefix"
+          },
+          {
+            "id": 6,
+            "reason": "secret_redaction",
+            "rule": "credential_key"
+          },
+          {
+            "rule": "credential_key",
+            "reason": "secret_redaction",
+            "id": 7
+          }
+        ],
+        "sha256": "9d85f1f34b43d86f804f816d34af691c7a9a662493f119722d63cd9599f1bbae"
+      }
+    },
+    {
+      "name": "raised_cap",
+      "budget": 32768,
+      "evidence": [
+        {
+          "id": 1,
+          "repeat": [
+            "z",
+            4096
+          ],
+          "pinned": true
+        }
+      ],
+      "expected": {
+        "attachment": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"original\",\"text\":\"zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz\"}]}",
+        "included": [
+          1
+        ],
+        "omissions": [],
+        "sha256": "60ed9d528dacb1180ec055a300b4eef48f0a4708b65ee3042af2455c70cf60f0"
+      }
+    },
+    {
+      "name": "refuse_above_maximum",
+      "budget": 32769,
+      "evidence": [],
+      "expected": {
+        "reason": "invalid_draft",
+        "pin_ids": [],
+        "required_bytes": null,
+        "budget": null,
+        "omissions": []
+      }
+    }
+  ],
+  "race": {
+    "viewed_text": "frozen preview",
+    "refreshed_text": "refreshed content",
+    "expected_attachment": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"original\",\"text\":\"frozen preview\"}]}",
+    "next_attachment": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"original\",\"text\":\"refreshed content\"}]}",
+    "stale_reason": "stale_preview",
+    "expected_attachment_sha256": "f5bfd9f777308a799df59304f8e4ac564d8a4fcb184d171d1ca32dff1ebb3221",
+    "next_attachment_sha256": "119b38a02ebff7b5fd225bbd3cd64e3477a5529fa9d4a58187b8d37924924680"
+  }
+}
