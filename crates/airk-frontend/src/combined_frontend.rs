@@ -831,6 +831,20 @@ pub async fn resolve_selection(
     ))
 }
 
+/// Resolve the canonical catalog observation of an already admitted selection.
+pub fn observe_selection(
+    control: &Path,
+    selection_ref: &SelectionScopeRef,
+    window: &WindowScopeSelection,
+) -> Result<ResolvedSelection> {
+    let selected = QuerySelection {
+        project_ids: window.project_ids.clone(),
+        index_ids: Some(window.index_ids.clone()),
+        member_availability: MemberAvailability::Require,
+    };
+    Ok(read_selection_snapshot(control, selection_ref, window, &selected)?.resolved)
+}
+
 /// The combined facade of a U105 open agent read of more than one whole
 /// index, for the service's own M3 handler. Its current snapshot is checked
 /// first; every member connects through `scope.connect` and every result is

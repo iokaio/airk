@@ -88,6 +88,71 @@ export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only
 
 export type Authorization = "owner_pipe" | "window_lease" | "admin_session_csrf";
 
+export type BlockReason = "stale_preview" | "invalid_draft" | "oversized_pins" | "request_too_large";
+
+export type BrowserConfirmTurn = {
+    click_id: Incarnation;
+    conversation_id: Incarnation;
+};
+
+export type BrowserPrepareTurn = {
+    adapter_id: string;
+    conversation_id: Incarnation;
+    draft: TurnDraft;
+    edit_mode: EditMode;
+    history: History;
+    selection: WindowScopeSelection;
+    turn_kind: TurnKind;
+    viewed_revision: Incarnation;
+    working_directory: string;
+};
+
+export type BrowserPreview = {
+    binding: BrowserPreviewBinding;
+    click_id?: Incarnation | null;
+    outcome: BrowserPreviewOutcome;
+    owner_generation: Incarnation;
+};
+
+export type BrowserPreviewBinding = {
+    adapter_id: string;
+    adapter_version: string;
+    destination: string;
+    effective_edit_mode: EditMode;
+    intended_write_folder?: string | null;
+    turn_kind: TurnKind;
+    working_directory: string;
+};
+
+export type BrowserPreviewOutcome = {
+    receipt: PacketReceipt;
+    status: "ready";
+} | {
+    attachment_budget_bytes?: number | null;
+    omissions: Array<Omission>;
+    pin_ids: Array<Incarnation>;
+    reason: BlockReason;
+    required_bytes?: number | null;
+    status: "blocked";
+};
+
+export type BrowserTurnAddress = {
+    click_id: Incarnation;
+    conversation_id: Incarnation;
+    owner_generation: Incarnation;
+};
+
+export type BrowserTurnConfirmation = {
+    phase: WorkbenchTurnPhase;
+    status: "turn";
+    stop_status: WorkbenchStopStatus;
+} | {
+    code: string;
+    status: "refused";
+} | {
+    status: "unknown";
+};
+
 /**
  * How a destructive row's typed text is checked (U98). The service reads
  * the target's current display name; the browser's text must equal it.
@@ -98,6 +163,8 @@ export type Confirmation = "catalog_target" | "split_original_index" | "plan_id"
  * Simplification-plan §4.6 properties.
  */
 export type Conformance = "P1" | "P2" | "P3" | "P4" | "P5" | "P6" | "P7" | "P8" | "P9";
+
+export type EditMode = "automatic" | "ask_before_editing" | "read_only";
 
 export type Effect = "read" | "mutation" | "destructive";
 
@@ -124,6 +191,30 @@ export type ErrorClass = "malformed" | "unauthenticated" | "forbidden" | "not_fo
 
 export type EventStreamRequest = {
     cursor?: string | null;
+};
+
+export type EvidenceDraft = {
+    edit: EvidenceEdit;
+    id: Incarnation;
+    lines: ExcerptLines | null;
+    origin: QualifiedOrigin;
+    original_text: string;
+    pinned: boolean;
+    removed: boolean;
+};
+
+export type EvidenceEdit = "original" | {
+    trim: {
+        end: number;
+        start: number;
+    };
+} | {
+    replace: string;
+};
+
+export type ExcerptLines = {
+    first: number;
+    last: number;
 };
 
 /**
@@ -163,7 +254,32 @@ export type FailureEnvelope = {
  */
 export type GpuOptIn = "user_choice" | "default_reset";
 
+export type History = {
+    kind: "fresh";
+} | {
+    kind: "resume";
+    vendor_session_id: string;
+};
+
+export type HistoryChoice = "keep" | "exclude";
+
+export type HistoryDraft = {
+    choice: HistoryChoice;
+    entry: HistoryEntry;
+};
+
+export type HistoryEntry = {
+    role: HistoryRole;
+    text: string;
+};
+
+export type HistoryRole = "user" | "assistant";
+
 export type Idempotency = "read" | "request_key" | "operation_digest" | "natural";
+
+export type Incarnation = string;
+
+export type IndexId = string;
 
 export type KeyMode = "generate" | "review";
 
@@ -192,6 +308,14 @@ export type MutationPreparation = {
     receipt_operation?: string | null;
 };
 
+export type Omission = {
+    item_id: Incarnation;
+    reason: OmissionReason;
+    secret_rule: SecretRule | null;
+};
+
+export type OmissionReason = "user_removed" | "secret_redaction" | "budget";
+
 export type OperationRow = {
     authorization: Array<Authorization>;
     /**
@@ -215,6 +339,18 @@ export type OperationRow = {
     surfaces: Array<Surface>;
 };
 
+export type PacketReceipt = {
+    attachment_budget_bytes: number;
+    attachment_bytes: number;
+    context_enabled: boolean;
+    destination: string;
+    draft_revision: Incarnation;
+    included_item_ids: Array<Incarnation>;
+    omissions: Array<Omission>;
+    packet_id: Incarnation;
+    packet_sha256: Sha256Digest;
+};
+
 /**
  * Operation table (§4.3). Rows are compared with the reviewed
  * `fixtures/split/i3/admin_operations.json`.
@@ -230,6 +366,14 @@ export type PreparedMutationCall = {
 
 export type PublicationMemberRef = {
     member: number;
+};
+
+export type QualifiedOrigin = {
+    index_id: IndexId;
+    project_ids: Array<string>;
+    publication: RevisionEnvelope;
+    source_relative_path: string;
+    source_root_id: string;
 };
 
 export type RankedOrigin = {
@@ -315,6 +459,18 @@ export type ReviewedCall = {
     method: unknown;
     review?: string | null;
 };
+
+export type RevisionEnvelope = {
+    collection: string;
+    generation: number;
+    incarnation: Incarnation;
+    revision: Sha256Digest;
+    token: RevisionToken;
+};
+
+export type RevisionToken = string;
+
+export type SecretRule = "sensitive_path" | "private_key_marker" | "credential_key" | "credential_prefix";
 
 /**
  * Change only the service-wide GPU policy, preserving all other settings.
@@ -437,6 +593,8 @@ export type SettingsSection = {
     values: Record<string, unknown>;
 };
 
+export type Sha256Digest = string;
+
 /**
  * One total budget, allocated without multiplying allowances by member count.
  * Zero allocations are explicit unqueried members, never successful zero hits.
@@ -492,6 +650,36 @@ export type SuccessEnvelope = {
 };
 
 export type Surface = "pipe" | "airkctl" | "session" | "admin";
+
+export type TurnDraft = {
+    attachment_budget_bytes: number | null;
+    context_enabled: boolean;
+    destination: string;
+    evidence: Array<EvidenceDraft>;
+    history: Array<HistoryDraft>;
+    prompt: string;
+    read_scope_id: Sha256Digest;
+    revision: Incarnation;
+    skill: VisibleSkill | null;
+};
+
+export type TurnKind = "work" | "read_only";
+
+export type VisibleSkill = {
+    name: string;
+    text: string;
+};
+
+/**
+ * What a W4 grant selects: existing indexes of the current catalog
+ * (in memory, per U77; no catalog grant id).
+ */
+export type WindowScopeSelection = {
+    expected_catalog_revision: number;
+    index_ids: Array<IndexId>;
+    namespace: Incarnation;
+    project_ids: Array<string>;
+};
 
 export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence";
 

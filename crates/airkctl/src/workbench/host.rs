@@ -22,6 +22,7 @@ use crate::contract::{
 use airk_core::{
     combined_reads::{QualifiedOrigin, SelectedScopeObservation},
     identity::Incarnation,
+    scoped_reads::SelectionOwnerKind,
     workbench::ConversationScope,
     workbench_packet::{MAX_TURN_REQUEST_JSON_BYTES, TurnRequest},
 };
@@ -40,6 +41,9 @@ use windows_sys::Win32::System::{
     Console::GetConsoleProcessList, Pipes::GetNamedPipeServerProcessId,
     RemoteDesktop::ProcessIdToSessionId,
 };
+
+mod browser;
+pub(crate) use browser::open_browser;
 
 const MAX_TURNS: usize = 32;
 const TICK: Duration = Duration::from_millis(20);
@@ -97,6 +101,7 @@ pub(super) fn open() -> u8 {
     {
         return 1;
     }
+    // The independent browser helper uses a retained control connection.
     let Ok(mut host) = Host::with_channel(OwnerChannel::NativeStdio(peer), &pending_packet_owner)
     else {
         return 8;
@@ -128,6 +133,7 @@ fn matched_pipe_peer(input: Option<u32>, output: Option<u32>) -> Option<u32> {
 #[derive(Clone, Copy)]
 enum OwnerChannel {
     NativeStdio(u32),
+    BrowserHelper,
     #[cfg(test)]
     Fixture(OwnerKind),
 }
@@ -140,6 +146,7 @@ impl OwnerChannel {
                 shares_terminal_console(peer)
             }
             Self::NativeStdio(_) => false,
+            Self::BrowserHelper => kind == OwnerKind::BrowserPage,
             #[cfg(test)]
             Self::Fixture(expected) => kind == expected,
         }
@@ -313,11 +320,18 @@ impl<'a> Host<'a> {
         self.channel.binding_live(self.bound_kind)
     }
 
-    fn has_i2_scope_owner(&self) -> bool {
-        matches!(
-            self.bound_kind,
-            Some(OwnerKind::VscodePanel | OwnerKind::TerminalConsole)
-        )
+    fn deadline(&self) -> Option<Instant> {
+        (!self.channel.accepts(OwnerKind::BrowserPage)).then_some(self.lease)
+    }
+
+    fn selection_owner(&self) -> Result<SelectionOwnerKind, Refusal> {
+        match self.bound_kind {
+            Some(OwnerKind::BrowserPage) => Ok(SelectionOwnerKind::Admin),
+            Some(OwnerKind::VscodePanel | OwnerKind::TerminalConsole) => {
+                Ok(SelectionOwnerKind::Window)
+            }
+            None => Err("workbench_owner_unverified"),
+        }
     }
 
     fn settled(&self) -> bool {
@@ -325,7 +339,7 @@ impl<'a> Host<'a> {
     }
 
     fn tick(&mut self, now: Instant) {
-        if !self.closed && now >= self.lease {
+        if !self.closed && self.deadline().is_some_and(|deadline| now >= deadline) {
             self.expired = true;
             self.close(now, true);
         }
@@ -348,7 +362,7 @@ impl<'a> Host<'a> {
         let Ok(request) = serde_json::from_str::<Request>(frame.request.get()) else {
             return Some(refusal("workbench_invalid_request"));
         };
-        if now >= self.lease && !self.closed {
+        if !self.closed && self.deadline().is_some_and(|deadline| now >= deadline) {
             self.expired = true;
             self.close(now, true);
         }
@@ -371,7 +385,8 @@ impl<'a> Host<'a> {
                 } if self.channel.accepts(owner_kind) => {
                     self.bound_kind = Some(owner_kind);
                     self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
-                    json!({"status":"hello","protocol":OWNER_PROTOCOL,"owner_id":self.owner_id,"lease_ms":OWNER_LEASE_MS})
+                    let lease_ms = self.deadline().map_or(0, |_| OWNER_LEASE_MS);
+                    json!({"status":"hello","protocol":OWNER_PROTOCOL,"owner_id":self.owner_id,"lease_ms":lease_ms})
                 }
                 Request::Hello {
                     protocol: OWNER_PROTOCOL,
@@ -385,6 +400,9 @@ impl<'a> Host<'a> {
 
         let result = match request {
             Request::Hello { .. } => Err("workbench_protocol_mismatch"),
+            Request::RenewOwner {} if self.bound_kind == Some(OwnerKind::BrowserPage) => {
+                Err("workbench_owner_renew_invalid")
+            }
             Request::RenewOwner {} => {
                 self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                 Ok(json!({"status":"owner_renewed","lease_ms":OWNER_LEASE_MS}))
@@ -445,9 +463,7 @@ impl<'a> Host<'a> {
     }
 
     fn preview(&mut self, input: WorkbenchPrepareTurn) -> Result<Value, Refusal> {
-        if !self.has_i2_scope_owner() {
-            return Err("workbench_owner_unverified");
-        }
+        let owner = self.selection_owner()?;
         self.previews.remove(input.conversation_id);
         check_route(
             &input.adapter_id,
@@ -456,7 +472,7 @@ impl<'a> Host<'a> {
             input.edit_mode,
         )?;
         let binding = (self.preview_adapter.binding)(&input)?;
-        let result = self.previews.prepare(input, &binding)?;
+        let result = self.previews.prepare(input, &binding, owner)?;
         outcome(WorkbenchOwnerOutcome::TurnPrepared {
             result: Box::new(result),
             binding: Box::new(binding),
@@ -469,16 +485,18 @@ impl<'a> Host<'a> {
         control: WorkbenchAdmissionControl,
         now: Instant,
     ) -> Result<Value, Refusal> {
-        if !self.has_i2_scope_owner() {
-            return Err("workbench_owner_unverified");
-        }
+        let owner = self.selection_owner()?;
+        let deadline = self.deadline();
         match control {
             WorkbenchAdmissionControl::Transfer {
                 claim,
                 expires_at_ms,
             } => {
+                if owner != SelectionOwnerKind::Window {
+                    return Err("workbench_owner_unverified");
+                }
                 self.claims
-                    .hold(*claim, self.owner_id, expires_at_ms, self.lease, now)?;
+                    .hold(*claim, self.owner_id, expires_at_ms, deadline, now, owner)?;
                 Ok(json!({"status":"workbench_admission_held"}))
             }
             WorkbenchAdmissionControl::Prepared {
@@ -498,8 +516,9 @@ impl<'a> Host<'a> {
                     claim,
                     self.owner_id,
                     native_claim_clock_ms().saturating_add(MAX_CLAIM_TTL_MS),
-                    self.lease,
+                    deadline,
                     now,
+                    owner,
                 )?;
                 self.previews.remove(conversation_id);
                 Ok(json!({"status":"workbench_admission_held"}))

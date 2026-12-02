@@ -118,8 +118,17 @@ relays the draft on the retained private connection using the generated
 observation and checks the bound conversation and helper generation.
 The helper's `Host::preview` invokes Core `freeze_turn`, retains the exact
 preview in host memory and returns `TurnPrepared`. The service relays the
-preview and binding display to the page. The service has no second freeze
-or preview authority.
+preview receipt and binding display to the page. Its returned click ID
+addresses that exact prepared preview. The complete packet stays on
+the private hop.
+
+The browser obtains its draft scope with `workbench.scope` using the
+explicit native selection. The `workbench.prepare_turn` body carries that
+selection, the draft, viewed revision, conversation ID and requested
+client binding. The service rechecks project membership, source-relative
+evidence locators and the working directory before relaying it.
+`workbench.turn.read` and `workbench.turn.stop` require the helper
+generation, conversation and click. Use the same address on both tabs.
 
 Confirmation remains the project-scoped `workbench.admission.claim` with
 only the conversation and click IDs. Under the current A2 fence, the
@@ -200,4 +209,8 @@ full owner CLI/I2 results and MCP's two decision 8 modes. Refuse every
 HTTP policy mutation route and wrapper before any prepare or write and
 confirm the equivalent authenticated owner calls still work.
 
-The first implementation packet covers HTTP admission, project bookmarks and descriptions, browser record projections, and owner-only policy effects. Qualification of the helper relay and subsequent deletion of the predecessor paths follow separately.
+The browser helper relay exposes scope, preview, confirmation, read and
+Stop over the new path. The browser owner can bind those calls to the
+generated I3 types. Connect scoped event delivery to the same helper
+registration before qualifying the complete journey. Move the UI beyond
+the session and logout callers before deleting their server owners.

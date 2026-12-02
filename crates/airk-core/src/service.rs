@@ -187,6 +187,12 @@ pub enum ControlMethod {
     },
     /// Owner-authenticated local discovery; never an anonymous HTTP endpoint.
     HttpEndpoint,
+    /// Retain this same-user control connection as a browser Workbench owner.
+    WorkbenchRegisterHelper {
+        project: Option<crate::index_catalog::QueryProjectId>,
+        working_directory: String,
+        owner_id: Incarnation,
+    },
     /// Native administrative read. Runtime consumes its worker credential;
     /// this route never returns a reusable evidence connection.
     NativeRead {
@@ -737,6 +743,7 @@ impl ControlMethod {
             | Self::AdminNativeRead { .. }
             | Self::AdminNativeCancel { .. }
             | Self::AdminNativeClose { .. }
+            | Self::WorkbenchRegisterHelper { .. }
             | Self::PrepareUpgradeCheckpoint { .. }
             | Self::ObserveUpgradeCheckpoint { .. }
             | Self::UpgradeRecoveryProbe { .. }
@@ -914,12 +921,14 @@ impl std::fmt::Debug for WindowLease {
 
 /// What a W4 grant selects: existing indexes of the current catalog
 /// (in memory, per U77; no catalog grant id).
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct WindowScopeSelection {
     pub namespace: Incarnation,
+    #[schemars(with = "u64")]
     pub expected_catalog_revision: crate::index_catalog::CatalogRevision,
     pub index_ids: Vec<crate::index_catalog::IndexId>,
+    #[schemars(with = "Vec<String>")]
     pub project_ids: Vec<crate::index_catalog::QueryProjectId>,
 }
 
@@ -1336,6 +1345,10 @@ pub enum ControlResponse {
     },
     HttpEndpoint {
         endpoint: Option<Box<crate::service_http::EndpointDescriptor>>,
+    },
+    WorkbenchHelperRegistered {
+        project: crate::index_catalog::QueryProjectId,
+        port: u16,
     },
     SourceChangeBusy {
         code: String,
@@ -1845,6 +1858,7 @@ impl ControlResponse {
             Self::Connection { .. }
                 | Self::WindowOpened { .. }
                 | Self::AdminLaunchCode { .. }
+                | Self::WorkbenchHelperRegistered { .. }
                 | Self::AdminNativeOpened { .. }
                 | Self::AdminNativeChunk { .. }
                 | Self::AdminNativeCancelled { .. }

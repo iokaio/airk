@@ -57,6 +57,11 @@ pub fn document() -> serde_json::Value {
     root::<StreamLine>(&mut generator, &mut roots);
     root::<EventStreamRequest>(&mut generator, &mut roots);
     root::<super::local::RecordDetailsRequest>(&mut generator, &mut roots);
+    root::<super::local::workbench::BrowserPrepareTurn>(&mut generator, &mut roots);
+    root::<super::local::workbench::BrowserConfirmTurn>(&mut generator, &mut roots);
+    root::<super::local::workbench::BrowserTurnAddress>(&mut generator, &mut roots);
+    root::<super::local::workbench::BrowserPreview>(&mut generator, &mut roots);
+    root::<super::local::workbench::BrowserTurnConfirmation>(&mut generator, &mut roots);
     root::<super::workbench_events::AdminEventStreamRequest>(&mut generator, &mut roots);
     root::<super::workbench_events::WorkbenchEventStreamRequest>(&mut generator, &mut roots);
     root::<super::workbench_events::WorkbenchStreamLine>(&mut generator, &mut roots);

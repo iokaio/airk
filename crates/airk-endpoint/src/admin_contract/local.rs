@@ -14,6 +14,8 @@ use airk_core::{
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
+pub mod workbench;
+
 pub const PROJECT_PICKER: &str = "/admin/spaces/service/manage/index-library";
 pub const RECORD_DETAILS_OPERATION: &str = "workbench.record.details";
 

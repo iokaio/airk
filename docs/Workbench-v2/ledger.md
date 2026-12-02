@@ -253,3 +253,7 @@ Terminal owner accepted (wb-host ctx_275ac565608f): terminal_console on workbenc
 CLI record commands accepted (wb-cli ctx_085a9a819742): record open, show and trace with human text, admitted scope and full-envelope live cursor parity across CLI, I2 and MCP. Codex WB-REV-CLI-RECORDS REVISE then -2 APPROVE (ctx_16a41b32281f).
 
 CLI owner-only settings commands accepted (wb-cli): child limit with explicit caution consent, hook-replacement tools, capture level, retention and read_work loopback full text with the decision 8 warning, all through the owner channel. Codex WB-REV-CLI-SETTINGS APPROVE (ctx_16a41b32281f).
+
+Decision 20 step 5 accepted (wb-native ctx_04091c0186f7): project-bound helper relay; the user-started airkctl workbench open helper registers one catalog project over its same-user control connection and hello generation, a page reaches only that project's helper, the host keeps the one-use claim, Host and Origin admission covers the new operations, helper exit closes the host and drops the registration. 149 tests. Grok WB-REV-TRUST-5 APPROVE (ctx_35d2465eb595). Step 6 (removing the browser sign-in) waits for the browser UI to stop using it (wb-browser).
+
+Scope clarified by the user on 2 December 2026: decision 21 covers saved Workbench records only; browser search results over indexed code and documents show file, location and short matched snippets as normal, and opening a citation shows the passage. Grok WB-REV-BROWSER-TRUST (ctx_37a073635d5f) confirmed the browser trust UI except search snippets, which this clarification permits.

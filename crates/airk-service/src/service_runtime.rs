@@ -20,6 +20,7 @@ mod agent_plane;
 mod agents;
 mod answer_jobs;
 mod arbiter;
+mod browser_workbench;
 #[cfg(all(feature = "local-inference", feature = "test-support"))]
 pub use arbiter::evaluation::{EvaluationOwner, EvaluationRestartSettlement, EvaluationResult};
 pub(crate) mod checkpoint;
@@ -111,6 +112,7 @@ struct State {
     /// Client hook sessions (`agent_hooks`): working state in memory, supplied facts also in a file.
     agent_hooks: Mutex<agent_hooks::Hooks>,
     workbench_reads: crate::workbench_records::reads::Owner,
+    browser_workbench: browser_workbench::Registry,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -418,6 +420,17 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
     let instance_matches = request
         .expected_instance
         .is_none_or(|expected| expected == state.instance);
+    if request.protocol == PROTOCOL_VERSION
+        && request.expected_instance == Some(state.instance)
+        && let ControlMethod::WorkbenchRegisterHelper {
+            project,
+            working_directory,
+            owner_id,
+        } = &request.method
+    {
+        return browser_workbench::register(stream, state, *project, working_directory, *owner_id)
+            .await;
+    }
     let mut delivery_context = if request.protocol == PROTOCOL_VERSION && instance_matches {
         match &request.method {
             ControlMethod::ToolsCall {
@@ -710,6 +723,9 @@ fn canonical_control(
             | ControlMethod::AdminNativeClose { .. }) => {
                 native_admin::response(state.clone(), method).await
             }
+            ControlMethod::WorkbenchRegisterHelper { .. } => ControlResponse::Failure {
+                code: "workbench_owner_unverified".into(),
+            },
             ControlMethod::HttpEndpoint => ControlResponse::HttpEndpoint {
                 endpoint: state
                     .http
@@ -1476,6 +1492,7 @@ fn admin_dispatch(
             if matches!(
                 &method,
                 ControlMethod::AgentSettingsApplyOwner { .. }
+                    | ControlMethod::WorkbenchRegisterHelper { .. }
                     | ControlMethod::AgentSettingsApply { .. }
                     | ControlMethod::WorkbenchRecordDisclosure { .. }
             ) {
@@ -1745,6 +1762,8 @@ async fn serve_owned(
             open_reads::listing(&state, true).await
         })
     }));
+    let admin =
+        admin.with_browser_workbench(browser_workbench::admin_handler(reader_state.clone()));
     let policy_state = reader_state.clone();
     let admin = admin.with_delivery_guard_factory(Arc::new(move |expected, context| {
         let state = policy_state
@@ -1807,6 +1826,7 @@ async fn serve_owned(
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),
         agent_hooks: Mutex::new(agent_hooks::Hooks::default()),
         workbench_reads: crate::workbench_records::reads::Owner::new()?,
+        browser_workbench: browser_workbench::Registry::default(),
         _answer_jobs: answer_jobs,
     });
     agent_hooks::install_settings(&state.control_root);
@@ -1911,6 +1931,7 @@ async fn serve_owned(
     state
         .draining
         .store(true, std::sync::atomic::Ordering::Release);
+    state.browser_workbench.close();
     if let Some(owner) = state.http.get() {
         owner.stop()?;
     }

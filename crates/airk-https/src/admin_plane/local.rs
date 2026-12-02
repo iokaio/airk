@@ -20,6 +20,15 @@ pub type BrowserCatalog = Arc<
         + Sync,
 >;
 
+pub type BrowserWorkbench = Arc<
+    dyn Fn(
+            QueryProjectId,
+            local::workbench::BrowserWorkbenchCall,
+        ) -> Pin<Box<dyn Future<Output = Result<Value, &'static str>> + Send>>
+        + Send
+        + Sync,
+>;
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct BrowserSearch {
@@ -82,6 +91,11 @@ pub(super) fn transport_facts<'a>(
 impl AdminPlane {
     pub fn with_browser_catalog(mut self, reader: BrowserCatalog) -> Self {
         self.browser_catalog = Some(reader);
+        self
+    }
+
+    pub fn with_browser_workbench(mut self, call: BrowserWorkbench) -> Self {
+        self.browser_workbench = Some(call);
         self
     }
 
@@ -250,7 +264,20 @@ impl AdminPlane {
                 )
                 .await
             }
-            _ => Err(AdminCode::AdminOperationUnknown),
+            _ => {
+                let request = local::workbench::decode(operation, body)?;
+                let handler = self
+                    .browser_workbench
+                    .as_ref()
+                    .ok_or(AdminCode::NotYetServed)?;
+                match handler(project, request).await {
+                    Ok(result) => Ok(success(operation, result, None)),
+                    Err(code) => Ok(native(
+                        operation,
+                        ControlResponse::Failure { code: code.into() },
+                    )),
+                }
+            }
         }
     }
 

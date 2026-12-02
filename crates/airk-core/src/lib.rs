@@ -83,6 +83,8 @@ pub mod vector_evidence;
 pub mod vector_selection;
 pub mod verification;
 pub mod workbench;
+pub mod workbench_admission;
+pub mod workbench_owner;
 pub mod workbench_packet;
 pub use code::*;
 pub use search_filters::{EvidenceKind, SearchFilters};

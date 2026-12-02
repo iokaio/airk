@@ -155,7 +155,7 @@ fn write_redirect(control: &Path, url: &str) -> Result<PathBuf, ErrorLine> {
 
 /// Open a local file with the desktop's default handler. Only the redirect
 /// file's path is an argument, never the launch URL.
-fn browse(path: &Path) -> Result<(), ErrorLine> {
+pub(crate) fn browse(path: &Path) -> Result<(), ErrorLine> {
     #[cfg(windows)]
     let mut command = {
         let mut command = std::process::Command::new("cmd");

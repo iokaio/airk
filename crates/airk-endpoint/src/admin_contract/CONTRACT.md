@@ -11,9 +11,9 @@ handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
 
 ## Proposed local trust under decision 20
 
-The scoped routes and transport admission below are implemented for review.
-The helper relay awaits INT-10. The legacy interface remains active until
-qualification and removal of those callers.
+The scoped calls and helper relay below are implemented for review.
+The legacy interface remains active until its callers move. The scoped
+event stream still needs its registered provider.
 
 - Accept the actual loopback listener only. For a listener port other than
   80, require exactly one `Host` of `127.0.0.1:<port>` or
@@ -49,10 +49,14 @@ qualification and removal of those callers.
   catalog project. Preserve mixed cursor and start-at refusal.
   The scoped draft operation relays a generated `WorkbenchPrepareTurn`
   to the registered helper. That helper owns freeze and retains the
-  preview. The page receives its preview outcome. Confirm a Send with
-  the closed `{conversation_id,click_id}` body at the project-scoped
-  `workbench.admission.claim` operation. Return status. Claim-by-preview
-  and Send travel in order on the native helper connection.
+  preview. The page obtains the checked selection observation with
+  `workbench.scope` and submits `BrowserPrepareTurn` to
+  `workbench.prepare_turn`. Return `BrowserPreview` with its prepared
+  display and click ID. Confirm a Send with `BrowserConfirmTurn` at the
+  scoped `workbench.admission.claim` operation. Return
+  `BrowserTurnConfirmation`. Claim-by-preview and Send travel in order
+  on the native helper connection. The private packet stays there.
+  `workbench.turn.read` and `workbench.turn.stop` take `BrowserTurnAddress`.
 - Retire `/admin/launch`, exchange, logout, bootstrap and renewal
   routes. Browser cookies, CSRF and page credentials create no
   authority. Remove their browser-only DTOs and refusal/session-expiry

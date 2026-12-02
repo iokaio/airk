@@ -92,6 +92,24 @@ narrower visibility.
   message.
 - `cargo test -p airk-ipc` builds and runs without the service stack.
 
+## Retained browser Workbench helper
+
+The Windows helper opens the owner-authenticated control listener and sends
+`workbench_register_helper` with the optional catalog project, the working
+directory and its nonzero owner ID. An expected service incarnation is
+required. The matching service replies `workbench_helper_registered` with
+the resolved project and current browser port, then the same connection
+carries the shared Workbench owner frames. Match Hello against the registered
+generation before exposing it to the browser. Metadata relays and native
+Admin dispatch refuse registration.
+
+The connection can be idle. After the first byte of a frame, the remainder
+has a five-second deadline. Request payloads are capped at 192 KiB and
+replies at 2 MiB. Invalid or truncated frames, a wrong reply ID and EOF end
+the connection. Each mutating relay writes under the exact selection guard
+at the native write and flush boundary. No failed exchange retries a Send.
+[Workbench host contract](../airkctl/src/workbench/CONTRACT.md)
+
 ## Agent hook capabilities
 
 `AgentHookCapabilities {}` is an owner-checked I1 read. The reply has

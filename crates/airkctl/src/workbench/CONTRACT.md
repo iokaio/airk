@@ -330,15 +330,20 @@ The claim carries neither a process credential nor its transfer deadline.
   retained launcher under the host's user SID. This operation is outside
   the public `SessionMethod` envelope. The VSIX requests confirmation and
   receives status through its ordinary I2 channel.
-- **Browser via I3 (`workbench.admission.claim`).** The wb-native 1E owner
-  supplies an Admin-side confirmation handler that verifies the per-page
-  session and anti-forgery proof. It holds the frozen packet and the A2
-  scope under that page generation. Add a direct native connection to the
-  matching host with the same-user peer and retained process identity
-  checks, the same one-use issuer rules, and ordered scope invalidation.
-  The host must admit the Admin observation only on that authenticated
-  browser route. The page receives status only. Keep the claim and locator
-  out of page responses, UI requests, URLs, browser state and logs.
+- **Browser via I3 (`workbench.admission.claim`).** The user starts
+  `airkctl workbench open` in a catalog project or supplies its ID with
+  `--project`. The helper opens and keeps the same-account I1 connection.
+  The service registers one live helper per project. Its private browser
+  Hello reports the host's exact generation and zero lease milliseconds.
+  The retained connection owns liveness. EOF closes the host and drains
+  its agent tree. The helper opens the project's ordinary Workbench URL.
+  The service uses the matching connection for `PrepareTurn`, then
+  `Prepared` and `Send` on confirmation under the current Admin selection
+  fence. The host admits Admin scope on that branch and Window scope on
+  the existing editor branch. Only the editor can use `Transfer` and
+  `RenewOwner`. The page gets a preview receipt, binding display and click
+  ID. Confirmation returns status, and the complete packet and claim stay
+  on the native connection. [Local browser trust](../../../../docs/Workbench-v2/local-trust.md)
 
 The I2 issuer retains its transfer ledger across host replacement. While
 the W4 selection is fenced, sample the current observation and require both

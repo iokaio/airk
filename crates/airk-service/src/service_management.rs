@@ -794,6 +794,9 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::AdminNativeClose { .. } => ControlResponse::Failure {
             code: "native_admin_owner_required".into(),
         },
+        ControlMethod::WorkbenchRegisterHelper { .. } => ControlResponse::Failure {
+            code: "workbench_owner_unverified".into(),
+        },
         ControlMethod::CatalogPage { request } => ControlResponse::CatalogPage {
             page: registry.catalog_page(&request)?,
             capabilities: airk_store::service::registry::catalog::capabilities(),

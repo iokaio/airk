@@ -11,9 +11,10 @@ observations and carries out the admitted route.
 
 ## Proposed local trust under decision 20
 
-The scoped route, transport admission, record projection and policy effects
-are implemented for review. The helper relay below awaits INT-10. The
-predecessor routes remain served until qualification of the replacement.
+The scoped routes, transport admission, record projection and browser
+helper relay are implemented for review. The predecessor routes remain
+served while the browser still uses them. The scoped event stream still
+needs its registered provider.
 
 Supply the actual listener Host and Origin facts and the same-account
 peer proof to the I3 decision for every served route. Apply the retained

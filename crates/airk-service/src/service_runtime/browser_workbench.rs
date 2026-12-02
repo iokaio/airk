@@ -1,0 +1,850 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Project-bound relay on the connection opened by a user-started helper.
+use super::{State, local_ipc, new_instance_id, open_reads, scope_grant};
+use airk_catalog_control::catalog_admission::{IssueTicket, NativeCatalogAdmission};
+use airk_core::{
+    agent_scope::CatalogListing,
+    combined_reads::{QualifiedOrigin, ResolvedSelection, SelectedScopeObservation},
+    identity::Incarnation,
+    index_catalog::{PathScope, QueryProjectId},
+    scoped_reads::{SelectionOwnerKind, SelectionScopeRef},
+    service::{ControlResponse, WindowScopeSelection},
+    workbench_admission::{WorkbenchAdmissionBinding, WorkbenchAdmissionControl},
+    workbench_owner::{
+        WorkbenchOwnerKind, WorkbenchOwnerOutcome, WorkbenchOwnerOutputFrame,
+        WorkbenchOwnerRequest, WorkbenchOwnerRequestFrame, WorkbenchPrepareTurn, WorkbenchSendTurn,
+    },
+    workbench_packet::{TurnOutcome, TurnRequest},
+};
+use airk_endpoint::admin_contract::local::workbench::{
+    BrowserConfirmTurn, BrowserPrepareTurn, BrowserPreview, BrowserPreviewBinding,
+    BrowserPreviewOutcome, BrowserTurnAddress, BrowserTurnConfirmation, BrowserWorkbenchCall,
+};
+use airk_ipc::workbench::{
+    HELPER_FRAME_DEADLINE, HELPER_REPLY_BYTES, HELPER_REQUEST_BYTES, read_helper_frame,
+};
+use anyhow::{Context, Result, ensure};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    pin::Pin,
+    sync::{
+        Arc, Mutex, OnceLock, Weak,
+        atomic::{AtomicBool, Ordering},
+    },
+    task::{Context as TaskContext, Poll},
+};
+use tokio::{
+    io::AsyncWrite,
+    sync::{mpsc, oneshot},
+};
+use tokio_util::sync::CancellationToken;
+
+#[cfg(test)]
+mod tests;
+
+const MAX_HELPERS: usize = 8;
+const MAX_CONVERSATIONS: usize = 32;
+const NO_HELPER: &str = "workbench_helper_unavailable";
+const SHIFTED: &str = "workbench_packet_binding_mismatch";
+type Rejected = &'static str;
+type TurnKey = (Incarnation, Incarnation);
+
+#[derive(Default)]
+pub(super) struct Registry {
+    entries: Mutex<BTreeMap<QueryProjectId, Arc<Helper>>>,
+    closed: CancellationToken,
+}
+
+impl Registry {
+    pub(super) fn close(&self) {
+        self.closed.cancel();
+    }
+
+    fn lookup(&self, project: QueryProjectId) -> Option<Arc<Helper>> {
+        self.entries
+            .lock()
+            .ok()?
+            .get(&project)
+            .filter(|helper| helper.ready.load(Ordering::Acquire) && !helper.closed.is_cancelled())
+            .cloned()
+    }
+
+    fn reserve(
+        &self,
+        project: QueryProjectId,
+        helper: Arc<Helper>,
+    ) -> Result<Registration<'_>, Rejected> {
+        let mut entries = self.entries.lock().map_err(|_| NO_HELPER)?;
+        if self.closed.is_cancelled()
+            || entries.len() >= MAX_HELPERS
+            || entries.contains_key(&project)
+        {
+            return Err("workbench_helper_busy");
+        }
+        entries.insert(project, helper.clone());
+        Ok(Registration {
+            registry: self,
+            project,
+            helper,
+        })
+    }
+}
+
+struct Registration<'a> {
+    registry: &'a Registry,
+    project: QueryProjectId,
+    helper: Arc<Helper>,
+}
+
+impl Drop for Registration<'_> {
+    fn drop(&mut self) {
+        self.helper.closed.cancel();
+        if let Ok(mut entries) = self.registry.entries.lock() {
+            entries.remove(&self.project);
+        }
+    }
+}
+
+struct Helper {
+    generation: Incarnation,
+    ready: AtomicBool,
+    closed: CancellationToken,
+    requests: mpsc::Sender<Command>,
+    conversations: tokio::sync::Mutex<Conversations>,
+}
+
+#[derive(Default)]
+struct Conversations {
+    previews: BTreeMap<Incarnation, Pending>,
+    spent: BTreeSet<TurnKey>,
+}
+
+struct Pending {
+    click: Incarnation,
+    selection: WindowScopeSelection,
+    scope: SelectedScopeObservation,
+    packet: TurnRequest,
+    binding: WorkbenchAdmissionBinding,
+}
+
+struct Command {
+    request: WorkbenchOwnerRequest,
+    fence: Option<Arc<Scope>>,
+    reply: oneshot::Sender<WorkbenchOwnerOutcome>,
+}
+
+pub(super) fn admin_handler(
+    state: Arc<OnceLock<Weak<State>>>,
+) -> airk_https::admin_plane::BrowserWorkbench {
+    Arc::new(move |project, request| {
+        let state = state.get().and_then(Weak::upgrade);
+        Box::pin(async move {
+            let state = state.ok_or("service_draining")?;
+            if let BrowserWorkbenchCall::Scope(selection) = request {
+                let scope = observe(&state, project, &selection).await?;
+                let observation = scope.resolved.observation().map_err(|_| SHIFTED)?;
+                return serde_json::to_value(observation).map_err(|_| SHIFTED);
+            }
+            let helper = state.browser_workbench.lookup(project).ok_or(NO_HELPER)?;
+            helper.call(&state, project, request).await
+        })
+    })
+}
+
+pub(super) async fn register(
+    mut stream: local_ipc::Stream,
+    state: Arc<State>,
+    project: Option<QueryProjectId>,
+    folder: &str,
+    generation: Incarnation,
+) -> Result<()> {
+    let result = resolve_registration(&state, project, folder, generation).await;
+    let (project, port) = match result {
+        Ok(binding) => binding,
+        Err(code) => return refusal(&mut stream, code).await,
+    };
+    let registry = &state.browser_workbench;
+    let (requests, commands) = mpsc::channel(2);
+    let helper = Arc::new(Helper {
+        generation,
+        requests,
+        ready: AtomicBool::new(false),
+        closed: registry.closed.child_token(),
+        conversations: Default::default(),
+    });
+    let registration = match registry.reserve(project, helper.clone()) {
+        Ok(registration) => registration,
+        Err(code) => return refusal(&mut stream, code).await,
+    };
+    local_ipc::write_message(
+        &mut stream,
+        &ControlResponse::WorkbenchHelperRegistered { project, port },
+        HELPER_FRAME_DEADLINE,
+    )
+    .await?;
+    let result = drive(stream, &helper, commands).await;
+    drop(registration);
+    result
+}
+
+async fn refusal(stream: &mut local_ipc::Stream, code: Rejected) -> Result<()> {
+    local_ipc::write_message(
+        stream,
+        &ControlResponse::Failure { code: code.into() },
+        HELPER_FRAME_DEADLINE,
+    )
+    .await
+}
+
+async fn resolve_registration(
+    state: &State,
+    requested: Option<QueryProjectId>,
+    folder: &str,
+    generation: Incarnation,
+) -> Result<(QueryProjectId, u16), Rejected> {
+    if !cfg!(windows) || generation.as_bytes() == &[0; 16] || state.draining.load(Ordering::Acquire)
+    {
+        return Err(NO_HELPER);
+    }
+    let endpoint = state
+        .http
+        .get()
+        .ok_or(NO_HELPER)?
+        .descriptor()
+        .map_err(|_| NO_HELPER)?;
+    let listing = open_reads::listing(state, true).await?;
+    let folder = PathBuf::from(folder);
+    let project = tokio::task::spawn_blocking(move || project_at(&listing, &folder, requested))
+        .await
+        .map_err(|_| NO_HELPER)??;
+    Ok((project, endpoint.url.port()))
+}
+
+fn project_at(
+    listing: &CatalogListing,
+    folder: &Path,
+    requested: Option<QueryProjectId>,
+) -> Result<QueryProjectId, Rejected> {
+    if let Some(id) = requested {
+        return listing
+            .projects
+            .iter()
+            .any(|project| project.id == id)
+            .then_some(id)
+            .ok_or("workbench_project_unavailable");
+    }
+    let folder = folder
+        .canonicalize()
+        .map_err(|_| "workbench_project_unavailable")?;
+    let mut projects = BTreeMap::new();
+    for member in &listing.memberships {
+        for source in listing
+            .sources
+            .iter()
+            .filter(|source| source.enabled && source.index_id == member.index_id)
+        {
+            for atom in member
+                .scope
+                .iter()
+                .filter(|atom| atom.source_root_id == source.id && atom.kind == PathScope::Subtree)
+            {
+                let Ok(root) = Path::new(&source.canonical_path)
+                    .join(&atom.path)
+                    .canonicalize()
+                else {
+                    continue;
+                };
+                if folder.starts_with(&root) {
+                    let depth = root.components().count();
+                    projects
+                        .entry(member.project_id)
+                        .and_modify(|best: &mut usize| *best = (*best).max(depth))
+                        .or_insert(depth);
+                }
+            }
+        }
+    }
+    let depth = projects
+        .values()
+        .copied()
+        .max()
+        .ok_or("workbench_project_unavailable")?;
+    let mut best = projects
+        .into_iter()
+        .filter(|(_, current)| *current == depth);
+    let id = best.next().ok_or("workbench_project_unavailable")?.0;
+    if best.next().is_some() {
+        return Err("workbench_project_required");
+    }
+    Ok(id)
+}
+
+async fn drive(
+    stream: impl tokio::io::AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    helper: &Helper,
+    mut commands: mpsc::Receiver<Command>,
+) -> Result<()> {
+    let (mut input, mut output) = tokio::io::split(stream);
+    let (frames, mut incoming) = mpsc::channel(1);
+    let closed = helper.closed.clone();
+    let reader = tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                _ = closed.cancelled() => break,
+                next = read_helper_frame::<_, WorkbenchOwnerOutputFrame>(&mut input, HELPER_REPLY_BYTES) => {
+                    let Ok(Some(frame)) = next else { break };
+                    if frames.send(frame).await.is_err() { break; }
+                }
+            }
+        }
+    });
+    let result = async {
+        let hello = relay(&mut output, &mut incoming, WorkbenchOwnerRequest::Hello {
+            protocol: 1, owner_kind: WorkbenchOwnerKind::BrowserPage
+        }, None).await?;
+        ensure!(matches!(hello, WorkbenchOwnerOutcome::Hello { protocol: 1, owner_id, lease_ms: 0 } if owner_id == helper.generation), "helper hello mismatch");
+        helper.ready.store(true, Ordering::Release);
+        loop {
+            tokio::select! {
+                biased;
+                _ = helper.closed.cancelled() => break,
+                frame = incoming.recv() => {
+                    if frame.is_none() { break; }
+                    ensure!(matches!(frame, Some(WorkbenchOwnerOutputFrame::Event(_))), "unsolicited Workbench reply");
+                }
+                command = commands.recv() => {
+                    let Some(command) = command else { break };
+                    let outcome = relay(&mut output, &mut incoming, command.request, command.fence.as_deref()).await?;
+                    let _ = command.reply.send(outcome);
+                }
+            }
+        }
+        Ok(())
+    }.await;
+    reader.abort();
+    let _ = reader.await;
+    result
+}
+
+async fn relay(
+    output: &mut (impl AsyncWrite + Unpin),
+    replies: &mut mpsc::Receiver<WorkbenchOwnerOutputFrame>,
+    request: WorkbenchOwnerRequest,
+    fence: Option<&Scope>,
+) -> Result<WorkbenchOwnerOutcome> {
+    let id = new_instance_id()?;
+    let frame = WorkbenchOwnerRequestFrame {
+        id,
+        request: serde_json::value::to_raw_value(&request)?,
+    };
+    local_ipc::write_message_limited(
+        &mut FencedOutput { output, fence },
+        &frame,
+        HELPER_FRAME_DEADLINE,
+        HELPER_REQUEST_BYTES,
+    )
+    .await?;
+    tokio::time::timeout(HELPER_FRAME_DEADLINE, async {
+        loop {
+            match replies
+                .recv()
+                .await
+                .context("Workbench helper disconnected")?
+            {
+                WorkbenchOwnerOutputFrame::Reply(reply) if reply.id == id => {
+                    return Ok(reply.outcome);
+                }
+                WorkbenchOwnerOutputFrame::Reply(_) => {
+                    anyhow::bail!("Workbench helper reply identity differs")
+                }
+                WorkbenchOwnerOutputFrame::Event(_) => {}
+            }
+        }
+    })
+    .await?
+}
+
+struct FencedOutput<'a, W> {
+    output: &'a mut W,
+    fence: Option<&'a Scope>,
+}
+
+impl<W: AsyncWrite + Unpin> AsyncWrite for FencedOutput<'_, W> {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+        bytes: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let this = self.get_mut();
+        fence_poll(this.fence, || {
+            Pin::new(&mut *this.output).poll_write(cx, bytes)
+        })
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut TaskContext<'_>) -> Poll<std::io::Result<()>> {
+        let this = self.get_mut();
+        fence_poll(this.fence, || Pin::new(&mut *this.output).poll_flush(cx))
+    }
+
+    fn poll_shutdown(
+        mut self: Pin<&mut Self>,
+        cx: &mut TaskContext<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut *self.output).poll_shutdown(cx)
+    }
+}
+
+fn fence_poll<T>(
+    fence: Option<&Scope>,
+    effect: impl FnOnce() -> Poll<std::io::Result<T>>,
+) -> Poll<std::io::Result<T>> {
+    let Some(scope) = fence else { return effect() };
+    scope
+        .gate
+        .with_live_selection(scope.ticket, &scope.reference, effect)
+        .unwrap_or_else(|_| {
+            Poll::Ready(Err(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                SHIFTED,
+            )))
+        })
+}
+
+struct Scope {
+    gate: NativeCatalogAdmission,
+    ticket: IssueTicket,
+    reference: SelectionScopeRef,
+    resolved: ResolvedSelection,
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        let _ = self.gate.revoke_selection(&[self.reference.grant_nonce]);
+    }
+}
+
+async fn observe(
+    state: &State,
+    project: QueryProjectId,
+    selection: &WindowScopeSelection,
+) -> Result<Arc<Scope>, Rejected> {
+    if selection.project_ids.as_slice() != [project] {
+        return Err(SHIFTED);
+    }
+    let gate = state.catalog_gate.clone().ok_or(SHIFTED)?;
+    let ticket = gate
+        .begin_issue(selection.namespace, selection.expected_catalog_revision)
+        .map_err(|_| SHIFTED)?;
+    let control = state.control_root.clone();
+    let window = selection.clone();
+    let nonce = new_instance_id().map_err(|_| NO_HELPER)?;
+    let instance = state.instance;
+    let (reference, resolved) = tokio::task::spawn_blocking(move || {
+        let (scope_identity, catalog_revision) = scope_grant::check(&control, &window, None, None)?;
+        let reference = SelectionScopeRef {
+            owner: SelectionOwnerKind::Admin,
+            scope_identity,
+            catalog_revision,
+            service_instance: instance,
+            grant_nonce: nonce,
+        };
+        let resolved =
+            airk_frontend::combined_frontend::observe_selection(&control, &reference, &window)
+                .map_err(|_| SHIFTED.to_owned())?;
+        Ok::<_, String>((reference, resolved))
+    })
+    .await
+    .map_err(|_| SHIFTED)?
+    .map_err(|_| SHIFTED)?;
+    gate.check_issue(ticket).map_err(|_| SHIFTED)?;
+    gate.register_selection(&reference).map_err(|_| SHIFTED)?;
+    Ok(Arc::new(Scope {
+        gate,
+        ticket,
+        reference,
+        resolved,
+    }))
+}
+
+fn origin_allowed(scope: &ResolvedSelection, origin: &QualifiedOrigin) -> bool {
+    scope.member(origin.index_id).is_some_and(|member| {
+        !origin.project_ids.is_empty()
+            && origin
+                .project_ids
+                .iter()
+                .all(|id| member.project_ids().contains(id))
+            && member.scope.iter().any(|atom| {
+                atom.matches_canonical(origin.source_root_id, &origin.source_relative_path)
+            })
+    })
+}
+
+async fn admitted_folder(
+    state: &State,
+    scope: &ResolvedSelection,
+    folder: &str,
+) -> Result<String, Rejected> {
+    let listing = open_reads::listing(state, true).await?;
+    if listing.revision != Some(scope.selection.catalog_revision) {
+        return Err(SHIFTED);
+    }
+    let scope = scope.clone();
+    let folder = PathBuf::from(folder);
+    tokio::task::spawn_blocking(move || {
+        if !folder.is_absolute() {
+            return Err(SHIFTED);
+        }
+        let folder = folder.canonicalize().map_err(|_| SHIFTED)?;
+        if !folder.is_dir() {
+            return Err(SHIFTED);
+        }
+        let admitted = listing
+            .sources
+            .iter()
+            .filter(|source| source.enabled)
+            .any(|source| {
+                scope.member(source.index_id).is_some_and(|member| {
+                    member.scope.iter().any(|atom| {
+                        if atom.kind != PathScope::Subtree || atom.source_root_id != source.id {
+                            return false;
+                        }
+                        let Ok(root) = Path::new(&source.canonical_path).canonicalize() else {
+                            return false;
+                        };
+                        root.join(&atom.path).canonicalize().is_ok_and(|allowed| {
+                            allowed.starts_with(&root) && folder.starts_with(&allowed)
+                        })
+                    })
+                })
+            });
+        if !admitted {
+            return Err(SHIFTED);
+        }
+        folder.to_str().map(str::to_owned).ok_or(SHIFTED)
+    })
+    .await
+    .map_err(|_| SHIFTED)?
+}
+
+impl Helper {
+    async fn request(
+        &self,
+        request: WorkbenchOwnerRequest,
+        fence: Option<Arc<Scope>>,
+    ) -> Result<WorkbenchOwnerOutcome, Rejected> {
+        let (reply, response) = oneshot::channel();
+        self.requests
+            .try_send(Command {
+                request,
+                fence,
+                reply,
+            })
+            .map_err(|_| NO_HELPER)?;
+        tokio::select! {
+            _ = self.closed.cancelled() => Err(NO_HELPER),
+            outcome = response => outcome.map_err(|_| NO_HELPER),
+        }
+    }
+
+    async fn call(
+        &self,
+        state: &State,
+        project: QueryProjectId,
+        call: BrowserWorkbenchCall,
+    ) -> Result<Value, Rejected> {
+        match call {
+            BrowserWorkbenchCall::Capabilities => {
+                let WorkbenchOwnerOutcome::Capabilities { clients } = self
+                    .request(WorkbenchOwnerRequest::Capabilities {}, None)
+                    .await?
+                else {
+                    return Err(NO_HELPER);
+                };
+                Ok(
+                    json!({"status":"capabilities","owner_generation":self.generation,"clients":clients}),
+                )
+            }
+            BrowserWorkbenchCall::Scope(_) => Err(SHIFTED),
+            BrowserWorkbenchCall::Prepare(input) => self.prepare(state, project, *input).await,
+            BrowserWorkbenchCall::Confirm(input) => self.confirm(state, project, input).await,
+            BrowserWorkbenchCall::Read(input) => self.address(input, false).await,
+            BrowserWorkbenchCall::Stop(input) => self.address(input, true).await,
+        }
+    }
+
+    async fn prepare(
+        &self,
+        state: &State,
+        project: QueryProjectId,
+        input: BrowserPrepareTurn,
+    ) -> Result<Value, Rejected> {
+        let mut conversations = self.conversations.lock().await;
+        if !conversations.previews.contains_key(&input.conversation_id)
+            && conversations.previews.len() >= MAX_CONVERSATIONS
+        {
+            return Err("workbench_admission_capacity");
+        }
+        let scope = observe(state, project, &input.selection).await?;
+        if input.draft.read_scope_id != scope.reference.scope_identity
+            || input
+                .draft
+                .evidence
+                .iter()
+                .filter(|row| !row.removed)
+                .any(|row| !origin_allowed(&scope.resolved, &row.origin))
+        {
+            return Err(SHIFTED);
+        }
+        let working_directory =
+            admitted_folder(state, &scope.resolved, &input.working_directory).await?;
+        let observation = scope.resolved.observation().map_err(|_| SHIFTED)?;
+        let conversation_id = input.conversation_id;
+        conversations.previews.remove(&conversation_id);
+        let sent = self
+            .request(
+                WorkbenchOwnerRequest::PrepareTurn(Box::new(WorkbenchPrepareTurn {
+                    conversation_id,
+                    draft: input.draft,
+                    viewed_revision: input.viewed_revision,
+                    captured_scope: observation.clone(),
+                    adapter_id: input.adapter_id,
+                    working_directory,
+                    history: input.history,
+                    turn_kind: input.turn_kind,
+                    edit_mode: input.edit_mode,
+                })),
+                Some(scope.clone()),
+            )
+            .await?;
+        scope
+            .gate
+            .with_live_selection(scope.ticket, &scope.reference, || ())
+            .map_err(|_| SHIFTED)?;
+        let WorkbenchOwnerOutcome::TurnPrepared {
+            result, binding, ..
+        } = sent
+        else {
+            return Err(refused(&sent));
+        };
+        let click_id = if let TurnOutcome::Ready { request, .. } = &result.outcome {
+            let click = new_instance_id().map_err(|_| NO_HELPER)?;
+            conversations.previews.insert(
+                conversation_id,
+                Pending {
+                    click,
+                    selection: input.selection,
+                    scope: observation,
+                    packet: (**request).clone(),
+                    binding: (*binding).clone(),
+                },
+            );
+            Some(click)
+        } else {
+            None
+        };
+        let outcome = match result.outcome {
+            TurnOutcome::Ready { receipt, .. } => BrowserPreviewOutcome::Ready { receipt },
+            TurnOutcome::Blocked {
+                reason,
+                pin_ids,
+                required_bytes,
+                attachment_budget_bytes,
+                omissions,
+            } => BrowserPreviewOutcome::Blocked {
+                reason,
+                pin_ids,
+                required_bytes,
+                attachment_budget_bytes,
+                omissions,
+            },
+        };
+        let binding = BrowserPreviewBinding {
+            adapter_id: binding.adapter_id,
+            adapter_version: binding.adapter_version,
+            destination: binding.destination,
+            working_directory: binding.working_directory,
+            intended_write_folder: binding.intended_write_folder,
+            turn_kind: binding.turn_kind,
+            effective_edit_mode: binding.effective_edit_mode,
+        };
+        serde_json::to_value(BrowserPreview {
+            owner_generation: self.generation,
+            click_id,
+            binding,
+            outcome,
+        })
+        .map_err(|_| NO_HELPER)
+    }
+
+    async fn confirm(
+        &self,
+        state: &State,
+        project: QueryProjectId,
+        input: BrowserConfirmTurn,
+    ) -> Result<Value, Rejected> {
+        let key = (input.conversation_id, input.click_id);
+        let mut conversations = self.conversations.lock().await;
+        if conversations.spent.contains(&key) {
+            let status = self
+                .turn_outcome(input.conversation_id, input.click_id, false)
+                .await;
+            return Ok(status.map_or_else(
+                |_| json!({"status":"unknown"}),
+                |outcome| confirmation(&outcome),
+            ));
+        }
+        let Some(preview) = conversations.previews.get(&input.conversation_id) else {
+            return Err(SHIFTED);
+        };
+        if preview.click != input.click_id {
+            return Err(SHIFTED);
+        }
+        if conversations.spent.len() >= MAX_CONVERSATIONS {
+            return Err("workbench_admission_capacity");
+        }
+        let preview = conversations
+            .previews
+            .remove(&input.conversation_id)
+            .ok_or(SHIFTED)?;
+        let observed = async {
+            let scope = observe(state, project, &preview.selection).await?;
+            let current = scope.resolved.observation().map_err(|_| SHIFTED)?;
+            if current != preview.scope
+                || admitted_folder(state, &scope.resolved, &preview.binding.working_directory)
+                    .await?
+                    != preview.binding.working_directory
+            {
+                return Err(SHIFTED);
+            }
+            Ok((scope, current))
+        }
+        .await;
+        let Ok((scope, current)) = observed else {
+            let _ = self
+                .request(
+                    WorkbenchOwnerRequest::WorkbenchAdmissionClaim(Box::new(
+                        WorkbenchAdmissionControl::ScopeChanged {
+                            owner_generation: self.generation,
+                            conversation_id: input.conversation_id,
+                        },
+                    )),
+                    None,
+                )
+                .await;
+            return Err(SHIFTED);
+        };
+        conversations.spent.insert(key);
+        let held = self
+            .request(
+                WorkbenchOwnerRequest::WorkbenchAdmissionClaim(Box::new(
+                    WorkbenchAdmissionControl::Prepared {
+                        conversation_id: input.conversation_id,
+                        click_id: input.click_id,
+                        packet_id: preview.packet.packet_id(),
+                        current_scope: Box::new(current),
+                    },
+                )),
+                Some(scope.clone()),
+            )
+            .await?;
+        if !matches!(held, WorkbenchOwnerOutcome::WorkbenchAdmissionHeld {}) {
+            return Err(refused(&held));
+        }
+        let response = self
+            .request(
+                WorkbenchOwnerRequest::Send(Box::new(WorkbenchSendTurn {
+                    conversation_id: input.conversation_id,
+                    click_id: input.click_id,
+                    packet: serde_json::value::to_raw_value(&preview.packet)
+                        .map_err(|_| SHIFTED)?,
+                    adapter_id: preview.binding.adapter_id,
+                    history: preview.binding.history,
+                    turn_kind: preview.binding.turn_kind,
+                    edit_mode: preview.binding.effective_edit_mode,
+                    allow_subagents: false,
+                })),
+                Some(scope),
+            )
+            .await;
+        Ok(response.map_or_else(
+            |_| json!({"status":"unknown"}),
+            |outcome| confirmation(&outcome),
+        ))
+    }
+
+    async fn address(&self, input: BrowserTurnAddress, stop: bool) -> Result<Value, Rejected> {
+        if input.owner_generation != self.generation
+            || !self
+                .conversations
+                .lock()
+                .await
+                .spent
+                .contains(&(input.conversation_id, input.click_id))
+        {
+            return Err("workbench_turn_not_found");
+        }
+        let response = self
+            .turn_outcome(input.conversation_id, input.click_id, stop)
+            .await?;
+        match response {
+            WorkbenchOwnerOutcome::Turn { .. } | WorkbenchOwnerOutcome::TurnRead { .. } => {
+                serde_json::to_value(response).map_err(|_| NO_HELPER)
+            }
+            other => Err(refused(&other)),
+        }
+    }
+
+    async fn turn_outcome(
+        &self,
+        conversation_id: Incarnation,
+        click_id: Incarnation,
+        stop: bool,
+    ) -> Result<WorkbenchOwnerOutcome, Rejected> {
+        let frame = if stop {
+            WorkbenchOwnerRequest::Stop {
+                conversation_id,
+                click_id,
+                child_id: None,
+            }
+        } else {
+            WorkbenchOwnerRequest::Read {
+                conversation_id,
+                click_id,
+                cursor: None,
+            }
+        };
+        self.request(frame, None).await
+    }
+}
+
+fn refused(outcome: &WorkbenchOwnerOutcome) -> Rejected {
+    match outcome {
+        WorkbenchOwnerOutcome::Refused { code, .. } => match code.as_str() {
+            "workbench_packet_binding_mismatch" => SHIFTED,
+            "workbench_route_unavailable" => "workbench_route_unavailable",
+            "workbench_admission_capacity" => "workbench_admission_capacity",
+            "workbench_active_turn_conflict" => "workbench_active_turn_conflict",
+            "workbench_turn_not_found" => "workbench_turn_not_found",
+            _ => NO_HELPER,
+        },
+        _ => NO_HELPER,
+    }
+}
+
+fn confirmation(outcome: &WorkbenchOwnerOutcome) -> Value {
+    let projection = match outcome {
+        WorkbenchOwnerOutcome::Turn { turn } | WorkbenchOwnerOutcome::TurnRead { turn, .. } => {
+            BrowserTurnConfirmation::Turn {
+                phase: turn.phase,
+                stop_status: turn.stop_status,
+            }
+        }
+        WorkbenchOwnerOutcome::Refused { .. } => BrowserTurnConfirmation::Refused {
+            code: refused(outcome),
+        },
+        _ => BrowserTurnConfirmation::Unknown,
+    };
+    serde_json::to_value(projection).unwrap_or_else(|_| json!({"status":"unknown"}))
+}

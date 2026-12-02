@@ -1211,16 +1211,26 @@ fn fixture_preview_binding(
 
 #[test]
 fn preview_claim_and_send_keeps_the_exact_cli_attachment() {
+    assert_preview_and_send(OwnerKind::VscodePanel, "vscode_panel", "window");
+}
+
+#[test]
+fn browser_helper_preview_and_send_keeps_the_exact_cli_attachment() {
+    assert_preview_and_send(OwnerKind::BrowserPage, "browser_page", "admin");
+}
+
+fn assert_preview_and_send(kind: OwnerKind, wire_kind: &str, selection_owner: &str) {
     use crate::contract::workbench_owner::WorkbenchOwnerReply;
 
     let root = tempfile::tempdir().unwrap();
-    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    let mut host = Host::new(kind, &pending_packet_owner).unwrap();
     host.preview_adapter = PreviewAdapter {
         binding: fixture_preview_binding,
         launch: |binding| Ok(prepare(Path::new(&binding.working_directory), "preview-echo").launch),
     };
-    hello(&mut host, "vscode_panel");
-    let draft = composed_draft(root.path());
+    hello(&mut host, wire_kind);
+    let mut draft = composed_draft(root.path());
+    draft["prepare_turn"]["captured_scope"]["selection"]["owner"] = json!(selection_owner);
     let scope = &draft["prepare_turn"]["captured_scope"];
     let preview = request(&mut host, 9, draft.clone()).unwrap();
     assert_eq!(preview["status"], "turn_prepared");

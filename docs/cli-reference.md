@@ -6429,7 +6429,7 @@ Workbench evidence, indexing, records and terminal chat
 Usage: airkctl workbench [OPTIONS] <COMMAND>
 
 Commands:
-  open       Serve the private, framed channel for one authenticated Workbench view
+  open       Open the Workbench browser, or serve an authenticated editor owner channel
   clients    List adapter destinations and available edit modes without starting a client
   agent      Control children under the live coordinating agent
   search     Search indexed passages with the native selection read
@@ -7597,7 +7597,7 @@ Options:
 ## airkctl workbench open
 
 ```text
-Serve the private, framed channel for one authenticated Workbench view
+Open the Workbench browser, or serve an authenticated editor owner channel
 
 Usage: airkctl workbench open [OPTIONS]
 
@@ -7610,6 +7610,9 @@ Options:
 
           [default: text]
           [possible values: json, text]
+
+      --project <PROJECT>
+          Select the catalog project explicitly when opening the browser
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory

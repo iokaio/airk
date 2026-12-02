@@ -28,8 +28,9 @@ impl Claims {
         claim: WorkbenchAdmissionClaim,
         owner: Incarnation,
         expires_at_ms: u64,
-        expires_owner: Instant,
+        expires_owner: Option<Instant>,
         now: Instant,
+        selection_owner: SelectionOwnerKind,
     ) -> Result<(), Refusal> {
         if claim.owner_generation != owner {
             return Err("workbench_owner_unverified");
@@ -39,7 +40,8 @@ impl Claims {
             .checked_sub(native_claim_clock_ms())
             .filter(|ttl| (1..=MAX_CLAIM_TTL_MS).contains(ttl))
             .ok_or(BINDING_MISMATCH)?;
-        let expires = (now + Duration::from_millis(remaining)).min(expires_owner);
+        let expires = now + Duration::from_millis(remaining);
+        let expires = expires_owner.map_or(expires, |owner| owner.min(expires));
         if now >= expires
             || self.seen_claims.contains(&claim.claim_id)
             || self.seen_clicks.contains(&key)
@@ -49,7 +51,7 @@ impl Claims {
         if self.seen_claims.len() >= MAX_CLAIMS {
             return Err("workbench_admission_capacity");
         }
-        validate(&claim)?;
+        validate(&claim, selection_owner)?;
         self.seen_claims.insert(claim.claim_id);
         self.seen_clicks.insert(key);
         self.pending.insert(key, (expires, claim));
@@ -75,13 +77,16 @@ impl Claims {
     }
 }
 
-fn validate(claim: &WorkbenchAdmissionClaim) -> Result<(), Refusal> {
+fn validate(
+    claim: &WorkbenchAdmissionClaim,
+    selection_owner: SelectionOwnerKind,
+) -> Result<(), Refusal> {
     let valid_ids = [claim.claim_id, claim.conversation_id, claim.click_id]
         .iter()
         .all(|id| id.as_bytes() != &[0; 16]);
     if !valid_ids
         || claim.captured_scope != claim.current_scope
-        || claim.current_scope.selection.owner != SelectionOwnerKind::Window
+        || claim.current_scope.selection.owner != selection_owner
         || claim.packet.read_scope_id() != claim.current_scope.selection.scope_identity
     {
         return Err(BINDING_MISMATCH);

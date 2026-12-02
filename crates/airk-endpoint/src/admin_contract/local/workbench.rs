@@ -1,0 +1,121 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Scoped browser requests. Native scope, claims and Send packets are private.
+use crate::admin_contract::AdminCode;
+use airk_core::{
+    identity::Incarnation,
+    service::WindowScopeSelection,
+    service_events::workbench_lifecycle::{WorkbenchStopStatus, WorkbenchTurnPhase},
+    workbench_admission::{EditMode, History, TurnKind},
+    workbench_packet::{BlockReason, Omission, PacketReceipt, TurnDraft},
+};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+
+#[derive(Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserPrepareTurn {
+    pub selection: WindowScopeSelection,
+    pub conversation_id: Incarnation,
+    pub draft: TurnDraft,
+    pub viewed_revision: Incarnation,
+    pub adapter_id: String,
+    pub working_directory: String,
+    pub history: History,
+    pub turn_kind: TurnKind,
+    pub edit_mode: EditMode,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserConfirmTurn {
+    pub conversation_id: Incarnation,
+    pub click_id: Incarnation,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct BrowserTurnAddress {
+    pub owner_generation: Incarnation,
+    pub conversation_id: Incarnation,
+    pub click_id: Incarnation,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct BrowserPreview {
+    pub owner_generation: Incarnation,
+    pub click_id: Option<Incarnation>,
+    pub binding: BrowserPreviewBinding,
+    pub outcome: BrowserPreviewOutcome,
+}
+
+#[derive(Serialize, JsonSchema)]
+pub struct BrowserPreviewBinding {
+    pub adapter_id: String,
+    pub adapter_version: String,
+    pub destination: String,
+    pub working_directory: String,
+    pub intended_write_folder: Option<String>,
+    pub turn_kind: TurnKind,
+    pub effective_edit_mode: EditMode,
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum BrowserPreviewOutcome {
+    Ready {
+        receipt: PacketReceipt,
+    },
+    Blocked {
+        reason: BlockReason,
+        pin_ids: Vec<Incarnation>,
+        required_bytes: Option<u32>,
+        attachment_budget_bytes: Option<u32>,
+        omissions: Vec<Omission>,
+    },
+}
+
+#[derive(Serialize, JsonSchema)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum BrowserTurnConfirmation {
+    Turn {
+        phase: WorkbenchTurnPhase,
+        stop_status: WorkbenchStopStatus,
+    },
+    Refused {
+        code: &'static str,
+    },
+    Unknown,
+}
+
+pub enum BrowserWorkbenchCall {
+    Capabilities,
+    Scope(WindowScopeSelection),
+    Prepare(Box<BrowserPrepareTurn>),
+    Confirm(BrowserConfirmTurn),
+    Read(BrowserTurnAddress),
+    Stop(BrowserTurnAddress),
+}
+
+#[cfg(test)]
+mod tests;
+
+pub fn decode(operation: &str, body: &[u8]) -> Result<BrowserWorkbenchCall, AdminCode> {
+    if body.iter().find(|byte| !byte.is_ascii_whitespace()) != Some(&b'{') {
+        return Err(AdminCode::AdminMalformedRequest);
+    }
+    fn closed<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, AdminCode> {
+        serde_json::from_slice(body).map_err(|_| AdminCode::AdminMalformedRequest)
+    }
+    match operation {
+        "workbench.capabilities" if closed::<serde_json::Value>(body)? == serde_json::json!({}) => {
+            Ok(BrowserWorkbenchCall::Capabilities)
+        }
+        "workbench.capabilities" => Err(AdminCode::AdminMalformedRequest),
+        "workbench.scope" => closed(body).map(BrowserWorkbenchCall::Scope),
+        "workbench.prepare_turn" => closed(body).map(BrowserWorkbenchCall::Prepare),
+        "workbench.admission.claim" => closed(body).map(BrowserWorkbenchCall::Confirm),
+        "workbench.turn.read" => closed(body).map(BrowserWorkbenchCall::Read),
+        "workbench.turn.stop" => closed(body).map(BrowserWorkbenchCall::Stop),
+        _ => Err(AdminCode::AdminOperationUnknown),
+    }
+}

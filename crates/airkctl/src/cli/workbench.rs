@@ -30,7 +30,7 @@ mod tests;
 
 pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchCommand) -> u8 {
     match action {
-        WorkbenchCommand::Open => crate::workbench::open(),
+        WorkbenchCommand::Open { project } => open(cx, selection, project),
         WorkbenchCommand::Clients => crate::workbench::clients(cx.io.stdout),
         WorkbenchCommand::Agent { action } => crate::workbench::agent(action, cx.io.stdout),
         WorkbenchCommand::Search { query, input } => {
@@ -137,6 +137,38 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
             chat::owner_unavailable(cx)
         }
     }
+}
+
+#[cfg(windows)]
+fn open(
+    cx: &mut Context,
+    selection: Selection,
+    project: Option<airk_core::index_catalog::QueryProjectId>,
+) -> u8 {
+    use std::io::IsTerminal;
+    if project.is_none() && !(std::io::stdin().is_terminal() && std::io::stdout().is_terminal()) {
+        return crate::workbench::open();
+    }
+    let control = match selection.control {
+        Some(control) => control,
+        None => match super::installed(cx) {
+            Ok(verified) => std::path::PathBuf::from(&verified.record.locations.state),
+            Err(code) => return code,
+        },
+    };
+    match crate::workbench::open_browser(&control, project, super::VERSION) {
+        Ok(()) => 0,
+        Err(_) => unavailable(
+            cx,
+            "workbench_helper_unavailable",
+            "Could not register a local Workbench helper. Open from a catalog project or name it with --project.",
+        ),
+    }
+}
+
+#[cfg(not(windows))]
+fn open(_: &mut Context, _: Selection, _: Option<airk_core::index_catalog::QueryProjectId>) -> u8 {
+    crate::workbench::open()
 }
 
 fn native_read(

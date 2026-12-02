@@ -360,6 +360,279 @@
         }
       ]
     },
+    "BlockReason": {
+      "enum": [
+        "stale_preview",
+        "invalid_draft",
+        "oversized_pins",
+        "request_too_large"
+      ],
+      "type": "string"
+    },
+    "BrowserConfirmTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "click_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "conversation_id": {
+          "$ref": "#/$defs/Incarnation"
+        }
+      },
+      "required": [
+        "conversation_id",
+        "click_id"
+      ],
+      "type": "object"
+    },
+    "BrowserPrepareTurn": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter_id": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "draft": {
+          "$ref": "#/$defs/TurnDraft"
+        },
+        "edit_mode": {
+          "$ref": "#/$defs/EditMode"
+        },
+        "history": {
+          "$ref": "#/$defs/History"
+        },
+        "selection": {
+          "$ref": "#/$defs/WindowScopeSelection"
+        },
+        "turn_kind": {
+          "$ref": "#/$defs/TurnKind"
+        },
+        "viewed_revision": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "working_directory": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "selection",
+        "conversation_id",
+        "draft",
+        "viewed_revision",
+        "adapter_id",
+        "working_directory",
+        "history",
+        "turn_kind",
+        "edit_mode"
+      ],
+      "type": "object"
+    },
+    "BrowserPreview": {
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/BrowserPreviewBinding"
+        },
+        "click_id": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Incarnation"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "outcome": {
+          "$ref": "#/$defs/BrowserPreviewOutcome"
+        },
+        "owner_generation": {
+          "$ref": "#/$defs/Incarnation"
+        }
+      },
+      "required": [
+        "owner_generation",
+        "binding",
+        "outcome"
+      ],
+      "type": "object"
+    },
+    "BrowserPreviewBinding": {
+      "properties": {
+        "adapter_id": {
+          "type": "string"
+        },
+        "adapter_version": {
+          "type": "string"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "effective_edit_mode": {
+          "$ref": "#/$defs/EditMode"
+        },
+        "intended_write_folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turn_kind": {
+          "$ref": "#/$defs/TurnKind"
+        },
+        "working_directory": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "adapter_id",
+        "adapter_version",
+        "destination",
+        "working_directory",
+        "turn_kind",
+        "effective_edit_mode"
+      ],
+      "type": "object"
+    },
+    "BrowserPreviewOutcome": {
+      "oneOf": [
+        {
+          "properties": {
+            "receipt": {
+              "$ref": "#/$defs/PacketReceipt"
+            },
+            "status": {
+              "const": "ready",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "receipt"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "attachment_budget_bytes": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "omissions": {
+              "items": {
+                "$ref": "#/$defs/Omission"
+              },
+              "type": "array"
+            },
+            "pin_ids": {
+              "items": {
+                "$ref": "#/$defs/Incarnation"
+              },
+              "type": "array"
+            },
+            "reason": {
+              "$ref": "#/$defs/BlockReason"
+            },
+            "required_bytes": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": [
+                "integer",
+                "null"
+              ]
+            },
+            "status": {
+              "const": "blocked",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "reason",
+            "pin_ids",
+            "omissions"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "BrowserTurnAddress": {
+      "additionalProperties": false,
+      "properties": {
+        "click_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "conversation_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "owner_generation": {
+          "$ref": "#/$defs/Incarnation"
+        }
+      },
+      "required": [
+        "owner_generation",
+        "conversation_id",
+        "click_id"
+      ],
+      "type": "object"
+    },
+    "BrowserTurnConfirmation": {
+      "oneOf": [
+        {
+          "properties": {
+            "phase": {
+              "$ref": "#/$defs/WorkbenchTurnPhase"
+            },
+            "status": {
+              "const": "turn",
+              "type": "string"
+            },
+            "stop_status": {
+              "$ref": "#/$defs/WorkbenchStopStatus"
+            }
+          },
+          "required": [
+            "status",
+            "phase",
+            "stop_status"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "code": {
+              "type": "string"
+            },
+            "status": {
+              "const": "refused",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "code"
+          ],
+          "type": "object"
+        },
+        {
+          "properties": {
+            "status": {
+              "const": "unknown",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status"
+          ],
+          "type": "object"
+        }
+      ]
+    },
     "Confirmation": {
       "description": "How a destructive row's typed text is checked (U98). The service reads\nthe target's current display name; the browser's text must equal it.",
       "oneOf": [
@@ -397,6 +670,14 @@
         "P7",
         "P8",
         "P9"
+      ],
+      "type": "string"
+    },
+    "EditMode": {
+      "enum": [
+        "automatic",
+        "ask_before_editing",
+        "read_only"
       ],
       "type": "string"
     },
@@ -493,6 +774,120 @@
       },
       "type": "object"
     },
+    "EvidenceDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "edit": {
+          "$ref": "#/$defs/EvidenceEdit"
+        },
+        "id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "lines": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ExcerptLines"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "origin": {
+          "$ref": "#/$defs/QualifiedOrigin"
+        },
+        "original_text": {
+          "type": "string"
+        },
+        "pinned": {
+          "type": "boolean"
+        },
+        "removed": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "id",
+        "origin",
+        "lines",
+        "original_text",
+        "edit",
+        "removed",
+        "pinned"
+      ],
+      "type": "object"
+    },
+    "EvidenceEdit": {
+      "oneOf": [
+        {
+          "enum": [
+            "original"
+          ],
+          "type": "string"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "trim": {
+              "additionalProperties": false,
+              "properties": {
+                "end": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "start": {
+                  "format": "uint",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "start",
+                "end"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "trim"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "replace": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "replace"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "ExcerptLines": {
+      "additionalProperties": false,
+      "properties": {
+        "first": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "last": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "first",
+        "last"
+      ],
+      "type": "object"
+    },
     "ExchangeRequest": {
       "additionalProperties": false,
       "description": "`POST /admin/api/v1/session` body. `Debug` redacts the code.",
@@ -582,6 +977,86 @@
         }
       ]
     },
+    "History": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "fresh",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "resume",
+              "type": "string"
+            },
+            "vendor_session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "vendor_session_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HistoryChoice": {
+      "enum": [
+        "keep",
+        "exclude"
+      ],
+      "type": "string"
+    },
+    "HistoryDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "choice": {
+          "$ref": "#/$defs/HistoryChoice"
+        },
+        "entry": {
+          "$ref": "#/$defs/HistoryEntry"
+        }
+      },
+      "required": [
+        "entry",
+        "choice"
+      ],
+      "type": "object"
+    },
+    "HistoryEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/HistoryRole"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "type": "object"
+    },
+    "HistoryRole": {
+      "enum": [
+        "user",
+        "assistant"
+      ],
+      "type": "string"
+    },
     "Idempotency": {
       "enum": [
         "read",
@@ -589,6 +1064,14 @@
         "operation_digest",
         "natural"
       ],
+      "type": "string"
+    },
+    "Incarnation": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "IndexId": {
+      "pattern": "^idx_[0-9a-f]{32}$",
       "type": "string"
     },
     "KeyMode": {
@@ -668,6 +1151,41 @@
       ],
       "type": "object"
     },
+    "Omission": {
+      "additionalProperties": false,
+      "properties": {
+        "item_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "reason": {
+          "$ref": "#/$defs/OmissionReason"
+        },
+        "secret_rule": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SecretRule"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "item_id",
+        "reason",
+        "secret_rule"
+      ],
+      "type": "object"
+    },
+    "OmissionReason": {
+      "enum": [
+        "user_removed",
+        "secret_redaction",
+        "budget"
+      ],
+      "type": "string"
+    },
     "OperationRow": {
       "additionalProperties": false,
       "properties": {
@@ -740,6 +1258,60 @@
       ],
       "type": "object"
     },
+    "PacketReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "attachment_budget_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attachment_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "context_enabled": {
+          "type": "boolean"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "draft_revision": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "included_item_ids": {
+          "items": {
+            "$ref": "#/$defs/Incarnation"
+          },
+          "type": "array"
+        },
+        "omissions": {
+          "items": {
+            "$ref": "#/$defs/Omission"
+          },
+          "type": "array"
+        },
+        "packet_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "packet_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "packet_id",
+        "draft_revision",
+        "destination",
+        "packet_sha256",
+        "attachment_bytes",
+        "attachment_budget_bytes",
+        "context_enabled",
+        "included_item_ids",
+        "omissions"
+      ],
+      "type": "object"
+    },
     "Plane": {
       "description": "Operation table (§4.3). Rows are compared with the reviewed\n`fixtures/split/i3/admin_operations.json`.",
       "oneOf": [
@@ -781,6 +1353,37 @@
       },
       "required": [
         "member"
+      ],
+      "type": "object"
+    },
+    "QualifiedOrigin": {
+      "additionalProperties": false,
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "project_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "publication": {
+          "$ref": "#/$defs/RevisionEnvelope"
+        },
+        "source_relative_path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index_id",
+        "source_root_id",
+        "project_ids",
+        "source_relative_path",
+        "publication"
       ],
       "type": "object"
     },
@@ -1007,6 +1610,49 @@
         "method"
       ],
       "type": "object"
+    },
+    "RevisionEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "collection": {
+          "type": "string"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incarnation": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "revision": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "token": {
+          "$ref": "#/$defs/RevisionToken"
+        }
+      },
+      "required": [
+        "collection",
+        "incarnation",
+        "generation",
+        "revision",
+        "token"
+      ],
+      "type": "object"
+    },
+    "RevisionToken": {
+      "pattern": "^airk-r1:[0-9a-f]{32}:(0|[1-9][0-9]{0,19}):[0-9a-f]{64}$",
+      "type": "string"
+    },
+    "SecretRule": {
+      "enum": [
+        "sensitive_path",
+        "private_key_marker",
+        "credential_key",
+        "credential_prefix"
+      ],
+      "type": "string"
     },
     "SetGpuAllowed": {
       "additionalProperties": false,
@@ -1256,6 +1902,10 @@
       ],
       "type": "object"
     },
+    "Sha256Digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
     "SharedBudgets": {
       "additionalProperties": false,
       "description": "One total budget, allocated without multiplying allowances by member count.\nZero allocations are explicit unqueried members, never successful zero hits.",
@@ -1427,6 +2077,124 @@
         "admin"
       ],
       "type": "string"
+    },
+    "TurnDraft": {
+      "additionalProperties": false,
+      "properties": {
+        "attachment_budget_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "context_enabled": {
+          "type": "boolean"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "evidence": {
+          "items": {
+            "$ref": "#/$defs/EvidenceDraft"
+          },
+          "type": "array"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/HistoryDraft"
+          },
+          "type": "array"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "read_scope_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "revision": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VisibleSkill"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "revision",
+        "read_scope_id",
+        "destination",
+        "prompt",
+        "history",
+        "skill",
+        "context_enabled",
+        "attachment_budget_bytes",
+        "evidence"
+      ],
+      "type": "object"
+    },
+    "TurnKind": {
+      "enum": [
+        "work",
+        "read_only"
+      ],
+      "type": "string"
+    },
+    "VisibleSkill": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
+    "WindowScopeSelection": {
+      "additionalProperties": false,
+      "description": "What a W4 grant selects: existing indexes of the current catalog\n(in memory, per U77; no catalog grant id).",
+      "properties": {
+        "expected_catalog_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "index_ids": {
+          "items": {
+            "$ref": "#/$defs/IndexId"
+          },
+          "type": "array"
+        },
+        "namespace": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "project_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "namespace",
+        "expected_catalog_revision",
+        "index_ids",
+        "project_ids"
+      ],
+      "type": "object"
     },
     "WorkReadClass": {
       "enum": [
@@ -2459,6 +3227,11 @@
     "StreamLine",
     "EventStreamRequest",
     "RecordDetailsRequest",
+    "BrowserPrepareTurn",
+    "BrowserConfirmTurn",
+    "BrowserTurnAddress",
+    "BrowserPreview",
+    "BrowserTurnConfirmation",
     "AdminEventStreamRequest",
     "WorkbenchEventStreamRequest",
     "WorkbenchStreamLine",

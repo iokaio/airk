@@ -23,7 +23,7 @@ mod workbench;
 
 /// The embedded admin bundle's I4 digests `(inventory, bundle)` (split Phase 7).
 pub use assets::digests as embedded_asset_digests;
-pub use local::BrowserCatalog;
+pub use local::{BrowserCatalog, BrowserWorkbench};
 pub use native::{NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
 pub use peer::WorkbenchPeer;
@@ -166,6 +166,7 @@ pub struct AdminPlane {
     /// Without it a search under an A2 grant answers `not_yet_served`.
     selection_reader: Option<SelectionReader>,
     browser_catalog: Option<BrowserCatalog>,
+    browser_workbench: Option<BrowserWorkbench>,
     workbench_launcher: Option<WorkbenchLauncher>,
     delivery_guard_factory: Option<airk_mcp::read_attempt::ReadDeliveryGuardFactory>,
     read_parent: Option<airk_mcp::read_attempt::ReadAttemptContext>,
@@ -313,6 +314,7 @@ impl AdminPlane {
             selection: None,
             selection_reader: None,
             browser_catalog: None,
+            browser_workbench: None,
             workbench_launcher: None,
             delivery_guard_factory: None,
             read_parent: None,
@@ -343,6 +345,7 @@ impl AdminPlane {
             selection: self.selection.clone(),
             selection_reader: self.selection_reader.clone(),
             browser_catalog: self.browser_catalog.clone(),
+            browser_workbench: self.browser_workbench.clone(),
             workbench_launcher: self.workbench_launcher.clone(),
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(parent),

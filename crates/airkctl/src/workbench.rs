@@ -21,8 +21,12 @@ mod standalone_canary;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {
-    /// Serve the private, framed channel for one authenticated Workbench view.
-    Open,
+    /// Open the Workbench browser, or serve an authenticated editor owner channel.
+    Open {
+        /// Select the catalog project explicitly when opening the browser.
+        #[arg(long)]
+        project: Option<airk_core::index_catalog::QueryProjectId>,
+    },
     /// List adapter destinations and available edit modes without starting a client.
     Clients,
     /// Control children under the live coordinating agent.
@@ -386,7 +390,7 @@ impl Command {
     pub(crate) fn needs_native_owner(&self) -> bool {
         matches!(
             self,
-            Self::Open
+            Self::Open { .. }
                 | Self::Clients
                 | Self::Agent { .. }
                 | Self::Settings {
@@ -488,6 +492,9 @@ pub(crate) fn clients(output: &mut dyn Write) -> u8 {
         0
     }
 }
+
+#[cfg(windows)]
+pub(crate) use host::open_browser;
 
 #[cfg(windows)]
 pub(crate) fn open() -> u8 {

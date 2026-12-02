@@ -65,9 +65,10 @@ impl Previews {
         &mut self,
         input: WorkbenchPrepareTurn,
         binding: &WorkbenchAdmissionBinding,
+        selection_owner: SelectionOwnerKind,
     ) -> Result<TurnResult, Refusal> {
         if input.conversation_id.as_bytes() == &[0; 16]
-            || input.captured_scope.selection.owner != SelectionOwnerKind::Window
+            || input.captured_scope.selection.owner != selection_owner
             || input.draft.read_scope_id != input.captured_scope.selection.scope_identity
             || input.draft.destination != binding.destination
         {

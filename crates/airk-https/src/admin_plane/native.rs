@@ -347,6 +347,7 @@ impl AdminPlane {
             selection: self.selection.clone(),
             selection_reader,
             browser_catalog: None,
+            browser_workbench: None,
             workbench_launcher: None,
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(read_context.clone()),
