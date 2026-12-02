@@ -73,11 +73,9 @@ use admission::{admit_after_read, admit_legacy_after_read};
 use airk_core::agent_assist::{
     hook::{HookEvent, HookEventKind, HookReason, HookReply, Observation, SettingsStamp, ToolKind},
     locate::{self, IndexRoot},
-    map::{MAP_SCHEMA, MapFocus},
     session::{
-        Decision, PersistedSessions, Policy, PromptFinish, PromptUpdate, SessionKey,
-        SessionSummary, Sessions, TaskBoundary, TaskInstall, TaskKind, TaskPayload,
-        TutorialRequest,
+        PersistedSessions, Policy, PromptFinish, PromptUpdate, SessionKey, SessionSummary,
+        Sessions, TaskBoundary, TaskInstall, TaskKind, TaskPayload, TutorialRequest,
     },
     settings::{self, AssistSettings},
 };
@@ -1208,30 +1206,12 @@ async fn answer(
                 .await
                 .unwrap_or_else(|| HookReply::nothing(HookReason::Observed))
         }
-        // Session start and sub-agent start: the session map, once a record (decision A8).
-        HookEventKind::SessionStart { source } => {
-            if !s.fact_map {
-                HookReply::nothing(HookReason::Disabled)
-            } else {
-                use airk_core::agent_assist::hook::StartSource;
-                let again = (*source == StartSource::Compact && s.repeat_map_after_compact)
-                    || (*source == StartSource::Resume && s.repeat_map_on_resume);
-                map_at_start(&cx, &folder, MapFocus::Full, again).await?
-            }
-        }
-        HookEventKind::SubagentStart { agent_type } => {
-            if !s.fact_subagent_map {
-                HookReply::nothing(HookReason::Disabled)
-            } else {
-                let focus =
-                    MapFocus::for_agent_type_with(agent_type.as_deref(), &s.map_explore_words);
-                map_at_start(&cx, &folder, focus, false).await?
-            }
-        }
         HookEventKind::PreToolUse { tool, paths } => {
             let inside = inside_paths(paths, &event.cwd, &folder.index, &working_root);
             if s.prefetch {
-                prefetch(&cx, *tool, &folder.index, &inside);
+                if *tool == ToolKind::Edit {
+                    prefetch_covering(&cx, &folder.index, &inside);
+                }
                 if (*tool == ToolKind::Edit || (*tool == ToolKind::Read && s.covering_on_read))
                     && s.fact_covering
                     && let Some(target) = inside.first()
@@ -1483,43 +1463,25 @@ fn observed_relative(path: &str, cwd: &str, index: &str, working_root: &str) -> 
         .next()
 }
 
-/// The arguments of the read an after-tool event makes for `tool` on `relative`.
-fn after_tool_read(
-    cx: &Context<'_>,
-    tool: ToolKind,
-    relative: &str,
-) -> Option<(&'static str, Map<String, Value>)> {
+/// Build the canonical read used by the retained covering case.
+fn covering_read(cx: &Context<'_>, relative: &str) -> (&'static str, Map<String, Value>) {
     let mut arguments = Map::new();
-    let name = match tool {
-        ToolKind::Edit => {
-            arguments.insert("path".into(), json!(relative));
-            "airk_covering_tests"
-        }
-        ToolKind::Read | ToolKind::Search => {
-            arguments.insert("target".into(), json!(relative));
-            "airk_related_code"
-        }
-        ToolKind::Other => return None,
-    };
+    arguments.insert("path".into(), json!(relative));
     if let Some(profile) = &cx.profile {
         arguments.insert("assist_profile".into(), json!(profile));
     }
     arguments.insert("assist_hook".into(), json!(cx.model));
-    Some((name, arguments))
+    ("airk_covering_tests", arguments)
 }
 
-/// `hooks.prefetch`: start the after-tool read now, so the after-tool event collects it.
-fn prefetch(cx: &Context<'_>, tool: ToolKind, index: &str, inside: &[String]) {
+fn prefetch_covering(cx: &Context<'_>, index: &str, inside: &[String]) {
     let Some(relative) = inside.first() else {
         return;
     };
-    let Some((name, arguments)) = after_tool_read(cx, tool, relative) else {
-        return;
-    };
+    let (name, arguments) = covering_read(cx, relative);
     let id = prefetch_key(cx.key, name, &arguments);
     start_prefetch(cx, index, name, arguments, id);
 }
-
 fn start_prefetch(
     cx: &Context<'_>,
     index: &str,
@@ -1612,8 +1574,7 @@ async fn after_tool(
     let s = cx.s;
     match tool {
         ToolKind::Read | ToolKind::Search => {
-            // After a search or a read on tracing work, a few related locations (decision A13).
-            let (tracing, expired) = {
+            let expired = {
                 let mut hooks = cx
                     .state
                     .agent_hooks
@@ -1623,24 +1584,11 @@ async fn after_tool(
                 if tool == ToolKind::Read {
                     hooks.sessions.note_paths(&policy, cx.key, inside, &[]);
                 }
-                let record = hooks.sessions.get(cx.key);
-                (
-                    record
-                        .and_then(|record| record.working.as_ref())
-                        .is_some_and(|working| {
-                            working.read.len() >= settings::usize_of(s.related_tracing_reads)
-                                && working.edited.is_empty()
-                        }),
-                    record.is_some_and(|record| record.expired),
-                )
+                hooks
+                    .sessions
+                    .get(cx.key)
+                    .is_some_and(|record| record.expired)
             };
-            let wanted = match s.related_tools.as_str() {
-                "read" => tool == ToolKind::Read,
-                "search" => tool == ToolKind::Search,
-                _ => true,
-            };
-            // Coverage may help immediately on a source Read. Leave the tracing fallback
-            // the remaining wall-clock allowance when there is no representative to return.
             let deadline = tokio::time::Instant::now()
                 + std::time::Duration::from_millis(if cx.model {
                     s.deadline_after_tool_model_ms
@@ -2395,19 +2343,11 @@ async fn after_tool(
                     return Ok(reply);
                 }
             }
-            if !s.fact_related || !wanted {
-                return Ok(HookReply::nothing(HookReason::Disabled));
-            }
-            if !tracing || inside.is_empty() || (expired && s.expired_stricter) {
-                return Ok(HookReply::nothing(if tool == ToolKind::Read {
-                    HookReason::Observed
-                } else {
-                    HookReason::NothingToAdd
-                }));
-            }
-            tokio::time::timeout_at(deadline, Box::pin(related_after_read(cx, folder, inside)))
-                .await
-                .unwrap_or_else(|_| Ok(HookReply::nothing(HookReason::Late)))
+            Ok(HookReply::nothing(if tool == ToolKind::Read {
+                HookReason::Observed
+            } else {
+                HookReason::NothingToAdd
+            }))
         }
         ToolKind::Other => Ok(HookReply::nothing(HookReason::NothingToAdd)),
         ToolKind::Edit => {
@@ -2423,291 +2363,6 @@ async fn after_tool(
             }
             covering_after_tool(cx, folder, inside, None).await
         }
-    }
-}
-
-/// Whether `text` fits what may still be added before the next prompt (`hooks.addition.maxBytesPerPrompt`).
-fn fits_prompt_bytes(cx: &Context<'_>, text: &str) -> bool {
-    cx.state.agent_hooks.lock().ok().is_some_and(|hooks| {
-        hooks.sessions.get(cx.key).is_none_or(|record| {
-            record.request_bytes + text.len()
-                <= settings::usize_of(cx.s.addition_max_bytes_per_prompt)
-        })
-    })
-}
-
-/// The session map for a new session or sub-agent, through the canonical read of the located index.
-/// Given once a record; again when `again` (a compaction or resume the settings repeat it for).
-async fn map_at_start(
-    cx: &Context<'_>,
-    folder: &locate::Located,
-    focus: MapFocus,
-    again: bool,
-) -> anyhow::Result<HookReply> {
-    let fact = "map";
-    let supplied = {
-        let hooks = cx
-            .state
-            .agent_hooks
-            .lock()
-            .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-        hooks.sessions.was_supplied(cx.key, fact)
-    };
-    if supplied && !again {
-        return Ok(HookReply::nothing(HookReason::AlreadySupplied));
-    }
-    let mut arguments = Map::new();
-    arguments.insert("focus".into(), serde_json::to_value(focus)?);
-    if let Some(profile) = &cx.profile {
-        arguments.insert("assist_profile".into(), json!(profile));
-    }
-    arguments.insert("assist_hook".into(), json!(false));
-    if let Some(cap) = cx.s.client_cap(client_family(cx.key)) {
-        arguments.insert("max_tokens".into(), json!(cap));
-    }
-    if !folder.relative.is_empty() {
-        arguments.insert("folder".into(), json!(folder.relative));
-    }
-    let deadline = std::time::Duration::from_millis(cx.s.deadline_start_ms);
-    let Some(response) =
-        read_within(cx, &folder.index, "airk_session_map", arguments, deadline).await
-    else {
-        return Ok(HookReply::nothing(HookReason::Late));
-    };
-    let Some(map) = tool_reply(&response, MAP_SCHEMA) else {
-        return Ok(HookReply::nothing(HookReason::NothingToAdd));
-    };
-    let Some(text) = map
-        .get("text")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-    else {
-        return Ok(HookReply::nothing(HookReason::NothingToAdd));
-    };
-    let mut hooks = cx
-        .state
-        .agent_hooks
-        .lock()
-        .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-    let policy = hooks.policy.clone();
-    hooks.sessions.supplied(&policy, cx.key, fact, cx.now);
-    // The map is a session's own starting context, not a per-request addition.
-    hooks.sessions.prompt(cx.key);
-    hooks.save(cx.control);
-    Ok(HookReply::added(text.to_owned()))
-}
-
-/// The client's name in the settings' `map.clientCap.*`.
-fn client_family(key: &SessionKey) -> &'static str {
-    key.client.family()
-}
-
-/// Related locations for a file just read or searched: facts only, confirmed in the working folder,
-/// never a file the session has already read (`hooks.related.skipRead`), never one already supplied.
-async fn related_after_read(
-    cx: &Context<'_>,
-    folder: &locate::Located,
-    paths: &[String],
-) -> anyhow::Result<HookReply> {
-    let mut last_reason = HookReason::NothingToAdd;
-    let deadline = std::time::Duration::from_millis(if cx.model {
-        cx.s.deadline_after_tool_model_ms
-    } else {
-        cx.s.deadline_after_tool_ms
-    });
-    for relative in paths.iter().take(2) {
-        let fact = format!("related:{relative}");
-        let decision = {
-            let hooks = cx
-                .state
-                .agent_hooks
-                .lock()
-                .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-            hooks.sessions.decide(&hooks.policy, cx.key, &fact)
-        };
-        match decision {
-            Decision::AlreadySupplied => {
-                last_reason = HookReason::AlreadySupplied;
-                continue;
-            }
-            Decision::BudgetSpent => return Ok(HookReply::nothing(HookReason::BudgetSpent)),
-            Decision::Supply => {}
-        }
-        let Some((tool, arguments)) = after_tool_read(cx, ToolKind::Read, relative) else {
-            continue;
-        };
-        let Some(response) = read_within(cx, &folder.index, tool, arguments, deadline).await else {
-            last_reason = HookReason::Late;
-            continue;
-        };
-        let Some(reply) = tool_reply(&response, airk_core::agent_assist::tools::RELATED_SCHEMA)
-        else {
-            continue;
-        };
-        let hooks = cx
-            .state
-            .agent_hooks
-            .lock()
-            .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-        let policy = hooks.policy.clone();
-        let names: Vec<String> = if cx.s.prompt_use_names {
-            hooks
-                .sessions
-                .get(cx.key)
-                .and_then(|record| record.working.as_ref())
-                .map(|working| working.names.iter().cloned().collect())
-                .unwrap_or_default()
-        } else {
-            Vec::new()
-        };
-        let options = RelatedOptions {
-            wording: cx.wording,
-            min: settings::usize_of(cx.s.related_min),
-            max: settings::usize_of(cx.s.related_max),
-            names: &names,
-        };
-        let skip_read = cx.s.related_skip_read;
-        let rendered = render_related_with(
-            &reply,
-            &folder.root,
-            relative,
-            &|path| skip_read && hooks.sessions.has_read(cx.key, path),
-            &|id| hooks.sessions.decide(&policy, cx.key, id) == Decision::Supply,
-            &options,
-        );
-        if let Some((text, mut ids)) = rendered {
-            drop(hooks);
-            if !fits_prompt_bytes(cx, &text) {
-                return Ok(HookReply::nothing(HookReason::BudgetSpent));
-            }
-            let mut hooks = cx
-                .state
-                .agent_hooks
-                .lock()
-                .map_err(|_| anyhow::anyhow!("hook state poisoned"))?;
-            ids.insert(0, fact);
-            hooks.sessions.supplied_batch(&policy, cx.key, &ids, cx.now);
-            hooks.sessions.add_bytes(cx.key, text.len());
-            hooks.save(cx.control);
-            return Ok(HookReply::added(text));
-        }
-    }
-    Ok(HookReply::nothing(last_reason))
-}
-
-/// How related locations are chosen and worded.
-pub(super) struct RelatedOptions<'a> {
-    pub(super) wording: Wording,
-    pub(super) min: usize,
-    pub(super) max: usize,
-    /// Names from the session's prompts: locations that mention one come first.
-    pub(super) names: &'a [String],
-}
-
-/// Two to four related locations as statements of fact, or `None`, with the default settings.
-#[cfg(test)]
-pub(super) fn render_related(
-    reply: &Value,
-    root: &str,
-    relative: &str,
-    already_read: &dyn Fn(&str) -> bool,
-    may_supply: &dyn Fn(&str) -> bool,
-) -> Option<(String, Vec<String>)> {
-    let defaults = AssistSettings::default();
-    let options = RelatedOptions {
-        wording: Wording::of(&defaults),
-        min: settings::usize_of(defaults.related_min),
-        max: settings::usize_of(defaults.related_max),
-        names: &[],
-    };
-    render_related_with(reply, root, relative, already_read, may_supply, &options)
-}
-
-/// Related locations as statements of fact, or `None`. Each returned identifier is the session
-/// fact for one location (`related-at:<path>:<start>`).
-pub(super) fn render_related_with(
-    reply: &Value,
-    root: &str,
-    relative: &str,
-    already_read: &dyn Fn(&str) -> bool,
-    may_supply: &dyn Fn(&str) -> bool,
-    options: &RelatedOptions<'_>,
-) -> Option<(String, Vec<String>)> {
-    let wording = options.wording;
-    let mut locations: Vec<&Value> = reply.get("locations")?.as_array()?.iter().collect();
-    if !options.names.is_empty() {
-        let mentions = |location: &Value| {
-            let path = location.get("path").and_then(Value::as_str).unwrap_or("");
-            let why = location.get("why").and_then(Value::as_str).unwrap_or("");
-            let name = location.get("name").and_then(Value::as_str).unwrap_or("");
-            options
-                .names
-                .iter()
-                .any(|n| path.contains(n.as_str()) || why.contains(n.as_str()) || name == n)
-        };
-        locations.sort_by_key(|location| !mentions(location));
-    }
-    let mut lines = Vec::new();
-    let mut ids = Vec::new();
-    for location in locations {
-        if lines.len() == options.max {
-            break;
-        }
-        let path = location.get("path")?.as_str()?;
-        let role = location.get("role").and_then(Value::as_str).unwrap_or("");
-        // Facts only (question 13), never the file just read, a definition of it, or a file already read.
-        if location.get("basis").and_then(Value::as_str) != Some("fact")
-            || role == "definition"
-            || path == relative
-            || already_read(path)
-            || !Path::new(root).join(path).is_file()
-        {
-            continue;
-        }
-        let range = location.get("range")?;
-        let (start, end) = (range.get("start")?.as_u64()?, range.get("end")?.as_u64()?);
-        let id = format!("related-at:{path}:{start}");
-        if !may_supply(&id) {
-            continue;
-        }
-        let why = location.get("why").and_then(Value::as_str).unwrap_or(role);
-        lines.push(format!(
-            "- {}:{start}-{end} ({role}): {why}",
-            wording.path(path)
-        ));
-        ids.push(id);
-    }
-    if lines.len() < options.min {
-        return None;
-    }
-    let mut text = format!(
-        "Related to {}{}:\n{}",
-        wording.path(relative),
-        wording.source(),
-        lines.join("\n")
-    );
-    if wording.full {
-        text.push_str("\nThese places are linked to the file just read by the index's facts (calls, uses, configuration), not by guesswork.");
-    }
-    cut_to(&mut text, wording.max_bytes, false);
-    Some((text, ids))
-}
-
-/// Cut `text` at a line boundary to at most `max` bytes, saying so when `note`.
-fn cut_to(text: &mut String, max: usize, note: bool) {
-    if text.len() <= max {
-        return;
-    }
-    let mut cut = max;
-    while !text.is_char_boundary(cut) {
-        cut -= 1;
-    }
-    text.truncate(cut);
-    if let Some(line) = text.rfind('\n') {
-        text.truncate(line);
-    }
-    if note {
-        text.push_str("\n(cut to the hook's size limit)");
     }
 }
 
@@ -2773,15 +2428,14 @@ pub(super) fn sessions(
 
 #[cfg(test)]
 mod tests {
-    use super::{MAX_SILENT_BYTES, SILENT_FILE, in_silenced_folder, render_related};
-    use serde_json::json;
+    use super::{MAX_SILENT_BYTES, SILENT_FILE, in_silenced_folder};
 
     #[test]
     fn bearing_dispatcher_boxes_hook_futures() {
         let source = include_str!("agent_hooks.rs");
         for (start, end) in [
             ("\nasync fn answer(", "\nfn clear_receipts_at_ticket("),
-            ("\nasync fn after_tool(", "\nfn fits_prompt_bytes("),
+            ("\nasync fn after_tool(", "\nfn tool_reply("),
         ] {
             let (_, rest) = source.split_once(start).expect("missing hook dispatcher");
             let (dispatcher, _) = rest.split_once(end).expect("missing dispatcher boundary");
@@ -2876,60 +2530,5 @@ mod tests {
         assert!(in_silenced_folder(&control, "C:/work/private"));
         assert!(in_silenced_folder(&control, "C:/work/private/sub"));
         assert!(!in_silenced_folder(&control, "C:/work/private-sibling"));
-    }
-
-    #[test]
-    fn related_locations_are_facts_present_in_the_working_folder_and_not_yet_read() {
-        let root = tempfile::tempdir().unwrap();
-        for path in [
-            "src/lib.rs",
-            "src/price.rs",
-            "src/read.rs",
-            "config/app.toml",
-        ] {
-            std::fs::create_dir_all(root.path().join(path).parent().unwrap()).unwrap();
-            std::fs::write(root.path().join(path), "x").unwrap();
-        }
-        let location = |path: &str, start: u64, role: &str, basis: &str, why: &str| json!({"path": path, "range": {"start": start, "end": start + 2}, "role": role, "basis": basis, "why": why});
-        let reply = json!({
-            "schema": "airk.agent.related/1",
-            "locations": [
-                location("src/price.rs", 5, "definition", "fact", "defines apply_tax"),
-                location("src/lib.rs", 2, "caller", "fact", "checkout calls apply_tax"),
-                location("src/legacy.rs", 1, "callee", "fact", "gone from the working folder"),
-                location("src/other.rs", 1, "callee", "candidate", "one of 2 definitions"),
-                location("src/read.rs", 9, "caller", "fact", "already read"),
-                location("config/app.toml", 1, "configuration", "fact", "names apply_tax"),
-            ]
-        });
-        let root = root.path().to_str().unwrap();
-        let (text, ids) = render_related(
-            &reply,
-            root,
-            "src/price.rs",
-            &|p| p == "src/read.rs",
-            &|_| true,
-        )
-        .unwrap();
-        assert_eq!(
-            text,
-            "Related to src/price.rs (AIRK index):\n- src/lib.rs:2-4 (caller): checkout calls apply_tax\n\
-             - config/app.toml:1-3 (configuration): names apply_tax"
-        );
-        assert_eq!(
-            ids,
-            ["related-at:src/lib.rs:2", "related-at:config/app.toml:1"]
-        );
-        // Once supplied, a location is not offered again, and one alone is not worth adding.
-        assert_eq!(
-            render_related(
-                &reply,
-                root,
-                "src/price.rs",
-                &|p| p == "src/read.rs",
-                &|id| id != "related-at:src/lib.rs:2"
-            ),
-            None
-        );
     }
 }

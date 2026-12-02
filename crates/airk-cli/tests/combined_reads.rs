@@ -7622,6 +7622,7 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
         "tools.map.enabled",
         "tools.coveringTests.enabled",
         "tools.related.enabled",
+        "hooks.prefetch",
     ] {
         set_agent_tool(&fixture.control, key, true).await?;
     }
@@ -7661,8 +7662,20 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
             tool: ToolKind::Edit,
             paths: vec!["api/probe.rs".into()],
         },
+        HookEventKind::PreToolUse {
+            tool: ToolKind::Read,
+            paths: vec!["api/probe.rs".into()],
+        },
+        HookEventKind::PreToolUse {
+            tool: ToolKind::Search,
+            paths: vec!["api/probe.rs".into()],
+        },
         HookEventKind::PostToolUse {
             tool: ToolKind::Read,
+            paths: vec!["api/probe.rs".into()],
+        },
+        HookEventKind::PostToolUse {
+            tool: ToolKind::Search,
             paths: vec!["api/probe.rs".into()],
         },
         HookEventKind::PostToolUse {

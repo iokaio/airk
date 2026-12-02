@@ -3,9 +3,9 @@
 mod ranking;
 #[cfg(test)]
 mod study;
-use super::{Context, Wording, after_tool_read, read_within, settings, tool_reply};
+use super::{Context, Wording, covering_read, read_within, settings, tool_reply};
 use airk_core::agent_assist::{
-    hook::{HookReason, HookReply, Observation, ToolKind, line_sha256},
+    hook::{HookReason, HookReply, Observation, line_sha256},
     locate::Located,
     session::Decision,
 };
@@ -537,9 +537,7 @@ pub(super) fn prefetch_ranking(cx: &Context<'_>, index: &str, root: &str, target
     else {
         return;
     };
-    let Some((tool, mut args)) = after_tool_read(cx, ToolKind::Edit, target) else {
-        return;
-    };
+    let (tool, mut args) = covering_read(cx, target);
     let key = rank_key(cx, index, root, target, &query);
     let state = cx.state.clone();
     let session = cx.key.clone();
@@ -787,9 +785,7 @@ pub(super) async fn covering_after_tool(
         }) {
             continue;
         }
-        let Some((tool, args)) = after_tool_read(cx, ToolKind::Edit, target) else {
-            continue;
-        };
+        let (tool, args) = covering_read(cx, target);
         // Validate a native warmup against a post-event publication, never its pre-edit snapshot.
         let response = if cx.s.prompt_ranking == "qwen" && !query.is_empty() && cx.model {
             tokio::time::timeout(
