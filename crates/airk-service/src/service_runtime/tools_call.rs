@@ -229,6 +229,20 @@ pub(super) async fn selection_read(
 ) -> std::result::Result<Value, SelectionRead> {
     let mut context = admit_context(&tool, &arguments, context).map_err(SelectionRead::Failed)?;
     require_live(&context).map_err(SelectionRead::Failed)?;
+    if crate::workbench_records::reads::is_read(&tool) {
+        let listing = super::open_reads::listing(state, true)
+            .await
+            .map_err(SelectionRead::Refused)?;
+        let admitted = super::workbench_reads::Admission {
+            listing: &listing,
+            indexes: &grant.selection.index_ids,
+            identity: grant.scope_identity,
+            revision: grant.selection.expected_catalog_revision,
+            caller: crate::workbench_records::reads::Caller::Owner,
+            related: super::workbench_reads::RelatedScope::Private { grant, client },
+        };
+        return super::workbench_reads::call(state, admitted, tool, arguments, context).await;
+    }
     if matches!(airk_core::tool_names::operation(&tool), "answer" | "search") {
         super::source_delivery::retain_selection(state, &context, grant.selection_ref)
             .map_err(SelectionRead::Failed)?;
@@ -488,7 +502,7 @@ pub(super) async fn open_single_backend(
 /// one `--combined-session` reads through. Its current snapshot must be
 /// authorized at exactly the grant's revision, or the read refuses as a
 /// whole (`scoped_read_unavailable`).
-async fn combined_selection_backend(
+pub(super) async fn combined_selection_backend(
     state: &Arc<super::State>,
     grant: &SelectionGrant,
     client: airk_core::usage::ClientFamily,

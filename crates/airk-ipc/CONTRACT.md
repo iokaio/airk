@@ -350,3 +350,12 @@ tool's ceiling plus 10 s (135 s, or 615 s for Answer). The adapter's
 that L3 and L4 build reach 600,000 ms; L4's card-scoring method uses the same
 helper. `ArbiterFocusRank` and `ArbiterNextRead` keep the 120,000-ms ceiling
 even inside an Answer attempt.
+
+### Workbench loopback disclosure
+
+The authenticated same-user owner pipe accepts workbench_record_disclosure
+with an optional full_text boolean. Omission reads the current setting.
+A boolean applies it. The workbench_record_disclosure response includes
+full_text and the local-program warning. Console, Admin dispatch,
+generic ToolsCall and editor Invoke cannot reach this operation.
+[Service policy contract](../airk-service/src/workbench_records/READ_POLICY_CONTRACT.md)

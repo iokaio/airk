@@ -101,7 +101,12 @@ impl JsonSchema for WorkbenchId {
     }
 
     fn json_schema(_: &mut SchemaGenerator) -> Schema {
-        json_schema!({"type": "string", "pattern": "^(?!0{32}$)[0-9a-f]{32}$"})
+        // Anchor the possible positions of the first nonzero nibble.
+        let alternatives = (0..32)
+            .map(|zeros| format!("0{{{zeros}}}[1-9a-f][0-9a-f]{{{}}}", 31 - zeros))
+            .collect::<Vec<_>>()
+            .join("|");
+        json_schema!({"type": "string", "pattern": format!("^({alternatives})$")})
     }
 }
 

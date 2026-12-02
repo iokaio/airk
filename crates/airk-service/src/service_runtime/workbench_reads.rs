@@ -1,0 +1,148 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Admit a catalog snapshot before dispatching the canonical Workbench read owner.
+
+mod related;
+pub(super) use related::RelatedScope;
+
+use super::{
+    State,
+    tools_call::{self, SelectionRead},
+};
+use crate::workbench_records::reads::{Caller, Scope};
+use airk_core::{
+    agent_scope::CatalogListing,
+    identity::Sha256Digest,
+    index_catalog::{CatalogRevision, IndexId, PathScope},
+    service::ControlResponse,
+    workbench_records::reads::{TrailQuery, TrailQueryResult},
+};
+use airk_mcp::read_attempt::ReadAttemptContext;
+use serde_json::{Map, Value};
+use std::sync::Arc;
+
+pub(super) struct Admission<'a> {
+    pub listing: &'a CatalogListing,
+    pub indexes: &'a [IndexId],
+    pub identity: Sha256Digest,
+    pub revision: CatalogRevision,
+    pub caller: Caller,
+    pub related: RelatedScope<'a>,
+}
+
+pub(super) async fn call(
+    state: &Arc<State>,
+    admission: Admission<'_>,
+    tool: String,
+    arguments: Map<String, Value>,
+    context: ReadAttemptContext,
+) -> Result<Value, SelectionRead> {
+    let [index] = admission.indexes else {
+        return Err(SelectionRead::Refused("workbench_single_index_required"));
+    };
+    if admission.listing.revision != Some(admission.revision) {
+        return Err(SelectionRead::Refused("catalog_revision_changed"));
+    }
+    let selection = match &admission.related {
+        RelatedScope::Open { selection, .. } => *selection,
+        RelatedScope::Private { grant, .. } => grant.selection_ref,
+    };
+    let gate = state
+        .catalog_gate
+        .as_ref()
+        .ok_or(SelectionRead::Refused("scoped_read_unavailable"))?;
+    let issue = gate
+        .begin_issue(admission.listing.namespace, admission.revision)
+        .map_err(SelectionRead::Failed)?;
+    gate.with_live_selection(issue, &selection, || ())
+        .map_err(SelectionRead::Failed)?;
+    let mut roots: std::collections::BTreeSet<_> = admission
+        .listing
+        .sources
+        .iter()
+        .filter(|source| source.index_id == *index && source.enabled)
+        .map(|source| source.id)
+        .collect();
+    if let RelatedScope::Private { grant, .. } = &admission.related
+        && !grant.selection.project_ids.is_empty()
+    {
+        // The 1D read contracts admit entire roots. A prefix or file grant
+        // never authorizes the rest of that root or its unlocated prose.
+        roots.retain(|root| {
+            admission.listing.memberships.iter().any(|membership| {
+                membership.index_id == *index
+                    && grant.selection.project_ids.contains(&membership.project_id)
+                    && membership.scope.iter().any(|atom| {
+                        atom.source_root_id == *root
+                            && atom.kind == PathScope::Subtree
+                            && atom.path.is_empty()
+                    })
+            })
+        });
+        if roots.is_empty() {
+            return Err(SelectionRead::Refused("scoped_read_unavailable"));
+        }
+    }
+    let scope = Scope {
+        instance: state.instance,
+        identity: admission.identity,
+        index: *index,
+        roots,
+        current: None,
+    };
+    let caller = admission.caller;
+    let roots = scope.roots.clone();
+    let bounds = (airk_core::tool_names::operation(&tool) == "trail_query")
+        .then(|| serde_json::from_value::<TrailQuery>(Value::Object(arguments.clone())))
+        .transpose()
+        .map_err(|error| SelectionRead::Failed(error.into()))?
+        .map(|query| query.validate())
+        .transpose()
+        .map_err(SelectionRead::Failed)?;
+    let owner = Arc::clone(state);
+    let read_context = context.clone();
+    let mut result = tokio::task::spawn_blocking(move || {
+        owner.workbench_reads.read(
+            &owner.control_root,
+            &scope,
+            caller,
+            &tool,
+            arguments,
+            &read_context,
+        )
+    })
+    .await
+    .map_err(|error| SelectionRead::Failed(error.into()))?
+    .map_err(SelectionRead::Failed)?;
+    if let Some(bounds) = bounds {
+        let mut trail: TrailQueryResult =
+            serde_json::from_value(result).map_err(|error| SelectionRead::Failed(error.into()))?;
+        related::attach(
+            state,
+            admission.related,
+            &roots,
+            &context,
+            bounds,
+            &mut trail,
+        )
+        .await;
+        result =
+            serde_json::to_value(trail).map_err(|error| SelectionRead::Failed(error.into()))?;
+    }
+    tools_call::require_live(&context).map_err(SelectionRead::Failed)?;
+    gate.with_live_selection(issue, &selection, || airk_mcp::unified::success(result))
+        .map_err(SelectionRead::Failed)
+}
+
+pub(super) async fn policy(state: &Arc<State>, full_text: Option<bool>) -> ControlResponse {
+    let state = Arc::clone(state);
+    match tokio::task::spawn_blocking(move || {
+        state.workbench_reads.policy(&state.control_root, full_text)
+    })
+    .await
+    {
+        Ok(Ok(response)) => response,
+        Ok(Err(_)) | Err(_) => ControlResponse::Failure {
+            code: "workbench_record_disclosure_unavailable".into(),
+        },
+    }
+}

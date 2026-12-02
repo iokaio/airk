@@ -98,6 +98,7 @@ pub mod query_capacity;
 pub mod remote;
 pub mod scope_instructions;
 pub mod unified;
+pub mod workbench_reads;
 
 #[cfg(test)]
 mod optimization_tests;

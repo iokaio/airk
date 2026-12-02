@@ -94,10 +94,6 @@ export type ProjectedEvent = {
 
 export type ReadGapKind = "undisclosed_text" | "source_scope_omitted" | "scan_limited";
 
-export type ReadOutcome = TrailPage | ReadRefusal;
-
-export type ReadOutcome2 = WorkPage | ReadRefusal;
-
 export type ReadPath = {
     source_relative_path: string;
     source_root_id: SourceRootId;
@@ -118,8 +114,10 @@ export type ReadWork = {
     view?: WorkView | null;
 };
 
+export type ReadWorkOutcome = WorkPage | ReadRefusal;
+
 export type ReadWorkResult = {
-    result: ReadOutcome2;
+    result: ReadWorkOutcome;
     schema: ReadWorkVersion;
 };
 
@@ -273,8 +271,10 @@ export type TrailQuery = {
     until?: number | null;
 };
 
+export type TrailQueryOutcome = TrailPage | ReadRefusal;
+
 export type TrailQueryResult = {
-    result: ReadOutcome;
+    result: TrailQueryOutcome;
     schema: TrailQueryVersion;
 };
 

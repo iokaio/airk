@@ -10,12 +10,13 @@ use airk_core::{
         TrailEvent, WorkRecord, execution_evidence,
         reads::{
             ClientCoverage, ExecutionComparison, LeadBasis, LeadCoverage, READ_WORK_SCHEMA,
-            READ_WORK_TOOL, ReadBounds, ReadGapKind, ReadOutcome, ReadRefusal, ReadWork,
+            READ_WORK_TOOL, ReadBounds, ReadGapKind, ReadRefusal, ReadWork, ReadWorkOutcome,
             ReadWorkResult, Recording, RelatedLead, TRAIL_QUERY_SCHEMA, TRAIL_QUERY_TOOL,
             TrailBinding, TrailCursorBinding, TrailDisclosure, TrailPage, TrailQuery,
-            TrailQueryResult, TrailReadGap, TrailReadGapKind, TrailSummary, TurnComparison,
-            WorkAccess, WorkCursorBinding, WorkDisclosure, WorkPage, WorkView, has_witnessed_open,
-            project_event, project_saved_work, schema_document, trail_status, turn_witnesses,
+            TrailQueryOutcome, TrailQueryResult, TrailReadGap, TrailReadGapKind, TrailSummary,
+            TurnComparison, WorkAccess, WorkCursorBinding, WorkDisclosure, WorkPage, WorkView,
+            has_witnessed_open, project_event, project_i2_trail, project_saved_work,
+            schema_document, trail_status, turn_witnesses,
         },
     },
 };
@@ -293,10 +294,7 @@ fn saved_work(fixture: &Value, root: SourceRootId) -> Vec<Value> {
 fn workbench_read_semantic_cases() {
     let fixture: Value = serde_json::from_str(FIXTURE).unwrap();
     assert_eq!(fixture["schema"], "airk.workbench.read-semantic-cases/1");
-    let roster: Vec<_> = MCP_TOOLS
-        .into_iter()
-        .chain([TRAIL_QUERY_TOOL, READ_WORK_TOOL])
-        .collect();
+    let roster = MCP_TOOLS;
     assert_eq!(json!(roster), fixture["roster"]);
     for name in [TRAIL_QUERY_TOOL, READ_WORK_TOOL] {
         assert_eq!(
@@ -387,10 +385,10 @@ fn workbench_read_review_envelopes() {
                 other => panic!("unknown refusal {other}"),
             };
             let actual = if expected["schema"] == TRAIL_QUERY_SCHEMA {
-                json!(TrailQueryResult::new(ReadOutcome::Refused(reason)))
+                json!(TrailQueryResult::new(TrailQueryOutcome::Refused(reason)))
             } else {
                 assert_eq!(expected["schema"], READ_WORK_SCHEMA);
-                json!(ReadWorkResult::new(ReadOutcome::Refused(reason)))
+                json!(ReadWorkResult::new(ReadWorkOutcome::Refused(reason)))
             };
             assert_eq!(&actual, expected);
             actual
@@ -469,7 +467,7 @@ fn assert_trail_envelope(fixture: &Value) -> Value {
         row.session_id,
         execution_id,
     );
-    let result = TrailQueryResult::new(ReadOutcome::Page(TrailPage {
+    let result = TrailQueryResult::from_page(TrailPage {
         status: trail_status(
             TrailBinding::Session {
                 recording: Recording::On,
@@ -505,7 +503,7 @@ fn assert_trail_envelope(fixture: &Value) -> Value {
         }],
         lead_coverage: LeadCoverage::Partial,
         next_cursor: Some("sealed-test-token".into()),
-    }));
+    });
     let encoded = serde_json::to_vec(&result).unwrap();
     let actual: Value = serde_json::from_slice(&encoded).unwrap();
     assert_eq!(actual, fixture["trail_page"]);
@@ -548,7 +546,7 @@ fn assert_work_envelopes(fixture: &Value) -> Vec<Value> {
                 Some(row),
                 case["now_ms"].as_u64().unwrap(),
             );
-            let result = ReadWorkResult::new(ReadOutcome::Page(WorkPage {
+            let result = ReadWorkResult::from_page(WorkPage {
                 status,
                 view: WorkView::Detail,
                 reference: request.reference,
@@ -556,7 +554,7 @@ fn assert_work_envelopes(fixture: &Value) -> Vec<Value> {
                 record,
                 references: Vec::new(),
                 next_cursor: None,
-            }));
+            });
             let encoded = serde_json::to_vec(&result).unwrap();
             let actual: Value = serde_json::from_slice(&encoded).unwrap();
             assert_eq!(&actual, expected, "{}", case["name"]);
@@ -669,4 +667,50 @@ fn workbench_read_test_label_safety() {
         assert_eq!(counts, projected_counts);
         assert_eq!(json!(failing_names), case["expected"], "{case}");
     }
+}
+
+#[test]
+fn workbench_read_i2_notice_uses_the_admitted_native_page() {
+    let fixture: Value = serde_json::from_str(REVIEW_FIXTURE).unwrap();
+    let native: TrailQueryResult = serde_json::from_value(assert_trail_envelope(&fixture)).unwrap();
+    let TrailQueryOutcome::Page(mut page) = native.result else {
+        panic!("expected a native page");
+    };
+    let owner = "01010101010101010101010101010101".parse().unwrap();
+    let scope = "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+        .parse()
+        .unwrap();
+    let expected = json!({
+        "status":"trail_read",
+        "events":[{
+            "cursor":{
+                "owner_id":"01010101010101010101010101010101",
+                "index_id":"idx_0000000000000000000000000000000a",
+                "session_id":"0000000000000000000000000000000d",
+                "scope_identity":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "sequence":1
+            },
+            "notice":{
+                "event_id":"00000000000000000000000000000001",
+                "index_id":"idx_0000000000000000000000000000000a",
+                "session_id":"0000000000000000000000000000000d",
+                "turn_id":"0000000000000000000000000000000e",
+                "sequence":1,"status":"observed","observation_kind":"command_launch"
+            }
+        }],
+        "next_cursor":{
+            "owner_id":"01010101010101010101010101010101",
+            "index_id":"idx_0000000000000000000000000000000a",
+            "session_id":"0000000000000000000000000000000d",
+            "scope_identity":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sequence":1
+        },
+        "gap":false
+    });
+    assert_eq!(project_i2_trail(&page, owner, scope, true), expected);
+    page.events.clear();
+    assert_eq!(
+        project_i2_trail(&page, owner, scope, false),
+        json!({"status":"trail_read","events":[],"next_cursor":null,"gap":true})
+    );
 }

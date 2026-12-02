@@ -1,0 +1,334 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Sequence-fenced Workbench trail queries.
+
+use super::{Caller, Scope, cursor::Codec};
+use airk_core::workbench_records::{
+    Action, Capture, Observation, Status, WitnessKind, WorkbenchId, reads::*,
+};
+use airk_store::service::workbench_records::{ReadSnapshot, RecordScope, TRAIL_SCAN_LIMIT};
+use anyhow::Result;
+use std::collections::BTreeMap;
+
+const CURSOR: &[u8] = b"airk/trail-query/1";
+
+pub(super) fn query(
+    codec: &Codec,
+    snapshot: &ReadSnapshot<'_>,
+    scope: &Scope,
+    caller: Caller,
+    query: &TrailQuery,
+    live: &impl Fn() -> Result<()>,
+) -> Result<TrailQueryResult> {
+    let bounds = query.validate()?;
+    let requested = query.capture.unwrap_or(Capture::Outline);
+    let capture = if caller == Caller::Owner {
+        requested
+    } else {
+        Capture::Outline
+    };
+    let mut page = empty_page(Some(scope.index), capture);
+    let session = match query.session.unwrap_or_default() {
+        SessionSelector::Exact(id) => Some(id),
+        SessionSelector::Current(_) => scope.current.as_ref().map(|session| session.id),
+    };
+    let Some(session) = session else {
+        return Ok(if query.cursor.is_some() {
+            TrailQueryResult::new(TrailQueryOutcome::Refused(ReadRefusal::CursorExpired))
+        } else {
+            TrailQueryResult::from_page(page)
+        });
+    };
+    if query
+        .path
+        .as_ref()
+        .is_some_and(|path| !scope.roots.contains(&path.source_root_id))
+    {
+        anyhow::bail!("Workbench path outside admitted roots");
+    }
+    let roots: Vec<_> = scope.roots.iter().copied().collect();
+    let admitted = RecordScope::new(scope.index, roots.iter().copied());
+    let current = scope.current.as_ref().filter(|live| live.id == session);
+    let head = snapshot.sequence_head(&admitted, session)?;
+    if head.is_none() && current.is_none() {
+        return Ok(if query.cursor.is_some() {
+            TrailQueryResult::new(TrailQueryOutcome::Refused(ReadRefusal::CursorExpired))
+        } else {
+            TrailQueryResult::from_page(page)
+        });
+    }
+    let policy = snapshot.activity_policy()?;
+    page.session_id = Some(session);
+    page.recording = if !policy.enabled {
+        Recording::Off
+    } else if current.is_some() {
+        Recording::On
+    } else {
+        Recording::Unknown
+    };
+    page.client_coverage = current.map_or(ClientCoverage::Unknown, |live| live.client);
+    page.supported_capture = current
+        .filter(|live| live.client == ClientCoverage::Supported)
+        .and(policy.capture);
+    let binding = TrailCursorContext {
+        scope: scope.bind_cursor(query.selector_fingerprint()?),
+        disclosure: capture,
+        session_id: session,
+    };
+    let head = head.unwrap_or(0);
+    let (after, fence) = match &query.cursor {
+        Some(token) => {
+            match codec.open::<(u64, u64)>(CURSOR, &binding, token).and_then(
+                |(examined_sequence, high_water_sequence)| {
+                    TrailCursorBinding {
+                        context: binding.clone(),
+                        examined_sequence,
+                        high_water_sequence,
+                    }
+                    .resume(&binding)
+                },
+            ) {
+                Ok((after, fence)) if fence <= head => (after, fence),
+                _ => {
+                    return Ok(TrailQueryResult::new(TrailQueryOutcome::Refused(
+                        ReadRefusal::CursorExpired,
+                    )));
+                }
+            }
+        }
+        None => (query.since_seq.unwrap_or(0).min(head), head),
+    };
+    let mut disclosure = TrailDisclosure {
+        index: scope.index,
+        session,
+        roots: &roots,
+        requested,
+        admitted: capture,
+        // The persisted event contract contains no path-safety proof for
+        // arbitrary command or statement prose.
+        full_text_safe: false,
+        test_labels_safe: false,
+    };
+    let mut seen = 0;
+    let mut processed = after;
+    let mut omitted = 0;
+    let mut paused = false;
+    let mut prior = None;
+    let mut checkpoints = Vec::new();
+    snapshot.scan_trail(&admitted, session, after, fence, |row| {
+        live()?;
+        seen += 1;
+        if row.retention.expired_at(snapshot.now_ms) || !query.matches(&row) {
+            processed = row.sequence;
+            return Ok(true);
+        }
+        disclosure.test_labels_safe = row.witness.kind == WitnessKind::TypedReceipt;
+        let Some(event) = project_event(&row, &disclosure, snapshot.now_ms) else {
+            omitted += 1;
+            processed = row.sequence;
+            return Ok(true);
+        };
+        if page.events.len() == usize::from(bounds.limit) {
+            paused = true;
+            return Ok(false);
+        }
+        page.events.push(event);
+        page.next_cursor = continuation(codec, &binding, row.sequence, fence)?;
+        enrich(&mut page, omitted, false);
+        let size = wire_size(&page)?;
+        if size > bounds.max_bytes {
+            if page.events.len() == 1 {
+                prior = Some(size);
+            }
+            page.events.pop();
+            paused = true;
+            return Ok(false);
+        }
+        checkpoints.push((processed, omitted));
+        processed = row.sequence;
+        Ok(true)
+    })?;
+    if let Some(required_bytes) = prior {
+        return Ok(TrailQueryResult::new(TrailQueryOutcome::Refused(
+            ReadRefusal::ByteLimit {
+                required_bytes: Some(required_bytes),
+            },
+        )));
+    }
+    let scan_limited = !paused && seen == TRAIL_SCAN_LIMIT && processed < fence;
+    if !paused && !scan_limited {
+        processed = fence;
+    }
+    page.next_cursor = continuation(codec, &binding, processed, fence)?;
+    enrich(&mut page, omitted, scan_limited);
+    loop {
+        let size = wire_size(&page)?;
+        if size <= bounds.max_bytes {
+            return Ok(TrailQueryResult::from_page(page));
+        }
+        if page.events.len() < 2 {
+            return Ok(TrailQueryResult::new(TrailQueryOutcome::Refused(
+                ReadRefusal::ByteLimit {
+                    required_bytes: Some(size),
+                },
+            )));
+        }
+        page.events.pop();
+        let (processed, omitted) = checkpoints.pop().expect("each event has a checkpoint");
+        page.next_cursor = continuation(codec, &binding, processed, fence)?;
+        enrich(&mut page, omitted, false);
+    }
+}
+
+pub(super) fn empty_page(
+    index: Option<airk_core::index_catalog::IndexId>,
+    capture: Capture,
+) -> TrailPage {
+    TrailPage {
+        status: if index.is_some() {
+            TrailStatus::NoSession
+        } else {
+            TrailStatus::NotIndexed
+        },
+        index_id: index,
+        session_id: None,
+        recording: Recording::Unknown,
+        client_coverage: ClientCoverage::Unknown,
+        supported_capture: None,
+        disclosed_capture: capture,
+        events: Vec::new(),
+        gaps: Vec::new(),
+        summary: TrailSummary::default(),
+        comparisons: Vec::new(),
+        related_leads: Vec::new(),
+        lead_coverage: LeadCoverage::Unavailable,
+        next_cursor: None,
+    }
+}
+
+fn wire_size(page: &TrailPage) -> Result<u32> {
+    let envelope = serde_json::json!({"schema": TRAIL_QUERY_SCHEMA, "result": page});
+    Ok(u32::try_from(serde_json::to_vec(&envelope)?.len())?)
+}
+
+fn continuation(
+    codec: &Codec,
+    binding: &TrailCursorContext,
+    after: u64,
+    fence: u64,
+) -> Result<Option<String>> {
+    if after < fence {
+        return Ok(Some(codec.seal(CURSOR, binding, &(after, fence))?));
+    }
+    Ok(None)
+}
+
+fn enrich(page: &mut TrailPage, omitted: u32, scan_limited: bool) {
+    page.status = trail_status(
+        TrailBinding::Session {
+            recording: page.recording,
+            client: page.client_coverage,
+        },
+        !page.events.is_empty(),
+    );
+    page.summary = TrailSummary::default();
+    page.comparisons.clear();
+    let mut turns = BTreeMap::new();
+    let mut gaps = Vec::new();
+    for projected in &page.events {
+        let row = &projected.row;
+        for gap in &row.gaps {
+            add_gap(&mut gaps, TrailReadGapKind::Recorded(gap.kind), gap.count);
+        }
+        if projected.withheld_text {
+            add_gap(
+                &mut gaps,
+                TrailReadGapKind::Projected(ReadGapKind::UndisclosedText),
+                Some(1),
+            );
+        }
+        match &row.event {
+            Observation::FileAction {
+                action: Action::Edit,
+                source,
+            } if !page.summary.edited_locations.contains(source) => {
+                page.summary.edited_locations.push(source.clone());
+            }
+            Observation::TestReceipt { .. } => page.summary.test_receipt_event_ids.push(row.id),
+            _ => {}
+        }
+        let Some(turn_id) = row.turn_id else {
+            continue;
+        };
+        let ordinal = *turns.entry(turn_id).or_insert_with(|| {
+            let ordinal = page.comparisons.len();
+            page.comparisons.push(TurnComparison {
+                turn_id,
+                asserted_event_ids: Vec::new(),
+                observed_event_ids: Vec::new(),
+                executions: Vec::new(),
+            });
+            ordinal
+        });
+        let turn = &mut page.comparisons[ordinal];
+        match row.status {
+            Status::Asserted => turn.asserted_event_ids.push(row.id),
+            Status::Observed => turn.observed_event_ids.push(row.id),
+        }
+        match row.event {
+            Observation::CommandLaunch { execution_id, .. } => {
+                execution(turn, execution_id);
+            }
+            Observation::CommandExit {
+                execution_id,
+                termination,
+            } if termination != airk_core::agent_assist::receipt::Termination::Unknown => {
+                execution(turn, execution_id).termination = Some(termination);
+            }
+            Observation::OutputAssertion { execution_id, .. } => {
+                execution(turn, execution_id)
+                    .output_check_event_ids
+                    .push(row.id);
+            }
+            _ => {}
+        }
+    }
+    if omitted > 0 {
+        add_gap(
+            &mut gaps,
+            TrailReadGapKind::Projected(ReadGapKind::SourceScopeOmitted),
+            Some(omitted),
+        );
+    }
+    if scan_limited {
+        add_gap(
+            &mut gaps,
+            TrailReadGapKind::Projected(ReadGapKind::ScanLimited),
+            None,
+        );
+    }
+    page.gaps = gaps;
+}
+
+fn execution(turn: &mut TurnComparison, id: WorkbenchId) -> &mut ExecutionComparison {
+    let ordinal = turn
+        .executions
+        .iter()
+        .position(|entry| entry.execution_id == id)
+        .unwrap_or_else(|| {
+            turn.executions.push(ExecutionComparison {
+                execution_id: id,
+                termination: None,
+                output_check_event_ids: Vec::new(),
+            });
+            turn.executions.len() - 1
+        });
+    &mut turn.executions[ordinal]
+}
+
+fn add_gap(gaps: &mut Vec<TrailReadGap>, kind: TrailReadGapKind, count: Option<u32>) {
+    if let Some(existing) = gaps.iter_mut().find(|gap| gap.kind == kind) {
+        existing.count = existing.count.zip(count).map(|(a, b)| a.saturating_add(b));
+    } else {
+        gaps.push(TrailReadGap { kind, count });
+    }
+}

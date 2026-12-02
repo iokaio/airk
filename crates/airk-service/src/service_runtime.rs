@@ -43,6 +43,7 @@ mod storage;
 mod tools_call;
 mod usage;
 mod window_plane;
+mod workbench_reads;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
     if error
@@ -109,6 +110,7 @@ struct State {
     _answer_jobs: Arc<answer_jobs::ServiceAnswerJobs>,
     /// Client hook sessions (`agent_hooks`): working state in memory, supplied facts also in a file.
     agent_hooks: Mutex<agent_hooks::Hooks>,
+    workbench_reads: crate::workbench_records::reads::Owner,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -954,7 +956,9 @@ fn canonical_control(
                 .await
             }
             ControlMethod::ToolsCatalog { detail } => {
-                airk_frontend::tool_catalog::response(&detail)?
+                let mut catalog = airk_mcp::unified::tools();
+                catalog.extend(airk_mcp::workbench_reads::tools());
+                airk_frontend::tool_catalog::response_from(&detail, catalog)?
             }
             ControlMethod::ClientRequestPrepare {
                 caller,
@@ -1241,6 +1245,9 @@ fn canonical_control(
                     code: lifecycle::failure_code(&error),
                 },
             },
+            ControlMethod::WorkbenchRecordDisclosure { full_text } => {
+                workbench_reads::policy(&state, full_text).await
+            }
             // M3 under a window's W4 grant (selection authority §3.2).
             ControlMethod::ToolsCall {
                 tool,
@@ -1430,7 +1437,14 @@ fn admin_dispatch(
 ) -> airk_https::admin_plane::Dispatch {
     Arc::new(move |method: ControlMethod| {
         let control = control.clone();
-        Box::pin(async move { request_for_instance(&control, method, instance).await })
+        Box::pin(async move {
+            if matches!(&method, ControlMethod::WorkbenchRecordDisclosure { .. }) {
+                return Ok(ControlResponse::Failure {
+                    code: "owner_control_required".into(),
+                });
+            }
+            request_for_instance(&control, method, instance).await
+        })
     })
 }
 
@@ -1744,6 +1758,7 @@ async fn serve_owned(
         admin: Arc::new(admin),
         agents: Mutex::new(agents(instance, catalog_gate_for_agents)),
         agent_hooks: Mutex::new(agent_hooks::Hooks::default()),
+        workbench_reads: crate::workbench_records::reads::Owner::new()?,
         _answer_jobs: answer_jobs,
     });
     agent_hooks::install_settings(&state.control_root);

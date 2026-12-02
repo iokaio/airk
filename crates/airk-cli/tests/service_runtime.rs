@@ -1988,7 +1988,13 @@ fn enabled_background_watch_retains_idle_service_until_explicitly_disabled() -> 
 
 /// Independent MCP roster from decisions A13 and question 29 (bundled agent help).
 fn assert_local_agent_catalog_names(tools: &[serde_json::Value]) -> Result<()> {
-    let expected = ["airk_help", "find_code", "related_code"];
+    let expected = [
+        "airk_help",
+        "find_code",
+        "read_work",
+        "related_code",
+        "trail_query",
+    ];
     let mut actual = tools
         .iter()
         .map(|tool| tool["name"].as_str().context("public tool name"))

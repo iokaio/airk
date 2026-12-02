@@ -67,6 +67,7 @@ const REQUEST_STACK_BYTES: usize = 8 * 1024 * 1024;
 /// pipe-only, or would nest an interactive loop.
 const REFUSED_COMMANDS: &[(&str, &str)] = &[
     ("agents", "credential"),
+    ("agents", "record-disclosure"),
     ("admin", "url"),
     ("admin", "open"),
     ("service", "uninstall"),
@@ -787,7 +788,8 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         // A1 is owner pipe only (contracts §2.7, §3.8); A2 belongs to an
         // admin session, which a window session never is.
         | M::AdminLaunchCode {}
-        | M::AdminScopeGrant { .. } => Relay::Refuse,
+        | M::AdminScopeGrant { .. }
+        | M::WorkbenchRecordDisclosure { .. } => Relay::Refuse,
         // W5 belongs to the window plane (contracts §2.5,
         // `fixtures/split/i1/window_plane.json`), not to the operation table.
         M::AssistanceWindows {} => Relay::Forward,

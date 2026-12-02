@@ -60,7 +60,7 @@ Answer's ceiling).
 
 ## Answer and progress after the agent catalog change (29 November 2026)
 
-The agent MCP endpoint lists `find_code`, `related_code` and `airk_help`.
+The resident agent MCP endpoint lists find_code, related_code, airk_help, trail_query and read_work.
 An Answer call on `/mcp` returns `UNKNOWN_TOOL` before backend dispatch.
 The gateway checks that a supported read carrying a progress token completes
 with its own result and does not emit an Answer heartbeat.

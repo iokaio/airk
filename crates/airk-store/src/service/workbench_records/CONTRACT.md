@@ -140,3 +140,12 @@ cargo nextest run --profile ci -p airk-store --no-default-features --lib --locke
 The selected tests launch the child worker in isolated test installations.
 The child verifies the same native repository path after process exit.
 Installed journeys and transport parity have separate evidence.
+
+## Read snapshots
+
+One logical read pins one admitted SQLite snapshot and samples a fresh page
+time. A trail scan visits at most 256 rows in sequence order between the
+examined position and the first-page sequence fence. The fence uses the
+stored sequence head. Store verifies each read row against the relational
+keys and framed payload digest. The read owner applies scope, visibility,
+expiry and response limits to the snapshot, including reference targets.

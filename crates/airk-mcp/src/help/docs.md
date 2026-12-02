@@ -50,12 +50,14 @@ Tool results are confirmed against the current file bytes before they are sent. 
 
 ## three-agent-tools
 title: Which tools does AIRK offer an agent over MCP?
-words: mcp tools, tool list, which tools, find_code, related_code, airk_help, agent surface, three tools, available tools
+words: mcp tools, tool list, which tools, find_code, related_code, airk_help, agent surface, five tools, available tools, trail_query, read_work
 
-An MCP connection to AIRK offers exactly three tools:
+The resident MCP connection offers exactly five tools:
 - find_code: definitions, uses and text matches for a name or phrase, each with the range of its enclosing definition, the file's role and the covering tests.
 - related_code: the locations that belong with a target or a described change (callers, callees, configuration, documents, tests), or the ordered call path when tracing.
 - airk_help: asks how AIRK works and returns the best-matching help documents.
+- trail_query: reads a bounded Workbench trail with witnesses, capture gaps and revisions.
+- read_work: reopens a saved Workbench decision, brief, review note or evidence reference. Loopback shows titles and citation metadata by default. The owner can enable text for local programs.
 
 The tools take no scope argument. An agent reads the scope its connection was configured with, else the default of its working folder; see scope-which-index. The older evidence operations are no longer MCP tools; see old-tools-gone. airkctl tools list shows the operations the CLI can call.
 
@@ -623,7 +625,7 @@ Covering tests appear only after an edit, and only when a test is linked.
 title: Do hooks work with Codex and Copilot?
 words: codex hooks, copilot hooks, vs code hooks, other clients, hooks support, which clients have hooks, gemini, cursor
 
-Not yet. airkctl hook accepts only claude-code, and airkctl agents hooks manages Claude Code's settings only. Codex and VS Code with Copilot still get the MCP tools find_code, related_code and airk_help through airkctl agents connect, but no session map or after-edit facts. Size-cap settings for those clients (map.clientCap.codex and map.clientCap.copilot) are already in the settings catalog.
+Not yet. airkctl hook accepts only claude-code, and airkctl agents hooks manages Claude Code's settings only. Codex and VS Code with Copilot can still connect to the MCP tools through airkctl agents connect, but no session map or after-edit facts. Size-cap settings for those clients (map.clientCap.codex and map.clientCap.copilot) are already in the settings catalog.
 
 ## sessions-list
 title: How do I see, or clear, what AIRK gave each session?
@@ -1024,7 +1026,7 @@ words: tools missing, agent no tools, mcp not loaded, tool not found, airk not c
 4. If the entry is old: airkctl agents repair.
 5. Reads need a scope: see scope-required.
 
-A client with a cached tool list may show old tools; reconnect it. Only find_code, related_code and airk_help are offered.
+A client with a cached tool list may show old tools; reconnect it. The resident catalog offers find_code, related_code, airk_help, trail_query and read_work.
 
 ## support-help
 title: Where do I get support or report a problem?

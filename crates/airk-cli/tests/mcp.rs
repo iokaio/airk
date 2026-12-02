@@ -169,7 +169,13 @@ fn assert_query_scope_metadata_tool(tools: &[Value], name: &str, transport_proje
 /// The tokenless local agent session's `tools/list` (user decision of 28
 /// November 2026, questions 22 and 29), independently listed.
 fn assert_local_mcp_catalog_names(tools: &[Value]) {
-    let expected = ["airk_help", "find_code", "related_code"];
+    let expected = [
+        "airk_help",
+        "find_code",
+        "read_work",
+        "related_code",
+        "trail_query",
+    ];
     let mut actual = tools
         .iter()
         .map(|tool| tool["name"].as_str().expect("public tool name"))

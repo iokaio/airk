@@ -283,8 +283,8 @@ pub enum ReadRefusal {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(untagged)]
-pub enum ReadOutcome<P> {
-    Page(P),
+pub enum TrailQueryOutcome {
+    Page(Box<TrailPage>),
     Refused(ReadRefusal),
 }
 
@@ -298,11 +298,14 @@ enum TrailQueryVersion {
 #[serde(deny_unknown_fields)]
 pub struct TrailQueryResult {
     schema: TrailQueryVersion,
-    pub result: ReadOutcome<TrailPage>,
+    pub result: TrailQueryOutcome,
 }
 
 impl TrailQueryResult {
-    pub fn new(result: ReadOutcome<TrailPage>) -> Self {
+    pub fn from_page(page: TrailPage) -> Self {
+        Self::new(TrailQueryOutcome::Page(Box::new(page)))
+    }
+    pub fn new(result: TrailQueryOutcome) -> Self {
         Self {
             schema: TrailQueryVersion::V1,
             result,
@@ -408,6 +411,13 @@ pub enum LeadCoverage {
     Unavailable,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(untagged)]
+pub enum ReadWorkOutcome {
+    Page(Box<WorkPage>),
+    Refused(ReadRefusal),
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 enum ReadWorkVersion {
     #[serde(rename = "airk.workbench.read-work/1")]
@@ -418,11 +428,14 @@ enum ReadWorkVersion {
 #[serde(deny_unknown_fields)]
 pub struct ReadWorkResult {
     schema: ReadWorkVersion,
-    pub result: ReadOutcome<WorkPage>,
+    pub result: ReadWorkOutcome,
 }
 
 impl ReadWorkResult {
-    pub fn new(result: ReadOutcome<WorkPage>) -> Self {
+    pub fn from_page(page: WorkPage) -> Self {
+        Self::new(ReadWorkOutcome::Page(Box::new(page)))
+    }
+    pub fn new(result: ReadWorkOutcome) -> Self {
         Self {
             schema: ReadWorkVersion::V1,
             result,
@@ -553,6 +566,45 @@ pub enum SavedWorkBody {
         excerpt_state: ExcerptState,
         witnesses: Vec<WitnessReference>,
     },
+}
+
+/// Adapts an already admitted native page to the Workbench I2 notice body.
+/// The host owns W4 admission, cursor issuance and the final delivery check.
+#[doc(hidden)]
+pub fn project_i2_trail(
+    page: &TrailPage,
+    owner_id: crate::identity::Incarnation,
+    scope_identity: Sha256Digest,
+    range_verified: bool,
+) -> serde_json::Value {
+    use serde_json::json;
+
+    let events: Vec<_> = page
+        .events
+        .iter()
+        .take(32)
+        .map(|projected| {
+            let row = &projected.row;
+            json!({
+                "cursor": {
+                    "owner_id": owner_id, "index_id": row.index_id, "session_id": row.session_id,
+                    "scope_identity": scope_identity, "sequence": row.sequence,
+                },
+                "notice": {
+                    "event_id": row.id, "index_id": row.index_id, "session_id": row.session_id,
+                    "turn_id": row.turn_id, "sequence": row.sequence, "status": row.status,
+                    "observation_kind": EventKind::from(&row.event),
+                },
+            })
+        })
+        .collect();
+    let next_cursor = events.last().map(|event| &event["cursor"]);
+    json!({
+        "status": "trail_read",
+        "events": events,
+        "next_cursor": next_cursor,
+        "gap": !range_verified,
+    })
 }
 
 pub fn schema_document() -> serde_json::Value {

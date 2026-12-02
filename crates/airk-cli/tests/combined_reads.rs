@@ -6787,3 +6787,467 @@ async fn one_index_window_and_open_explicit_source_selectors_use_original_author
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Result<()> {
+    use airk_core::workbench_records::{
+        Authority, Capture, Conversation, ConversationState, ConversationTurn, ExcerptState,
+        Observation, RECORD_SCHEMA, RecordBody, RecordClass, RecordDraft, RecordReference,
+        RetentionMode, TrailEvent, WorkRecord, WorkbenchId, payload_digest,
+    };
+    use airk_service::workbench_records::{ClassPolicy, RecordScope, WriteResult, bind};
+
+    const ROWS: &str =
+        include_str!("../../airk-core/tests/fixtures/workbench_records/trail-event-v1.jsonl");
+    let fixture = Fixture::new(true)?;
+    let _service = fixture.start().await?;
+    let index = fixture.indexes[2];
+    let repo = bind(&fixture.control)?;
+    let admitted = RecordScope::new(index, []);
+    let session_id = TrailEvent::decode(
+        ROWS.lines()
+            .next()
+            .context("missing trail case")?
+            .as_bytes(),
+    )?
+    .session_id;
+    for wire in ROWS.lines().take(3) {
+        let mut event = TrailEvent::decode(wire.as_bytes())?.draft();
+        event.index_id = index;
+        assert!(matches!(
+            repo.append(&admitted, event)?,
+            WriteResult::Accepted(_)
+        ));
+    }
+    let id = |byte| -> WorkbenchId { Incarnation::from_bytes([byte; 16]).try_into().unwrap() };
+    let decision = |n| {
+        let references = if n == 3 {
+            [1, 2]
+                .into_iter()
+                .map(|target| RecordReference {
+                    class: RecordClass::Decision,
+                    id: id(target),
+                    locator: None,
+                })
+                .collect()
+        } else {
+            Vec::new()
+        };
+        RecordDraft {
+            id: id(n),
+            index_id: index,
+            body: RecordBody::Decision {
+                text: format!("Private synthetic decision {n}."),
+                decided_by: "Release owner".into(),
+                authority: Authority::Unverified,
+                scope: "Workbench fixture".into(),
+                corrects: None,
+                references,
+            },
+        }
+    };
+    for n in [1, 2, 3] {
+        assert!(matches!(
+            repo.save_record(&admitted, decision(n))?,
+            WriteResult::Accepted(_)
+        ));
+    }
+
+    // Insert a retained row with a past save time without advancing the service clock.
+    let expired = WorkRecord::stamp(decision(4), 1, RetentionMode::Days90, None)?;
+    let payload = serde_json::to_vec(&expired)?;
+    let digest = payload_digest(RECORD_SCHEMA, &payload);
+    assert_eq!(
+        Connection::open(fixture.control.join("workbench-records/records.sqlite3"))?.execute(
+            "INSERT INTO wb_record (index_id,id,class,payload_json,payload_sha256) \
+             VALUES (?1,?2,'decision',?3,?4)",
+            params![
+                index.to_string(),
+                id(4).to_string(),
+                payload,
+                digest.as_bytes().as_slice()
+            ],
+        )?,
+        1
+    );
+
+    repo.set_policy(
+        RecordClass::Conversation,
+        ClassPolicy {
+            capture: Some(Capture::FullText),
+            ..ClassPolicy::default_for(RecordClass::Conversation)
+        },
+    )?;
+    let mut conversation = Conversation::new(
+        id(5),
+        "Private fixture conversation".into(),
+        ConversationState::Open,
+    );
+    conversation.turns.push(ConversationTurn {
+        turn_id: id(7),
+        session_id,
+        prompt: Some("Private fixture conversation prompt".into()),
+        reply: None,
+        sent_packet: None,
+    });
+    assert!(matches!(
+        repo.save_record(
+            &admitted,
+            RecordDraft {
+                id: id(5),
+                index_id: index,
+                body: RecordBody::Conversation { conversation },
+            },
+        )?,
+        WriteResult::Accepted(_)
+    ));
+
+    // These rows were admitted when saved under a different source root.
+    let outside_root = SourceRootId::from_identity(Incarnation::from_bytes([0xfe; 16]));
+    let outside_scope = RecordScope::new(index, [outside_root]);
+    let mut event = TrailEvent::decode(
+        ROWS.lines()
+            .nth(3)
+            .context("missing output case")?
+            .as_bytes(),
+    )?
+    .draft();
+    event.index_id = index;
+    let Observation::OutputAssertion { output, .. } = &mut event.event else {
+        anyhow::bail!("output case changed witness kind")
+    };
+    output.index_id = index;
+    output.source_root_id = outside_root;
+    output.source_relative_path = "private/synthetic-hidden.md".into();
+    let source = output.clone();
+    assert!(matches!(
+        repo.append(&outside_scope, event)?,
+        WriteResult::Accepted(_)
+    ));
+    assert!(matches!(
+        repo.save_record(
+            &outside_scope,
+            RecordDraft {
+                id: id(6),
+                index_id: index,
+                body: RecordBody::SelectedEvidence {
+                    source,
+                    excerpt: Some("Private detached evidence excerpt".into()),
+                    excerpt_state: ExcerptState::EditedExcerpt,
+                    witnesses: vec![],
+                },
+            },
+        )?,
+        WriteResult::Accepted(_)
+    ));
+
+    let index_name = index.to_string();
+    let mut mcp = McpSession::start_configured(&fixture, &index_name)?;
+    let listed = mcp.request(2, "tools/list", json!({}))?;
+    let mut names = listed_tools(&listed)?;
+    names.sort_unstable();
+    assert_eq!(
+        names,
+        [
+            "airk_help",
+            "find_code",
+            "read_work",
+            "related_code",
+            "trail_query"
+        ]
+    );
+
+    let clock = pipe::clock(&fixture.control).await?;
+    let mut session = AgentParitySession::start(&fixture)?;
+    let select = |index, project| {
+        json!({"scope_select":{"selection":{
+            "namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":[index],"project_ids":[project]
+        }}})
+    };
+    let window = session.call(select(index, fixture.projects[2]))?;
+    ensure!(
+        window["status"] == "scope",
+        "whole-root I2 grant refused: {window}"
+    );
+
+    let trail = json!({"session":session_id});
+    let loopback = workbench_mcp(&mut mcp, 3, "airk_trail_query", &trail)?;
+    assert_eq!(loopback["result"]["events"].as_array().unwrap().len(), 3);
+    assert_eq!(
+        loopback["result"]["gaps"],
+        json!([{"kind":"source_scope_omitted","count":1}])
+    );
+    assert!(!loopback.to_string().contains("synthetic-hidden.md"));
+    assert_eq!(
+        loopback,
+        workbench_cli(&fixture, Some(&index_name), "trail_query", &trail).await?
+    );
+    assert_eq!(
+        loopback,
+        workbench_session(&mut session, "trail_query", &trail)?
+    );
+    assert_eq!(
+        workbench_cli(
+            &fixture,
+            Some("absent-workbench-index"),
+            "trail_query",
+            &json!({"session":session_id,"max_bytes":4096})
+        )
+        .await?["result"]["status"],
+        "not_indexed",
+    );
+
+    let trace = json!({"ref":{"class":"decision","id":id(3)},"view":"trace","limit":1});
+    let public = workbench_mcp(&mut mcp, 4, "read_work", &trace)?;
+    assert_eq!(public["result"]["record"]["title"], "Decision");
+    assert_eq!(
+        public["result"]["record"]["decision_owner"],
+        "Release owner"
+    );
+    assert_eq!(
+        public["result"]["record"]["citations"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+    assert!(public["result"]["record"]["full_text"].is_null());
+    let default = workbench_policy(&fixture, None).await?;
+    assert_eq!(default["full_text"], false);
+    assert_eq!(
+        default["warning"],
+        "Local programs running as you can read saved records when full text is enabled."
+    );
+    workbench_policy_is_owner_only(&fixture, &mut mcp, &mut session, &index_name).await?;
+    assert_eq!(workbench_policy(&fixture, None).await?["full_text"], false);
+
+    let on = workbench_policy(&fixture, Some(true)).await?;
+    assert_eq!(on["full_text"], true);
+    let enabled = workbench_mcp(&mut mcp, 6, "read_work", &trace)?;
+    assert_eq!(
+        enabled["result"]["record"]["full_text"]["body"]["text"],
+        "Private synthetic decision 3."
+    );
+    let mut resumed = trace.clone();
+    resumed["cursor"] = enabled["result"]["next_cursor"].clone();
+    assert!(resumed["cursor"].is_string());
+    let next = workbench_mcp(&mut mcp, 7, "read_work", &resumed)?;
+    assert_eq!(
+        next["result"]["references"][0]["reference"]["id"],
+        json!(id(2))
+    );
+    assert!(next["result"]["next_cursor"].is_null());
+
+    let detail = json!({"ref":trace["ref"]});
+    let private = workbench_mcp(&mut mcp, 8, "read_work", &detail)?;
+    assert_eq!(
+        private,
+        workbench_cli(&fixture, Some(&index_name), "read_work", &detail).await?
+    );
+    assert_eq!(
+        private,
+        workbench_session(&mut session, "read_work", &detail)?
+    );
+    for (request_id, class, record_id, status) in [
+        (20, "decision", id(4), "expired"),
+        (21, "selected_evidence", id(6), "not_found"),
+        (22, "decision", id(5), "not_found"),
+    ] {
+        let args = json!({"ref":{"class":class,"id":record_id}});
+        let reply = workbench_mcp(&mut mcp, request_id, "read_work", &args)?;
+        assert_eq!(reply["result"]["disclosure"], "full_text");
+        assert_eq!(reply["result"]["status"], status);
+        assert_eq!(reply["result"]["record"], Value::Null);
+        assert_eq!(reply, workbench_session(&mut session, "read_work", &args)?);
+    }
+    let conversation_args = json!({"ref":{"class":"conversation","id":id(5)}});
+    let refused = mcp.request(
+        23,
+        "tools/call",
+        json!({"name":"read_work","arguments":conversation_args}),
+    )?;
+    assert_eq!(refused["result"]["isError"], true);
+    assert!(!refused.to_string().contains("Private fixture conversation"));
+    let refused = session.call(json!({"invoke":{
+        "argv":["tools","call","read_work","--args",conversation_args.to_string()],
+        "deadline_ms":15000
+    }}))?;
+    assert_ne!(refused["exit_code"], 0);
+    assert!(!refused.to_string().contains("Private fixture conversation"));
+    assert_eq!(
+        workbench_mcp(&mut mcp, 24, "trail_query", &trail)?,
+        loopback
+    );
+
+    let off = workbench_policy(&fixture, Some(false)).await?;
+    assert_eq!(off["full_text"], false);
+    assert_eq!(
+        workbench_mcp(&mut mcp, 9, "read_work", &resumed)?["result"],
+        json!({"reason":"cursor_expired"})
+    );
+    let revoked = workbench_mcp(&mut mcp, 10, "read_work", &detail)?;
+    assert_eq!(revoked["result"]["disclosure"], "titles_only");
+    assert!(revoked["result"]["record"]["full_text"].is_null());
+    assert_eq!(
+        private,
+        workbench_session(&mut session, "read_work", &detail)?
+    );
+
+    let restricted = session.call(select(fixture.indexes[0], fixture.projects[0]))?;
+    ensure!(
+        restricted["status"] == "scope",
+        "prefix fixture grant refused: {restricted}"
+    );
+    let result = session.call(
+        json!({"invoke":{"argv":["tools","call","trail_query","--args",trail.to_string()],
+        "deadline_ms":15000}}),
+    )?;
+    ensure!(
+        result.to_string().contains("scoped_read_unavailable"),
+        "prefix grant widened: {result}"
+    );
+    Ok(())
+}
+
+async fn workbench_policy(fixture: &Fixture, full_text: Option<bool>) -> Result<Value> {
+    let mut argv = vec!["agents", "record-disclosure"];
+    if let Some(full_text) = full_text {
+        argv.extend(["--full-text", if full_text { "true" } else { "false" }]);
+    }
+    let (code, stdout, stderr) = airkctl_full(fixture, &argv).await?;
+    ensure!(code == 0, "owner policy control refused: {stderr}");
+    Ok(serde_json::from_str(&stdout)?)
+}
+
+async fn workbench_policy_is_owner_only(
+    fixture: &Fixture,
+    mcp: &mut McpSession,
+    session: &mut AgentParitySession,
+    index_name: &str,
+) -> Result<()> {
+    use airk_core::{
+        service::{ToolResponseMode, ToolSelection},
+        usage::ClientFamily,
+    };
+
+    const POLICY: &str = "workbench_record_disclosure";
+    let window = pipe::open_window(
+        &fixture.control,
+        "policy rejection fixture",
+        vec![fixture.indexes[2]],
+        vec![fixture.projects[2]],
+    )
+    .await?;
+    let call = |tool: &str, arguments: &Value, selection| ControlMethod::ToolsCall {
+        tool: tool.into(),
+        arguments: arguments.as_object().unwrap().clone(),
+        selection,
+        response_mode: ToolResponseMode::Full,
+        usage_client: ClientFamily::Cli,
+        read_attempt: None,
+    };
+    for (id, arguments) in [(5, json!({})), (25, json!({"full_text":true}))] {
+        let refused = mcp.request(
+            id,
+            "tools/call",
+            json!({"name":POLICY,"arguments":arguments}),
+        )?;
+        assert_eq!(refused["result"]["isError"], true);
+        let admin = session.call(json!({"admin_call":{
+            "operation":"search.call",
+            "body":call(POLICY, &arguments, ToolSelection::Unselected),
+            "deadline_ms":15000
+        }}))?;
+        assert_eq!(admin["status"], "admin_chunk", "{admin}");
+        let chunk: airk_core::native_admin::NativeAdminChunk =
+            serde_json::from_value(admin["chunk"].clone())?;
+        chunk.validate()?;
+        assert!(chunk.done);
+        assert_eq!(chunk.http_status, 400);
+        let reply: Value = serde_json::from_slice(&chunk.data)?;
+        assert_eq!(reply["error"]["code"], "admin_malformed_request");
+        for selection in [
+            ToolSelection::Unselected,
+            ToolSelection::Project {
+                binding: fixture.registrations[2].binding,
+            },
+            open_selection(&[index_name], &[]),
+            window.tool_selection(),
+            ToolSelection::Admin,
+        ] {
+            let reply = airk_cli::service_runtime::request(
+                &fixture.control,
+                call(POLICY, &arguments, selection.clone()),
+            )
+            .await?;
+            match reply {
+                ControlResponse::Failure { .. } | ControlResponse::ToolCallFailed { .. } => {}
+                ControlResponse::ToolResult { result } => assert_eq!(result["isError"], true),
+                other => anyhow::bail!(
+                    "policy reachable through {selection:?}: {}",
+                    serde_json::to_string(&other)?
+                ),
+            }
+        }
+    }
+
+    for full_text in [None, Some(true)] {
+        let method = ControlMethod::WorkbenchRecordDisclosure { full_text };
+        let reply = session.call(json!({"control":{"method":method}}))?;
+        assert_eq!(reply["code"], "session_command_refused", "{reply}");
+    }
+    let reply = session.call(json!({"invoke":{
+        "argv":["agents","record-disclosure","--full-text","true"],
+        "deadline_ms":15000
+    }}))?;
+    assert_eq!(reply["code"], "session_command_refused", "{reply}");
+
+    Ok(())
+}
+
+async fn workbench_cli(
+    fixture: &Fixture,
+    index: Option<&str>,
+    tool: &str,
+    args: &Value,
+) -> Result<Value> {
+    let text = args.to_string();
+    let mut argv = vec!["tools", "call", tool, "--args", &text];
+    if let Some(index) = index {
+        argv.extend(["--index", index]);
+    }
+    let (code, result, stderr) = airkctl_full(fixture, &argv).await?;
+    ensure!(code == 0, "CLI refused Workbench read: {stderr}");
+    body(&serde_json::from_str(&result)?)
+}
+
+fn workbench_session(session: &mut AgentParitySession, tool: &str, args: &Value) -> Result<Value> {
+    let result = session.call(
+        json!({"invoke":{"argv":["tools","call",tool,"--args",args.to_string()],
+        "deadline_ms":15000}}),
+    )?;
+    ensure!(
+        result["status"] == "invoked" && result["exit_code"] == 0,
+        "I2 session refused: {result}"
+    );
+    body(&serde_json::from_str(
+        result["stdout"].as_str().context("I2 stdout missing")?,
+    )?)
+}
+
+fn workbench_mcp(session: &mut McpSession, id: u64, tool: &str, args: &Value) -> Result<Value> {
+    let response = session.request(id, "tools/call", json!({"name":tool,"arguments":args}))?;
+    ensure!(
+        response["result"]["isError"] == false,
+        "MCP refused: {response}"
+    );
+    let structured = response["result"]["structuredContent"].clone();
+    let text: Value = serde_json::from_str(
+        response["result"]["content"][0]["text"]
+            .as_str()
+            .context("MCP text missing")?,
+    )?;
+    assert_eq!(structured, text);
+    Ok(structured)
+}

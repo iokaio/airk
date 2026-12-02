@@ -35,10 +35,11 @@ pub fn list_scopes_tool() -> Tool {
 /// Whether `name` is a native evidence read (a public alias of a native
 /// tool other than `help`), which takes the open selectors.
 fn native_read(name: &str, native: &[Tool]) -> bool {
-    name != "help"
-        && native
-            .iter()
-            .any(|tool| airk_core::tool_names::public_name_of_native(&tool.name) == Some(name))
+    crate::workbench_reads::is_read(name)
+        || name != "help"
+            && native
+                .iter()
+                .any(|tool| airk_core::tool_names::public_name_of_native(&tool.name) == Some(name))
 }
 
 /// U110: the `workspace` argument of the local agent session.
@@ -101,6 +102,11 @@ pub fn agent_catalog() -> Vec<Tool> {
 /// U110: whether a local-session tool takes `workspace`.
 pub fn takes_workspace(tool: &str) -> bool {
     static TOOLS: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let tool = if crate::workbench_reads::is_read(tool) {
+        airk_core::tool_names::operation(tool)
+    } else {
+        tool
+    };
     TOOLS
         .get_or_init(|| {
             local_catalog()
@@ -125,6 +131,7 @@ fn open_catalog() -> Vec<Tool> {
     let native = crate::local::tools();
     let mut tools: Vec<Tool> = crate::unified::tools()
         .into_iter()
+        .chain(crate::workbench_reads::tools())
         .filter(|tool| tool.name != "projects")
         .map(|mut tool| {
             let read = native_read(&tool.name, &native);
@@ -132,7 +139,10 @@ fn open_catalog() -> Vec<Tool> {
             if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
                 properties.remove("project");
                 // U107: an open read may span several indexes in any choice.
-                if read && properties.contains_key("limit") {
+                if read
+                    && !crate::workbench_reads::is_read(&tool.name)
+                    && properties.contains_key("limit")
+                {
                     properties.insert(
                         "limit_per_index".into(),
                         crate::combined::limit_per_index_schema(),

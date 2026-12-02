@@ -54,7 +54,13 @@ pub fn catalog_name(mcp: &str) -> &str {
 ///
 /// The user approved a third, `airk_help`, for Phase 5 (question 29): it answers how AIRK works
 /// from the bundled help documents and retrieves no code.
-pub const MCP_TOOLS: [&str; 3] = ["find_code", "related_code", "airk_help"];
+pub const MCP_TOOLS: [&str; 5] = [
+    "find_code",
+    "related_code",
+    "airk_help",
+    "trail_query",
+    "read_work",
+];
 
 /// Whether an MCP client may see and call `name`: one of [`MCP_TOOLS`], or
 /// the native `airk_*` name of one. An old public name selects nothing.
@@ -130,7 +136,7 @@ mod tests {
             "owner": "airk-core::tool_names::RENAMED_PUBLIC_TOOLS",
             "renamed": renamed,
             "mcp_tools": MCP_TOOLS,
-            "mcp_decision": "28 November 2026 (question 22): MCP advertises and accepts only find_code and related_code; the seven earlier retrieval tools were dropped outright. Question 29 added airk_help, the help documents, for Phase 5",
+            "mcp_decision": "Workbench v2 decision 8: five advertised tools. Find and Related retain their names, Help retains airk_help, and Workbench adds trail_query and read_work.",
         });
         let text = serde_json::to_string_pretty(&value).unwrap() + "\n";
         if std::env::var_os("AIRK_WRITE_PUBLIC_TOOL_NAMES").as_deref()
@@ -157,7 +163,16 @@ mod tests {
         assert_eq!(operation("airk_help"), "help");
         assert!(on_mcp("airk_help"));
         assert!(!on_mcp("help"), "the bare spelling selects nothing on MCP");
-        assert_eq!(MCP_TOOLS, ["find_code", "related_code", "airk_help"]);
+        assert_eq!(
+            MCP_TOOLS,
+            [
+                "find_code",
+                "related_code",
+                "airk_help",
+                "trail_query",
+                "read_work"
+            ]
+        );
     }
 
     #[test]

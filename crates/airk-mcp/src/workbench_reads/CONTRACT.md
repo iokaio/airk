@@ -1,6 +1,6 @@
-# Workbench read tools · Decision 8 draft
+# Workbench read tools · Decision 8
 
-The public loopback catalog has five planned advertised operations:
+The public loopback catalog has five advertised operations:
 find_code, related_code, airk_help, trail_query and read_work.
 The two new catalog names map to airk_trail_query and airk_read_work
 at the existing native tool owner. Alternate spellings route to the
@@ -34,3 +34,9 @@ modes enforce retention and exclude conversations. Wire advertisement
 follows reviewed callable native handlers. Compare the five names,
 alias refusals, request and result schemas, and complete results over
 real MCP, CLI/session, Workbench and Admin for equivalent admission. [Core read contract](../../../airk-core/src/workbench_records/READ_CONTRACT.md)
+
+The resident open catalog exposes the two Workbench definitions with Core's
+input and result schemas. The existing public aliases are retained. The
+scope comes from the configured connection or the admitted working-folder
+selection, and each Workbench read requires one index. The native owner
+catalog also offers these reads to CLI and window sessions.

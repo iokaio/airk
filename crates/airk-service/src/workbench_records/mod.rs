@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resident service admission for the Store-owned Workbench repository.
 
+mod policy;
+pub(crate) mod reads;
+
 use airk_ipc::{
     endpoint::{create_root_at, require_private_directory_handle, require_protected_parent_handle},
     private_record::private_file,
@@ -24,15 +27,16 @@ pub type RecordRepository = store::RecordRepository<NativeAdmission>;
 
 /// Bind the database API to an existing admitted installation control directory.
 pub fn bind(control: &Path) -> Result<RecordRepository> {
+    store::RecordRepository::bind(control, admit(control)?)
+}
+
+fn admit(control: &Path) -> Result<NativeAdmission> {
     let control_pin = OpenedDirectory::open(control)?;
     require_protected_parent_handle(control_pin.as_file())?;
-    store::RecordRepository::bind(
-        control,
-        NativeAdmission {
-            control_path: control.to_owned(),
-            control_pin,
-        },
-    )
+    Ok(NativeAdmission {
+        control_path: control.to_owned(),
+        control_pin,
+    })
 }
 
 pub struct NativeAdmission {
@@ -40,8 +44,12 @@ pub struct NativeAdmission {
     control_pin: OpenedDirectory,
 }
 
-impl RepositoryAdmission for NativeAdmission {
-    fn open_directory(&self, name: &OsStr, create: bool) -> Result<Option<File>> {
+impl NativeAdmission {
+    fn open_workbench(&self, create: bool) -> Result<Option<OpenedDirectory>> {
+        self.open_private_child(OsStr::new("workbench-records"), create)
+    }
+
+    fn open_private_child(&self, name: &OsStr, create: bool) -> Result<Option<OpenedDirectory>> {
         let directory = match self.control_pin.open_child(name) {
             Ok(pin) => pin,
             Err(e) if e.kind() == ErrorKind::NotFound && !create => return Ok(None),
@@ -65,7 +73,15 @@ impl RepositoryAdmission for NativeAdmission {
                 == directory.identity()?,
             "Workbench store root changed"
         );
-        Ok(Some(directory.as_file().try_clone()?))
+        Ok(Some(directory))
+    }
+}
+
+impl RepositoryAdmission for NativeAdmission {
+    fn open_directory(&self, name: &OsStr, create: bool) -> Result<Option<File>> {
+        self.open_private_child(name, create)?
+            .map(|directory| directory.as_file().try_clone().map_err(Into::into))
+            .transpose()
     }
 
     fn require_private_file(&self, path: &Path) -> Result<()> {

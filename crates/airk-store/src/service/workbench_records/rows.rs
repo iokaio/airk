@@ -123,8 +123,7 @@ pub(super) fn event(
     let Some((session, sequence, bytes, digest)) = found else {
         return Ok(None);
     };
-    verify(&bytes, &digest, TRAIL_SCHEMA)?;
-    let row = TrailEvent::decode(&bytes)?;
+    let row = decode_event(&bytes, &digest)?;
     ensure!(
         row.index_id == index
             && row.id == id
@@ -133,6 +132,11 @@ pub(super) fn event(
         "Workbench trail storage key mismatch"
     );
     Ok(Some(row))
+}
+
+pub(super) fn decode_event(bytes: &[u8], digest: &[u8]) -> Result<TrailEvent> {
+    verify(bytes, digest, TRAIL_SCHEMA)?;
+    Ok(TrailEvent::decode(bytes)?)
 }
 
 pub(super) fn insert_record(db: &Connection, row: &WorkRecord) -> Result<()> {

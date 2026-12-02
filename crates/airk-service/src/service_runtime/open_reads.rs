@@ -10,7 +10,8 @@
 //! stored default of its workspace folder. A resolved scope is leased
 //! through the agent plane, then read through `tools_call::open_single_backend`
 //! (one index) or `tools_call::open_combined_backend` (several).
-use super::{State, agent_plane, revoke_agent_dropped, tools_call};
+use super::{State, agent_plane, revoke_agent_dropped, tools_call, workbench_reads};
+use crate::workbench_records::reads::{self, Caller};
 use airk_core::{
     agent_scope::{self, CatalogListing},
     agent_workspace::{self, WorkspaceDefaults},
@@ -147,7 +148,7 @@ fn read_listing(control: &Path, sources: bool) -> Result<CatalogListing, &'stati
     Ok(listing)
 }
 
-async fn listing(state: &State, sources: bool) -> Result<CatalogListing, &'static str> {
+pub(super) async fn listing(state: &State, sources: bool) -> Result<CatalogListing, &'static str> {
     let control = state.control_root.clone();
     tokio::task::spawn_blocking(move || read_listing(&control, sources))
         .await
@@ -176,8 +177,16 @@ pub(super) async fn catalog_sources(
 
 /// Answer one open read (M3 `ToolSelection::Open`).
 pub(super) async fn response(state: &Arc<State>, call: OpenCall) -> ControlResponse {
+    response_for(state, call, Caller::Owner).await
+}
+
+pub(super) async fn response_loopback(state: &Arc<State>, call: OpenCall) -> ControlResponse {
+    response_for(state, call, Caller::Loopback).await
+}
+
+async fn response_for(state: &Arc<State>, call: OpenCall, caller: Caller) -> ControlResponse {
     match tools_call::read_context(&call.tool, None) {
-        Ok(context) => response_with_context(state, call, context).await,
+        Ok(context) => response_for_context(state, call, context, caller).await,
         Err(error) => tools_call::failed(&error),
     }
 }
@@ -186,6 +195,15 @@ pub(super) async fn response_with_context(
     call: OpenCall,
     context: airk_mcp::read_attempt::ReadAttemptContext,
 ) -> ControlResponse {
+    response_for_context(state, call, context, Caller::Owner).await
+}
+
+async fn response_for_context(
+    state: &Arc<State>,
+    call: OpenCall,
+    context: airk_mcp::read_attempt::ReadAttemptContext,
+    caller: Caller,
+) -> ControlResponse {
     let context = match tools_call::admit_context(&call.tool, &call.arguments, context) {
         Ok(context) => context,
         Err(error) => return tools_call::failed(&error),
@@ -193,7 +211,7 @@ pub(super) async fn response_with_context(
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
     }
-    let result = response_inner(state, call, context.clone()).await;
+    let result = response_inner(state, call, context.clone(), caller).await;
     if let Err(error) = tools_call::require_live(&context) {
         return tools_call::failed(&error);
     }
@@ -203,6 +221,7 @@ async fn response_inner(
     state: &Arc<State>,
     call: OpenCall,
     context: airk_mcp::read_attempt::ReadAttemptContext,
+    caller: Caller,
 ) -> ControlResponse {
     let selection = ToolSelection::Open {
         index_ids: call.index_names.clone(),
@@ -227,7 +246,7 @@ async fn response_inner(
     if call.tool == airk_mcp::open::LIST_SCOPES {
         return list(state, &call).await;
     }
-    let listing = match listing(state, false).await {
+    let listing = match listing(state, reads::is_read(&call.tool)).await {
         Ok(listing) => listing,
         Err(code) => return refused(code),
     };
@@ -278,6 +297,16 @@ async fn response_inner(
     };
     let index_ids = match agent_scope::resolve(&listing, requested) {
         Ok(ids) => ids,
+        Err(airk_core::service_http::open_refusal::SCOPE_NAME_UNKNOWN)
+            if airk_core::tool_names::operation(&call.tool) == "trail_query" =>
+        {
+            return match reads::not_indexed(call.arguments) {
+                Ok(result) => ControlResponse::ToolResult {
+                    result: airk_mcp::unified::success(result),
+                },
+                Err(error) => tools_call::failed(&error),
+            };
+        }
         Err(code) => return refused(code),
     };
     let Some(revision) = listing.revision else {
@@ -288,9 +317,9 @@ async fn response_inner(
         Ok(identity) => identity,
         Err(error) => return tools_call::failed(&error),
     };
-    let caller = state.native_caller;
+    let lease_caller = state.native_caller;
     let (leased, dropped) = match state.agents.lock() {
-        Ok(mut agents) => agents.lease(caller, identity, revision),
+        Ok(mut agents) => agents.lease(lease_caller, identity, revision),
         Err(_) => return refused(agent_scope::SCOPE_UNAVAILABLE),
     };
     revoke_agent_dropped(state, dropped);
@@ -301,6 +330,27 @@ async fn response_inner(
             return refused(agent_scope::SCOPE_UNAVAILABLE);
         }
     };
+    if reads::is_read(&call.tool) {
+        let admitted = workbench_reads::Admission {
+            listing: &listing,
+            indexes: &index_ids,
+            identity,
+            revision,
+            caller,
+            related: workbench_reads::RelatedScope::Open {
+                selection: selection_ref,
+                namespace: listing.namespace,
+                client: call.client,
+            },
+        };
+        return match workbench_reads::call(state, admitted, call.tool, call.arguments, context)
+            .await
+        {
+            Ok(result) => ControlResponse::ToolResult { result },
+            Err(tools_call::SelectionRead::Refused(code)) => refused(code),
+            Err(tools_call::SelectionRead::Failed(error)) => tools_call::failed(&error),
+        };
+    }
     let mut context = context;
     let mut arguments = call.arguments;
     if matches!(

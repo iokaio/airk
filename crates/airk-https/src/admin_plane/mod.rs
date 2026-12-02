@@ -1093,6 +1093,11 @@ impl AdminPlane {
             ..
         } = &method
         {
+            if matches!(selection, ToolSelection::Unselected)
+                && !airk_frontend::tool_call::is_local_help(tool)
+            {
+                return Err(AdminCode::AdminMalformedRequest);
+            }
             if let Some(attempt) = read_attempt {
                 let admitted = airk_host::read_attempt::decode(*attempt).and_then(|context| {
                     anyhow::ensure!(

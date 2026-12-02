@@ -325,6 +325,15 @@ impl AdminPage {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum AgentsCommand {
+    /// Read or change the Workbench loopback saved-record policy from the owner CLI.
+    RecordDisclosure {
+        /// The service's control directory.
+        #[arg(long)]
+        runtime_dir: Option<PathBuf>,
+        /// Local programs running as you can read saved records when full text is enabled.
+        #[arg(long, action = clap::ArgAction::Set)]
+        full_text: Option<bool>,
+    },
     /// Read the local HTTPS endpoint agents use (URL and TLS issuer); no token is needed (U110).
     Endpoint {
         /// The service's control directory (default: --service-runtime-dir, else the installation's).
@@ -1910,7 +1919,8 @@ fn explorer_command(cx: &mut Context, selection: Selection, action: ExplorerComm
 impl AgentsCommand {
     fn runtime_dir(&self) -> Option<PathBuf> {
         match self {
-            AgentsCommand::Endpoint { runtime_dir }
+            AgentsCommand::RecordDisclosure { runtime_dir, .. }
+            | AgentsCommand::Endpoint { runtime_dir }
             | AgentsCommand::Manual { runtime_dir, .. }
             | AgentsCommand::List { runtime_dir, .. }
             | AgentsCommand::Connect { runtime_dir, .. }
@@ -2032,6 +2042,19 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
         };
     let result = match &action {
         AgentsCommand::Endpoint { .. } => crate::agents::endpoint(&control, VERSION),
+        AgentsCommand::RecordDisclosure { full_text, .. } => crate::service::request(
+            &control,
+            ControlMethod::WorkbenchRecordDisclosure {
+                full_text: *full_text,
+            },
+            VERSION,
+        )
+        .and_then(|response| match response {
+            ControlResponse::WorkbenchRecordDisclosure { full_text, warning } => {
+                Ok(serde_json::json!({"full_text": full_text, "warning": warning}))
+            }
+            other => Err(crate::service::refusal(&other)),
+        }),
         AgentsCommand::Manual {
             client,
             user,

@@ -2,9 +2,11 @@
 //! Native Workbench persistence. The service supplies installation and scope admission.
 
 mod database;
+mod read;
 mod rows;
 
 pub use database::UnsupportedStoreVersion;
+pub use read::{ReadSnapshot, TRAIL_SCAN_LIMIT};
 
 use crate::store_fs::SetupDirectory;
 use airk_core::{

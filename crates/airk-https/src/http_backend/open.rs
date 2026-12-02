@@ -110,7 +110,9 @@ impl RemoteTools for OpenBackend {
     /// The list tool takes only its cursor and workspace.
     fn uses_response_mode(&self, tool: &str) -> bool {
         // query_scope's schema takes no response_mode (as on every backend).
-        !matches!(tool, "query_scope" | "airk_query_scope") && tool != airk_mcp::open::LIST_SCOPES
+        !matches!(tool, "query_scope" | "airk_query_scope")
+            && tool != airk_mcp::open::LIST_SCOPES
+            && !airk_mcp::workbench_reads::is_read(tool)
     }
     fn client(&self, client: ClientFamily) {
         *self

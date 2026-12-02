@@ -578,3 +578,67 @@ fn refuses_unknown_store_and_row_versions() {
         Some(&FormatRefusal::UnknownVersion)
     );
 }
+
+#[test]
+fn workbench_snapshot_keeps_range_order_and_samples_expiry_per_page() {
+    let (_temp, control) = installation();
+    let mut repo = bind_fixture(&control);
+    let scope = scope();
+    let mut first = launch();
+    first.id = id(70);
+    first.session_id = id(71);
+    repo.clock = || Ok(1_796_150_000_000);
+    let first_receipt = accepted(repo.append(&scope, first.clone()).unwrap());
+    let mut second = first.clone();
+    second.id = id(72);
+    repo.clock = || Ok(1_796_150_000_001);
+    accepted(repo.append(&scope, second).unwrap());
+    let (note, _) = drafts();
+    let note_id = note.id;
+    accepted(repo.save_record(&scope, note).unwrap());
+
+    let fence = repo
+        .read_snapshot(|snapshot| {
+            assert_eq!(snapshot.now_ms, 1_796_150_000_001);
+            let head = snapshot.sequence_head(&scope, first.session_id)?.unwrap();
+            assert_eq!(head, 2);
+            let mut sequences = Vec::new();
+            snapshot.scan_trail(&scope, first.session_id, 0, head, |event| {
+                assert!(!event.retention.expired_at(snapshot.now_ms));
+                sequences.push(event.sequence);
+                Ok(false)
+            })?;
+            assert_eq!(sequences, [1]);
+            assert_eq!(
+                snapshot.retained_record(&scope, note_id)?.unwrap().id,
+                note_id
+            );
+            Ok(head)
+        })
+        .unwrap();
+    let mut third = first.clone();
+    third.id = id(73);
+    repo.clock = || Ok(1_803_926_000_000);
+    accepted(repo.append(&scope, third).unwrap());
+    repo.read_snapshot(|snapshot| {
+        assert_eq!(
+            snapshot.now_ms,
+            first_receipt.retention.expires_at_ms.unwrap()
+        );
+        assert_eq!(snapshot.sequence_head(&scope, first.session_id)?, Some(3));
+        let mut rows = Vec::new();
+        snapshot.scan_trail(&scope, first.session_id, 0, fence, |event| {
+            rows.push((event.sequence, event.retention.expired_at(snapshot.now_ms)));
+            Ok(true)
+        })?;
+        assert_eq!(rows, [(1, true), (2, false)]);
+        let mut next = Vec::new();
+        snapshot.scan_trail(&scope, first.session_id, 1, fence, |event| {
+            next.push(event.sequence);
+            Ok(true)
+        })?;
+        assert_eq!(next, [2]);
+        Ok(())
+    })
+    .unwrap();
+}

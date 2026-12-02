@@ -626,6 +626,11 @@ pub enum ControlMethod {
     AgentSettingsApply {
         request: crate::agent_assist::settings::SettingsApply,
     },
+    /// Read or explicitly change loopback disclosure on the private owner pipe.
+    WorkbenchRecordDisclosure {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        full_text: Option<bool>,
+    },
     /// M11 (split step 3d): one offline Explorer operation, as the CLI ran
     /// it (drafts, validation, templates, proposal status). `document` is the
     /// draft file `proposal-status` read (≤ 1 MiB); `project` the binding a
@@ -780,7 +785,8 @@ impl ControlMethod {
             | Self::AgentHookReceipt { .. }
             | Self::AgentSessions { .. }
             | Self::AgentSettings { .. }
-            | Self::AgentSettingsApply { .. } => {
+            | Self::AgentSettingsApply { .. }
+            | Self::WorkbenchRecordDisclosure { .. } => {
                 return Some("console_method_not_reviewed");
             }
             // Exhaustive review: a new service method must be considered here before
@@ -1766,6 +1772,11 @@ pub enum ControlResponse {
     /// The answer to [`ControlMethod::AgentSettings`] and [`ControlMethod::AgentSettingsApply`].
     AgentSettings {
         document: crate::agent_assist::settings::SettingsDocument,
+    },
+    /// Owner-pipe policy result with the warning shown on every read or change.
+    WorkbenchRecordDisclosure {
+        full_text: bool,
+        warning: String,
     },
     /// N1: the complete document `airk` printed (a report in CSV or Markdown
     /// is a string).

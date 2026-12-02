@@ -36,7 +36,7 @@ fn open_hooks(state: Weak<State>) -> airk_https::http_backend::OpenHooks {
                         code: "service_draining".into(),
                     };
                 };
-                super::open_reads::response(
+                super::open_reads::response_loopback(
                     &state,
                     super::open_reads::OpenCall {
                         index_names: read.index_names,

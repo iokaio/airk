@@ -207,3 +207,5 @@ Copilot WB-2-VSC-SEND (ctx_4571c6ba5969): composer, context editor, preview and 
 wb-cli WB-2-CLI (ctx_317267271d76): Workbench CLI read projections and a local 1B composer; 6 client checks, 2 native tests covering the four fixture searches, 3 executable smoke checks; 33 of 34 wider I2/host tests (one agent configuration recovery-copy refusal reproduces on its own). Codex review queued. Live chat waits for terminal_console in the host.
 
 Orca restarted on 2 December; three queued messages were resent (WB-2-SETTINGS, WB-REV-CLI-CODE, the VS Code Send fixes). Paid-test total about USD 0.0033 of USD 200.
+
+trail_query and read_work implementation accepted (wb-records ctx_b224e8a9cd51 and ctx_cb9ddaafa6d9): Store-backed reads, CLI and session routes, five-tool MCP catalog, owner-only I1 disclosure policy (airkctl agents record-disclosure), unselected Admin search limited to Help, live withholding regressions, unindexed byte budget. Antigravity WB-REV-TRAIL-CODE REVISE then WB-REV-TRAIL-FIX CONFIRMED (ctx_af65a1f4b9e9) with two decision 20 flags now governed by decision 21.
