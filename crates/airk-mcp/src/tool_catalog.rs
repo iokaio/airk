@@ -77,6 +77,12 @@ pub(crate) fn combined_tool(mut tool: Tool) -> Tool {
         .remove("project");
     properties["project_ids"] = json!({"type":"array","items":{"type":"string","pattern":"^prj_[0-9a-f]{32}$"},"minItems":1,"maxItems":32,"uniqueItems":true,"description":"Projects to read, within this connection's reviewed grant; the query_scope operation lists them. Omit to read the whole captured selection."});
     properties["index_ids"] = json!({"type":"array","items":{"type":"string","pattern":"^idx_[0-9a-f]{32}$"},"minItems":1,"maxItems":32,"uniqueItems":true,"description":"Optional explicit index subset of the selected Projects. Qualified follow-up reads require one originating index."});
+    if airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(&tool.name)
+        .is_some()
+    {
+        properties["limit"] = json!({"type":"integer","minimum":1,"maximum":100,"description":"Combined primary evidence location budget."});
+        properties["max_bytes"] = json!({"type":"integer","minimum":1,"maximum":65536,"description":"Combined canonical evidence and typed location byte budget."});
+    }
     if properties.get("limit").is_some() {
         properties["limit_per_index"] = limit_per_index_schema();
     }

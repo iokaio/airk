@@ -334,6 +334,39 @@ impl LocalTools {
             .scoped_read_fingerprint()
             .map_err(|error| self.kernel.observe_scoped_error(error))?
             .is_some();
+        if let NativeRead::AgentCode(request) = request {
+            if !scoped {
+                return Err(airk_core::scoped_reads::ScopeReadRefused.into());
+            }
+            let permit = self
+                .admission
+                .admit_read(true, context.as_ref())
+                .await
+                .map_err(|_| {
+                    self.kernel
+                        .observe_scoped_error(anyhow::anyhow!("agent read admission unavailable"))
+                })?;
+            let deadline = context
+                .as_ref()
+                .map_or(native_deadline, |context| context.deadline());
+            let kernel = self.kernel.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                let _permit = permit;
+                let _lifetime_guard = lifetime_guard;
+                let (settings, caller) = crate::assist_scope(&kernel, None, None);
+                let reply = airk_kernel::with_assist(settings, caller, || {
+                    kernel.scoped_agent_code(project, request, deadline)
+                })?;
+                Ok::<_, anyhow::Error>(serde_json::to_value(reply)?)
+            })
+            .await
+            .map_err(|error| self.kernel.observe_scoped_error(error.into()))?
+            .map_err(|error| self.kernel.observe_scoped_error(error))?;
+            self.kernel
+                .scoped_read_fingerprint()
+                .map_err(|error| self.kernel.observe_scoped_error(error))?;
+            return Ok(result);
+        }
         if let NativeRead::SourceProjection { publication } = &request {
             if !scoped {
                 return Err(airk_core::scoped_reads::ScopeReadRefused.into());
@@ -495,7 +528,9 @@ impl LocalTools {
                         std::path::Path::new(&path),
                         max_source_bytes,
                     )?)?),
-                    NativeRead::VerifyProjection { .. } | NativeRead::SourceProjection { .. } => {
+                    NativeRead::AgentCode(_)
+                    | NativeRead::VerifyProjection { .. }
+                    | NativeRead::SourceProjection { .. } => {
                         anyhow::bail!("verification requires its scoped single-dispatch owner")
                     }
                     NativeRead::ValidateSettingsFile { .. }

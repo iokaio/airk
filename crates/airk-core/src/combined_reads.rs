@@ -14,6 +14,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 pub const RANK_FUSION_POLICY: &str = "airk.rank-fusion.rrf-equal/1";
 pub const COMBINED_READ_SCHEMA: &str = "airk.combined-read/1";
+pub mod agent_evidence;
 pub mod header_templates;
 pub mod origins;
 pub mod query_scope;
@@ -444,7 +445,7 @@ pub fn canonical_scope_union(atoms: impl IntoIterator<Item = ScopeAtom>) -> Resu
 
 /// One total budget, allocated without multiplying allowances by member count.
 /// Zero allocations are explicit unqueried members, never successful zero hits.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SharedBudgets {
     pub limit: usize,
@@ -462,6 +463,7 @@ pub struct SharedBudgets {
         skip_serializing_if = "Option::is_none",
         deserialize_with = "present_per_index"
     )]
+    #[schemars(with = "Option<usize>")]
     pub limit_per_index: Option<usize>,
 }
 

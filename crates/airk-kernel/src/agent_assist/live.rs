@@ -26,14 +26,35 @@ enum FileState {
 pub(super) struct LiveFiles {
     files: HashMap<String, FileState>,
     deadline: Instant,
+    remaining: Option<(usize, u64)>,
+    limited: bool,
 }
 
 impl LiveFiles {
-    pub(super) fn new(deadline: Instant) -> Self {
+    pub(super) fn new(
+        deadline: Instant,
+        allocation: Option<airk_core::combined_reads::MemberAllocation>,
+    ) -> Self {
         Self {
             files: HashMap::new(),
-            deadline,
+            deadline: allocation.map_or(deadline, |allocation| {
+                deadline.min(
+                    Instant::now()
+                        + std::time::Duration::from_millis(allocation.verification_deadline_ms),
+                )
+            }),
+            remaining: allocation.map(|allocation| {
+                (
+                    allocation.verification_max_sources,
+                    allocation.verification_max_bytes,
+                )
+            }),
+            limited: false,
         }
+    }
+
+    pub(super) fn limited(&self) -> bool {
+        self.limited
     }
 
     /// Cited files whose live bytes differ from the indexed ones, or are gone, sorted.
@@ -59,7 +80,7 @@ impl LiveFiles {
         name: Option<&str>,
     ) -> Option<(LineRange, Live)> {
         if !self.files.contains_key(path) {
-            let state = observe(read, path, self.deadline);
+            let state = self.observe(read, path);
             self.files.insert(path.to_owned(), state);
         }
         match self.files.get(path)? {
@@ -70,45 +91,76 @@ impl LiveFiles {
             }
         }
     }
-}
 
-fn observe(read: &CurrentRead, path: &str, deadline: Instant) -> FileState {
-    let attempt = || -> Result<FileState> {
-        let compact = read.artifact(path)?.context("indexed file not found")?;
-        let expected: Sha256Digest = compact.content_hash.parse()?;
-        let state = read
-            .collection_state()?
-            .context("current configuration missing")?;
-        let location = airk_store::roots::source_location(
-            &read.head().scope.root,
-            &state.configuration.roots,
-            path,
-        )?;
-        let root = Path::new(&location.root);
-        let relative = Path::new(&location.relative_path);
-        let check = airk_ingest::verify_saved_source(
-            root,
-            relative,
-            expected,
-            MAX_LIVE_BYTES as u64,
-            deadline,
-            &|| false,
-        );
-        Ok(match check.state {
-            SourceCheckState::Matched => FileState::Same,
-            SourceCheckState::Mismatch | SourceCheckState::ChangedDuringCheck => {
-                let bytes = airk_ingest::read_live_source(root, relative, MAX_LIVE_BYTES)?;
-                FileState::Changed(
-                    String::from_utf8_lossy(&bytes)
-                        .lines()
-                        .map(str::to_owned)
-                        .collect(),
-                )
+    fn observe(&mut self, read: &CurrentRead, path: &str) -> FileState {
+        let mut attempt = || -> Result<FileState> {
+            let hash_limit = if let Some((sources, bytes)) = self.remaining.as_mut() {
+                if *sources == 0 || *bytes == 0 || Instant::now() >= self.deadline {
+                    self.limited = true;
+                    return Ok(FileState::Unconfirmed);
+                }
+                *sources -= 1;
+                (*bytes).min(MAX_LIVE_BYTES as u64)
+            } else {
+                MAX_LIVE_BYTES as u64
+            };
+            let compact = read.artifact(path)?.context("indexed file not found")?;
+            let expected: Sha256Digest = compact.content_hash.parse()?;
+            let state = read
+                .collection_state()?
+                .context("current configuration missing")?;
+            let location = airk_store::roots::source_location(
+                &read.head().scope.root,
+                &state.configuration.roots,
+                path,
+            )?;
+            let root = Path::new(&location.root);
+            let relative = Path::new(&location.relative_path);
+            let check = airk_ingest::verify_saved_source(
+                root,
+                relative,
+                expected,
+                hash_limit,
+                self.deadline,
+                &|| false,
+            );
+            if let Some((_, bytes)) = self.remaining.as_mut() {
+                *bytes = bytes.saturating_sub(check.bytes_read);
+                self.limited |= check.state == SourceCheckState::BudgetExhausted;
             }
-            _ => FileState::Unconfirmed,
-        })
-    };
-    attempt().unwrap_or(FileState::Unconfirmed)
+            Ok(match check.state {
+                SourceCheckState::Matched => FileState::Same,
+                SourceCheckState::Mismatch | SourceCheckState::ChangedDuringCheck => {
+                    let limit = if let Some((_, bytes)) = self.remaining.as_mut() {
+                        if *bytes < 2 || Instant::now() >= self.deadline {
+                            self.limited = true;
+                            return Ok(FileState::Unconfirmed);
+                        }
+                        // Reserve the EOF probe as well as the reread. On error
+                        // the reader cannot report the number of bytes consumed.
+                        let reserve = (*bytes).min(MAX_LIVE_BYTES as u64 + 1);
+                        *bytes -= reserve;
+                        (reserve - 1) as usize
+                    } else {
+                        MAX_LIVE_BYTES
+                    };
+                    let bytes = airk_ingest::read_live_source(root, relative, limit)?;
+                    if self.remaining.is_some() && Instant::now() >= self.deadline {
+                        self.limited = true;
+                        return Ok(FileState::Unconfirmed);
+                    }
+                    FileState::Changed(
+                        String::from_utf8_lossy(&bytes)
+                            .lines()
+                            .map(str::to_owned)
+                            .collect(),
+                    )
+                }
+                _ => FileState::Unconfirmed,
+            })
+        };
+        attempt().unwrap_or(FileState::Unconfirmed)
+    }
 }
 
 /// Find a changed location again: the indexed first line, else the name, nearest the indexed line.

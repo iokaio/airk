@@ -107,6 +107,15 @@ impl Kernel {
         request: &RelatedRequest,
         deadline: Instant,
     ) -> Result<RelatedReply> {
+        self.related_code_captured(request, deadline, &mut None)
+    }
+
+    pub(super) fn related_code_captured(
+        &self,
+        request: &RelatedRequest,
+        deadline: Instant,
+        capture: &mut Option<super::combined::Capture>,
+    ) -> Result<RelatedReply> {
         let target = request
             .target
             .as_deref()
@@ -158,7 +167,16 @@ impl Kernel {
         let mut definitions = Definitions::default();
         let seeds = match (target, change) {
             (Some(target), _) => {
-                match self.resolve_target(&read, &mut artifacts, &mut definitions, target)? {
+                let allow_path_target = capture
+                    .as_ref()
+                    .is_none_or(|capture| capture.allow_path_target);
+                match self.resolve_target(
+                    &read,
+                    &mut artifacts,
+                    &mut definitions,
+                    target,
+                    allow_path_target,
+                )? {
                     Ok(seeds) => seeds,
                     Err(outcome) => {
                         reply.outcome = outcome;
@@ -223,9 +241,13 @@ impl Kernel {
             }
         }
 
-        let mut live = LiveFiles::new(deadline);
+        let allocation = capture.as_ref().map(|capture| capture.allocation);
+        let cap_locations = allocation.map_or_else(max_locations, |allocation| {
+            max_locations().min(allocation.limit)
+        });
+        let mut live = LiveFiles::new(deadline, allocation);
         for (index, mut candidate) in candidates.into_iter().enumerate() {
-            if reply.locations.len() == max_locations() {
+            if reply.locations.len() == cap_locations {
                 reply.more += 1;
                 continue;
             }
@@ -236,6 +258,9 @@ impl Kernel {
             }
             if !settings.live_check_at(index) {
                 candidate.location.live = airk_core::agent_assist::tools::Live::Unchecked;
+                if let Some(capture) = capture {
+                    capture.ranges.push(candidate.location.range);
+                }
                 reply.locations.push(candidate.location);
                 continue;
             }
@@ -249,6 +274,9 @@ impl Kernel {
                 reply.dropped += 1;
                 continue;
             };
+            if let Some(capture) = capture {
+                capture.ranges.push(candidate.location.range);
+            }
             candidate.location.range = range;
             candidate.location.live = state;
             reply.locations.push(candidate.location);
@@ -298,10 +326,15 @@ impl Kernel {
         } else {
             usize_of(settings.related_concise_bytes)
         };
+        let cap = allocation.map_or(cap, |allocation| cap.min(allocation.max_bytes));
         while serde_json::to_vec(&reply)?.len() > cap && !reply.locations.is_empty() {
             reply.locations.pop();
             reply.more += 1;
             reply.limit_reached = Some(LimitReached::Size);
+        }
+        if let Some(capture) = capture {
+            capture.ranges.truncate(reply.locations.len());
+            capture.source_check_limited = live.limited();
         }
         Ok(reply)
     }
@@ -313,6 +346,7 @@ impl Kernel {
         artifacts: &mut Artifacts,
         definitions: &mut Definitions,
         target: &str,
+        allow_path_target: bool,
     ) -> Result<std::result::Result<Vec<Seed>, Outcome>> {
         let (path, line) = match target.rsplit_once(':') {
             Some((path, line)) if line.chars().all(|c| c.is_ascii_digit()) && !line.is_empty() => {
@@ -320,7 +354,21 @@ impl Kernel {
             }
             _ => (target, None),
         };
-        if path.contains('/') || line.is_some() || read.artifact(path)?.is_some() {
+        // An unqualified name is a symbol even when it cannot be opened
+        // as a root-relative file under this selection. An explicit file
+        // target still requires admitted path access below.
+        let explicit_path = path.contains(['/', '\\']) || line.is_some();
+        let indexed_file = !explicit_path
+            && valid_relative(path)
+            && read.accepts_path(path)
+            && read.artifact(path)?.is_some();
+        if explicit_path || indexed_file {
+            if !allow_path_target {
+                return Err(AgentToolError {
+                    code: airk_core::agent_assist::tools::AgentToolErrorCode::OriginatingIndexRequired,
+                    message: "Select the originating index for this file target.".into(),
+                }.into());
+            }
             if !valid_relative(path) {
                 return Err(AgentToolError::invalid(
                     "target path must be collection-relative",

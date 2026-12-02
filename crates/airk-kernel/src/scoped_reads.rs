@@ -1115,6 +1115,55 @@ mod tests {
     use airk_core::{identity::Incarnation, index_catalog::*};
 
     #[test]
+    fn related_symbol_resolution_keeps_explicit_paths_inside_the_selected_subtree() -> Result<()> {
+        use airk_core::agent_assist::tools::{Outcome, RelatedRequest};
+        let directory = tempfile::tempdir()?;
+        let source = directory.path().join("source");
+        for folder in ["api", "private"] {
+            std::fs::create_dir_all(source.join(folder))?;
+        }
+        std::fs::write(
+            source.join("api/probe.rs"),
+            "pub fn wb_probe() -> i32 { 1 }\n",
+        )?;
+        std::fs::write(
+            source.join("private/probe.rs"),
+            "pub fn private_probe() -> i32 { 2 }\n",
+        )?;
+        let native = Kernel::open(&source, Some(directory.path().join("state")))?;
+        native.configure_vectors(false)?;
+        native.index()?;
+        let mut authority = fixture(&native.root_id());
+        authority.backing = airk_core::service::ProjectRegistration::new(
+            native.root_id(),
+            native.data_root.to_string_lossy().into(),
+            native.collection.clone(),
+        )?
+        .binding;
+        authority.atoms[0].1.path = "api".into();
+        let scoped = native.with_selection_reads(authority)?;
+        assert!(!scoped.current_reader()?.accepts_path("wb_probe"));
+        let request = |target: &str| RelatedRequest {
+            target: Some(target.into()),
+            change: None,
+            purpose: None,
+            deadline_ms: None,
+            detail: false,
+        };
+        let reply = scoped.related_code(&request("wb_probe"))?;
+        assert_eq!(reply.outcome, Outcome::Found);
+        assert_eq!(
+            reply.target.expect("admitted definition").path,
+            "api/probe.rs"
+        );
+        let refusal = scoped
+            .related_code(&request("private/probe.rs"))
+            .expect_err("sibling source is excluded");
+        assert!(refusal.is::<ScopeReadRefused>(), "{refusal:#}");
+        Ok(())
+    }
+
+    #[test]
     fn canonical_scope_observation_is_cached_compact_and_budgeted_without_reading() -> Result<()> {
         let source = tempfile::tempdir()?;
         let kernel = Kernel::open(source.path(), Some(source.path().join("state")))?;

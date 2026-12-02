@@ -21,6 +21,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::collections::{BTreeMap, BTreeSet};
 
+mod agent;
+pub use agent::{AgentMemberInput, compose_agent};
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct CompositionRequest {
@@ -119,6 +122,8 @@ pub struct RankedReference {
 #[serde(deny_unknown_fields)]
 pub struct CombinedReadResult {
     pub schema: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub agent_evidence: Option<airk_core::combined_reads::agent_evidence::AgentEvidence>,
     pub selection: SelectedScopeObservation,
     pub publication_vector: PublicationVector,
     pub rank_policy: String,
@@ -494,7 +499,7 @@ pub fn compose(
     request: &CompositionRequest,
     inputs: Vec<MemberInput>,
 ) -> Result<CombinedReadResult> {
-    compose_inner(request, inputs, false, None)
+    compose_inner(request, inputs, false, None, None)
 }
 
 /// One whole-selection context result. Full packets remain inline; the bounded
@@ -504,7 +509,7 @@ pub fn compose_context(
     inputs: Vec<MemberInput>,
     summary: airk_core::combined_context::CombinedContextSummary,
 ) -> Result<CombinedReadResult> {
-    compose_inner(request, inputs, false, Some(summary.into()))
+    compose_inner(request, inputs, false, Some(summary.into()), None)
 }
 
 /// One whole-selection Answer /3 result under an `airk.combined-context/2`
@@ -514,7 +519,7 @@ pub fn compose_answer(
     inputs: Vec<MemberInput>,
     summary: airk_core::combined_context::CombinedContextSummaryV2,
 ) -> Result<CombinedReadResult> {
-    compose_inner(request, inputs, false, Some(summary.into()))
+    compose_inner(request, inputs, false, Some(summary.into()), None)
 }
 
 /// Predispatch byte admission for the CURRENT closed Context tool-envelope.
@@ -640,6 +645,7 @@ fn context_admission_skeleton(
     }
     let skeleton = CombinedReadResult {
         schema: COMBINED_READ_SCHEMA.into(),
+        agent_evidence: None,
         selection: request.selection.observation()?,
         publication_vector: PublicationVector {
             authority: request.authority,
@@ -943,7 +949,7 @@ pub fn compose_capabilities(
     request: &CompositionRequest,
     inputs: Vec<MemberInput>,
 ) -> Result<CombinedReadResult> {
-    compose_inner(request, inputs, true, None)
+    compose_inner(request, inputs, true, None, None)
 }
 
 fn compose_inner(
@@ -951,6 +957,7 @@ fn compose_inner(
     inputs: Vec<MemberInput>,
     capabilities: bool,
     context: Option<airk_core::combined_context::CombinedContext>,
+    agent: Option<agent::AgentComposition>,
 ) -> Result<CombinedReadResult> {
     request.selection.validate()?;
     let mut allocations = request.budgets.allocate(&request.selection)?;
@@ -1038,6 +1045,7 @@ fn compose_inner(
     let mut partial = false;
     let mut truncated = false;
     let mut failed = Vec::new();
+    let mut agent_sources = vec![Vec::new(); allocations.len()];
     for (offset, allocation) in allocations.into_iter().enumerate() {
         let member = &request.selection.members[offset];
         let Some(input) = inputs_by_id.remove(&allocation.index_id) else {
@@ -1046,7 +1054,11 @@ fn compose_inner(
             failed.push(allocation.index_id);
             publications.push(MemberPublication {
                 index_id: allocation.index_id,
-                publication: None,
+                publication: agent
+                    .as_ref()
+                    .map(|agent| agent.publication(allocation.index_id, None))
+                    .transpose()?
+                    .flatten(),
             });
             members.push(ComposedMember {
                 index_id: allocation.index_id,
@@ -1080,7 +1092,12 @@ fn compose_inner(
                 .and_then(Value::as_bool)
                 .unwrap_or(false)
             || body.get("error").is_some_and(|error| !error.is_null());
-        let publication = publication(body)?;
+        let publication = if let Some(agent) = &agent {
+            agent_sources[offset] = input.sources.clone();
+            agent.publication(allocation.index_id, Some(body))?
+        } else {
+            publication(body)?
+        };
         publications.push(MemberPublication {
             index_id: allocation.index_id,
             publication: publication.clone(),
@@ -1110,7 +1127,11 @@ fn compose_inner(
                 "exhausted member unexpectedly contains query evidence"
             );
         } else {
-            let records = records(body)?;
+            let records = if let Some(agent) = &agent {
+                agent.records(body)?
+            } else {
+                records(body)?
+            };
             ensure!(
                 records.len() <= allocation.limit,
                 "member result exceeded its count allocation"
@@ -1184,6 +1205,7 @@ fn compose_inner(
     });
     let mut result = CombinedReadResult {
         schema: COMBINED_READ_SCHEMA.into(),
+        agent_evidence: None,
         selection: request.selection.observation()?,
         publication_vector: PublicationVector {
             authority: request.authority,
@@ -1221,6 +1243,13 @@ fn compose_inner(
                 failed_members: summary.violation_members(),
             });
         }
+    }
+    if let Some(agent) = agent {
+        let evidence = agent.project(request, &result, &agent_sources)?;
+        result.truncated |= evidence.members.iter().any(|member| {
+            member.coverage == airk_core::combined_reads::agent_evidence::AgentCoverage::Partial
+        });
+        result.agent_evidence = Some(evidence);
     }
     if capabilities {
         let mut bodies = result

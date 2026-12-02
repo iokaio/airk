@@ -143,3 +143,27 @@ catalog. `query_scope` pages granted Projects, indexes and sources; ordinary
 legacy discovery returns `configuration_required` without selecting a library.
 Saving defaults and applying a Search draft do not run a query or broaden a
 captured session.
+
+## Workbench Find and Related
+
+Combined `find_code` and `related_code` retain the native result of each
+index. Qualified evidence ties a returned location to its index, registered
+root, source-relative path and indexed revision. Live relocation carries
+its own range. Two indexes can deliver the same relative path from distinct
+roots without merging their evidence. A relative target that could name
+more than one admitted source requires its qualified origin.
+
+Every admitted index has a coverage disposition and its original result or
+error. Report mode can deliver available evidence alongside an unavailable
+member. Require mode identifies the unavailable member in a typed failure.
+A selector outside the authorized catalog is refused during admission.
+When a cutoff or an unavailable member leaves the result incomplete, the
+agent result reports that continuation is unavailable. Find and Related
+accept no cursor.
+
+A Workbench conversation keeps its captured read scope as the active file
+changes. Its intended write folder and any observed client enforcement are
+separate. Switching the editor file never supplies approval to change either
+binding.
+[Core evidence contract](../crates/airk-core/src/combined_reads/CONTRACT.md#workbench-agent-code-evidence) ·
+[Kernel composition contract](../crates/airk-kernel/src/combined_reads/CONTRACT.md#workbench-combined-agent-code-reads)

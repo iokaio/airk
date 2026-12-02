@@ -1,0 +1,1022 @@
+{
+  "cases": [
+    {
+      "expected": {
+        "agent_evidence": {
+          "continuation": {
+            "state": "complete"
+          },
+          "effective_budget": {
+            "deadline_ms": 1001,
+            "limit": 5,
+            "max_bytes": 8193,
+            "verification_deadline_ms": 1000,
+            "verification_max_bytes": 16385,
+            "verification_max_sources": 3
+          },
+          "members": [
+            {
+              "admitted_source_root_ids": [
+                "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+              ],
+              "coverage": "complete",
+              "index_id": "idx_01010101010101010101010101010101",
+              "locations": [
+                {
+                  "indexed_range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "live_range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "origin": {
+                    "index_id": "idx_01010101010101010101010101010101",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 0
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                  },
+                  "result_pointer": "/members/0/result/structuredContent/results/0",
+                  "source_state": "current"
+                },
+                {
+                  "indexed_range": {
+                    "end": 3,
+                    "start": 3
+                  },
+                  "origin": {
+                    "index_id": "idx_01010101010101010101010101010101",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 0
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                  },
+                  "result_pointer": "/members/0/result/structuredContent/results/0/first_uses/0",
+                  "source_state": "indexed_only"
+                }
+              ],
+              "reasons": []
+            },
+            {
+              "admitted_source_root_ids": [
+                "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              ],
+              "coverage": "complete",
+              "index_id": "idx_02020202020202020202020202020202",
+              "locations": [
+                {
+                  "indexed_range": {
+                    "end": 2,
+                    "start": 2
+                  },
+                  "live_range": {
+                    "end": 2,
+                    "start": 2
+                  },
+                  "origin": {
+                    "index_id": "idx_02020202020202020202020202020202",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 1
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+                  },
+                  "result_pointer": "/members/1/result/structuredContent/results/0",
+                  "source_state": "current"
+                },
+                {
+                  "indexed_range": {
+                    "end": 3,
+                    "start": 3
+                  },
+                  "origin": {
+                    "index_id": "idx_02020202020202020202020202020202",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 1
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+                  },
+                  "result_pointer": "/members/1/result/structuredContent/results/0/first_uses/0",
+                  "source_state": "indexed_only"
+                }
+              ],
+              "reasons": []
+            }
+          ],
+          "operation": "find_code",
+          "schema": "airk.combined.agent-evidence/1"
+        },
+        "allocations": [
+          {
+            "deadline_ms": 501,
+            "index_id": "idx_01010101010101010101010101010101",
+            "limit": 3,
+            "max_bytes": 4097,
+            "verification_deadline_ms": 500,
+            "verification_max_bytes": 8193,
+            "verification_max_sources": 2
+          },
+          {
+            "deadline_ms": 500,
+            "index_id": "idx_02020202020202020202020202020202",
+            "limit": 2,
+            "max_bytes": 4096,
+            "verification_deadline_ms": 500,
+            "verification_max_bytes": 8192,
+            "verification_max_sources": 1
+          }
+        ],
+        "partial": false,
+        "publications": [
+          {
+            "index_id": "idx_01010101010101010101010101010101",
+            "publication": {
+              "collection": "probe-1",
+              "generation": 1,
+              "incarnation": "01010101010101010101010101010101",
+              "revision": "0101010101010101010101010101010101010101010101010101010101010101",
+              "token": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101"
+            }
+          },
+          {
+            "index_id": "idx_02020202020202020202020202020202",
+            "publication": {
+              "collection": "probe-2",
+              "generation": 2,
+              "incarnation": "02020202020202020202020202020202",
+              "revision": "0202020202020202020202020202020202020202020202020202020202020202",
+              "token": "airk-r1:02020202020202020202020202020202:2:0202020202020202020202020202020202020202020202020202020202020202"
+            }
+          }
+        ],
+        "ranking_pointers": [
+          "/members/0/result/structuredContent/results/0",
+          "/members/1/result/structuredContent/results/0"
+        ],
+        "truncated": false
+      },
+      "input": {
+        "effective_budget": {
+          "deadline_ms": 1001,
+          "limit": 5,
+          "max_bytes": 8193,
+          "verification_deadline_ms": 1000,
+          "verification_max_bytes": 16385,
+          "verification_max_sources": 3
+        },
+        "native_member_results": [
+          {
+            "structuredContent": {
+              "dropped": 0,
+              "kind": "definition",
+              "outcome": "found",
+              "query": "probe_marker",
+              "results": [
+                {
+                  "first_uses": [
+                    "src/probe.rs:3"
+                  ],
+                  "kind": "definition",
+                  "line": 1,
+                  "live": "current",
+                  "name": "probe_marker",
+                  "path": "src/probe.rs",
+                  "range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "role": "source"
+                }
+              ],
+              "revision": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101",
+              "schema": "airk.agent.find/1",
+              "total": 1
+            }
+          },
+          {
+            "structuredContent": {
+              "dropped": 0,
+              "kind": "definition",
+              "outcome": "found",
+              "query": "probe_marker",
+              "results": [
+                {
+                  "first_uses": [
+                    "src/probe.rs:3"
+                  ],
+                  "kind": "definition",
+                  "line": 2,
+                  "live": "current",
+                  "name": "probe_marker",
+                  "path": "src/probe.rs",
+                  "range": {
+                    "end": 2,
+                    "start": 2
+                  },
+                  "role": "source"
+                }
+              ],
+              "revision": "airk-r1:02020202020202020202020202020202:2:0202020202020202020202020202020202020202020202020202020202020202",
+              "schema": "airk.agent.find/1",
+              "total": 1
+            }
+          }
+        ],
+        "operation": "find_code",
+        "publication_proofs": [
+          {
+            "index_id": "idx_01010101010101010101010101010101",
+            "publication": {
+              "collection": "probe-1",
+              "generation": 1,
+              "incarnation": "01010101010101010101010101010101",
+              "revision": "0101010101010101010101010101010101010101010101010101010101010101",
+              "token": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101"
+            },
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          },
+          {
+            "index_id": "idx_02020202020202020202020202020202",
+            "publication": {
+              "collection": "probe-2",
+              "generation": 2,
+              "incarnation": "02020202020202020202020202020202",
+              "revision": "0202020202020202020202020202020202020202020202020202020202020202",
+              "token": "airk-r1:02020202020202020202020202020202:2:0202020202020202020202020202020202020202020202020202020202020202"
+            },
+            "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          }
+        ],
+        "request": {
+          "kind": "definition",
+          "limit": 5,
+          "query": "probe_marker"
+        }
+      },
+      "name": "find_colliding_relative_paths"
+    },
+    {
+      "expected": {
+        "agent_evidence": {
+          "continuation": {
+            "reason": "incomplete_member_coverage",
+            "state": "unavailable"
+          },
+          "effective_budget": {
+            "deadline_ms": 1001,
+            "limit": 5,
+            "max_bytes": 8193,
+            "verification_deadline_ms": 1000,
+            "verification_max_bytes": 16385,
+            "verification_max_sources": 3
+          },
+          "members": [
+            {
+              "admitted_source_root_ids": [
+                "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+              ],
+              "coverage": "partial",
+              "index_id": "idx_01010101010101010101010101010101",
+              "locations": [
+                {
+                  "indexed_range": {
+                    "end": 2,
+                    "start": 2
+                  },
+                  "origin": {
+                    "index_id": "idx_01010101010101010101010101010101",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 0
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                  },
+                  "result_pointer": "/members/0/result/structuredContent/target",
+                  "source_state": "indexed_only"
+                },
+                {
+                  "indexed_range": {
+                    "end": 2,
+                    "start": 2
+                  },
+                  "live_range": {
+                    "end": 4,
+                    "start": 4
+                  },
+                  "origin": {
+                    "index_id": "idx_01010101010101010101010101010101",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 0
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                  },
+                  "result_pointer": "/members/0/result/structuredContent/locations/0",
+                  "source_state": "moved"
+                }
+              ],
+              "reasons": [
+                "deadline"
+              ]
+            }
+          ],
+          "operation": "related_code",
+          "schema": "airk.combined.agent-evidence/1"
+        },
+        "partial": false,
+        "publications": [
+          {
+            "index_id": "idx_01010101010101010101010101010101",
+            "publication": {
+              "collection": "probe-1",
+              "generation": 1,
+              "incarnation": "01010101010101010101010101010101",
+              "revision": "0101010101010101010101010101010101010101010101010101010101010101",
+              "token": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101"
+            }
+          }
+        ],
+        "ranking_pointers": [
+          "/members/0/result/structuredContent/locations/0"
+        ],
+        "truncated": true
+      },
+      "input": {
+        "effective_budget": {
+          "deadline_ms": 1001,
+          "limit": 5,
+          "max_bytes": 8193,
+          "verification_deadline_ms": 1000,
+          "verification_max_bytes": 16385,
+          "verification_max_sources": 3
+        },
+        "indexed_ranges": [
+          {
+            "indexed_range": {
+              "end": 2,
+              "start": 2
+            },
+            "result_pointer": "/members/0/result/structuredContent/locations/0"
+          }
+        ],
+        "native_member_results": [
+          {
+            "structuredContent": {
+              "changed": [
+                "src/probe.rs"
+              ],
+              "dropped": 0,
+              "limit_reached": "time",
+              "locations": [
+                {
+                  "basis": "fact",
+                  "file_role": "source",
+                  "live": "moved",
+                  "name": "probe_marker",
+                  "path": "src/probe.rs",
+                  "range": {
+                    "end": 4,
+                    "start": 4
+                  },
+                  "role": "definition",
+                  "why": "Definition of probe_marker."
+                }
+              ],
+              "more": 2,
+              "order": "rule",
+              "outcome": "found",
+              "purpose": "change",
+              "revision": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101",
+              "schema": "airk.agent.related/1",
+              "target": {
+                "name": "probe_marker",
+                "path": "src/probe.rs",
+                "range": {
+                  "end": 2,
+                  "start": 2
+                }
+              }
+            }
+          }
+        ],
+        "operation": "related_code",
+        "publication_proofs": [
+          {
+            "index_id": "idx_01010101010101010101010101010101",
+            "publication": {
+              "collection": "probe-1",
+              "generation": 1,
+              "incarnation": "01010101010101010101010101010101",
+              "revision": "0101010101010101010101010101010101010101010101010101010101010101",
+              "token": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101"
+            },
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          }
+        ],
+        "request": {
+          "target": "probe_marker"
+        }
+      },
+      "name": "related_move_keeps_indexed_range_and_reports_cutoff"
+    },
+    {
+      "expected": {
+        "agent_evidence": {
+          "continuation": {
+            "reason": "incomplete_member_coverage",
+            "state": "unavailable"
+          },
+          "effective_budget": {
+            "deadline_ms": 1001,
+            "limit": 6,
+            "max_bytes": 8193,
+            "verification_deadline_ms": 1000,
+            "verification_max_bytes": 16385,
+            "verification_max_sources": 3
+          },
+          "members": [
+            {
+              "admitted_source_root_ids": [
+                "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+              ],
+              "coverage": "complete",
+              "index_id": "idx_01010101010101010101010101010101",
+              "locations": [
+                {
+                  "indexed_range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "live_range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "origin": {
+                    "index_id": "idx_01010101010101010101010101010101",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 0
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                  },
+                  "result_pointer": "/members/0/result/structuredContent/results/0",
+                  "source_state": "current"
+                },
+                {
+                  "indexed_range": {
+                    "end": 3,
+                    "start": 3
+                  },
+                  "origin": {
+                    "index_id": "idx_01010101010101010101010101010101",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 0
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                  },
+                  "result_pointer": "/members/0/result/structuredContent/results/0/first_uses/0",
+                  "source_state": "indexed_only"
+                }
+              ],
+              "reasons": []
+            },
+            {
+              "admitted_source_root_ids": [
+                "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              ],
+              "coverage": "complete",
+              "index_id": "idx_02020202020202020202020202020202",
+              "locations": [
+                {
+                  "indexed_range": {
+                    "end": 2,
+                    "start": 2
+                  },
+                  "live_range": {
+                    "end": 2,
+                    "start": 2
+                  },
+                  "origin": {
+                    "index_id": "idx_02020202020202020202020202020202",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 1
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+                  },
+                  "result_pointer": "/members/1/result/structuredContent/results/0",
+                  "source_state": "current"
+                },
+                {
+                  "indexed_range": {
+                    "end": 3,
+                    "start": 3
+                  },
+                  "origin": {
+                    "index_id": "idx_02020202020202020202020202020202",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 1
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+                  },
+                  "result_pointer": "/members/1/result/structuredContent/results/0/first_uses/0",
+                  "source_state": "indexed_only"
+                }
+              ],
+              "reasons": []
+            },
+            {
+              "admitted_source_root_ids": [
+                "src_0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+              ],
+              "coverage": "unavailable",
+              "index_id": "idx_03030303030303030303030303030303",
+              "locations": [],
+              "reasons": [
+                "member_unavailable"
+              ]
+            }
+          ],
+          "operation": "find_code",
+          "schema": "airk.combined.agent-evidence/1"
+        },
+        "native_member_error": {
+          "error": {
+            "code": "index_unavailable",
+            "detail": {
+              "source_relative_path": "src/probe.rs",
+              "source_root_id": "src_0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+            },
+            "message": "No current publication."
+          }
+        },
+        "partial": true,
+        "publications": [
+          {
+            "index_id": "idx_01010101010101010101010101010101",
+            "publication": {
+              "collection": "probe-1",
+              "generation": 1,
+              "incarnation": "01010101010101010101010101010101",
+              "revision": "0101010101010101010101010101010101010101010101010101010101010101",
+              "token": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101"
+            }
+          },
+          {
+            "index_id": "idx_02020202020202020202020202020202",
+            "publication": {
+              "collection": "probe-2",
+              "generation": 2,
+              "incarnation": "02020202020202020202020202020202",
+              "revision": "0202020202020202020202020202020202020202020202020202020202020202",
+              "token": "airk-r1:02020202020202020202020202020202:2:0202020202020202020202020202020202020202020202020202020202020202"
+            }
+          },
+          {
+            "index_id": "idx_03030303030303030303030303030303",
+            "publication": null
+          }
+        ],
+        "report_error": null,
+        "require_error": {
+          "code": "member_unavailable",
+          "failed_members": [
+            "idx_03030303030303030303030303030303"
+          ],
+          "retryable": false
+        }
+      },
+      "input": {
+        "admitted_indexes": [
+          "idx_01010101010101010101010101010101",
+          "idx_02020202020202020202020202020202",
+          "idx_03030303030303030303030303030303"
+        ],
+        "effective_budget": {
+          "deadline_ms": 1001,
+          "limit": 6,
+          "max_bytes": 8193,
+          "verification_deadline_ms": 1000,
+          "verification_max_bytes": 16385,
+          "verification_max_sources": 3
+        },
+        "native_member_results": [
+          {
+            "structuredContent": {
+              "dropped": 0,
+              "kind": "definition",
+              "outcome": "found",
+              "query": "probe_marker",
+              "results": [
+                {
+                  "first_uses": [
+                    "src/probe.rs:3"
+                  ],
+                  "kind": "definition",
+                  "line": 1,
+                  "live": "current",
+                  "name": "probe_marker",
+                  "path": "src/probe.rs",
+                  "range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "role": "source"
+                }
+              ],
+              "revision": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101",
+              "schema": "airk.agent.find/1",
+              "total": 1
+            }
+          },
+          {
+            "structuredContent": {
+              "dropped": 0,
+              "kind": "definition",
+              "outcome": "found",
+              "query": "probe_marker",
+              "results": [
+                {
+                  "first_uses": [
+                    "src/probe.rs:3"
+                  ],
+                  "kind": "definition",
+                  "line": 2,
+                  "live": "current",
+                  "name": "probe_marker",
+                  "path": "src/probe.rs",
+                  "range": {
+                    "end": 2,
+                    "start": 2
+                  },
+                  "role": "source"
+                }
+              ],
+              "revision": "airk-r1:02020202020202020202020202020202:2:0202020202020202020202020202020202020202020202020202020202020202",
+              "schema": "airk.agent.find/1",
+              "total": 1
+            }
+          },
+          {
+            "isError": true,
+            "structuredContent": {
+              "error": {
+                "api_key": "test-secret-token-42",
+                "code": "index_unavailable",
+                "detail": {
+                  "actual_path": "/outside/admitted/another-private.txt",
+                  "credential": "test-secret-token-42",
+                  "source_relative_path": "src/probe.rs",
+                  "source_root_id": "src_0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d"
+                },
+                "message": "Failed reading /outside/admitted/private.txt with test-secret-token-42.",
+                "path": "/outside/admitted/private.txt"
+              }
+            }
+          }
+        ],
+        "operation": "find_code",
+        "publication_proofs": [
+          {
+            "index_id": "idx_01010101010101010101010101010101",
+            "publication": {
+              "collection": "probe-1",
+              "generation": 1,
+              "incarnation": "01010101010101010101010101010101",
+              "revision": "0101010101010101010101010101010101010101010101010101010101010101",
+              "token": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101"
+            },
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          },
+          {
+            "index_id": "idx_02020202020202020202020202020202",
+            "publication": {
+              "collection": "probe-2",
+              "generation": 2,
+              "incarnation": "02020202020202020202020202020202",
+              "revision": "0202020202020202020202020202020202020202020202020202020202020202",
+              "token": "airk-r1:02020202020202020202020202020202:2:0202020202020202020202020202020202020202020202020202020202020202"
+            },
+            "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          }
+        ]
+      },
+      "name": "selected_index_has_no_publication"
+    },
+    {
+      "expected": {
+        "agent_evidence": {
+          "continuation": {
+            "reason": "incomplete_member_coverage",
+            "state": "unavailable"
+          },
+          "effective_budget": {
+            "deadline_ms": 1001,
+            "limit": 1,
+            "max_bytes": 8193,
+            "verification_deadline_ms": 1000,
+            "verification_max_bytes": 16385,
+            "verification_max_sources": 3
+          },
+          "members": [
+            {
+              "admitted_source_root_ids": [
+                "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+              ],
+              "coverage": "complete",
+              "index_id": "idx_01010101010101010101010101010101",
+              "locations": [
+                {
+                  "indexed_range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "live_range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "origin": {
+                    "index_id": "idx_01010101010101010101010101010101",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 0
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                  },
+                  "result_pointer": "/members/0/result/structuredContent/results/0",
+                  "source_state": "current"
+                },
+                {
+                  "indexed_range": {
+                    "end": 3,
+                    "start": 3
+                  },
+                  "origin": {
+                    "index_id": "idx_01010101010101010101010101010101",
+                    "project_ids": [],
+                    "publication_ref": {
+                      "member": 0
+                    },
+                    "source_relative_path": "src/probe.rs",
+                    "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+                  },
+                  "result_pointer": "/members/0/result/structuredContent/results/0/first_uses/0",
+                  "source_state": "indexed_only"
+                }
+              ],
+              "reasons": []
+            },
+            {
+              "admitted_source_root_ids": [
+                "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+              ],
+              "coverage": "unqueried",
+              "index_id": "idx_02020202020202020202020202020202",
+              "locations": [],
+              "reasons": [
+                "shared_budget_exhausted"
+              ]
+            }
+          ],
+          "operation": "find_code",
+          "schema": "airk.combined.agent-evidence/1"
+        },
+        "partial": true,
+        "publications": [
+          {
+            "index_id": "idx_01010101010101010101010101010101",
+            "publication": {
+              "collection": "probe-1",
+              "generation": 1,
+              "incarnation": "01010101010101010101010101010101",
+              "revision": "0101010101010101010101010101010101010101010101010101010101010101",
+              "token": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101"
+            }
+          },
+          {
+            "index_id": "idx_02020202020202020202020202020202",
+            "publication": {
+              "collection": "probe-2",
+              "generation": 2,
+              "incarnation": "02020202020202020202020202020202",
+              "revision": "0202020202020202020202020202020202020202020202020202020202020202",
+              "token": "airk-r1:02020202020202020202020202020202:2:0202020202020202020202020202020202020202020202020202020202020202"
+            }
+          }
+        ],
+        "report_error": null,
+        "require_error": {
+          "code": "member_unavailable",
+          "failed_members": [
+            "idx_02020202020202020202020202020202"
+          ],
+          "retryable": false
+        },
+        "truncated": true,
+        "unqueried_member": {
+          "index_id": "idx_02020202020202020202020202020202",
+          "limit": 0,
+          "result": null
+        }
+      },
+      "input": {
+        "admitted_indexes": [
+          "idx_01010101010101010101010101010101",
+          "idx_02020202020202020202020202020202"
+        ],
+        "effective_budget": {
+          "deadline_ms": 1001,
+          "limit": 1,
+          "max_bytes": 8193,
+          "verification_deadline_ms": 1000,
+          "verification_max_bytes": 16385,
+          "verification_max_sources": 3
+        },
+        "native_member_results": [
+          {
+            "structuredContent": {
+              "dropped": 0,
+              "kind": "definition",
+              "outcome": "found",
+              "query": "probe_marker",
+              "results": [
+                {
+                  "first_uses": [
+                    "src/probe.rs:3"
+                  ],
+                  "kind": "definition",
+                  "line": 1,
+                  "live": "current",
+                  "name": "probe_marker",
+                  "path": "src/probe.rs",
+                  "range": {
+                    "end": 1,
+                    "start": 1
+                  },
+                  "role": "source"
+                }
+              ],
+              "revision": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101",
+              "schema": "airk.agent.find/1",
+              "total": 1
+            }
+          },
+          null
+        ],
+        "operation": "find_code",
+        "publication_proofs": [
+          {
+            "index_id": "idx_01010101010101010101010101010101",
+            "publication": {
+              "collection": "probe-1",
+              "generation": 1,
+              "incarnation": "01010101010101010101010101010101",
+              "revision": "0101010101010101010101010101010101010101010101010101010101010101",
+              "token": "airk-r1:01010101010101010101010101010101:1:0101010101010101010101010101010101010101010101010101010101010101"
+            },
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          },
+          {
+            "index_id": "idx_02020202020202020202020202020202",
+            "publication": {
+              "collection": "probe-2",
+              "generation": 2,
+              "incarnation": "02020202020202020202020202020202",
+              "revision": "0202020202020202020202020202020202020202020202020202020202020202",
+              "token": "airk-r1:02020202020202020202020202020202:2:0202020202020202020202020202020202020202020202020202020202020202"
+            },
+            "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          }
+        ]
+      },
+      "name": "zero_allocated_locations_leave_member_unqueried"
+    },
+    {
+      "expected": {
+        "error": "invalid_native_arguments"
+      },
+      "input": {
+        "operation": "related_code",
+        "request": {
+          "cursor": "opaque",
+          "target": "probe_marker"
+        }
+      },
+      "name": "cursor_input_is_refused"
+    },
+    {
+      "expected": {
+        "error": "originating_index_required"
+      },
+      "input": {
+        "eligible_roots": [
+          {
+            "folder": "/fixture/inner",
+            "index_id": "idx_01010101010101010101010101010101",
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          },
+          {
+            "folder": "/fixture/inner",
+            "index_id": "idx_02020202020202020202020202020202",
+            "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          }
+        ],
+        "initial_folder": "/fixture/inner/src"
+      },
+      "name": "equal_depth_owners_require_explicit_selection"
+    },
+    {
+      "expected": {
+        "initial_index_id": "idx_01010101010101010101010101010101",
+        "initial_source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+        "relative": "src",
+        "working_root": "C:/fixture/inner"
+      },
+      "input": {
+        "case_insensitive": true,
+        "eligible_roots": [
+          {
+            "folder": "C:/fixture/inner",
+            "index_id": "idx_01010101010101010101010101010101",
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          },
+          {
+            "folder": "c:\\FIXTURE\\INNER\\",
+            "index_id": "idx_01010101010101010101010101010101",
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          }
+        ],
+        "initial_folder": "C:/Fixture/Inner/src"
+      },
+      "name": "canonical_and_alias_spellings_share_an_owner"
+    },
+    {
+      "expected": {
+        "initial_index_id": "idx_01010101010101010101010101010101",
+        "initial_source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+      },
+      "input": {
+        "eligible_roots": [
+          {
+            "folder": "/fixture",
+            "index_id": "idx_01010101010101010101010101010101",
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          },
+          {
+            "folder": "/fixture/inner",
+            "index_id": "idx_02020202020202020202020202020202",
+            "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          }
+        ],
+        "initial_folder": "/fixture/inner-other/src"
+      },
+      "name": "sibling_prefix_is_not_containment"
+    },
+    {
+      "expected": {
+        "index_id_after_active_file_change": "idx_02020202020202020202020202020202",
+        "initial_index_id": "idx_02020202020202020202020202020202",
+        "initial_source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+        "intended_write_folder_after_active_file_change": "/fixture/inner",
+        "source_root_id_after_active_file_change": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+      },
+      "input": {
+        "eligible_roots": [
+          {
+            "folder": "/fixture",
+            "index_id": "idx_01010101010101010101010101010101",
+            "source_root_id": "src_0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"
+          },
+          {
+            "folder": "/fixture/inner",
+            "index_id": "idx_02020202020202020202020202020202",
+            "source_root_id": "src_0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c"
+          }
+        ],
+        "initial_folder": "/fixture/inner/src",
+        "intended_write_folder": "/fixture/inner",
+        "new_active_file": "/fixture/src/probe.rs"
+      },
+      "name": "nested_folder_binds_once_and_active_file_cannot_rebind"
+    }
+  ],
+  "schema": "airk.workbench.scope-evidence.cases/1"
+}

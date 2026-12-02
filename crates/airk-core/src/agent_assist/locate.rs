@@ -5,7 +5,7 @@
 //! worktree, the text of the worktree's `.git` file. "Not indexed" is an
 //! ordinary answer. Contract: `CONTRACT.md` decision A6.
 
-/// An index and the canonical source folder it reads.
+/// An index and one spelling of a source folder it reads.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct IndexRoot {
     pub index: String,
@@ -45,35 +45,126 @@ pub fn same_path(left: &str, right: &str, case_insensitive: bool) -> bool {
     left == right || normalize(left, case_insensitive) == normalize(right, case_insensitive)
 }
 
-/// The index whose root contains `path`, the longest root winning. A root contains a path when the
-/// path equals it or continues it after a separator, so `C:/a/b` never contains `C:/a/bc`.
+/// A containment probe for a known owner. Use `bind_folder` to preserve selection refusals.
 pub fn locate(roots: &[IndexRoot], path: &str, case_insensitive: bool) -> Option<Located> {
+    locate_checked(roots, path, case_insensitive).ok().flatten()
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LocateRefusal {
+    Ambiguous,
+}
+
+impl LocateRefusal {
+    pub fn code(self) -> super::tools::AgentToolErrorCode {
+        match self {
+            Self::Ambiguous => super::tools::AgentToolErrorCode::OriginatingIndexRequired,
+        }
+    }
+}
+
+impl std::fmt::Display for LocateRefusal {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.code().as_str())
+    }
+}
+
+impl std::error::Error for LocateRefusal {}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FolderBinding {
+    pub folder: Located,
+    pub working_root: String,
+}
+
+/// Bind the working folder or its main checkout, preserving a refusal from either lookup.
+/// The fallback returns the worktree root and main checkout, in that order.
+pub fn bind_folder(
+    roots: &[IndexRoot],
+    folder: &str,
+    case_insensitive: bool,
+    worktree: impl FnOnce() -> Option<(String, String)>,
+) -> Result<Option<FolderBinding>, LocateRefusal> {
+    if let Some(folder) = locate_checked(roots, folder, case_insensitive)? {
+        let working_root = folder.root.clone();
+        return Ok(Some(FolderBinding {
+            folder,
+            working_root,
+        }));
+    }
+    let Some((working_root, main)) = worktree() else {
+        return Ok(None);
+    };
+    Ok(
+        locate_checked(roots, &main, case_insensitive)?.map(|folder| FolderBinding {
+            folder,
+            working_root,
+        }),
+    )
+}
+
+/// Match whole path components, then choose the deepest source. Two spellings
+/// of the same index at that depth keep the first match. Distinct ids require selection.
+pub fn locate_checked(
+    roots: &[IndexRoot],
+    path: &str,
+    case_insensitive: bool,
+) -> Result<Option<Located>, LocateRefusal> {
     let wanted = normalize(path, case_insensitive);
     let original = normalize(path, false);
-    roots
-        .iter()
-        .filter_map(|candidate| {
-            let root = normalize(&candidate.root, case_insensitive);
-            let rest = if wanted == root {
-                Some("")
-            } else {
-                wanted.strip_prefix(&root).and_then(|rest| {
-                    rest.strip_prefix('/')
-                        .or(root.ends_with('/').then_some(rest))
-                })
-            }?;
-            Some((
-                root.len(),
-                candidate,
-                original[original.len() - rest.len()..].to_owned(),
-            ))
-        })
-        .max_by_key(|(length, _, _)| *length)
-        .map(|(_, candidate, relative)| Located {
-            index: candidate.index.clone(),
-            root: candidate.root.clone(),
+    let mut deepest = None;
+    let mut ambiguous = false;
+    for (length, candidate, relative) in roots.iter().filter_map(|candidate| {
+        let root = normalize(&candidate.root, case_insensitive);
+        let rest = if wanted == root {
+            Some("")
+        } else {
+            wanted.strip_prefix(&root).and_then(|rest| {
+                rest.strip_prefix('/')
+                    .or(root.ends_with('/').then_some(rest))
+            })
+        }?;
+        let segments = if rest.is_empty() {
+            0
+        } else {
+            rest.split('/').count()
+        };
+        // Case folding can change a component's byte length. Keep the
+        // original spelling and derive the relative suffix by components.
+        let relative = if segments == 0 {
+            ""
+        } else {
+            original
+                .rsplitn(segments + 1, '/')
+                .nth(segments)
+                .map_or(original.as_str(), |prefix| &original[prefix.len() + 1..])
+        };
+        Some((
+            root.split('/').filter(|part| !part.is_empty()).count(),
+            candidate,
             relative,
-        })
+        ))
+    }) {
+        match deepest {
+            None => deepest = Some((length, candidate, relative)),
+            Some((best, _, _)) if length > best => {
+                deepest = Some((length, candidate, relative));
+                ambiguous = false;
+            }
+            Some((best, first, _)) if length == best && first.index != candidate.index => {
+                ambiguous = true;
+            }
+            _ => {}
+        }
+    }
+    if ambiguous {
+        return Err(LocateRefusal::Ambiguous);
+    }
+    Ok(deepest.map(|(_, candidate, relative)| Located {
+        index: candidate.index.clone(),
+        root: candidate.root.clone(),
+        relative: relative.into(),
+    }))
 }
 
 /// For a Git worktree, the main checkout's folder, from the worktree's `.git` file

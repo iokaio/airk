@@ -437,7 +437,8 @@ impl Connection {
     ) -> Result<serde_json::Value> {
         let context = if matches!(
             &request,
-            airk_mcp::local::NativeRead::SourceProjection { .. }
+            airk_mcp::local::NativeRead::AgentCode(_)
+                | airk_mcp::local::NativeRead::SourceProjection { .. }
                 | airk_mcp::local::NativeRead::VerifyProjection { .. }
         ) {
             context

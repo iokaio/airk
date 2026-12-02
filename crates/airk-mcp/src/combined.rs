@@ -92,6 +92,103 @@ pub fn legacy_discovery(arguments: Value) -> Value {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct InvalidAgentCodeArguments;
+
+impl InvalidAgentCodeArguments {
+    pub const CODE: &str = "invalid_native_arguments";
+}
+
+impl std::fmt::Display for InvalidAgentCodeArguments {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(Self::CODE)
+    }
+}
+
+impl std::error::Error for InvalidAgentCodeArguments {}
+
+/// Parse and validate agent inputs before selecting any worker. Combined
+/// controls are handled by the combined frontend and never reach this parser.
+pub fn agent_code_arguments(
+    tool: &str,
+    args: &serde_json::Map<String, Value>,
+) -> Result<airk_core::combined_reads::agent_evidence::AgentCodeRequest, InvalidAgentCodeArguments>
+{
+    parse_agent_code_arguments(tool, args).map_err(|_| InvalidAgentCodeArguments)
+}
+
+fn parse_agent_code_arguments(
+    tool: &str,
+    args: &serde_json::Map<String, Value>,
+) -> anyhow::Result<airk_core::combined_reads::agent_evidence::AgentCodeRequest> {
+    use airk_core::{
+        agent_assist::tools::{FindRequest, MAX_CHANGE_BYTES, MAX_QUERY_BYTES, RelatedRequest},
+        combined_reads::agent_evidence::{AgentCodeOperation, AgentCodeRequest},
+    };
+    use anyhow::{Context, ensure};
+    let present = |text: &str, max| {
+        let trimmed = text.trim();
+        !trimmed.is_empty() && trimmed.len() <= max && !trimmed.contains('\0')
+    };
+    let arguments = Value::Object(args.clone());
+    match AgentCodeOperation::from_tool(tool).context("unknown agent code operation")? {
+        AgentCodeOperation::FindCode => {
+            let parsed: crate::FindCodeArgs = serde_json::from_value(arguments)?;
+            ensure!(
+                parsed.assist_profile.is_none() && parsed.assist_hook.is_none(),
+                "private assistance controls"
+            );
+            ensure!(
+                present(&parsed.query, MAX_QUERY_BYTES),
+                "invalid find query"
+            );
+            ensure!(
+                parsed.path.as_deref().is_none_or(|path| path.is_empty()
+                    || airk_core::index_catalog::relative_path(path, false).is_ok()),
+                "invalid find path"
+            );
+            ensure!(
+                parsed.limit.is_none_or(|limit| (1..=100).contains(&limit)),
+                "invalid find limit"
+            );
+            Ok(AgentCodeRequest::FindCode(FindRequest {
+                query: parsed.query,
+                kind: parsed.kind,
+                path: parsed.path,
+                limit: parsed.limit,
+                detail: parsed.detail,
+            }))
+        }
+        AgentCodeOperation::RelatedCode => {
+            let parsed: crate::RelatedCodeArgs = serde_json::from_value(arguments)?;
+            ensure!(
+                parsed.assist_profile.is_none() && parsed.assist_hook.is_none(),
+                "private assistance controls"
+            );
+            ensure!(
+                matches!((&parsed.target, &parsed.change),
+                (Some(target), None) if present(target, 4096))
+                    || matches!((&parsed.target, &parsed.change),
+                (None, Some(change)) if present(change, MAX_CHANGE_BYTES)),
+                "invalid related target or change"
+            );
+            ensure!(
+                parsed
+                    .deadline_ms
+                    .is_none_or(|ms| (1..=30_000).contains(&ms)),
+                "invalid related deadline"
+            );
+            Ok(AgentCodeRequest::RelatedCode(RelatedRequest {
+                target: parsed.target,
+                change: parsed.change,
+                purpose: parsed.purpose,
+                deadline_ms: parsed.deadline_ms,
+                detail: parsed.detail,
+            }))
+        }
+    }
+}
+
 /// Parse the same closed native handler inputs before admitting any member.
 /// The caller removes only combined controls; native cursors/validators retain
 /// their native owner checks when the actual handler executes.
@@ -229,6 +326,9 @@ pub fn validate_native_arguments(
                 "relationship hops must be1..3"
             );
         }
+        "find_code" | "related_code" => {
+            agent_code_arguments(tool, args)?;
+        }
         "status" | "diagnostics" => {
             typed!(crate::StatusArgs);
         }
@@ -257,6 +357,27 @@ pub fn validate_native_arguments(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn retained_agent_cursor_is_refused_with_the_native_argument_code() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../fixtures/wire/workbench_scope_evidence_cases.json"
+        ))
+        .unwrap();
+        let case = fixture["cases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|case| case["name"] == "cursor_input_is_refused")
+            .unwrap();
+        let tool = case["input"]["operation"].as_str().unwrap();
+        let mut args = case["input"]["request"].as_object().unwrap().clone();
+        let refusal = agent_code_arguments(tool, &args).unwrap_err();
+        assert_eq!(refusal.to_string(), case["expected"]["error"]);
+        assert!(args.remove("cursor").is_some());
+        agent_code_arguments(tool, &args).unwrap();
+    }
+
     #[test]
     fn native_admission_validation_uses_the_closed_handler_inputs() {
         for (tool, args) in [

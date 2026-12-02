@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Inert, transport-independent bounded retrieval plan contracts.
+mod conversation_scope;
+pub use conversation_scope::ConversationScope;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 

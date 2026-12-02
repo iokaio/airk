@@ -138,6 +138,14 @@ installed-process startup journey; that qualification uses the matched pair.
   the `MAX_*` constants. Cursors are scoped to one service incarnation and one
   window. No frame carries a token, grant, lease or launch code.
 
+### Combined agent-code results
+
+A window-scoped Invoke carries the complete canonical combined Find or
+Related envelope in its ordinary stdout. The I2 schema exports Core's
+`AgentEvidence` result type for consumers. The session does not rebind its
+read authority when an editor changes its active file.
+[Combined agent evidence](../../../airk-core/src/combined_reads/CONTRACT.md#workbench-agent-code-evidence)
+
 ## Invariants
 
 - Extension consumers observe every session child retirement/replacement as a

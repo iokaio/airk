@@ -506,17 +506,12 @@ async fn hook_folder(
                 })
         })
         .collect();
-    let located = |folder: locate::Located, root| {
-        let source = session_evidence::index_source(&sources, &folder);
-        (folder, root, source)
-    };
-    if let Some(folder) = locate::locate(&roots, cwd, case_insensitive()) {
-        let root = folder.root.clone();
-        return Ok(Some(located(folder, root)));
-    }
-    Ok(worktree(cwd).and_then(|(top, main)| {
-        locate::locate(&roots, &main, case_insensitive()).map(|folder| located(folder, top))
-    }))
+    Ok(
+        locate::bind_folder(&roots, cwd, case_insensitive(), || worktree(cwd))?.map(|binding| {
+            let source = session_evidence::index_source(&sources, &binding.folder);
+            (binding.folder, binding.working_root, source)
+        }),
+    )
 }
 
 /// A64-W read-only probe for the adapter. The event subsequently rechecks settings and root.
@@ -670,17 +665,19 @@ async fn answer(
         hooks.sessions.close_configuration_launch(&key);
         hooks.sessions.close_diagnose_root(&key);
     }
-    let prompt_folder = if is_prompt {
-        hook_folder(state, &event.cwd).await.ok().flatten()
+    let prompt_resolution = if is_prompt {
+        match hook_folder(state, &event.cwd).await {
+            Err(error) if error.is::<locate::LocateRefusal>() => Err(error),
+            result => Ok(result.ok().flatten()),
+        }
     } else {
-        None
+        Ok(None)
     };
+    let prompt_folder = prompt_resolution.as_ref().ok().and_then(Option::as_ref);
     let prompt_silenced = is_prompt && in_silenced_folder(&control, &event.cwd);
     let first = settings::resolve(
         profile,
-        prompt_folder
-            .as_ref()
-            .map(|(folder, _, _)| folder.root.as_str()),
+        prompt_folder.map(|(folder, _, _)| folder.root.as_str()),
     );
     let s = first.settings.clone();
     let policy = hook_policy(&s);
@@ -751,7 +748,7 @@ async fn answer(
                     return plain(HookReply::nothing(HookReason::Observed));
                 };
                 let mut install = Vec::new();
-                if let Some((_, root, _)) = &prompt_folder {
+                if let Some((_, root, _)) = prompt_folder {
                     if s.fact_command_receipts
                         && let Some(name) = clues.receipt_test()
                     {
@@ -1078,7 +1075,7 @@ async fn answer(
                     return plain(HookReply::nothing(HookReason::Observed));
                 }
                 let current_prompt = finish == PromptFinish::Tasks;
-                if current_prompt && let Some((folder, root, _)) = &prompt_folder {
+                if current_prompt && let Some((folder, root, _)) = prompt_folder {
                     if !prompt_silenced {
                         session_evidence::note_prompt(
                             &mut hooks.sessions,
@@ -1143,17 +1140,21 @@ async fn answer(
         }
         return plain(HookReply::nothing(HookReason::Silenced));
     }
-    let located = if is_prompt {
-        prompt_folder
+    let resolution = if is_prompt {
+        prompt_resolution
     } else {
-        hook_folder(state, &event.cwd).await?
+        hook_folder(state, &event.cwd).await
     };
-    let Some((folder, working_root, source)) = located else {
-        clear_receipts_at_ticket(state, &key, ticket.as_ref());
-        if let Ok(mut hooks) = state.agent_hooks.lock() {
-            hooks.failure_link.lose_scope(&key, failure);
+    let (folder, working_root, source) = match resolution {
+        Ok(Some(binding)) => binding,
+        resolution => {
+            clear_receipts_at_ticket(state, &key, ticket.as_ref());
+            if let Ok(mut hooks) = state.agent_hooks.lock() {
+                hooks.failure_link.lose_scope(&key, failure);
+            }
+            resolution?;
+            return plain(HookReply::nothing(HookReason::NotIndexed));
         }
-        return plain(HookReply::nothing(HookReason::NotIndexed));
     };
     // The settings of this repository (its `[repository:PATH]` section) for the facts themselves.
     let resolved = settings::resolve(profile, Some(&folder.root));

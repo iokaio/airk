@@ -31,6 +31,7 @@ pub enum AgentToolErrorCode {
     InvalidInput,
     ScopeRefused,
     IndexUnavailable,
+    OriginatingIndexRequired,
 }
 
 impl AgentToolErrorCode {
@@ -39,6 +40,7 @@ impl AgentToolErrorCode {
             Self::InvalidInput => "invalid_input",
             Self::ScopeRefused => "scope_refused",
             Self::IndexUnavailable => "index_unavailable",
+            Self::OriginatingIndexRequired => "originating_index_required",
         }
     }
 }
@@ -118,7 +120,9 @@ pub enum LimitReached {
     Size,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(deny_unknown_fields)]
 pub struct LineRange {
     pub start: usize,

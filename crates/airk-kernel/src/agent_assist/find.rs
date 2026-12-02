@@ -191,6 +191,15 @@ impl Kernel {
 
     /// `find_code` with an explicit deadline, for the time-limit tests.
     pub fn find_code_until(&self, request: &FindRequest, deadline: Instant) -> Result<FindReply> {
+        self.find_code_captured(request, deadline, &mut None)
+    }
+
+    pub(super) fn find_code_captured(
+        &self,
+        request: &FindRequest,
+        deadline: Instant,
+        capture: &mut Option<super::combined::Capture>,
+    ) -> Result<FindReply> {
         let query = request.query.trim();
         if query.is_empty() || query.len() > MAX_QUERY_BYTES || query.contains('\0') {
             return Err(AgentToolError::invalid(format!(
@@ -444,7 +453,8 @@ impl Kernel {
         }
 
         reply.total = found.len();
-        let mut live = LiveFiles::new(deadline);
+        let allocation = capture.as_ref().map(|capture| capture.allocation);
+        let mut live = LiveFiles::new(deadline, allocation);
         for mut entry in found {
             if reply.results.len() == limit {
                 break;
@@ -459,6 +469,9 @@ impl Kernel {
             });
             if !settings.live_check_at(reply.results.len()) {
                 entry.result.live = airk_core::agent_assist::tools::Live::Unchecked;
+                if let Some(capture) = capture {
+                    capture.ranges.push(range);
+                }
                 reply.results.push(entry.result);
                 continue;
             }
@@ -478,6 +491,9 @@ impl Kernel {
                 entry.result.range = Some(moved);
             }
             entry.result.live = state;
+            if let Some(capture) = capture {
+                capture.ranges.push(range);
+            }
             reply.results.push(entry.result);
         }
         if Instant::now() >= deadline && reply.limit_reached.is_none() && cut {
@@ -499,9 +515,14 @@ impl Kernel {
         } else {
             usize_of(settings.find_concise_bytes)
         };
+        let cap = allocation.map_or(cap, |allocation| cap.min(allocation.max_bytes));
         while serde_json::to_vec(&reply)?.len() > cap && !reply.results.is_empty() {
             reply.results.pop();
             reply.limit_reached = Some(LimitReached::Size);
+        }
+        if let Some(capture) = capture {
+            capture.ranges.truncate(reply.results.len());
+            capture.source_check_limited = live.limited();
         }
         Ok(reply)
     }

@@ -12,16 +12,22 @@ use airk_core::{
     agent_assist::locate::{IndexRoot, locate},
     combined_reads::{
         MemberAvailability, ResolvedMember, ResolvedSelection, SharedBudgets,
-        origins::materialize_ranked_origin, shared_values::materialize_combined_member_result,
+        agent_evidence::{AgentCodeMemberRead, AgentCodeOperation},
+        origins::materialize_ranked_origin,
+        shared_values::materialize_combined_member_result,
     },
     evidence::RevisionEnvelope,
     identity::{Incarnation, Sha256Digest},
     index_catalog::{CatalogRevision, IndexId, PathScope, ScopeAtom, SourceRootId},
-    scoped_reads::{ScopeSelectionObservation, SelectionOwnerKind},
+    scoped_reads::{
+        MemberSourceProjection, ScopeSelectionObservation, ScopedSourceProjection,
+        SelectionOwnerKind,
+    },
 };
 use airk_kernel::Kernel;
 use airk_kernel::combined_reads::{
-    CompositionRequest, MemberInput, MemberOutcome, MemberSource, compose,
+    AgentMemberInput, CompositionRequest, MemberInput, MemberOutcome, MemberSource, compose,
+    compose_agent,
 };
 use anyhow::{Context, Result};
 use serde_json::{Value, json};
@@ -536,23 +542,62 @@ fn multi_index_agent_reads_choose_the_innermost_containing_index() -> Result<()>
     Ok(())
 }
 
-// Phase 1A acceptance probes. Run explicitly while the current composer lacks
-// the agent tools' result and revision projections.
+// Contract acceptance for both native combined agent-code projections.
 #[test]
-#[ignore = "Phase 1A must qualify find_code origins and the member publication vector"]
 fn multi_index_agent_reads_qualify_find_code_origins() -> Result<()> {
     assert_qualified_agent_origins("results", read_find)
 }
 
 #[test]
-#[ignore = "Phase 1A must qualify related_code origins and the member publication vector"]
 fn multi_index_agent_reads_qualify_related_code_origins() -> Result<()> {
     assert_qualified_agent_origins("locations", read_related)
 }
 
 fn assert_qualified_agent_origins(rows: &str, read: AgentRead) -> Result<()> {
     let fixture = MultiIndexFixture::new()?;
-    let result = compose(&fixture.request(2), fixture.read_members(rows, read)?)?;
+    let operation = if rows == "results" {
+        AgentCodeOperation::FindCode
+    } else {
+        AgentCodeOperation::RelatedCode
+    };
+    let inputs = fixture
+        .read_members(rows, read)?
+        .into_iter()
+        .enumerate()
+        .map(|(offset, input)| {
+            let indexed_ranges = input.result[rows]
+                .as_array()
+                .context("missing native rows")?
+                .iter()
+                .map(|row| serde_json::from_value(row["range"].clone()))
+                .collect::<std::result::Result<Vec<_>, _>>()?;
+            let projection = ScopedSourceProjection {
+                publication: fixture.revisions[offset].clone(),
+                scope_fingerprint: Sha256Digest::from_bytes([2; 32]),
+                sources: input
+                    .sources
+                    .into_iter()
+                    .map(|source| MemberSourceProjection {
+                        source_root_id: source.source_root_id,
+                        original_root: source.original_root,
+                        primary: source.primary,
+                        aliases: source.aliases,
+                    })
+                    .collect(),
+            };
+            Ok(AgentMemberInput {
+                index_id: input.index_id,
+                elapsed_ms: input.elapsed_ms,
+                read: AgentCodeMemberRead {
+                    result: input.result,
+                    indexed_ranges,
+                    projection: Some(projection),
+                    source_check_limited: false,
+                },
+            })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let result = compose_agent(&fixture.request(2), operation, inputs)?;
     assert!(!result.partial && !result.truncated);
     let result = serde_json::to_value(result)?;
     let ranking = result["ranking"].as_array().context("missing ranking")?;

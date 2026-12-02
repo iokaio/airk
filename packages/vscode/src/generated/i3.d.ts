@@ -17,6 +17,8 @@ export type AcknowledgedMutationCall = {
  */
 export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_fetch_metadata_refused" | "admin_bearer_refused" | "admin_not_found" | "admin_operation_unknown" | "admin_method_not_allowed" | "admin_upgrade_refused" | "admin_malformed_request" | "admin_request_too_large" | "admin_stream_limit" | "admin_exchange_rate_limited" | "admin_internal" | "not_yet_served" | "service_draining" | "admin_peer_refused" | "admin_preflight_refused" | "admin_session_invalid" | "admin_launch_code_invalid" | "upgrade_in_progress" | "cookie_on_bearer_plane" | "admin_review_unknown" | "admin_review_capacity" | "admin_confirmation_mismatch";
 
+export type AgentCodeOperation = "find_code" | "related_code";
+
 /**
  * A presentation projection of the native writer outcome, never retry authority.
  */
@@ -29,6 +31,35 @@ export type AgentConfigRefusal = {
 
 export type AgentConfigRefusalReason = "automatic_policy" | "conflict_retained" | "outcome_unknown";
 
+export type AgentContinuation = {
+    state: "complete";
+} | {
+    reason: AgentContinuationReason;
+    state: "unavailable";
+};
+
+export type AgentContinuationReason = "incomplete_member_coverage";
+
+export type AgentCoverage = "complete" | "partial" | "unavailable" | "unqueried";
+
+export type AgentCoverageReason = "count_limit" | "byte_limit" | "deadline" | "source_check_limit" | "source_unconfirmed" | "root_unavailable" | "member_unavailable" | "shared_budget_exhausted" | "member_not_queried";
+
+export type AgentEvidence = {
+    continuation: AgentContinuation;
+    effective_budget: SharedBudgets;
+    members: Array<AgentMemberEvidence>;
+    operation: AgentCodeOperation;
+    schema: string;
+};
+
+export type AgentLocation = {
+    indexed_range: LineRange;
+    live_range?: LineRange | null;
+    origin: RankedOrigin;
+    result_pointer: string;
+    source_state: AgentSourceState;
+};
+
 /**
  * Exact text to merge into the named configuration file; never replace unrelated entries.
  */
@@ -39,6 +70,16 @@ export type AgentManualEntry = {
     scope: ManualScope;
     text: string;
 };
+
+export type AgentMemberEvidence = {
+    admitted_source_root_ids: Array<string>;
+    coverage: AgentCoverage;
+    index_id: string;
+    locations: Array<AgentLocation>;
+    reasons: Array<AgentCoverageReason>;
+};
+
+export type AgentSourceState = "current" | "moved" | "unchecked" | "indexed_only";
 
 export type Authorization = "owner_pipe" | "window_lease" | "admin_session_csrf";
 
@@ -121,6 +162,11 @@ export type Idempotency = "read" | "request_key" | "operation_digest" | "natural
 
 export type KeyMode = "generate" | "review";
 
+export type LineRange = {
+    end: number;
+    start: number;
+};
+
 export type ManualClient = "claude" | "codex" | "vscode";
 
 export type ManualFormat = "json" | "toml";
@@ -175,6 +221,18 @@ export type Plane = "management" | "evidence";
  */
 export type PreparedMutationCall = {
     prepared: string;
+};
+
+export type PublicationMemberRef = {
+    member: number;
+};
+
+export type RankedOrigin = {
+    index_id: string;
+    project_ids: Array<string>;
+    publication_ref: PublicationMemberRef;
+    source_relative_path: string;
+    source_root_id: string;
 };
 
 /**
@@ -364,6 +422,26 @@ export type SettingsSection = {
      */
     name: string;
     values: Record<string, unknown>;
+};
+
+/**
+ * One total budget, allocated without multiplying allowances by member count.
+ * Zero allocations are explicit unqueried members, never successful zero hits.
+ */
+export type SharedBudgets = {
+    deadline_ms: number;
+    limit: number;
+    /**
+     * U107: every member's count allocation, exactly (1..=100); `limit` is
+     * then the overall cap. Absent, the encoding is the pre-U107 one and the
+     * count budget is split evenly. Byte, deadline and verification budgets
+     * stay shared either way.
+     */
+    limit_per_index?: number | null;
+    max_bytes: number;
+    verification_deadline_ms: number;
+    verification_max_bytes: number;
+    verification_max_sources: number;
 };
 
 /**

@@ -25,6 +25,8 @@ impl ReportFormat {
 #[derive(Clone, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum NativeRead {
+    /// Internal agent-code member execution under the same frozen read authority.
+    AgentCode(crate::combined_reads::agent_evidence::AgentCodeMemberRequest),
     /// Pin an explicit bounded administrative input under the native owner's
     /// permanent-source policy and delivery fence. This is not an MCP tool or
     /// an evidence-scope permission to open arbitrary files.

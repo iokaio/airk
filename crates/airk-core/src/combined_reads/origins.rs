@@ -38,16 +38,19 @@ impl QualifiedOrigin {
         validate_publication(&self.publication)
     }
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PublicationMemberRef {
     pub member: usize,
 }
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct RankedOrigin {
+    #[schemars(with = "String")]
     pub index_id: IndexId,
+    #[schemars(with = "String")]
     pub source_root_id: SourceRootId,
+    #[schemars(with = "Vec<String>")]
     pub project_ids: Vec<QueryProjectId>,
     pub source_relative_path: String,
     pub publication_ref: PublicationMemberRef,

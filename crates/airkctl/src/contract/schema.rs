@@ -48,6 +48,7 @@ pub fn document() -> serde_json::Value {
     root::<super::Entry>(&mut generator, &mut roots);
     root::<airk_core::agent_manual::AgentManualEntry>(&mut generator, &mut roots);
     root::<airk_core::agent_manual::AgentConfigRefusal>(&mut generator, &mut roots);
+    root::<airk_core::combined_reads::agent_evidence::AgentEvidence>(&mut generator, &mut roots);
     let definitions: std::collections::BTreeMap<String, serde_json::Value> = generator
         .definitions()
         .iter()

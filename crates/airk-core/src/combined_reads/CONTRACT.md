@@ -6,6 +6,113 @@ catalog expansion and active caller state remain with their service/client
 owners. See [combined reads](../../../../docs/combined-reads.md) for the full
 result, provenance, budget and delivery contract.
 
+## Workbench agent-code evidence
+
+A combined `find_code` or `related_code` success or required-member failure
+has the ordinary `airk.combined-read/1` envelope and an `agent_evidence`
+field. Its schema is `airk.combined.agent-evidence/1`. Other combined
+operations retain their existing encoding. Core owns this Rust shape and
+the selection and provenance types it uses. I2 and I3 generate their shared
+TypeScript shape from that owner.
+
+| Field | Meaning |
+| --- | --- |
+| `schema` | `airk.combined.agent-evidence/1` |
+| `operation` | `find_code` or `related_code` |
+| `effective_budget` | The normalized `SharedBudgets` for this read. The existing `members[].allocation` reports each index's share. |
+| `members` | Exactly one entry for each admitted index in the same order as the envelope's `members` and `publication_vector.members`. Each entry contains `index_id`, sorted unique `admitted_source_root_ids`, `coverage`, `reasons` and `locations`. |
+| `continuation` | `{"state":"complete"}` for complete member coverage, or `{"state":"unavailable","reason":"incomplete_member_coverage"}` if a failure, cutoff or unqueried member prevented complete coverage. |
+
+Coverage is `complete`, `partial`, `unavailable` or `unqueried`.
+Complete means the operation reached its normal end within its admitted
+scope. The native member outcome still distinguishes `found`,
+`nothing_found` and `not_indexed`. Partial means some evidence may have
+been missed or withheld. Unavailable preserves the native error and means
+the member could not answer. Unqueried means it never ran. Preserve the
+outer `partial` and `truncated` flags and the existing `report` and
+`require` behavior. Report preserves usable siblings. Require preserves
+them in a typed `member_unavailable` failure when a member is unavailable
+or unqueried. A successfully evaluated member with truncated evidence is
+described by its partial coverage and cutoff. Coverage does not grant a
+retry. An index absent from the authorized catalog remains a selector
+refusal and never gets an admitted member row.
+
+`reasons` is an ordered array without duplicates. Its order and vocabulary
+are `count_limit`, `byte_limit`, `deadline`, `source_check_limit`,
+`source_unconfirmed`, `root_unavailable`, `member_unavailable`,
+`shared_budget_exhausted`, `member_not_queried`. Complete coverage has no
+reasons. Unavailable members have no locations and retain the permitted details
+of their native error. Unqueried members have no locations and a null
+native body. If a publication is separately observed for an unqueried
+member, retain it as an observation without implying that a read ran.
+An admission roster lists eligible roots. It does not assert that every
+root was reached or sampled. Use `root_unavailable` when the source owner
+observes that state. Preserve source-specific detail with the native member
+outcome. Selector refusals and member errors preserve the typed code and
+any permitted, validated source-relative details. They disclose no secrets,
+absolute source paths or paths outside the admitted scope. Member errors may
+carry a `detail` with `source_root_id` and `source_relative_path` when that
+locator is canonical and belongs to the selected member scope. Public
+messages come from the typed code. Free-form diagnostics and unrecognized
+fields are omitted before composition and delivery sizing.
+
+Each `locations` entry contains:
+
+- `result_pointer` into the delivered combined JSON for the retained native
+  location, plus `origin` using the existing `RankedOrigin`. That origin
+  binds `index_id`, `source_root_id`, Project attribution and the canonical
+  slash-separated `source_relative_path` to the matching
+  `publication_ref.member`. Materialization resolves that reference to the
+  exact `RevisionEnvelope` from the same index's publication vector entry.
+  A null, mismatched or out-of-scope publication cannot authorize a location.
+- `indexed_range` on every entry. Ranges are inclusive and 1-based.
+  Use the first indexed line for a file-only reference. `live_range` is
+  required for current and moved locations. Unchecked and indexed-only
+  locations omit it.
+- `source_state` with `current`, `moved`, `unchecked` or `indexed_only`.
+  A current line location has equal indexed and live ranges. A moved
+  location carries both ranges, including the original indexed range when
+  the working position differs. Unchecked and indexed-only entries carry no
+  live range. Indexed-only marks a retained indexed target or supporting
+  reference with no independent live observation. Unchecked reflects the
+  native setting's sampled or disabled live check.
+
+The allowed pointer shapes are the primary `find_code.results` and
+`related_code.locations` arrays, a resolved `related_code.target`,
+`find_code` definition `first_uses` and `tests`, and
+`related_code.tests`. Commands, changed-file diagnostics and local retry
+receipts stay in the complete native body. Only primary evidence enters
+the existing `ranking`. Find lists each primary hit followed by its first
+uses and test files in native order. Related lists the resolved target,
+the primary locations in native order, then test files. Retain each
+member's relationship and trace order. A fact describes that member's
+analyzed scope. Two roots with the same relative path retain distinct origins
+even if their bytes match.
+
+No 1A agent read has an input cursor or a resumable output cursor.
+`total`, `more` and tool limit reasons signal coverage and never imply a
+safe position for resuming. The continuation disposition carries that
+fact without creating replay authority.
+
+### Conversation scope
+
+A Workbench conversation has a frozen read selector and the authority
+observation it was admitted under. Native read admission resolves and
+validates that selector against the current authority before each
+execution. A changed or missing authority blocks the read with a typed
+refusal. It cannot replace the captured scope. The editor's active
+document and selection are observations. Changing them cannot rebind an
+existing conversation or select a different index for an already qualified
+location.
+
+The intended write folder is a separate explicit conversation binding.
+Client permission enforcement has its own observation and never follows
+from read admission or a folder label. A user-confirmed rebind creates a
+new binding and starts a fresh client session. If the intended folder
+becomes unavailable, sending stays blocked until the user selects a
+replacement. This decision defines in-memory admission and delivery.
+Persisted conversation data follows its own reviewed contract.
+
 ## Retry binding
 
 `proposed_retry` and `validated_retry` validate the canonical metadata of one

@@ -247,8 +247,11 @@ streams, argv and receipt objects are outside persisted state and traces.
 
 - The service lists every live index's enabled source folders and aliases
   from the catalog and picks the longest one that contains the working folder
-  (separator-aware; case-insensitive on Windows and macOS). A worktree's main
-  checkout is found from its `.git` file (`gitdir: <main>/.git/worktrees/<n>`).
+  (separator-aware; case-insensitive on Windows and macOS). Canonical and alias
+  spellings of the same index share one owner. Distinct indexes at the
+  same deepest match require explicit selection (`originating_index_required`).
+  A worktree's main checkout is found from its `.git` file
+  (`gitdir: <main>/.git/worktrees/<n>`) and uses the same rule.
 - "Not indexed" is an ordinary reply, and so is a folder under one of the
   user's silent folders (`agent-silent-folders.json`, owner-private in the
   control folder, written by `airkctl agents silence`).
@@ -472,6 +475,26 @@ Rules for both tools:
   Built from index structure only: no passage text is returned.
 - Nothing runs a test, writes into a repository or reads outside registered
   roots.
+
+### Workbench combined reads
+
+The A9 and A10 single-index reply schemas retain their established fields.
+The combined agent-code path captures its additional provenance during the
+same native read. It uses the authenticated revision and source projection
+for that read and preserves the original indexed range before live
+relocation. A live range describes the working file. A source mismatch,
+missing file or incomplete check remains visible through the native
+`changed`, `dropped`, limit and error fields and combined member
+coverage. Supporting first-use, test and target references remain indexed
+unless they have their own live observation. The full native payload stays
+available in its own member result.
+
+The A6 folder rule chooses the deepest containing registered source under
+the same path policy. An equal-depth ambiguity requires a selected
+origin. That decision applies when binding a new scope or admitting an
+explicit location. It does not replace a conversation's authority on active
+document changes.
+[Combined agent evidence and scope](../combined_reads/CONTRACT.md#workbench-agent-code-evidence)
 
 ## Decision A11: time limits and typed errors
 

@@ -270,6 +270,231 @@ struct Fixture {
     indexes: Vec<IndexId>,
     projects: Vec<QueryProjectId>,
 }
+struct AgentParitySession {
+    stream: std::net::TcpStream,
+    thread: Option<std::thread::JoinHandle<u8>>,
+    next: u8,
+}
+
+impl AgentParitySession {
+    fn start(fixture: &Fixture) -> Result<Self> {
+        use airkctl::contract::{I2_CONTRACT, SESSION_PROTOCOL};
+        let listener = std::net::TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, 0))?;
+        let stream = std::net::TcpStream::connect(listener.local_addr()?)?;
+        stream.set_read_timeout(Some(Duration::from_secs(30)))?;
+        stream.set_write_timeout(Some(Duration::from_secs(30)))?;
+        let (server, _) = listener.accept()?;
+        let reader = server.try_clone()?;
+        let mut options =
+            airkctl::cli::session::Options::new(env!("CARGO_PKG_VERSION"), "0".repeat(64));
+        options.control_root = Some(fixture.control.clone());
+        options.full_responses = true;
+        options.capabilities = vec!["window-scope/1".into(), "admin-management/1".into()];
+        let thread = std::thread::spawn(move || {
+            airkctl::cli::session::serve_streams(reader, server, options)
+        });
+        let mut session = Self {
+            stream,
+            thread: Some(thread),
+            next: 1,
+        };
+        let hello = session.call(json!({"hello":{"protocol":SESSION_PROTOCOL,
+            "client":{"name":"wb-agent-parity","version":"1"},"i2_contracts":[I2_CONTRACT]}}))?;
+        ensure!(hello["status"] == "hello", "I2 hello refused: {hello}");
+        Ok(session)
+    }
+
+    fn call(&mut self, request: Value) -> Result<Value> {
+        let id = Incarnation::from_bytes([self.next; 16]);
+        self.next += 1;
+        airk_ipc::frame::write_frame(&mut self.stream, &json!({"id":id,"request":request}))?;
+        let frame: Value = airk_ipc::frame::read_frame_limited(
+            &mut self.stream,
+            airkctl::contract::MAX_RESPONSE_FRAME_BYTES,
+        )?
+        .context("I2 session closed before answering")?;
+        ensure!(
+            frame["id"] == serde_json::to_value(id)?,
+            "I2 response identity differs"
+        );
+        Ok(frame["outcome"].clone())
+    }
+
+    fn admin(&mut self, operation: &str, body: Value) -> Result<Value> {
+        let result = self
+            .call(json!({"admin_call":{"operation":operation,"body":body,"deadline_ms":15000}}))?;
+        ensure!(
+            result["status"] == "admin_chunk",
+            "I3 call refused: {result}"
+        );
+        let chunk: airk_core::native_admin::NativeAdminChunk =
+            serde_json::from_value(result["chunk"].clone())?;
+        chunk.validate()?;
+        ensure!(
+            chunk.done && chunk.http_status == 200,
+            "I3 fixture needs a complete success frame: {}",
+            chunk.http_status
+        );
+        Ok(serde_json::from_slice(&chunk.data)?)
+    }
+}
+
+impl Drop for AgentParitySession {
+    fn drop(&mut self) {
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+        if let Some(thread) = self.thread.take() {
+            let _ = thread.join();
+        }
+    }
+}
+
+#[tokio::test]
+async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_members() -> Result<()>
+{
+    let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    let ControlResponse::Health { observation } =
+        airk_cli::service_runtime::request(&fixture.control, ControlMethod::Health).await?
+    else {
+        anyhow::bail!("fixture health unavailable")
+    };
+    let clock = observation.catalog_clock.context("fixture catalog clock")?;
+    let mut session = AgentParitySession::start(&fixture)?;
+    for include_unpublished in [false, true] {
+        let indexes = if include_unpublished {
+            fixture.indexes.clone()
+        } else {
+            vec![fixture.indexes[0], fixture.indexes[2]]
+        };
+        let scope = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+            "index_ids":indexes,"project_ids":[fixture.projects[0],fixture.projects[2]]});
+        let window = session.call(json!({"scope_select":{"selection":scope}}))?;
+        ensure!(
+            window["status"] == "scope",
+            "I2 fixture selection refused: {window}"
+        );
+        let admin = session.admin(
+            "search.select_scope",
+            json!({"admin_scope_grant":{"selection":scope}}),
+        )?;
+        ensure!(
+            admin["result"]["status"] == "admin_scope_granted",
+            "I3 fixture selection refused"
+        );
+        let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes.clone()))?;
+        for (id, operation, args) in [
+            (
+                9,
+                "find_code",
+                json!({"query":"wb_probe","kind":"definition","path":"api/probe.rs","response_mode":"full","reply_detail":"rich"}),
+            ),
+            (
+                10,
+                "related_code",
+                json!({"target":"wb_probe","response_mode":"full"}),
+            ),
+        ] {
+            let invoked = session.call(json!({"invoke":{
+                "argv":["tools","call",operation,"--args",args.to_string()],
+                "deadline_ms":15000
+            }}))?;
+            ensure!(
+                invoked["status"] == "invoked" && invoked["exit_code"] == 0,
+                "I2 read failed: {invoked}"
+            );
+            let window: Value =
+                serde_json::from_str(invoked["stdout"].as_str().context("I2 stdout missing")?)?;
+            let admin = session.admin("search.call", json!({"tools_call":{
+                "tool":operation,"arguments":args,"selection":"admin","response_mode":"full","usage_client":"unknown",
+            }}))?;
+            ensure!(
+                admin["result"]["status"] == "tool_result",
+                "I3 read failed: {admin}"
+            );
+            let mcp_result = mcp.call_mcp(id, operation, args.clone())?;
+            let open = mcp.pipe(&fixture, operation, &args).await?;
+            assert_parity(
+                "MCP and pipe open agent-code body",
+                &body(&mcp_result["result"])?,
+                &body(&open)?,
+            )?;
+            let mut window = stable(logical_comparison_copy(&body(&window)?)?)?;
+            let mut admin = stable(logical_comparison_copy(&body(&admin["result"]["result"])?)?)?;
+            // Window and Admin admit the same Project memberships under their
+            // own owner-plane identities. Keep every scope/member ID and
+            // publication. The authenticated delivery digest was checked by body().
+            for value in [&mut window, &mut admin] {
+                for member in value["members"].as_array_mut().context("members missing")? {
+                    for pointer in [
+                        "/result/structuredContent/scope_observation/fingerprint",
+                        "/result/structuredContent/scope_observation/selection/owner",
+                        "/result/structuredContent/scope_observation/selection/scope_identity",
+                    ] {
+                        if let Some(field) = member.pointer_mut(pointer) {
+                            *field = json!("<owner-plane-identity>");
+                        }
+                    }
+                }
+                for pointer in [
+                    "/selection/selection/owner",
+                    "/selection/selection/scope_identity",
+                    "/selection/identity",
+                    "/publication_vector/authority",
+                    "/delivery_observation/receipt/scope_identity",
+                ] {
+                    if let Some(field) = value.pointer_mut(pointer) {
+                        *field = json!("<owner-plane-identity>");
+                    }
+                }
+            }
+            if let Some(difference) = first_difference(&window, &admin, "") {
+                anyhow::bail!("I2 and I3 {operation} full native bodies differ at {difference}");
+            }
+            for result in [&window, &body(&open)?] {
+                assert_eq!(result["schema"], "airk.combined-read/1");
+                assert_eq!(
+                    result["partial"], include_unpublished,
+                    "unexpected {operation} member dispositions: {}",
+                    result["members"],
+                );
+                assert_eq!(result["agent_evidence"]["operation"], operation);
+                let rows = result["ranking"].as_array().context("agent rank missing")?;
+                assert_eq!(rows.len(), 2, "{result}");
+                let origins = rows
+                    .iter()
+                    .map(|rank| airk_core::combined_reads::materialize_ranked_origin(result, rank))
+                    .collect::<Result<Vec<_>>>()?;
+                for (position, origin) in [0usize, 2].into_iter().zip(origins.iter()) {
+                    assert_eq!(origin.index_id, fixture.indexes[position]);
+                    assert_eq!(
+                        origin.source_root_id,
+                        SourceRootId::from_identity(Incarnation::from_bytes(
+                            [50 + position as u8; 16]
+                        ))
+                    );
+                    assert_eq!(origin.source_relative_path, "api/probe.rs");
+                }
+                assert_ne!(origins[0].publication.token, origins[1].publication.token);
+                if include_unpublished {
+                    assert_eq!(
+                        result["agent_evidence"]["members"][1]["coverage"],
+                        "unavailable"
+                    );
+                    assert_eq!(
+                        result["members"][1]["result"]["error"]["code"],
+                        "index_unavailable"
+                    );
+                    assert_eq!(
+                        result["agent_evidence"]["continuation"]["state"],
+                        "unavailable"
+                    );
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 /// Isolated fresh installation: the empty-registry Genesis has no predecessor.
 fn settle_genesis(control: &Path, installer: Sha256Digest) -> Result<()> {
     use airk_store::service::{
@@ -341,10 +566,11 @@ impl Fixture {
             removed_last_parent,
             false,
             false,
+            false,
         )
     }
     fn with_shared_runtime() -> Result<Self> {
-        Self::with_runtime_topology(true, 3, false, None, true, false)
+        Self::with_runtime_topology(true, 3, false, None, true, false, false)
     }
     fn with_runtime_topology(
         dedicated_is_indexed: bool,
@@ -353,6 +579,7 @@ impl Fixture {
         removed_last_parent: Option<bool>,
         shared: bool,
         same_source_aliases: bool,
+        agent_code: bool,
     ) -> Result<Self> {
         ensure!(
             (3..=32).contains(&count),
@@ -389,7 +616,9 @@ impl Fixture {
         let mut registrations = Vec::new();
         for n in 0..count {
             let nested = n + 1 == count && removed_last_parent.is_some();
-            let parent = if nested {
+            let parent = if agent_code && n == 2 {
+                base.join("source0")
+            } else if nested {
                 let parent = base.join("removed-parent");
                 fs::create_dir(&parent)?;
                 parent
@@ -416,6 +645,14 @@ impl Fixture {
                     source.join(directory).join("policy.md"),
                     format!("# boundaryneedle {n} {directory}\nOriginal isolated source.\n"),
                 )?;
+            }
+            if agent_code && n != 1 {
+                let text = if n == 0 {
+                    "pub fn wb_probe() -> i32 { 10 }\n"
+                } else {
+                    "// Nested definition.\npub fn wb_probe() -> i32 { 20 }\n"
+                };
+                fs::write(source.join("api/probe.rs"), text)?;
             }
             airk_store::service::data_scope::bind(&data, &control, namespace)?;
             let collection = format!("combined{n}");
@@ -6386,7 +6623,7 @@ fn retained_current_answer_pair_validates_full_transport_results() -> Result<()>
 #[tokio::test]
 async fn one_index_window_and_open_explicit_source_selectors_use_original_authorized_combined_owner()
 -> Result<()> {
-    let f = Fixture::with_runtime_topology(true, 3, false, None, false, true)?;
+    let f = Fixture::with_runtime_topology(true, 3, false, None, false, true, false)?;
     let _service = f.start().await?;
     let ControlResponse::Health { observation } =
         airk_cli::service_runtime::request(&f.control, ControlMethod::Health).await?

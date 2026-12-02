@@ -36,6 +36,7 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
+mod agent;
 mod answer;
 mod cursor;
 mod member_runner;
@@ -1776,6 +1777,12 @@ impl<S: Session> Backend<S> {
                 .execute_answer(args, selected, before, admission.context)
                 .await;
         }
+        if airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(tool).is_some()
+        {
+            return self
+                .execute_agent_code(tool, args, selected, before, admission)
+                .await;
+        }
         let ReadAdmission {
             remaining_deadline_ms,
             capacity,
@@ -2593,6 +2600,14 @@ impl<S: Session> Backend<S> {
             }
             let observation_budget = if native == "airk_status" {
                 2000
+            } else if let Some(operation) =
+                airk_core::combined_reads::agent_evidence::AgentCodeOperation::from_tool(&native)
+            {
+                operation.deadline_ms(
+                    args.get("deadline_ms")
+                        .and_then(Value::as_u64)
+                        .filter(|ms| *ms > 0),
+                )
             } else {
                 120000
             };
