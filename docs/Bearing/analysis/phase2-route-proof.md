@@ -378,3 +378,87 @@ The install pointer SHA-256 stayed
 | `dotnet-gate.json` | `4f53a9c2b0c18cb8f0cce3442722a127cc4e02b9b7a89ee2fe4d06f523b374df` |
 | `private-stock-hooks.json` | `d50fbf1aea9d51861e27bf311431958f944af36a49f9f86f75c7513c696e06c7` |
 | `live-gate-order.json` | `54f1f4676b65d049f97aaf42d2f25c4a71d60325d9045206ee6641371d94c771` |
+
+### Live A73 Cargo delivery gate
+
+**Passed on signed 1.8.213.** All 20 switch-on trials delivered the A73
+failure-link fact before the next newly generated answer. The switch-off
+control completed the same edit, publication, and rebuilt Cargo failure
+and delivered zero A73 facts. The live setting was restored to `on`.
+
+An unpaid wire replay changed line 3 of the private calculator fixture
+from 1 to 2 and published that edit to its existing index. The stock
+adapter received the corresponding Claude Edit event and the result of
+an actual Cargo rebuild ending in exit 101. The live service rendered
+the A73 fact for `route_tests::fails` and the edited `calculate_total`
+function. Its reason trace recorded `rendered` with the matching
+invocation, index, publication, test definition, reference and edited
+line. [A73 contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md#decision-a73-prove-a-failure-link-from-a-reported-test-to-a-session-edit)
+
+The paid trials used Claude Code 2.1.330 and `claude-haiku-5-5`. Each
+changed the function with Claude Code's Edit tool. A fixture-only
+post-edit hook published the changed source before the actor ran
+`cargo test --lib route_tests::fails -- --exact`. Each command rebuilt
+the target and exited 101 in the foreground. A matching transcript
+attachment and actor reason trace established each delivery. The 20
+failures had distinct invocation IDs and the publication helper recorded
+20 distinct index jobs. The switch-off control had a rebuilt failure and
+a native `off` trace. It had zero rendered facts and zero transcript
+attachments containing the A73 note. [Maintained fixture and publication helper](../../../scripts/bearing-study/failure-link-fixture/README.md)
+
+| Mode | Trials | Deliveries | Claude Code cost |
+| --- | --- | --- | --- |
+| A73 on | 20 | 20 | USD 0.03307553 |
+| A73 off | 1 | 0 | USD 0.00157379 |
+| Total | 21 | 20 | USD 0.03464932 |
+
+The individual cap was USD 0.08 and the gate ceiling was USD 2. The paid
+scope was the foreground edit, rebuild, and immediate-answer sequence.
+The .NET gate awaits the C# join in the next installer.
+
+#### Changes retained for the pilot
+
+The live service read and updated its settings through the native
+revision-checked settings operation. The retained file at
+`<HOME>/AppData/Local/AIRK Service/state/service/agent-settings.json`
+now holds `"hooks.facts.failureLink": "on"` and the existing
+`"hooks.facts.commandReceipts": true`. The update from the previous A21
+snapshot added only the failure-link setting. The final settings SHA-256
+is `6d4d40a8f81f63d3bbd759e6ff9c5c76d32dfd74d4fa5f3aa863fe081c3bc032`.
+
+The existing pilot Rust fixture at
+`<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/fixture` now uses the
+maintained A73 source variant. The previously added index
+`idx_974f48664736d034b2dd4b8584134c4c` contains the final edit from the
+control, with the calculator value 23. Its current source SHA-256 is
+`4b7dce298b779fd3c04a6cb410445ac3822451634f934f3f4ebc2dc092b1d5c9`.
+The A73 private Claude profile is
+`<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/live-gates-pilot-213/claude-home-a73`.
+It holds eight absolute stock commands, the fixture index publisher, and
+the failed Bash capture hook. The 79 registrations, catalog revision 160,
+install pointer, original client hooks and live service instance matched
+the previous snapshot. The A73 fixture can be restored from the checked
+template before another run.
+
+Shell policy previously blocked removing the stopped scratch root
+`<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/live-gates-213`.
+Its empty catalog is under `stock-control` in that root. The retained
+pilot setup uses the separate `live-gates-pilot-213` folder.
+
+Private A73 evidence is under
+`<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/evidence/gates-live-a73-213`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `live-a73-wire-replay.json` | `6bd53a175f92bbbc819ecd0f2f778edbea9a076899fca0fde5f36b3077d00721` |
+| `a73-gate.json` | `4963dab982eff556e38a0feb4678ba1d652559ff40de7851a8c9d7cf2313321f` |
+| `a73-control-switch.json` | `639cfa6af9f66d68015a08099bf0d351de3e2a98718ccb776f99c7ace8e0496a` |
+| `a73-fixture-template.json` | `44e83e16412fa9b964d717da50df3ea6424e747010efe742633ec1c691890719` |
+| `a73-private-hooks.json` | `3f79b3ae1d5610aba315132f2efa26ce2398a5f4c1c3cb4673992534ad98f140` |
+| `a73-live-after.json` | `090534a760177015134ca7d603a9214ac6993523c24dc58c79f4b1993c36c9b4` |
+| `a73-final-verification.json` | `35b3344f71a32c6eeaf70572a8a95f50beeaa07bd1d9e5a65270d02e5c2819c2` |
+
+The six route helper tests and the fixture Rust formatting check passed.
+The publication helper accepted the fixture calculator and refused an
+edit to a different file. Repository checking still stops at the existing
+missing historical artifact linked from `docs/arbiter/back-to-rust.md`.

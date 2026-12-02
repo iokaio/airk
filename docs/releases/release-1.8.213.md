@@ -16,3 +16,8 @@ live replay confirmed typed Cargo receipt attachment. The ordinary prompt
 probe yielded no detectors, and the service's A21 note producer handles Cargo
 libtest. The fixture registrations and receipt switch stay on for the pilot.
 [Signed build and keep-data upgrade](../Bearing/analysis/phase2-route-proof.md#signed-18213-build-and-keep-data-upgrade-1-december-2026) · [Live gate results](../Bearing/analysis/phase2-route-proof.md#live-18213-gates-and-retained-pilot-setup)
+
+The live A73 Cargo gate then delivered the failure-link fact in all 20
+foreground edit-and-rebuild trials, with zero deliveries in the switch-off
+control. The A73 switch and fixture stay for the pilot. The .NET gate awaits
+the C# join in the next installer. [A73 gate results](../Bearing/analysis/phase2-route-proof.md#live-a73-cargo-delivery-gate)

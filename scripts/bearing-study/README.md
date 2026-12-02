@@ -163,6 +163,15 @@ Copy the [fixture crate](phase2-fixture/README.md) under the checked private wor
 
 For the fixed note, run the probe with `--upstream` naming the private stock service's control directory and `--control` naming a separate checked pipe directory. The probe forwards the existing A21 wire request and uses the stock service's admitted reply as its test seam. `--fixed-note` relabels an admitted A21 reply for the intentional fixture failure before passing it to the installed adapter. With the flag omitted, the proxy forwards the stock reply unchanged. Enable the global `hooks.facts.commandReceipts` setting in the fixture service. The fixture request names the Rust test explicitly so it can use A21's existing prompt gate. `bearing_route_transcript.py` inspects Claude's persisted JSONL, correlates a post-tool note with its tool-call ID, and checks its order against a later assistant request.
 
+## Live A73 Cargo route
+
+The [A73 Rust fixture](failure-link-fixture/README.md) uses the signed
+installed adapter and service. For the gate, enable
+`hooks.facts.failureLink`, edit the referenced function with Claude Code,
+and wait for the fixture-only index hook to publish that edit before Cargo
+starts. Correlate the rendered note with the failed Bash tool result in the
+persisted transcript and the same actor in `failure-link-trace.jsonl`.
+
 ## Prove pilot tasks
 
 The [pilot task set](../../docs/Bearing/analysis/pilot-task-set.md) is built for phase 5 of the [revised plan](../../docs/Bearing/revised-impl-plan.md#4-phases). Task texts, patches and hidden checks are private and stay outside every checkout. The prover shows that each hidden check separates the states it must separate.
