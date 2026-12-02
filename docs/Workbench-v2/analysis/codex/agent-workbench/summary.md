@@ -1,5 +1,8 @@
 # AIRK Workbench with an agent at every screen
 
+> **The mocks this document refers to were removed on 1 December 2026.** The Workbench v2 mocks are now the single set in [`design/ui-mocks.md`](../../../design/ui-mocks.md). The removed files remain in Git history at commit `77af87a80`. Links below to mock files no longer resolve.
+
+
 Alternative product proposal · 1 December 2026
 
 A developer opens a failing test in Workbench and types “Fix the v1 writer and run this fixture.” A writer opens a compatibility guide, sees an unfamiliar conflict, and clicks **Propose Options**. Both work with a CLI they selected, in a folder they assigned. The developer can go straight to the change. The writer can inspect the choices before deciding what work to commission.

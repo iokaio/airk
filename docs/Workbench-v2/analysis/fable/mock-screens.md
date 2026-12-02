@@ -1,5 +1,8 @@
 # Mock screens
 
+> **The mocks this document refers to were removed on 1 December 2026.** The Workbench v2 mocks are now the single set in [`design/ui-mocks.md`](../../design/ui-mocks.md). The removed files remain in Git history at commit `77af87a80`. Links below to mock files no longer resolve.
+
+
 Ten static mocks, each one self-contained HTML file with inline styles, no scripts and placeholder data. Open them in a browser; they follow the system's light or dark setting. They show layout and wording, and they are not evidence of behaviour.
 
 ## 1. The screens

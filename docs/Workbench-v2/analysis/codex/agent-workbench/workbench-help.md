@@ -1,5 +1,8 @@
 # AIRK Workbench Help
 
+> **The mocks this document refers to were removed on 1 December 2026.** The Workbench v2 mocks are now the single set in [`design/ui-mocks.md`](../../../design/ui-mocks.md). The removed files remain in Git history at commit `77af87a80`. Links below to mock files no longer resolve.
+
+
 Open **Workbench Help** from any feature screen, or open it before choosing a project. Ask the selected CLI how to do something in the Workbench. It can answer with the exact control to use, what to expect, and a link to the passage behind its answer. A person browsing alone can search or open the same guides locally. The localhost interface, VS Code extension, Orca panel, and any agent connected to AIRK MCP share the same published guidance.
 
 ## Screen 45 in three states

@@ -1,5 +1,8 @@
 # AIRK Workbench concept
 
+> **The mocks this document refers to were removed on 1 December 2026.** The Workbench v2 mocks are now the single set in [`design/ui-mocks.md`](../../design/ui-mocks.md). The removed files remain in Git history at commit `77af87a80`. Links below to mock files no longer resolve.
+
+
 This folder holds a product-design exercise for a new AIRK Workbench: proposals, screen mockups, agent skill specifications and an MCP tool design. No production code, live MCP endpoint, hook behaviour or host integration was changed. Runtime behaviour has yet to be prototyped and validated.
 
 **Start with [agent-workbench/summary.md](agent-workbench/summary.md).** It is the current proposal and indexes all 45 screens.

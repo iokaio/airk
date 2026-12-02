@@ -1,5 +1,8 @@
 # AIRK Workbench v2 · Astra proposal
 
+> **The mocks this document refers to were removed on 1 December 2026.** The Workbench v2 mocks are now the single set in [`design/ui-mocks.md`](../../design/ui-mocks.md). The removed files remain in Git history at commit `77af87a80`. Links below to mock files no longer resolve.
+
+
 **Retire automatic hook messages. Build the first release around a human reviewing a change.** The Bearing study had no exposed treatment sessions. A later Cargo fixture proved a true fact could arrive on time, but neither the fixture nor the proposed pilot showed someone making a better decision because of it. Give the person reviewing a change the evidence to answer three questions. *What changed? What was checked? What still needs a decision?* [Study](../../Bearing/reports/actor-study-2026-12-01.md) · [Ledger](../../Bearing/ledger.md)
 
 One work item follows a change from an architect’s decision through development, QA and documentation. Each role gathers a different set of citations into the same item. The person chooses which observations and indexed passages to share on a chat turn. Search, comparison, export and Help work without an agent. Keeping the tool useful with capture disabled gives us a baseline against which to test the trail itself.

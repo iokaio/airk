@@ -1,5 +1,8 @@
 # AIRK Workbench v2: Fable's proposal
 
+> **The mocks this document refers to were removed on 1 December 2026.** The Workbench v2 mocks are now the single set in [`design/ui-mocks.md`](../../design/ui-mocks.md). The removed files remain in Git history at commit `77af87a80`. Links below to mock files no longer resolve.
+
+
 For the project owner, 1 December 2026. A design proposal against `feat/bearing` at `048358b60`. It changes no product code, and nothing in it is approved.
 
 ## Headline position

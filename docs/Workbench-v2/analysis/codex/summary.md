@@ -1,5 +1,8 @@
 # AIRK Workbench for planning and reviewing agent work
 
+> **The mocks this document refers to were removed on 1 December 2026.** The Workbench v2 mocks are now the single set in [`design/ui-mocks.md`](../../design/ui-mocks.md). The removed files remain in Git history at commit `77af87a80`. Links below to mock files no longer resolve.
+
+
 Product proposal for discussion · 1 December 2026 · AIRK source examined at `cf08ab121bcd`
 
 Give the developer **a brief they can hand to any coding agent**. Give the next reviewer **a change report they can verify without sitting through the session**. Connect the two. A reviewer should be able to select a changed behavior, see the instruction that called for it, open the evidence the developer used, inspect what actually happened, and turn an unresolved consequence into the next investigation.

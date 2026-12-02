@@ -1,5 +1,8 @@
 # Walking a change through Workbench
 
+> **The mocks this document refers to were removed on 1 December 2026.** The Workbench v2 mocks are now the single set in [`design/ui-mocks.md`](../../design/ui-mocks.md). The removed files remain in Git history at commit `77af87a80`. Links below to mock files no longer resolve.
+
+
 Open [Home](mocks/home.html) in a browser. These eight self-contained HTML files use fictional projects, indices, publications and receipts. Local links, expandable details and text fields are usable. Send, search and installation are illustrations. No page makes a network request, runs an agent or retains an edit.
 
 ## The walkthrough
