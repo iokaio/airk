@@ -17,7 +17,7 @@ pub(super) fn copilot_arguments(mode: EditMode) -> Vec<String> {
     [
         "--acp",
         "--model",
-        "mai-code-2",
+        COPILOT_MODEL,
         "--no-auto-update",
         "--disable-builtin-mcps",
         "--no-custom-instructions",
@@ -32,6 +32,7 @@ pub(super) fn copilot_arguments(mode: EditMode) -> Vec<String> {
 }
 
 const COPILOT_AGENT: &str = "https://agentclientprotocol.com/protocol/session-modes#agent";
+const COPILOT_MODEL: &str = "mai-code-2";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Client {
@@ -83,12 +84,8 @@ impl Client {
     fn approved_session(self, session: &Value) -> bool {
         match self {
             Self::Copilot => {
-                session["models"]["currentModelId"] == "mai-code-2"
-                    && session["configOptions"].as_array().is_some_and(|options| {
-                        options.iter().any(|option| {
-                            option["id"] == "allow_all" && option["currentValue"] == "off"
-                        })
-                    })
+                session["models"]["currentModelId"] == COPILOT_MODEL
+                    && config_value(session, "allow_all") == Some("off")
             }
             Self::Grok => false,
             Self::Antigravity => session["_meta"]["antigravity"]["tier"]["id"]
@@ -196,7 +193,13 @@ impl Session {
             }
             Stage::ModeConfig => {
                 let observed = config_value(result, "mode");
-                if observed.is_some() && observed == self.client.expected_mode(mode) {
+                let copilot_policy_confirmed = self.client != Client::Copilot
+                    || (config_value(result, "allow_all") == Some("off")
+                        && config_value(result, "model") == Some(COPILOT_MODEL));
+                if copilot_policy_confirmed
+                    && observed.is_some()
+                    && observed == self.client.expected_mode(mode)
+                {
                     self.stage = Stage::Prompt;
                     Update::Ready(self.vendor_id.clone().expect("session with configuration"))
                 } else {
@@ -313,7 +316,7 @@ impl Session {
                                     && ((option["id"] == "allow_all"
                                         && option["currentValue"] != "off")
                                         || (option["id"] == "model"
-                                            && option["currentValue"] != "mai-code-2")))
+                                            && option["currentValue"] != COPILOT_MODEL)))
                                     || (option["id"] == "mode"
                                         && option["currentValue"].as_str()
                                             != self.client.expected_mode(mode))
@@ -338,11 +341,15 @@ impl Session {
 }
 
 fn config_value<'a>(observed: &'a Value, id: &str) -> Option<&'a str> {
-    observed["configOptions"]
+    let mut matching = observed["configOptions"]
         .as_array()?
         .iter()
-        .find(|option| option["id"] == id)
-        .and_then(|option| option["currentValue"].as_str())
+        .filter(|option| option["id"] == id);
+    let option = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    option["currentValue"].as_str()
 }
 
 fn valid_id(id: &str) -> bool {
@@ -540,6 +547,68 @@ mod tests {
         ));
         let created = json!({"jsonrpc":"2.0","id":2,"result":{"sessionId":"grok-test"}});
         assert!(matches!(session.update(&created, mode, cwd), Update::Lost));
+    }
+
+    #[test]
+    fn copilot_rechecks_permissions_and_model_after_mode_configuration() {
+        let cwd = Path::new("C:/fixture");
+        let mode = EditMode::AskBeforeEditing;
+        let default_options = || {
+            vec![
+                json!({"id":"mode","currentValue":COPILOT_AGENT}),
+                json!({"id":"allow_all","currentValue":"off"}),
+                json!({"id":"model","currentValue":COPILOT_MODEL}),
+            ]
+        };
+        for scenario in [
+            "verified",
+            "allow all",
+            "changed model",
+            "no allow state",
+            "no model",
+            "duplicate model",
+        ] {
+            let mut session = Session::new(Client::Copilot);
+            let initialize = json!({"jsonrpc":"2.0","id":1,"result":{"protocolVersion":1}});
+            assert!(matches!(
+                session.update(&initialize, mode, cwd),
+                Update::Send(_)
+            ));
+            let created = json!({"jsonrpc":"2.0","id":2,"result":{
+                "sessionId":"copilot-test",
+                "models":{"currentModelId":COPILOT_MODEL},
+                "modes":{"currentModeId":"different"},
+                "configOptions":[
+                    {"id":"allow_all","currentValue":"off"},
+                    {"id":"mode","currentValue":"different","options":[{"value":COPILOT_AGENT}]}
+                ]
+            }});
+            let Update::Send(request) = session.update(&created, mode, cwd) else {
+                panic!("mode config request was not emitted");
+            };
+            assert_eq!(request["method"], "session/set_config_option");
+            let mut options = default_options();
+            match scenario {
+                "allow all" => options[1]["currentValue"] = json!("on"),
+                "changed model" => options[2]["currentValue"] = json!("other-model"),
+                "no allow state" => {
+                    options.remove(1);
+                }
+                "no model" => {
+                    options.remove(2);
+                }
+                "duplicate model" => {
+                    options.push(json!({"id":"model","currentValue":"other-model"}))
+                }
+                _ => {}
+            }
+            let configured = json!({"jsonrpc":"2.0","id":3,"result":{"configOptions":options}});
+            match session.update(&configured, mode, cwd) {
+                Update::Ready(id) if scenario == "verified" => assert_eq!(id, "copilot-test"),
+                Update::Lost if scenario != "verified" => {}
+                _ => panic!("incorrect dispatch permission for {scenario}"),
+            }
+        }
     }
 
     #[test]

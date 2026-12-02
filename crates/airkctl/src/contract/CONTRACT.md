@@ -188,8 +188,8 @@ a JSON null when no value is known.
 
 | Request method and fields | Outcome and authority |
 | --- | --- |
-| `hello {protocol,owner_kind}` | First frame only. Version 1 accepts `browser_page` and `vscode_panel`. After native and owner authentication it returns `hello {protocol,owner_id,lease_ms}` with `lease_ms` of 30,000. The [Decision 18 proposal](#terminal-owner-and-preview) adds `terminal_console` to this same protocol. |
-| `renew_owner {}` | `owner_renewed {lease_ms}` for the original live panel owner before expiry. Browser page renewal uses the versioned I3 page route. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
+| `hello {protocol,owner_kind}` | First frame only. Version 1 binds `vscode_panel` or `terminal_console` to the verified I2 launcher and returns `hello {protocol,owner_id,lease_ms}`. `terminal_console` requires the live console proof below. The native stdio channel refuses `browser_page`. `lease_ms` is 30,000. |
+| `renew_owner {}` | `owner_renewed {lease_ms}` for the original live panel or terminal owner before expiry. Browser page renewal uses the versioned I3 page route. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
 | `capabilities {}` | `capabilities {clients}`. Read the native client picker roster with current route availability, edit modes and billing disclosure. This read starts no adapter. |
 | `prepare_turn {conversation_id,draft,viewed_revision,captured_scope,adapter_id,working_directory,history,turn_kind,edit_mode}` | `turn_prepared {result,binding,billing}`. Run Core preparation for the native captured scope and resolve the approved adapter binding. This operation starts no adapter and grants no Send authority. |
 | `workbench_admission_claim {prepared:{conversation_id,click_id,packet_id,current_scope}}` | `workbench_admission_held {}`. Confirm the exact retained ready preview and the current selection on this owner channel. The host uses the same one-use admission ledger as native transfer. |
@@ -262,10 +262,19 @@ The outer frame ID correlates one request and reply. The I2 request
 bound is 192 KiB of JSON, including the draft and frame fields. Active output and
 permission events are available through `read`. Retain the last non-null
 cursor and reuse it when a read is empty. After Stop, read until the
-snapshot reports `stopped` or `stop_unconfirmed`. Renew on the bound panel
+snapshot reports `stopped` or `stop_unconfirmed`. Renew on the bound owner
 channel before its lease ends. Treat EOF or replacement as a distinct
-owner and never replay an earlier Send. The terminal client uses this
-same sequence once its native `terminal_console` binding is available.
+owner and never replay an earlier Send.
+
+The Windows terminal client starts `workbench open` in its existing
+console with private owner pipes. The host verifies both pipe servers,
+the retained same-user launcher and its membership in the host's live
+console in the same interactive Windows session. Use the ordinary
+inherited console startup path. A detached host refuses
+`terminal_console`. The client checks live terminal input and collects
+explicit human confirmation. After binding, console disconnection
+closes that owner even while the pipes remain open. Both terminal and
+panel owners use the same W4 preparation and native claim operations.
 
 On `capabilities`, preserve the client rows returned by the native picker.
 A row carries `adapter_id`, `adapter_version`, `destination`, nullable
@@ -294,8 +303,10 @@ write folder. Core's blocked outcome has no packet. Prepare neither
 opens a vendor session nor creates a native job.
 
 The host retains at most one ready preview per conversation, up to 32
-conversations per owner. A `turn_prepared` reply supersedes the previous
-preview for that conversation, including a blocked result.
+conversations per owner. Each decoded Prepare on the bound owner channel
+discards the previous preview for that conversation before route, scope
+and draft validation. A validation refusal or blocked result therefore
+leaves no claimable preview from that refresh.
 Scope invalidation, owner close, lease expiry or owner loss discards the
 retained preview. Only the live native launcher can assert the captured
 and current W4 observations. The observations carry no authority outside
@@ -784,18 +795,10 @@ advertisement. [CLI action map and journeys](../../../../docs/Workbench-v2/cli-p
 
 ### Terminal owner and preview
 
-Add owner kind `terminal_console` to `workbench-lifecycle/1` protocol 1.
-The terminal frontend drives the same `airk workbench open` role. After
-native launcher and live human terminal-session proof,
-`hello {protocol:1,owner_kind:"terminal_console"}` returns the existing
-`hello {protocol,owner_id,lease_ms}` outcome. Use the same four-byte
-big-endian length and JSON codec, frame IDs, bounds, 30-second lease and
-`renew_owner` on the bound channel. The human bound to this owner
-confirms Send and answers permissions. Use the 1C admission handoff's
-reviewed platform proof or refuse `workbench_owner_unverified`. EOF, exit,
-explicit close or expiry revokes this owner and initiates the existing
-bounded process drain. Advertise terminal availability only after its
-platform proof is qualified.
+The Windows `terminal_console` binding and preview flow use the
+implemented [owner frames](#owner-frames) and
+[prepare and claim sequence](#prepare-claim-and-send). The remaining
+terminal client and service operations below describe proposed behavior.
 
 Candidate owner-channel additions are below. They use the existing
 `{id,request:{method:{...}}}` / `{id,outcome:{status:...}}` envelope and

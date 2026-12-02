@@ -29,6 +29,7 @@ pub struct WorkbenchOwnerRequestFrame {
 pub enum WorkbenchOwnerKind {
     BrowserPage,
     VscodePanel,
+    TerminalConsole,
 }
 
 #[derive(Deserialize, Serialize, JsonSchema)]

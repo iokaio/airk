@@ -247,3 +247,5 @@ Scoring contract adopted (wb-scoring ctx_2427873e6d9b and follow-ups): service-o
 User direction, 2 December 2026: WebGPU 4-bit results below the CUDA comparison do not block the release; the measured gap is recorded and shown, and native per-platform solutions follow in a later release. The profile still must not make search or context worse than plain search to be offered.
 
 User note, 2 December 2026: WebGPU can be tested on this Windows machine (RTX A6000), which serves as the D3D12 WebGPU qualification host and runs the W4 quality and CUDA comparison runs through a test-only forced profile selection; production selection on NVIDIA stays CUDA.
+
+Terminal owner accepted (wb-host ctx_275ac565608f): terminal_console on workbench-lifecycle/1, accepted only for a retained same-user pipe-server launcher sharing the host's interactive console in a nonzero Windows session, same 30-second lease and one-use claim checks, status-only claim replies; Copilot allow_all off and mai-code-2 rechecked after every mode change; a refused Prepare drops the prior preview; non-Windows refuses. 37 focused tests, no paid calls. Grok WB-REV-TERMINAL APPROVE (ctx_aeee9ed7eb6b).

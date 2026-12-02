@@ -5,8 +5,7 @@ decision 19 its installed host entry is `airk workbench open`. The source
 crate is `airkctl`, and the built binary uses that name until the rename
 lands. Browser page helpers and VS Code panels enter through the same host.
 The VS Code UI ships inside the VSIX and reaches the service through the
-client and this host. Decision 18 proposes the same host entry for a verified
-human terminal owner. The resident `airksvc` owns no agent, descendant,
+client and this host. The verified Windows terminal owner uses the same host entry. The resident `airksvc` owns no agent, descendant,
 approval target or process handle.
 The [I2 contract](../contract/CONTRACT.md#workbench-lifecycle) owns the private
 messages and their negotiation. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
@@ -20,7 +19,7 @@ messages and their negotiation. [Workbench decisions](../../../../docs/Workbench
 | Request | I2 frame correlation only. A later read can use a new request ID without authorizing another turn. |
 | Vendor session and vendor turn | Opaque, adapter-scoped identities captured from positive vendor evidence. They may be absent or arrive after admission. Never substitute the click or infer a vendor turn from a session ID. |
 | Process owner | Fresh AIRK identity for the turn's exact native containment and its observed launcher. A PID is diagnostic. Possession of the ID confers no authority. |
-| Human owner | Fresh identity for one live browser page or VS Code panel, and for a verified terminal console under the Decision 18 proposal. The host returns this generation as `hello.owner_id`. The generation is distinct from the service's read-scope window, browser process and turn process owner. |
+| Human owner | Fresh identity for one live browser page or VS Code panel, or verified Windows terminal console. The host returns this generation as `hello.owner_id`. The generation is distinct from the service's read-scope window, browser process and turn process owner. |
 
 At Send, confirm the bound human owner. Pin the 1B `packet_sha256` and
 packet identity, intended write folder, the canonical 1A
@@ -42,7 +41,7 @@ That turn stays active through process settlement. Advertisement of an
 adapter, a selection change, a permission reply,
 a replay read or a resumed page never sends a prompt.
 
-Under the proposed terminal owner handoff, an admitted Send consumes one
+An admitted terminal Send consumes one
 `airk.workbench.admission-claim/1` through the native issuer. The claim
 `owner_generation` equals the submitting owner's `hello.owner_id` and
 binds the confirmed conversation, click, preview and route. A preview file,
@@ -99,7 +98,7 @@ process. A cwd is an intended write folder. A separate
 enforcement observation requires platform and adapter evidence. No path rule
 silently expands when the vendor asks for more access.
 
-Only the human who owns the bound page, panel, or proposed terminal console
+Only the human who owns the bound page, panel or terminal console
 can answer. The host maps its permission ID to the exact current vendor
 session, turn, process owner, vendor request ID
 and offered option IDs. Surface `target_path`, the bound `target_root`, and
@@ -202,12 +201,15 @@ page or panel owner. Renewal carries proof of the original bound generation.
 [Window session](../../../../docs/split/contracts.md#25-window-plane-session-identity-scope-grant-assistance-handoffs-c3),
 [Admin peer and session proof](../../../airk-https/src/admin_plane/CONTRACT.md)
 
-The proposed terminal console joins `workbench-lifecycle/1` protocol 1 as
-`terminal_console` after the private channel proves the native launcher and
-live human owner. It uses the same codec, 30-second lease and renewal.
-It binds Send confirmation and permission answers to that human owner.
-Platform proof and the exact private claim transfer remain part of the
-[I2 proposal](../contract/CONTRACT.md#proposal-workbench-cli-parity-and-terminal-owner-decision-18).
+The Windows terminal launcher uses the same private native channel and
+negotiates `terminal_console` in protocol 1. The terminal host inherits
+the launcher's live console. The host checks that the verified pipe peer
+and the host both belong to that console in the same interactive Windows
+session before binding the owner. Loss of that proof closes the owner.
+The terminal client checks live terminal input and keeps human
+confirmation separate from draft and preview input. Terminal claims
+use the same W4 scope and owner-generation checks as panel claims.
+[Owner frames](../contract/CONTRACT.md#owner-frames)
 
 An OS process guard handles abrupt launcher exit,
 and a monotonic lease covers tab closure while the browser stays alive. Renew

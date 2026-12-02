@@ -1332,6 +1332,37 @@ fn blocked_prepare_and_scope_change_discard_old_previews_without_a_launch() {
     assert!(host.turns.is_empty() && replacement.turns.is_empty());
 }
 
+#[test]
+fn refused_refresh_invalidates_the_prior_ready_preview() {
+    let root = tempfile::tempdir().unwrap();
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    host.preview_adapter = PreviewAdapter {
+        binding: fixture_preview_binding,
+        launch: |_| panic!("refresh must not launch an adapter"),
+    };
+    hello(&mut host, "vscode_panel");
+    let draft = composed_draft(root.path());
+    let scope = &draft["prepare_turn"]["captured_scope"];
+    for expected in [BINDING_MISMATCH, "workbench_route_unavailable"] {
+        let old = request(&mut host, 9, draft.clone()).unwrap();
+        assert_eq!(old["status"], "turn_prepared");
+        let mut invalid = draft.clone();
+        if expected == BINDING_MISMATCH {
+            invalid["prepare_turn"]["draft"]["read_scope_id"] =
+                json!(Sha256Digest::from_bytes([0x72; 32]));
+        } else {
+            invalid["prepare_turn"]["adapter_id"] = json!("unavailable-fixture");
+        }
+        assert_eq!(request(&mut host, 10, invalid).unwrap()["code"], expected);
+        let confirm = prepared_claim(&old, scope);
+        assert_eq!(
+            request(&mut host, 11, confirm).unwrap()["code"],
+            BINDING_MISMATCH
+        );
+    }
+    assert!(host.turns.is_empty());
+}
+
 fn killed_host_trial(trial: u8) {
     let temp = tempfile::tempdir().unwrap();
     let mut owner = FixtureDescendant(

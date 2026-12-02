@@ -778,7 +778,7 @@ export type WorkbenchOwnerEventFrame = {
     event: WorkbenchOwnerEvent;
 };
 
-export type WorkbenchOwnerKind = "browser_page" | "vscode_panel";
+export type WorkbenchOwnerKind = "browser_page" | "vscode_panel" | "terminal_console";
 
 export type WorkbenchOwnerOutcome = {
     lease_ms: number;

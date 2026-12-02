@@ -36,7 +36,10 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
-use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+use windows_sys::Win32::System::{
+    Console::GetConsoleProcessList, Pipes::GetNamedPipeServerProcessId,
+    RemoteDesktop::ProcessIdToSessionId,
+};
 
 const MAX_TURNS: usize = 32;
 const TICK: Duration = Duration::from_millis(20);
@@ -94,8 +97,8 @@ pub(super) fn open() -> u8 {
     {
         return 1;
     }
-    // Browser-page authority is wired by 1E, after a per-page bootstrap.
-    let Ok(mut host) = Host::new(OwnerKind::VscodePanel, &pending_packet_owner) else {
+    let Ok(mut host) = Host::with_channel(OwnerChannel::NativeStdio(peer), &pending_packet_owner)
+    else {
         return 8;
     };
     #[cfg(feature = "test-support")]
@@ -120,6 +123,68 @@ fn pipe_server(stream: &impl AsRawHandle) -> Option<u32> {
 fn matched_pipe_peer(input: Option<u32>, output: Option<u32>) -> Option<u32> {
     let peer = input?;
     (peer != 0 && peer != std::process::id() && output == Some(peer)).then_some(peer)
+}
+
+#[derive(Clone, Copy)]
+enum OwnerChannel {
+    NativeStdio(u32),
+    #[cfg(test)]
+    Fixture(OwnerKind),
+}
+
+impl OwnerChannel {
+    fn accepts(self, kind: OwnerKind) -> bool {
+        match self {
+            Self::NativeStdio(_) if kind == OwnerKind::VscodePanel => true,
+            Self::NativeStdio(peer) if kind == OwnerKind::TerminalConsole => {
+                shares_terminal_console(peer)
+            }
+            Self::NativeStdio(_) => false,
+            #[cfg(test)]
+            Self::Fixture(expected) => kind == expected,
+        }
+    }
+
+    fn binding_live(self, kind: Option<OwnerKind>) -> bool {
+        match (self, kind) {
+            (Self::NativeStdio(peer), Some(OwnerKind::TerminalConsole)) => {
+                shares_terminal_console(peer)
+            }
+            _ => true,
+        }
+    }
+}
+
+fn shares_terminal_console(launcher: u32) -> bool {
+    let mut session = 0;
+    // SAFETY: the PID belongs to the retained pipe launcher, and session is writable.
+    if unsafe { ProcessIdToSessionId(launcher, &mut session) } == 0 || session == 0 {
+        return false;
+    }
+
+    let member = |processes: &mut [u32]| {
+        // SAFETY: Windows receives a writable array with the stated number of elements.
+        unsafe { GetConsoleProcessList(processes.as_mut_ptr(), processes.len() as u32) as usize }
+    };
+    let includes_both = |processes: &[u32], count| {
+        processes.get(..count).is_some_and(|reported| {
+            reported.contains(&launcher) && reported.contains(&std::process::id())
+        })
+    };
+
+    // The host must inherit the console. Attaching to an arbitrary console
+    // here would manufacture the proof the owner handshake is meant to check.
+    let mut processes = [0; 64];
+    let count = member(&mut processes);
+    if count <= processes.len() {
+        return includes_both(&processes, count);
+    }
+    if count > 65_536 {
+        return false;
+    }
+    let mut processes = vec![0; count];
+    let count = member(&mut processes);
+    includes_both(&processes, count)
 }
 
 fn serve(
@@ -160,7 +225,7 @@ fn serve(
 
     loop {
         let now = Instant::now();
-        if !owner_live() || writer_state.try_recv().is_ok() {
+        if !owner_live() || !host.binding_live() || writer_state.try_recv().is_ok() {
             host.close(now, true);
         }
         host.tick(now);
@@ -171,7 +236,7 @@ fn serve(
         match inbox.recv_timeout(TICK) {
             Ok(frame) if !disconnected => {
                 let now = Instant::now();
-                if !owner_live() {
+                if !owner_live() || !host.binding_live() {
                     host.close(now, true);
                     continue;
                 }
@@ -202,9 +267,9 @@ fn serve(
 
 struct Host<'a> {
     owner_id: Incarnation,
-    authenticated_kind: OwnerKind,
+    channel: OwnerChannel,
+    bound_kind: Option<OwnerKind>,
     lease: Instant,
-    hello: bool,
     closed: bool,
     expired: bool,
     admission: &'a NativeAdmission<'a>,
@@ -216,15 +281,20 @@ struct Host<'a> {
 }
 
 impl<'a> Host<'a> {
-    fn new(
-        authenticated_kind: OwnerKind,
+    #[cfg(test)]
+    fn new(kind: OwnerKind, admission: &'a NativeAdmission<'a>) -> Result<Self, Refusal> {
+        Self::with_channel(OwnerChannel::Fixture(kind), admission)
+    }
+
+    fn with_channel(
+        channel: OwnerChannel,
         admission: &'a NativeAdmission<'a>,
     ) -> Result<Self, Refusal> {
         Ok(Self {
             owner_id: new_id()?,
-            authenticated_kind,
+            channel,
+            bound_kind: None,
             lease: Instant::now() + Duration::from_millis(OWNER_LEASE_MS),
-            hello: false,
             closed: false,
             expired: false,
             admission,
@@ -237,6 +307,17 @@ impl<'a> Host<'a> {
             turns: BTreeMap::new(),
             outcomes: Vec::new(),
         })
+    }
+
+    fn binding_live(&self) -> bool {
+        self.channel.binding_live(self.bound_kind)
+    }
+
+    fn has_i2_scope_owner(&self) -> bool {
+        matches!(
+            self.bound_kind,
+            Some(OwnerKind::VscodePanel | OwnerKind::TerminalConsole)
+        )
     }
 
     fn settled(&self) -> bool {
@@ -282,13 +363,13 @@ impl<'a> Host<'a> {
                 },
             ));
         }
-        if !self.hello {
+        if self.bound_kind.is_none() {
             return Some(match request {
                 Request::Hello {
                     protocol: OWNER_PROTOCOL,
                     owner_kind,
-                } if owner_kind == self.authenticated_kind => {
-                    self.hello = true;
+                } if self.channel.accepts(owner_kind) => {
+                    self.bound_kind = Some(owner_kind);
                     self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                     json!({"status":"hello","protocol":OWNER_PROTOCOL,"owner_id":self.owner_id,"lease_ms":OWNER_LEASE_MS})
                 }
@@ -364,9 +445,10 @@ impl<'a> Host<'a> {
     }
 
     fn preview(&mut self, input: WorkbenchPrepareTurn) -> Result<Value, Refusal> {
-        if self.authenticated_kind != OwnerKind::VscodePanel {
+        if !self.has_i2_scope_owner() {
             return Err("workbench_owner_unverified");
         }
+        self.previews.remove(input.conversation_id);
         check_route(
             &input.adapter_id,
             &input.history,
@@ -387,7 +469,7 @@ impl<'a> Host<'a> {
         control: WorkbenchAdmissionControl,
         now: Instant,
     ) -> Result<Value, Refusal> {
-        if self.authenticated_kind != OwnerKind::VscodePanel {
+        if !self.has_i2_scope_owner() {
             return Err("workbench_owner_unverified");
         }
         match control {

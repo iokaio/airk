@@ -3095,7 +3095,8 @@
     "WorkbenchOwnerKind": {
       "enum": [
         "browser_page",
-        "vscode_panel"
+        "vscode_panel",
+        "terminal_console"
       ],
       "type": "string"
     },

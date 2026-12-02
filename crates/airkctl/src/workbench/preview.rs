@@ -75,7 +75,7 @@ impl Previews {
         }
         let result = freeze_turn(&input.draft, input.viewed_revision, new_id()?);
         if let TurnOutcome::Ready { request, .. } = &result.outcome {
-            if self.0.len() >= MAX_PREVIEWS && !self.0.contains_key(&input.conversation_id) {
+            if self.0.len() >= MAX_PREVIEWS {
                 return Err("workbench_admission_capacity");
             }
             let mut origins = Vec::new();
@@ -105,8 +105,6 @@ impl Previews {
                     origins,
                 },
             );
-        } else {
-            self.remove(input.conversation_id);
         }
         Ok(result)
     }

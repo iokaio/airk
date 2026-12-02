@@ -901,7 +901,19 @@ impl AdmissionClient {
         Self::bind(launch_workbench(Stdio::piped(), Stdio::piped()))
     }
 
-    fn bind(mut process: FixtureChild) -> Self {
+    fn bind(process: FixtureChild) -> Self {
+        Self::negotiate(process, "vscode_panel")
+    }
+
+    fn negotiate(process: FixtureChild, kind: &str) -> Self {
+        let mut client = Self::from_process(process);
+        let hello = client.exchange(json!({"hello":{"protocol":1,"owner_kind":kind}}));
+        assert_eq!(hello["status"], "hello");
+        client.owner = serde_json::from_value(hello["owner_id"].clone()).unwrap();
+        client
+    }
+
+    fn from_process(mut process: FixtureChild) -> Self {
         use std::sync::mpsc;
         let input = process.0.stdin.take().unwrap();
         let mut output = process.0.stdout.take().unwrap();
@@ -913,16 +925,12 @@ impl AdmissionClient {
                 }
             }
         });
-        let mut client = Self {
+        Self {
             process,
             input,
             replies: receiver,
             owner: airk_core::identity::Incarnation::from_bytes([0; 16]),
-        };
-        let hello = client.exchange(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}));
-        assert_eq!(hello["status"], "hello");
-        client.owner = serde_json::from_value(hello["owner_id"].clone()).unwrap();
-        client
+        }
     }
 
     fn exchange(&mut self, body: Value) -> Value {
@@ -956,6 +964,178 @@ fn fixture_claim(owner: airk_core::identity::Incarnation) -> Value {
     let mut claim = vectors["transfers"][0]["claim"].clone();
     claim["owner_generation"] = json!(owner);
     claim
+}
+
+#[cfg(windows)]
+#[test]
+fn terminal_owner_requires_shared_windows_console_and_keeps_native_claim_guards() {
+    use std::{
+        os::windows::{
+            ffi::OsStrExt,
+            io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        },
+        ptr::{null, null_mut},
+    };
+    use windows_sys::Win32::{
+        Foundation::WAIT_OBJECT_0,
+        System::Threading::{
+            CREATE_NEW_CONSOLE, CreateProcessW, GetExitCodeProcess, PROCESS_INFORMATION,
+            STARTF_USESHOWWINDOW, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+        },
+    };
+
+    const SW_HIDE: u16 = 0;
+    let image = std::env::current_exe().unwrap();
+    let executable: Vec<u16> = image.as_os_str().encode_wide().chain([0]).collect();
+    let arguments = format!(
+        "\"{}\" --exact workbench_hidden_console_fixture --ignored --nocapture",
+        image.to_str().unwrap()
+    );
+    let mut command: Vec<u16> = arguments.encode_utf16().chain([0]).collect();
+    let startup = STARTUPINFOW {
+        cb: std::mem::size_of::<STARTUPINFOW>() as u32,
+        dwFlags: STARTF_USESHOWWINDOW,
+        wShowWindow: SW_HIDE,
+        ..Default::default()
+    };
+    let mut process = PROCESS_INFORMATION::default();
+    // SAFETY: all buffers live through the call and are correctly sized.
+    // This test process gets a hidden console and inherits no handles.
+    let created = unsafe {
+        CreateProcessW(
+            executable.as_ptr(),
+            command.as_mut_ptr(),
+            null(),
+            null(),
+            0,
+            CREATE_NEW_CONSOLE,
+            null_mut(),
+            null(),
+            &startup,
+            &mut process,
+        )
+    };
+    assert_ne!(
+        created,
+        0,
+        "create native console fixture: {}",
+        std::io::Error::last_os_error()
+    );
+    // SAFETY: successful process creation transfers both handles to the caller.
+    let (process, _thread) = unsafe {
+        (
+            OwnedHandle::from_raw_handle(process.hProcess),
+            OwnedHandle::from_raw_handle(process.hThread),
+        )
+    };
+    // SAFETY: the handle stays valid until after the wait and status read.
+    let observed = unsafe { WaitForSingleObject(process.as_raw_handle(), 20_000) };
+    if observed != WAIT_OBJECT_0 {
+        // SAFETY: terminate only the just-created fixture through its retained handle.
+        unsafe {
+            TerminateProcess(process.as_raw_handle(), 1);
+            WaitForSingleObject(process.as_raw_handle(), 5_000);
+        }
+        panic!("native console fixture did not finish: {observed}");
+    }
+    let mut code = u32::MAX;
+    // SAFETY: the handle is live and code points to writable storage.
+    assert_ne!(
+        unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) },
+        0
+    );
+    assert_eq!(code, 0, "native console fixture failed");
+}
+
+#[cfg(windows)]
+#[test]
+#[ignore = "launched by the native Windows console fixture"]
+fn workbench_hidden_console_fixture() {
+    use airkctl::contract::workbench_admission::native_claim_clock_ms;
+    use std::{
+        io::IsTerminal,
+        process::{Command, Stdio},
+    };
+    use windows_sys::Win32::System::Console::FreeConsole;
+
+    assert!(
+        std::io::stdin().is_terminal(),
+        "fixture must have live console input"
+    );
+
+    let detached = launch_workbench(Stdio::piped(), Stdio::piped());
+    let mut detached = AdmissionClient::from_process(detached);
+    assert_eq!(
+        detached.exchange(json!({"hello":{"protocol":1,"owner_kind":"terminal_console"}}))["code"],
+        "workbench_owner_unverified"
+    );
+    assert_eq!(
+        detached.exchange(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}))["status"],
+        "hello"
+    );
+    detached.close();
+
+    let process = FixtureChild(
+        Command::new(env!("CARGO_BIN_EXE_airkctl"))
+            .args(["workbench", "open"])
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let mut host = AdmissionClient::negotiate(process, "terminal_console");
+    assert_eq!(
+        host.exchange(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}))["code"],
+        "workbench_protocol_mismatch"
+    );
+    assert_eq!(
+        host.exchange(json!({"renew_owner":{}}))["status"],
+        "owner_renewed"
+    );
+
+    let claim = fixture_claim(host.owner);
+    let mut foreign = claim.clone();
+    foreign["owner_generation"] = json!("eb000000000000000000000000000001");
+    assert_eq!(
+        host.exchange(transfer_claim(foreign, native_claim_clock_ms() + 5_000))["code"],
+        "workbench_owner_unverified"
+    );
+    let mut admin = claim.clone();
+    admin["captured_scope"]["selection"]["owner"] = json!("admin");
+    admin["current_scope"] = admin["captured_scope"].clone();
+    assert_eq!(
+        host.exchange(transfer_claim(admin, native_claim_clock_ms() + 5_000))["code"],
+        "workbench_packet_binding_mismatch"
+    );
+    assert_eq!(
+        host.exchange(transfer_claim(claim.clone(), native_claim_clock_ms()))["code"],
+        "workbench_packet_binding_mismatch"
+    );
+    let original = transfer_claim(claim.clone(), native_claim_clock_ms() + 5_000);
+    assert_eq!(
+        host.exchange(original.clone())["status"],
+        "workbench_admission_held"
+    );
+    assert_eq!(
+        host.exchange(original)["code"],
+        "workbench_packet_binding_mismatch"
+    );
+    let mut substituted = send_claim(&claim);
+    substituted["send"]["packet"]["prompt"] = json!("refuse before vendor spawn");
+    assert_eq!(
+        host.exchange(substituted)["code"],
+        "workbench_packet_binding_mismatch"
+    );
+    assert_eq!(
+        host.exchange(send_claim(&claim))["code"],
+        "workbench_packet_binding_mismatch"
+    );
+
+    // SAFETY: only detach this disposable launcher from its hidden console.
+    // Its pipe handles stay live while the child proves session revocation.
+    assert_ne!(unsafe { FreeConsole() }, 0);
+    assert!(host.process.0.wait().unwrap().success());
 }
 
 #[cfg(windows)]
