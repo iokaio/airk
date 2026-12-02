@@ -2500,3 +2500,4 @@ The cases still queued (C1, C7, C10, N2, N4, N7, N9, N14, N15, N21, N22, N27, N2
   - The live 1.8.213 service keeps the pilot setup: 3 fixture indexes, with receipts and the failure link on. Remove these if Bearing is closed.
   - The twelve pilot tasks stay private under `pilot-tasks\`.
   - Free options for later: the Fable audit of the 29 openings (stop the failure link below 6), Astra's ordinary-command reproduction, and the phase 2 check of whether the stock service publishes an agent's edit before its test.
+- **Bearing closed as a failure (owner, 1 December 2026).** Summary, causes and lessons are in [FAILURE.md](FAILURE.md). Two independent evaluations put the chance of benefit as built at about 1 percent. The owner's direction moves to the Workbench redesign, with hooks as a record of actions only. Open cleanup: remove the pilot setup from the live service (3 fixture indexes, receipts and the failure link on).

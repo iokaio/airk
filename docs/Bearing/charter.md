@@ -1,5 +1,7 @@
 # AIRK Bearing charter
 
+**Closed, 1 December 2026: Bearing ended as a failure. See [FAILURE.md](FAILURE.md).**
+
 > **Superseded in part, 1 December 2026.** The user accepted the [revised implementation and testing plan](revised-impl-plan.md). Where it conflicts with this document (see its section 8), the revised plan governs for this round. The text below is kept as the record.
 
 **Bearing is AIRK’s committed direction for developer assistance.** AIRK’s indexing and retrieval kernel supplies the evidence. Bearing brings it into the developer’s existing agent as part of normal AIRK installation or upgrade. Each release identifies the clients, events and repository tools on which that behavior has been verified.
