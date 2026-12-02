@@ -94,6 +94,7 @@ Assign one workflow and one independent oracle per row. Role authors can progres
 
 - [ ] Demonstrate all four outcomes through the browser and VS Code on matching inputs. For the developer entry, require an actual editor selection in VS Code. For the browser, start with the query; compare the resulting native search and evidence.
 - [ ] Verify source and revision links after close/reopen in the **same** v2 installation. Exercise moved/expired/unavailable sources, recordings disabled, and unresolved authority. Preserve honest outcomes when verification evidence is missing.
+- [ ] **Manual role testing (user, 2 December 2026).** The user is the sole manual tester for every role. Run the four role tracks with the user on matching inputs in both hosts and record the dispositions; human adoption across multiple people is unmeasured and reported as such.
 - [ ] Run the v2 adoption pilot as soon as these flows work. Use people who already perform each role, two comparable unfamiliar tasks with counterbalanced tool order, a cold setup and a warm task. Measure time to a correct disposition including a colleague's verification, wrong approvals, setup abandonment, voluntary reuse in the following week, and reuse opportunities. Use consented local observations. Report actual role coverage and sample size. If recruitment is unavailable, record human adoption as unmeasured and continue engineering qualification. Require repeat-use evidence before discretionary screen expansion.
 
 ## Phase 4 · Complete the release scope and retire the old UI
@@ -132,6 +133,8 @@ The design calls for a scoring-only Qwen 4B option. At the inspected planning ba
 ## Phase 6 · Install, qualify and hand off
 
 ### Installed journeys
+
+**Manual installation (user, 2 December 2026).** When a candidate installer is ready, give the user its location and digest; the user installs it manually on their other Windows machine and reports findings, which are recorded as installed evidence for that machine. The macOS candidates are tested on Mac Neo over SSH under the Mac identity rules in AGENTS.md (SSH UID matches the logged-in human, no sudo, retained receipts, target cleaned after each batch).
 
 Run on disposable, authorized same-human installations and workspace roots. Use a fresh VS Code user-data and extensions directory or another proven isolation boundary. An editor profile alone does not isolate the per-user service. Before running a wrapper, verify native install roots, service discovery, PATH/startup effects, fixture ownership and cleanup scope. Where the existing same-user service cannot coexist safely, use an authorized test host or separately authorized exclusive installation window.
 
