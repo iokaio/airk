@@ -1,0 +1,458 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+    <title>Can this change pass review? · AIRK Workbench</title>
+    <style>
+      :root{
+        color-scheme:light;
+        --paper:#f7f5ee;
+        --panel:#fffef9;
+        --ink:#18312d;
+        --muted:#52645d;
+        --line:#c7d0c7;
+        --accent:#156554;
+        --pale:#e4eee5;
+        --amber:#755018;
+        --warm:#f8ecd3;
+        --serif:"Spectral","Georgia",serif;
+        --sans:"Inter","Segoe UI",Arial,sans-serif;
+        --mono:"IBM Plex Mono","Consolas",monospace;
+      }
+      *{
+        box-sizing:border-box;
+      }
+      body{
+        margin:0;
+        background:var(--paper);
+        color:var(--ink);
+        font:16px/1.52 var(--sans);
+      }
+      h1,h2,h3,p{
+        margin:0;
+      }
+      a{
+        color:var(--accent);
+        text-underline-offset:.19em;
+      }
+      a:focus-visible,summary:focus-visible,input:focus-visible,textarea:focus-visible{
+        outline:3px solid #bf682a;
+        outline-offset:4px;
+      }
+      header{
+        background:var(--ink);
+        color:#fffef9;
+      }
+      .bar,main{
+        max-width:1220px;
+        margin:auto;
+      }
+      .bar{
+        display:flex;
+        align-items:center;
+        justify-content:space-between;
+        gap:20px;
+        padding:13px 32px;
+        flex-wrap:wrap;
+      }
+      .brand{
+        font-weight:700;
+        color:inherit;
+        text-decoration:none;
+        letter-spacing:.015em;
+      }
+      .brand b{
+        display:inline-block;
+        margin-right:9px;
+        letter-spacing:.1em;
+        font:700 .84rem var(--mono);
+        background:#e8c492;
+        color:#18312d;
+        padding:5px 7px;
+        border-radius:2px;
+      }
+      nav{
+        display:flex;
+        flex-wrap:wrap;
+        align-items:center;
+        gap:5px;
+      }
+      nav a{
+        color:#f8faf5;
+        text-decoration:none;
+        padding:5px 10px;
+        border-radius:4px;
+        font-size:.9rem;
+      }
+      nav a[aria-current=page],nav a:hover{
+        background:#36534b;
+      }
+      .skip{
+        position:absolute;
+        left:-9999px;
+      }
+      .skip:focus{
+        left:5px;
+        top:3px;
+        background:white;
+        padding:6px;
+        z-index:2;
+      }
+      main{
+        padding:32px;
+      }
+      .kicker,.tag,.meta{
+        font:.78rem/1.5 var(--mono);
+        letter-spacing:.03em;
+      }
+      .kicker{
+        color:var(--accent);
+        font-weight:700;
+        margin-bottom:7px;
+      }
+      .tag{
+        display:inline-block;
+        background:var(--pale);
+        color:#1d5142;
+        border-radius:3px;
+        padding:2px 7px;
+      }
+      .amber{
+        background:var(--warm);
+        color:var(--amber);
+      }
+      .meta,small{
+        color:var(--muted);
+      }
+      h1,h2{
+        font-family:var(--serif);
+        font-weight:500;
+      }
+      h1{
+        font-size:clamp(2.1rem,4.2vw,3.5rem);
+        line-height:1.09;
+        letter-spacing:-.035em;
+      }
+      h2{
+        font-size:1.6rem;
+        line-height:1.2;
+        margin-bottom:12px;
+      }
+      h3{
+        font-size:1.04rem;
+        line-height:1.35;
+        margin-bottom:4px;
+      }
+      .intro{
+        max-width:70ch;
+        margin-top:9px;
+        color:var(--muted);
+      }
+      .hero{
+        margin:14px 0 25px;
+      }
+      .layout{
+        display:grid;
+        grid-template-columns:minmax(0,1.85fr) minmax(250px,1fr);
+        gap:20px;
+        align-items:start;
+      }
+      .stack{
+        display:grid;
+        gap:16px;
+        min-width:0;
+      }
+      .panel,.note{
+        background:var(--panel);
+        border:1px solid var(--line);
+        border-radius:6px;
+        padding:20px;
+        min-width:0;
+        overflow-wrap:anywhere;
+      }
+      .note{
+        background:var(--pale);
+        border-left:4px solid var(--accent);
+      }
+      .note.warn{
+        background:var(--warm);
+        border-color:#d9b781;
+        border-left-color:#966a29;
+      }
+      .row{
+        display:flex;
+        justify-content:space-between;
+        align-items:baseline;
+        gap:14px;
+        padding:12px 0;
+        border-top:1px solid var(--line);
+      }
+      .row:first-of-type{
+        border-top:0;
+      }
+      .row>div,.role{
+        min-width:0;
+      }
+      .row .meta{
+        white-space:normal;
+      }
+      .roles{
+        display:grid;
+        grid-template-columns:repeat(2,minmax(0,1fr));
+        gap:12px;
+      }
+      .role{
+        display:block;
+        padding:17px;
+        color:var(--ink);
+        background:var(--panel);
+        border:1px solid var(--line);
+        border-top:3px solid var(--accent);
+        border-radius:4px;
+        text-decoration:none;
+      }
+      .role:hover{
+        background:var(--pale);
+      }
+      .role strong{
+        display:block;
+        font:1.35rem var(--serif);
+        margin:5px 0;
+      }
+      .role small{
+        display:block;
+      }
+      .actions{
+        display:flex;
+        align-items:center;
+        gap:12px;
+        flex-wrap:wrap;
+        margin-top:15px;
+      }
+      .primary{
+        display:inline-block;
+        background:var(--accent);
+        border:1px solid transparent;
+        color:white;
+        text-decoration:none;
+        border-radius:4px;
+        padding:9px 14px;
+        font-weight:600;
+        font-family:var(--sans);
+        font-size:.91rem;
+      }
+      .secondary{
+        font-weight:600;
+        font-size:.9rem;
+      }
+      .steps{
+        display:flex;
+        gap:7px;
+        flex-wrap:wrap;
+        margin:18px 0;
+      }
+      .steps span{
+        padding:5px 8px;
+        border:1px solid var(--line);
+        border-radius:3px;
+        font-size:.82rem;
+      }
+      .steps .here{
+        font-weight:650;
+        background:var(--pale);
+        border-color:#689483;
+      }
+      .quote{
+        font:1.19rem/1.45 var(--serif);
+        margin:8px 0;
+        padding:2px 0 2px 12px;
+        border-left:2px solid #90ae9e;
+      }
+      .cite{
+        font:.78rem/1.5 var(--mono);
+        color:var(--muted);
+      }
+      label{
+        font-weight:650;
+      }
+      textarea,input[type=text]{
+        font:inherit;
+        width:100%;
+        border:1px solid #9aada0;
+        border-radius:3px;
+        padding:9px;
+        background:#fffefb;
+        color:var(--ink);
+      }
+      textarea{
+        resize:vertical;
+        min-height:68px;
+      }
+      details{
+        border-top:1px solid var(--line);
+        margin-top:12px;
+        padding-top:9px;
+      }
+      summary{
+        cursor:pointer;
+        color:var(--accent);
+        font-size:.91rem;
+        font-weight:650;
+      }
+      details p,details pre{
+        margin-top:8px;
+      }
+      pre{
+        white-space:pre-wrap;
+        overflow-wrap:anywhere;
+        font:.82rem/1.5 var(--mono);
+      }
+      .speak{
+        border-left:3px solid #a9b5a2;
+        padding-left:13px;
+        margin:14px 0;
+      }
+      .speak.agent{
+        border-color:#c69a5f;
+      }
+      .check{
+        accent-color:var(--accent);
+        margin:.15em .4em .15em 0;
+      }
+      .fact{
+        padding:8px 0;
+      }
+      .fact+.fact{
+        border-top:1px solid var(--line);
+      }
+      .two{
+        display:grid;
+        grid-template-columns:1fr 1fr;
+        gap:14px;
+      }
+      button:disabled{
+        opacity:.7;
+        cursor:default;
+      }
+      .foot{
+        margin:24px 0 0;
+        padding-top:12px;
+        border-top:1px solid var(--line);
+        color:var(--muted);
+        font-size:.82rem;
+      }
+      @media(max-width:790px){
+      main,.bar{
+        padding:16px;
+      }
+      .layout{
+        grid-template-columns:1fr;
+      }
+      .hero{
+        margin-top:7px;
+      }
+      .bar{
+        gap:4px 15px;
+      }
+      nav{
+        gap:0;
+      }
+      nav a{
+        padding:4px 7px;
+      }
+      .layout aside{
+        order:1;
+      }
+      .panel,.note{
+        padding:16px;
+      }
+      }
+      @media(max-width:490px){
+      .roles,.two{
+        grid-template-columns:1fr;
+      }
+      .bar{
+        display:block;
+      }
+      .bar nav{
+        margin-top:8px;
+      }
+      .row{
+        display:block;
+      }
+      .row .tag{
+        margin-top:5px;
+      }
+      .hero{
+        margin-bottom:16px;
+      }
+      }
+      @media(forced-colors:active){
+      .here,.tag,.primary{
+        border:1px solid CanvasText;
+      }
+      }
+    </style>
+  </head>
+  <body><a class="skip" href="#main">Skip to content</a>
+    <header>
+      <div class="bar"><a class="brand" href="home.html"><b>AIRK</b>Workbench</a>
+        <nav aria-label="Main"><a href="home.html">Home</a><a href="chat.html">Project chat</a><a href="help.html">Help</a><a href="settings.html">Settings</a>
+        </nav>
+      </div>
+    </header>
+    <main id="main">
+      <div class="hero">
+        <p class="kicker">QA · Retry limit</p>
+        <h1>Can this change pass review?</h1>
+        <p class="intro">Inspect each required case against the observed run and its scope.</p>
+      </div>
+      <div class="steps" aria-label="Journey steps"><span>Select cases</span><span class="here" aria-current="step">Match observations</span><span>Record disposition</span>
+      </div>
+      <div class="layout">
+        <div class="stack">
+          <section class="panel">
+            <h2>Required cases</h2>
+            <div class="row">
+              <div>
+                <h3>Third attempt stops delivery</h3>
+                <p>The foreground limit check completed successfully.</p><span class="cite">T7 · Session B · Check Q1 · Reported exit 0</span>
+              </div><span class="tag">Observed pass</span>
+            </div>
+            <div class="row">
+              <div>
+                <h3>Restart preserves the count</h3>
+                <p>A start marker exists. The trail contains no terminal receipt for this case.</p><span class="cite">T8 · Session B · Check Q2 · Completion unknown</span>
+              </div><span class="tag amber">Unverified</span>
+            </div>
+            <details><summary>Inspect Q1 receipt and limits</summary>
+              <p class="cite">Demo CLI · foreground · selected target Q1 · environment unknown · individual test totals unreported.</p>
+            </details>
+          </section>
+          <section class="note">
+            <h3>Proposed disposition</h3>
+            <p>Return the restart check to development. The ordinary limit has a passing receipt.</p>
+            <p class="cite">Human review draft · T7, T8</p>
+          </section>
+        </div>
+        <aside class="stack">
+          <section class="panel">
+            <h2>Decision context</h2>
+            <p class="quote">A delivery may run at most three times.</p>
+            <p class="cite">E3 · Sample guide · P07 · Delivery limits, §2</p>
+            <div class="actions"><a class="primary" href="chat.html">Review selected evidence</a>
+            </div>
+          </section>
+          <section class="panel">
+            <h3>Handoff</h3>
+            <div class="actions"><a href="developer.html">Return to developer</a><a href="writer.html">Open claim review</a>
+            </div>
+          </section>
+        </aside>
+      </div>
+      <p class="foot"><a href="home.html">Choose another role</a></p>
+    </main>
+  </body>
+</html>
