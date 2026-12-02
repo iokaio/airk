@@ -471,6 +471,7 @@ pub mod inference_provider;
 pub mod install_record;
 pub mod rebuild;
 pub mod usage_page;
+pub mod workbench_records;
 
 #[cfg(test)]
 mod wire_fixture_tests;

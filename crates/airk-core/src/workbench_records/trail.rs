@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Trail observations and their observation boundary.
+
+use super::*;
+use crate::agent_assist::receipt::{CaptureState, Completion, Runner, Termination};
+
+pub const TRAIL_SCHEMA: &str = "airk.workbench.trail-event/1";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+enum TrailVersion {
+    #[serde(rename = "airk.workbench.trail-event/1")]
+    V1,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WitnessKind {
+    WorkbenchHost,
+    ClientHook,
+    ClientStream,
+    TypedReceipt,
+    Agent,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Client {
+    ClaudeCode,
+    Codex,
+    Copilot,
+    Grok,
+    Antigravity,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Witness {
+    pub kind: WitnessKind,
+    #[serde(deserialize_with = "nullable")]
+    pub client: Option<Client>,
+    #[serde(deserialize_with = "nullable")]
+    pub observation_id: Option<WorkbenchId>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    Observed,
+    Asserted,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GapKind {
+    Unsupported,
+    CompletionUnknown,
+    StreamInterrupted,
+    CaptureTruncated,
+    OutOfRoot,
+    RevisionUnavailable,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Gap {
+    pub kind: GapKind,
+    #[serde(deserialize_with = "nullable")]
+    pub count: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AssertionOutcome {
+    Passed,
+    Failed,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Action {
+    Read,
+    Edit,
+    Search,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TestCounts {
+    pub passed: u32,
+    pub failed: u32,
+    pub ignored: u32,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Observation {
+    CommandLaunch {
+        execution_id: WorkbenchId,
+        #[serde(deserialize_with = "nullable")]
+        command_text: Option<String>,
+    },
+    CommandExit {
+        execution_id: WorkbenchId,
+        termination: Termination,
+    },
+    AgentStatement {
+        #[serde(deserialize_with = "nullable")]
+        statement_text: Option<String>,
+    },
+    OutputAssertion {
+        execution_id: WorkbenchId,
+        check_id: WorkbenchId,
+        output: SourceLocator,
+        outcome: AssertionOutcome,
+    },
+    FileAction {
+        action: Action,
+        source: SourceLocator,
+    },
+    TestReceipt {
+        execution_id: WorkbenchId,
+        runner: Runner,
+        completion: Completion,
+        capture_state: CaptureState,
+        #[serde(deserialize_with = "nullable")]
+        counts: Option<TestCounts>,
+        failing_names: Vec<String>,
+    },
+    Gap,
+}
+
+impl Observation {
+    fn text(&self) -> Option<&str> {
+        match self {
+            Self::CommandLaunch { command_text, .. } => command_text.as_deref(),
+            Self::AgentStatement { statement_text } => statement_text.as_deref(),
+            _ => None,
+        }
+    }
+
+    fn clear_text(&mut self) {
+        match self {
+            Self::CommandLaunch { command_text, .. } => *command_text = None,
+            Self::AgentStatement { statement_text } => *statement_text = None,
+            _ => {}
+        }
+    }
+
+    pub fn locator(&self) -> Option<&SourceLocator> {
+        match self {
+            Self::OutputAssertion { output, .. } => Some(output),
+            Self::FileAction { source, .. } => Some(source),
+            _ => None,
+        }
+    }
+}
+
+/// Producer fields. Policy and durable sequence are absent from this input.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TrailDraft {
+    pub id: WorkbenchId,
+    pub index_id: IndexId,
+    pub session_id: WorkbenchId,
+    pub turn_id: Option<WorkbenchId>,
+    pub observed_at_ms: u64,
+    pub witness: Witness,
+    pub status: Status,
+    pub publication: Option<RevisionToken>,
+    pub gaps: Vec<Gap>,
+    pub event: Observation,
+}
+
+impl TrailDraft {
+    pub fn validate(&self, capture: Capture) -> Checked<()> {
+        if capture == Capture::Outline && self.event.text().is_some() {
+            return Err(FormatRefusal::OutlineContainsTrailText);
+        }
+        let witness_ok = match self.event {
+            Observation::CommandLaunch { .. } | Observation::CommandExit { .. } => {
+                self.status == Status::Observed
+                    && matches!(
+                        self.witness.kind,
+                        WitnessKind::WorkbenchHost
+                            | WitnessKind::ClientHook
+                            | WitnessKind::ClientStream
+                    )
+            }
+            Observation::AgentStatement { .. } => {
+                self.status == Status::Asserted
+                    && matches!(
+                        self.witness.kind,
+                        WitnessKind::Agent | WitnessKind::ClientStream
+                    )
+            }
+            Observation::OutputAssertion { .. } => {
+                self.status == Status::Observed
+                    && matches!(
+                        self.witness.kind,
+                        WitnessKind::WorkbenchHost | WitnessKind::TypedReceipt
+                    )
+            }
+            Observation::TestReceipt { .. } => {
+                self.status == Status::Observed && self.witness.kind == WitnessKind::TypedReceipt
+            }
+            _ => self.status == Status::Observed && self.witness.kind != WitnessKind::Agent,
+        };
+        if !witness_ok {
+            return Err(FormatRefusal::WitnessStatusMismatch);
+        }
+        let has_gap = |kind| self.gaps.iter().any(|g| g.kind == kind);
+        require(
+            self.observed_at_ms <= MAX_JSON_INTEGER
+                && (self.witness.client.is_some()
+                    || self.witness.kind == WitnessKind::WorkbenchHost)
+                && self.gaps.iter().all(|g| g.count != Some(0))
+                && (self.publication.is_some() || has_gap(GapKind::RevisionUnavailable))
+                && (!has_gap(GapKind::OutOfRoot) || self.event.text().is_none()),
+        )?;
+        if let Some(locator) = self.event.locator() {
+            locator.validate(self.index_id)?;
+            require(self.publication == Some(locator.publication))?;
+        }
+        match &self.event {
+            Observation::OutputAssertion { output, .. } if output.content_sha256.is_none() => {
+                Err(FormatRefusal::MissingOutputHash)
+            }
+            Observation::Gap => require(!self.gaps.is_empty()),
+            Observation::TestReceipt {
+                runner,
+                completion,
+                capture_state,
+                ..
+            } => require(
+                *runner != Runner::Unknown
+                    && ((*completion != Completion::Unknown
+                        && *capture_state == CaptureState::Complete)
+                        || !self.gaps.is_empty()),
+            ),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct TrailEvent {
+    schema: TrailVersion,
+    pub id: WorkbenchId,
+    pub index_id: IndexId,
+    pub session_id: WorkbenchId,
+    #[serde(deserialize_with = "nullable")]
+    pub turn_id: Option<WorkbenchId>,
+    pub sequence: u64,
+    pub observed_at_ms: u64,
+    pub saved_at_ms: u64,
+    pub witness: Witness,
+    pub status: Status,
+    pub capture: Capture,
+    #[serde(deserialize_with = "nullable")]
+    pub publication: Option<RevisionToken>,
+    pub gaps: Vec<Gap>,
+    pub retention: Retention,
+    pub event: Observation,
+}
+
+impl TrailEvent {
+    pub fn stamp(
+        input: TrailDraft,
+        sequence: u64,
+        now_ms: u64,
+        capture: Capture,
+        retention: RetentionMode,
+    ) -> Checked<Self> {
+        input.validate(capture)?;
+        require((1..=MAX_JSON_INTEGER).contains(&sequence))?;
+        Ok(Self {
+            schema: TrailVersion::V1,
+            id: input.id,
+            index_id: input.index_id,
+            session_id: input.session_id,
+            turn_id: input.turn_id,
+            sequence,
+            observed_at_ms: input.observed_at_ms,
+            saved_at_ms: now_ms,
+            witness: input.witness,
+            status: input.status,
+            capture,
+            publication: input.publication,
+            gaps: input.gaps,
+            retention: retention.stamp(now_ms)?,
+            event: input.event,
+        })
+    }
+
+    pub fn decode(bytes: &[u8]) -> Checked<Self> {
+        let row: Self = decode(bytes, TRAIL_SCHEMA, MAX_EVENT_BYTES)?;
+        require((1..=MAX_JSON_INTEGER).contains(&row.sequence))?;
+        row.retention.validate(row.saved_at_ms)?;
+        row.draft().validate(row.capture)?;
+        Ok(row)
+    }
+
+    pub fn draft(&self) -> TrailDraft {
+        TrailDraft {
+            id: self.id,
+            index_id: self.index_id,
+            session_id: self.session_id,
+            turn_id: self.turn_id,
+            observed_at_ms: self.observed_at_ms,
+            witness: self.witness.clone(),
+            status: self.status,
+            publication: self.publication,
+            gaps: self.gaps.clone(),
+            event: self.event.clone(),
+        }
+    }
+
+    pub fn matches_retry(&self, mut input: TrailDraft, admitted: Capture) -> Checked<bool> {
+        input.validate(admitted)?;
+        let mut retained = self.draft();
+        if self.capture.narrower(admitted) == Capture::Outline {
+            input.event.clear_text();
+            retained.event.clear_text();
+        }
+        Ok(input == retained)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExecutionEvidence {
+    #[serde(deserialize_with = "nullable")]
+    pub termination: Option<Termination>,
+    pub output_checked: bool,
+}
+
+/// Summarize one execution in durable order within its admitted scope.
+pub fn execution_evidence(
+    events: &[TrailEvent],
+    index: IndexId,
+    session: WorkbenchId,
+    execution: WorkbenchId,
+) -> ExecutionEvidence {
+    let mut summary = ExecutionEvidence::default();
+    for row in events
+        .iter()
+        .filter(|row| row.index_id == index && row.session_id == session)
+    {
+        match row.event {
+            Observation::CommandExit {
+                execution_id,
+                termination,
+            } if execution_id == execution => {
+                if termination != Termination::Unknown {
+                    summary.termination = Some(termination);
+                }
+            }
+            Observation::OutputAssertion { execution_id, .. } if execution_id == execution => {
+                summary.output_checked = true;
+            }
+            _ => {}
+        }
+    }
+    summary
+}

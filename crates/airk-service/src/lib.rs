@@ -13,5 +13,6 @@ pub use ipc::frame as service_ipc;
 pub mod native_admin_connections;
 pub mod service_management;
 pub mod service_runtime;
+pub mod workbench_records;
 /// Phase 7: the private `setup` and `service-login` roles (I4 writer).
 pub mod setup_role;

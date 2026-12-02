@@ -1,0 +1,132 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Independent byte and semantic vectors for the Workbench v2 formats.
+
+use airk_core::workbench_records::{
+    CONVERSATION_SCHEMA, Conversation, ExecutionEvidence, FormatRefusal, RECORD_SCHEMA,
+    TRAIL_SCHEMA, TrailEvent, WorkRecord, execution_evidence, payload_digest,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+const TRAIL: &str = include_str!("fixtures/workbench_records/trail-event-v1.jsonl");
+const RECORD: &str = include_str!("fixtures/workbench_records/record-v1.jsonl");
+const CONVERSATION: &str = include_str!("fixtures/workbench_records/conversation-v1.jsonl");
+const SEMANTICS: &str = include_str!("fixtures/workbench_records/contract-cases-v1.json");
+
+const TRAIL_HASHES: [&str; 4] = [
+    "caf3711b9cf9265210c098507fb6609758571bdf3f8e71f80f323a0dccf949ba",
+    "f3025f637b37cbe16c37683c2546d1810864a259949ba15806b0dfad3be97610",
+    "78b219176bf0d1da0c255140dcec3e1cc1a6c46d5021674bd5a28ee8270b3526",
+    "24986a527547c885d8cc0eb99e0b36a11000b830175667ece5baa8bb087cd323",
+];
+const RECORD_HASHES: [&str; 2] = [
+    "36ba77a4ad52cadad362971e5e0962efb04952801fa6948eb9f3eea4b5860234",
+    "4e5084e0b060cafb79fd6805686f03b480c1938ecc44c80f496e148bb875ea20",
+];
+const CONVERSATION_HASHES: [&str; 2] = [
+    "3137bbd479ef6ef1bc67c2865275954833017bdfb8da2e6fb58e58896f649a5c",
+    "23a5467b43ec6008566456ff1ca48c4ca2e4f604d43e5ec60a1f5ad17fbebc6e",
+];
+
+fn vectors<T: Serialize>(
+    source: &str,
+    schema: &str,
+    expected_hashes: &[&str],
+    decode: fn(&[u8]) -> Result<T, FormatRefusal>,
+) -> (Vec<T>, Vec<Value>) {
+    let lines: Vec<_> = source.lines().collect();
+    assert_eq!(lines.len(), expected_hashes.len());
+    lines
+        .into_iter()
+        .zip(expected_hashes)
+        .map(|(bytes, expected_hash)| {
+            let parsed = decode(bytes.as_bytes())
+                .unwrap_or_else(|error| panic!("{schema}: {error}: {bytes}"));
+            assert_eq!(serde_json::to_string(&parsed).unwrap(), bytes);
+            let sha256 = payload_digest(schema, bytes.as_bytes()).to_string();
+            assert_eq!(&sha256, expected_hash);
+            let vector = json!({"utf8": bytes, "payload_sha256": sha256, "payload": parsed});
+            (parsed, vector)
+        })
+        .unzip()
+}
+
+#[derive(Deserialize, Serialize)]
+struct Cases {
+    schema: String,
+    interpretation_cases: Vec<InterpretationCase>,
+    refusal_cases: Vec<RefusalCase>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct InterpretationCase {
+    trail_prefix: usize,
+    #[serde(flatten)]
+    expected: ExecutionEvidence,
+}
+
+#[derive(Deserialize, Serialize)]
+struct RefusalCase {
+    format: String,
+    reason: String,
+    #[serde(flatten)]
+    input: RefusalInput,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(untagged)]
+enum RefusalInput {
+    Raw { payload_utf8: String },
+    Structured { payload: Value },
+}
+
+#[test]
+fn workbench_record_contract_vectors() {
+    let (events, trail) = vectors(TRAIL, TRAIL_SCHEMA, &TRAIL_HASHES, TrailEvent::decode);
+    let (_, records) = vectors(RECORD, RECORD_SCHEMA, &RECORD_HASHES, WorkRecord::decode);
+    let (_, conversations) = vectors(
+        CONVERSATION,
+        CONVERSATION_SCHEMA,
+        &CONVERSATION_HASHES,
+        Conversation::decode,
+    );
+    let semantics: Cases = serde_json::from_str(SEMANTICS).unwrap();
+    assert_eq!(semantics.schema, "airk.workbench.contract-cases/1");
+    assert_eq!(semantics.interpretation_cases.len(), 4);
+    assert_eq!(semantics.refusal_cases.len(), 8);
+    for case in &semantics.interpretation_cases {
+        let first = &events[0];
+        let execution = "0000000000000000000000000000000f".parse().unwrap();
+        let actual = execution_evidence(
+            &events[..case.trail_prefix],
+            first.index_id,
+            first.session_id,
+            execution,
+        );
+        assert_eq!(actual, case.expected, "prefix {}", case.trail_prefix);
+    }
+    for case in &semantics.refusal_cases {
+        let bytes = match &case.input {
+            RefusalInput::Raw { payload_utf8 } => payload_utf8.as_bytes().to_vec(),
+            RefusalInput::Structured { payload } => serde_json::to_vec(payload).unwrap(),
+        };
+        let failure = match case.format.as_str() {
+            "trail" => TrailEvent::decode(&bytes).unwrap_err(),
+            "record" => WorkRecord::decode(&bytes).unwrap_err(),
+            "conversation" => Conversation::decode(&bytes).unwrap_err(),
+            other => panic!("unrecognized fixture format {other}"),
+        };
+        assert_eq!(failure.code(), case.reason);
+    }
+    if std::env::var_os("AIRK_WORKBENCH_EMIT_CASES").is_some() {
+        let cases = json!({
+            "schema": semantics.schema,
+            "trail": trail,
+            "records": records,
+            "conversations": conversations,
+            "interpretation_cases": semantics.interpretation_cases,
+            "refusal_cases": semantics.refusal_cases
+        });
+        println!("{}", serde_json::to_string_pretty(&cases).unwrap());
+    }
+}

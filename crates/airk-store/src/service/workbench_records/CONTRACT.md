@@ -1,0 +1,142 @@
+# Workbench local record store · airk.workbench.store/1
+
+The resident service owns the data and authorizes access. The database,
+schema, row validation and transactions are owned by
+airk-store::service::workbench_records. Core owns the
+[versioned payloads](../../../../airk-core/src/workbench_records/CONTRACT.md).
+The repository holds private Workbench data in the admitted per-user
+installation's control root, under workbench-records/records.sqlite3.
+It has its own version and storage lifetime. It does not read, change, or
+discover an airk-state/1, predecessor Workbench, or vendor history store.
+
+## Store identity and rows
+
+Use bundled SQLite. The [service admission
+adapter](../../../../airk-service/src/workbench_records/CONTRACT.md) binds
+an authorized control root and supplies a pinned owner-private directory
+handle and the native file privacy check. Store uses its descriptor-relative
+filesystem primitives for exclusive staging and publication. Store validates
+the opened directory's identity against the named directory before SQLite
+opens the fixed path. The database and any SQLite
+sidecars stay in that directory. Database opens do not take an arbitrary
+caller-supplied filename. A native reader bound to the same admitted
+installation uses the same repository path and rules.
+
+The version is the exact string **airk.workbench.store/1** in the singleton
+wb_format row. A previously absent store can be initialized by a writer. Bootstrap a
+complete database under an owner-private staging name, close and flush it,
+then publish through the pinned parent's native no-replace operation. If
+another writer wins publication, open and validate that winner. A crash in
+staging cannot leave an incomplete database at the authoritative name. An
+existing file with an absent, unknown or malformed marker, or an
+incompatible table layout, is refused. No initialization, conversion or
+replacement is attempted for such a file. An unknown payload version or
+digest mismatch is a read error, distinct from absence. Logical reads do not
+create a store. SQLite may perform recovery of its own rollback journal in
+an already admitted existing store.
+
+The retained [SQL fixture](../../../tests/fixtures/workbench_records/store-v1.sql)
+defines the exact logical table fields, key order and constraints. The
+authoritative data consists of the version marker, per-class policy rows,
+sequence heads, record rows and trail rows. The relational keys and sequence
+hold scope, identity and order. A record class and trail session/sequence
+must agree with the corresponding JSON fields. payload_json stores the
+exact Core envelope bytes. payload_sha256 stores the raw 32-byte Core
+framed digest over those bytes. There is no other hash input or
+whole-database digest. A sequence head remains authoritative after expiry
+or deletion of its trail rows, so the next append cannot reuse a sequence.
+
+Secondary search, filtering and link indexes are rebuildable from these rows
+and have no exclusive copy of payloads, policy, or identity. The 1D path
+needs only ordinary SQLite key and uniqueness indexes. A rebuild cannot
+restore expired or removed rows or create evidence for unresolved references.
+
+## Writes, retry and recovery
+
+Use a five-second SQLite busy timeout and immediate write transactions. Use
+rollback journaling with journal_mode DELETE and synchronous EXTRA for the
+local filesystem. Publish acceptance after commit. A crash before commit
+exposes no partial batch and consumes no sequence. A crash after commit can
+lose the reply while leaving the committed payload available to a fresh
+reader. An unsuccessful write or busy database returns a failure to the
+native caller. The caller may retry the same ID after an uncertain delivery.
+A read sees one transaction snapshot, including all records in a disposition
+write, or none of that write.
+
+The next sequence for an index and session is assigned in the append
+transaction, starting at 1. A matching trail ID returns
+the original sequence, accepted capture and retention for a retry of the
+same observation. The native append reply is metadata only. Match caller
+fields at the narrower of the original and currently admitted captures.
+When current capture is outline, a supplied trail text field is refused,
+including on retry. An earlier full-text row can therefore be retried
+with null text, and its existing bytes and digest are preserved. An earlier
+outline row stays outline. Service-assigned sequence, save time and retention
+do not participate in comparison. Record retries likewise compare retained
+input at the narrower capture and return acceptance metadata. Reuse with
+different retained input is an identity conflict. A retry never renews
+retention or backfills an omitted attachment.
+
+The minimum disposition write takes a review note and its selected-evidence
+rows with stable caller-supplied IDs. It accepts the enabled disposition and
+its admitted evidence in one transaction. The service stamps its record references with
+the exact retained evidence IDs and their locators, without embedding excerpts. If the evidence class is disabled, its
+new rows and their links are omitted and the result identifies the
+omission. If the disposition class is disabled, the disposition operation
+returns recording off before touching the supplied evidence. If a retry
+finds the disposition already accepted, it returns the original acceptance
+and link set without attaching new evidence. It compares retained input
+and never replaces an accepted note. The minimum read opens the note and its
+references using the original scope and IDs. It returns retained evidence
+within the same snapshot, with typed expired or missing outcomes for
+individual references. Actual source revalidation and cross-transport
+admission belong at the later read surface.
+
+## Policy and disclosure
+
+An absent class-policy row uses the enabled class default and days_90
+retention. Its capture is outline for Activity and Conversations. Each of
+those two classes can select full_text independently. The native repository
+expects the service caller to supply an admitted index and roots, and to
+allow recording for that scope.
+Policy reads, setting changes, write admission, deduplication and sequence
+allocation are serialized with the affected write. Disabled class admission
+returns recording off before evaluating or serializing submitted content.
+At outline capture, the service refuses trail text and projects conversation
+text fields and the attachment hash to null before writing or hashing.
+A refused attempt creates no payload row, sequence allocation, retry entry,
+search index entry, or text hash. Turning a class off stops new writes.
+Existing records keep their accepted retention policy and remain subject
+to separate review and removal. This also preserves the Phase 0 deletion
+preview requirement. [Surface inventory](../../../../../docs/Workbench-v2/phase0/surface-inventory.md)
+
+Native reads suppress expired payloads at the acceptance-time deadline.
+Removal and expiry cleanup are separate from class configuration. Once a
+row is physically removed and no longer present for lookup, an unresolved
+reference is missing. A surviving reference retains its locator and
+the evidence expires on its own schedule. The store needs no permanent
+deletion log. A caller uses
+the original IDs only while retrying within the accepted record lifetime.
+Record types and reopen never confer access to a source, an unrelated scope,
+or a saved vendor session. Public loopback handlers get a separate approved
+projection. The private DB and conversation data have no public transport
+in 1D.
+
+## Focused evidence
+
+The minimum integration uses an invented private installation. It writes a
+disposition and its evidence, then reopens them through native service reads
+in the original process and a fresh process. The focused suite also exercises
+concurrent append, abrupt writer exit, retry after commit, payload and store
+version refusals, and direct database inspection after a class is disabled.
+A SQL fixture generated from the retained logical layout tests the current
+format independently of initialization code. Run from the repository root.
+
+```console
+cargo clippy -p airk-store --no-default-features --lib --tests --locked --timings -- -D warnings
+cargo nextest run --profile ci -p airk-store --no-default-features --lib --locked --timings -E 'test(service::workbench_records::) - test(service::workbench_records::tests::child_worker)'
+```
+
+The selected tests launch the child worker in isolated test installations.
+The child verifies the same native repository path after process exit.
+Installed journeys and transport parity have separate evidence.

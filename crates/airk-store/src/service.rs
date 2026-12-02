@@ -23,6 +23,7 @@ pub mod embedded_model;
 mod inference_admission_tests;
 pub mod model_files;
 pub mod registry;
+pub mod workbench_records;
 #[cfg(unix)]
 #[path = "service_shared_helper_lease.rs"]
 mod shared_helper_lease;

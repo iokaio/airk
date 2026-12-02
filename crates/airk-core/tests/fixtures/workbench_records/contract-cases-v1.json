@@ -1,0 +1,243 @@
+{
+  "schema": "airk.workbench.contract-cases/1",
+  "interpretation_cases": [
+    {
+      "trail_prefix": 1,
+      "termination": null,
+      "output_checked": false
+    },
+    {
+      "trail_prefix": 2,
+      "termination": {
+        "kind": "exit",
+        "code": 0
+      },
+      "output_checked": false
+    },
+    {
+      "trail_prefix": 3,
+      "termination": {
+        "kind": "exit",
+        "code": 0
+      },
+      "output_checked": false
+    },
+    {
+      "trail_prefix": 4,
+      "termination": {
+        "kind": "exit",
+        "code": 0
+      },
+      "output_checked": true
+    }
+  ],
+  "refusal_cases": [
+    {
+      "format": "trail",
+      "reason": "witness_status_mismatch",
+      "payload": {
+        "schema": "airk.workbench.trail-event/1",
+        "id": "00000000000000000000000000000003",
+        "index_id": "idx_0000000000000000000000000000000a",
+        "session_id": "0000000000000000000000000000000d",
+        "turn_id": "0000000000000000000000000000000e",
+        "sequence": 3,
+        "observed_at_ms": 1796150000003,
+        "saved_at_ms": 1796150000000,
+        "witness": {
+          "kind": "agent",
+          "client": "claude_code",
+          "observation_id": null
+        },
+        "status": "observed",
+        "capture": "outline",
+        "publication": "airk-r1:0000000000000000000000000000000b:3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "gaps": [],
+        "retention": {
+          "mode": "days_90",
+          "expires_at_ms": 1803926000000
+        },
+        "event": {
+          "kind": "agent_statement",
+          "statement_text": null
+        }
+      }
+    },
+    {
+      "format": "trail",
+      "reason": "missing_output_hash",
+      "payload": {
+        "schema": "airk.workbench.trail-event/1",
+        "id": "00000000000000000000000000000004",
+        "index_id": "idx_0000000000000000000000000000000a",
+        "session_id": "0000000000000000000000000000000d",
+        "turn_id": "0000000000000000000000000000000e",
+        "sequence": 4,
+        "observed_at_ms": 1796150000004,
+        "saved_at_ms": 1796150000000,
+        "witness": {
+          "kind": "typed_receipt",
+          "client": "claude_code",
+          "observation_id": null
+        },
+        "status": "observed",
+        "capture": "outline",
+        "publication": "airk-r1:0000000000000000000000000000000b:3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "gaps": [],
+        "retention": {
+          "mode": "days_90",
+          "expires_at_ms": 1803926000000
+        },
+        "event": {
+          "kind": "output_assertion",
+          "execution_id": "0000000000000000000000000000000f",
+          "check_id": "00000000000000000000000000000010",
+          "output": {
+            "index_id": "idx_0000000000000000000000000000000a",
+            "source_root_id": "src_0000000000000000000000000000000c",
+            "publication": "airk-r1:0000000000000000000000000000000b:3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            "source_relative_path": "tests/fixtures/report.docx",
+            "content_sha256": null,
+            "lines": null
+          },
+          "outcome": "passed"
+        }
+      }
+    },
+    {
+      "format": "trail",
+      "reason": "outline_contains_trail_text",
+      "payload": {
+        "schema": "airk.workbench.trail-event/1",
+        "id": "00000000000000000000000000000001",
+        "index_id": "idx_0000000000000000000000000000000a",
+        "session_id": "0000000000000000000000000000000d",
+        "turn_id": "0000000000000000000000000000000e",
+        "sequence": 1,
+        "observed_at_ms": 1796150000001,
+        "saved_at_ms": 1796150000000,
+        "witness": {
+          "kind": "workbench_host",
+          "client": "claude_code",
+          "observation_id": null
+        },
+        "status": "observed",
+        "capture": "outline",
+        "publication": "airk-r1:0000000000000000000000000000000b:3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "gaps": [],
+        "retention": {
+          "mode": "days_90",
+          "expires_at_ms": 1803926000000
+        },
+        "event": {
+          "kind": "command_launch",
+          "execution_id": "0000000000000000000000000000000f",
+          "command_text": "example --private"
+        }
+      }
+    },
+    {
+      "format": "trail",
+      "reason": "outline_contains_trail_text",
+      "payload": {
+        "schema": "airk.workbench.trail-event/1",
+        "id": "00000000000000000000000000000003",
+        "index_id": "idx_0000000000000000000000000000000a",
+        "session_id": "0000000000000000000000000000000d",
+        "turn_id": "0000000000000000000000000000000e",
+        "sequence": 3,
+        "observed_at_ms": 1796150000003,
+        "saved_at_ms": 1796150000000,
+        "witness": {
+          "kind": "agent",
+          "client": "claude_code",
+          "observation_id": null
+        },
+        "status": "asserted",
+        "capture": "outline",
+        "publication": "airk-r1:0000000000000000000000000000000b:3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "gaps": [],
+        "retention": {
+          "mode": "days_90",
+          "expires_at_ms": 1803926000000
+        },
+        "event": {
+          "kind": "agent_statement",
+          "statement_text": "Checks passed"
+        }
+      }
+    },
+    {
+      "format": "record",
+      "reason": "unknown_version",
+      "payload": {
+        "schema": "airk.workbench.record/2",
+        "id": "00000000000000000000000000000014",
+        "index_id": "idx_0000000000000000000000000000000a",
+        "saved_at_ms": 1796150000000,
+        "retention": {
+          "mode": "until_removed",
+          "expires_at_ms": null
+        },
+        "body": {
+          "class": "review_note",
+          "text": "Hold until the second export check completes.",
+          "author": "Release reviewer",
+          "disposition": "hold_sign_off",
+          "references": [
+            {
+              "class": "selected_evidence",
+              "id": "00000000000000000000000000000015",
+              "locator": {
+                "index_id": "idx_0000000000000000000000000000000a",
+                "source_root_id": "src_0000000000000000000000000000000c",
+                "publication": "airk-r1:0000000000000000000000000000000b:3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                "source_relative_path": "docs/export.md",
+                "content_sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "lines": {
+                  "first": 4,
+                  "last": 4
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    {
+      "format": "conversation",
+      "reason": "outline_contains_conversation_text",
+      "payload": {
+        "schema": "airk.workbench.conversation/1",
+        "conversation_id": "00000000000000000000000000000016",
+        "supersedes": null,
+        "title": "Export checks",
+        "state": "open",
+        "capture": "outline",
+        "turns": [
+          {
+            "turn_id": "0000000000000000000000000000000e",
+            "session_id": "0000000000000000000000000000000d",
+            "prompt": "Private prompt",
+            "reply": null,
+            "sent_packet": {
+              "destination": "Anthropic",
+              "attachment": null,
+              "attachment_sha256": null
+            }
+          }
+        ]
+      }
+    },
+    {
+      "format": "trail",
+      "reason": "duplicate_key",
+      "payload_utf8": "{\"schema\":\"airk.workbench.trail-event/1\",\"schema\":\"airk.workbench.trail-event/1\",\"id\":\"00000000000000000000000000000001\",\"index_id\":\"idx_0000000000000000000000000000000a\",\"session_id\":\"0000000000000000000000000000000d\",\"turn_id\":\"0000000000000000000000000000000e\",\"sequence\":1,\"observed_at_ms\":1796150000001,\"saved_at_ms\":1796150000000,\"witness\":{\"kind\":\"workbench_host\",\"client\":\"claude_code\",\"observation_id\":null},\"status\":\"observed\",\"capture\":\"outline\",\"publication\":\"airk-r1:0000000000000000000000000000000b:3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"gaps\":[],\"retention\":{\"mode\":\"days_90\",\"expires_at_ms\":1803926000000},\"event\":{\"kind\":\"command_launch\",\"execution_id\":\"0000000000000000000000000000000f\",\"command_text\":null}}"
+    },
+    {
+      "format": "trail",
+      "reason": "duplicate_key",
+      "payload_utf8": "{\"schema\":\"airk.workbench.trail-event/1\",\"id\":\"00000000000000000000000000000001\",\"index_id\":\"idx_0000000000000000000000000000000a\",\"session_id\":\"0000000000000000000000000000000d\",\"turn_id\":\"0000000000000000000000000000000e\",\"sequence\":1,\"observed_at_ms\":1796150000001,\"saved_at_ms\":1796150000000,\"witness\":{\"kind\":\"workbench_host\",\"client\":\"claude_code\",\"observation_id\":null,\"observatio\\u006e_id\":null},\"status\":\"observed\",\"capture\":\"outline\",\"publication\":\"airk-r1:0000000000000000000000000000000b:3:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"gaps\":[],\"retention\":{\"mode\":\"days_90\",\"expires_at_ms\":1803926000000},\"event\":{\"kind\":\"command_launch\",\"execution_id\":\"0000000000000000000000000000000f\",\"command_text\":null}}"
+    }
+  ]
+}
