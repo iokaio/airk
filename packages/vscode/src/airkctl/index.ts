@@ -24,6 +24,7 @@ export const RELEASES_URL = 'https://github.com/iokaio/airk/releases';
 /** Commands the session refuses (contracts §3.8): one-shots only. */
 const ONE_SHOT_ONLY = [['agents', 'credential'], ['admin', 'url'], ['admin', 'open'], ['service', 'uninstall'], ['tools', 'shell'], ['service', 'rpc']];
 export function sessionRefuses(argv: readonly string[]): boolean {
+    if (argv[0] === 'workbench' && argv[1] === 'records' && argv[2] === 'owner') { return true; }
     return ONE_SHOT_ONLY.some(([first, second]) => argv[0] === first && argv.slice(1).includes(second));
 }
 

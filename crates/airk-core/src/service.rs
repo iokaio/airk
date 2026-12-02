@@ -636,6 +636,10 @@ pub enum ControlMethod {
     AgentSettingsApplyOwner {
         request: crate::agent_assist::settings::SettingsApply,
     },
+    /// Saved Workbench records and transfers on the direct owner pipe.
+    WorkbenchRecordsOwner {
+        request: crate::workbench_records::transfer::owner::Request,
+    },
     /// Read or explicitly change loopback disclosure on the private owner pipe.
     WorkbenchRecordDisclosure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -798,6 +802,7 @@ impl ControlMethod {
             | Self::AgentSettings { .. }
             | Self::AgentSettingsApply { .. }
             | Self::AgentSettingsApplyOwner { .. }
+            | Self::WorkbenchRecordsOwner { .. }
             | Self::WorkbenchRecordDisclosure { .. } => {
                 return Some("console_method_not_reviewed");
             }
@@ -1167,7 +1172,9 @@ impl ControlMethod {
                 crate::native_admin::CHUNK_FRAME_BYTES
             }
             Self::ToolsCatalog { .. } => MAX_TOOLS_CATALOG_RESPONSE_BYTES,
-            Self::ToolsCall { .. } => MAX_TOOLS_CALL_RESPONSE_BYTES,
+            Self::ToolsCall { .. } | Self::WorkbenchRecordsOwner { .. } => {
+                MAX_TOOLS_CALL_RESPONSE_BYTES
+            }
             Self::UsageDocument { .. } => MAX_USAGE_DOCUMENT_RESPONSE_BYTES,
             Self::ExplorerOffline { .. } => MAX_EXPLORER_OFFLINE_RESPONSE_BYTES,
             Self::AgentHookPromptContext { .. } => 4 * 1024,
@@ -1790,6 +1797,10 @@ pub enum ControlResponse {
     /// The answer to [`ControlMethod::AgentSettings`] and [`ControlMethod::AgentSettingsApply`].
     AgentSettings {
         document: crate::agent_assist::settings::SettingsDocument,
+    },
+    /// Result of an explicit owner-pipe saved-record operation.
+    WorkbenchRecords {
+        result: serde_json::Value,
     },
     /// Owner-pipe policy result with the warning shown on every read or change.
     WorkbenchRecordDisclosure {

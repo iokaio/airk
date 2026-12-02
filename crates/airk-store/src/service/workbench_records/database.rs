@@ -11,7 +11,6 @@ use std::{
     fs,
     io::{self, ErrorKind},
     path::Path,
-    sync::LazyLock,
     time::Duration,
 };
 
@@ -36,6 +35,32 @@ pub(super) fn open(
     admission: &impl RepositoryAdmission,
     create: bool,
 ) -> Result<Option<(Connection, SetupDirectory)>> {
+    open_format(control, admission, create, NATIVE)
+}
+
+#[derive(Clone, Copy)]
+pub(super) struct StoreFormat {
+    pub database: &'static str,
+    pub marker: &'static str,
+    pub version: &'static str,
+    pub marker_query: &'static str,
+    pub schema: &'static str,
+}
+
+const NATIVE: StoreFormat = StoreFormat {
+    database: DB_NAME,
+    marker: "wb_format",
+    version: STORE_VERSION,
+    marker_query: "SELECT version FROM wb_format WHERE singleton=1",
+    schema: SCHEMA,
+};
+
+pub(super) fn open_format(
+    control: &Path,
+    admission: &impl RepositoryAdmission,
+    create: bool,
+    format: StoreFormat,
+) -> Result<Option<(Connection, SetupDirectory)>> {
     let Some(pin) = admission.open_directory(OsStr::new(STORE_DIR), create)? else {
         return Ok(None);
     };
@@ -46,29 +71,42 @@ pub(super) fn open(
             == directory.identity()?,
         "Workbench store root changed"
     );
-    let path = parent.join(DB_NAME);
+    let path = parent.join(format.database);
     if !exists(&path)? {
         if !create {
             return Ok(None);
         }
-        initialize(&parent, &directory, &path, admission)?;
+        initialize(&parent, &directory, &path, admission, format)?;
     }
-    admission.require_private_file(&path)?;
-    let journal = parent.join("records.sqlite3-journal");
-    if exists(&journal)?
-        && let Err(error) = admission.require_private_file(&journal)
-        && exists(&journal)?
-    {
-        return Err(error);
-    }
+    admission
+        .require_private_file(&path)
+        .context("admit Workbench database file")?;
+    let journal = parent.join(format!("{}-journal", format.database));
+    require_private_journal(&journal, || admission.require_private_file(&journal))?;
     ensure!(
-        !exists(&parent.join("records.sqlite3-wal"))?
-            && !exists(&parent.join("records.sqlite3-shm"))?,
+        !exists(&parent.join(format!("{}-wal", format.database)))?
+            && !exists(&parent.join(format!("{}-shm", format.database)))?,
         "unexpected Workbench journal mode"
     );
     let connection = connection(&path)?;
-    verify(&connection)?;
+    verify(&connection, format)?;
     Ok(Some((connection, directory)))
+}
+
+fn require_private_journal(path: &Path, mut check: impl FnMut() -> Result<()>) -> Result<()> {
+    if !exists(path)? {
+        return Ok(());
+    }
+    if check().is_ok() || !exists(path)? {
+        return Ok(());
+    }
+    // An append may retire one journal and create the next between
+    // the path and handle observations. Recheck the current entry with
+    // the full private-file policy. A persistent refusal remains a refusal.
+    match check() {
+        Err(_) if !exists(path)? => Ok(()),
+        other => other.context("admit Workbench rollback journal"),
+    }
 }
 
 fn exists(path: &Path) -> Result<bool> {
@@ -96,6 +134,7 @@ fn initialize(
     directory: &SetupDirectory,
     path: &Path,
     admission: &impl RepositoryAdmission,
+    format: StoreFormat,
 ) -> Result<()> {
     let stage = tempfile::Builder::new()
         .prefix(".bootstrap-")
@@ -114,7 +153,7 @@ fn initialize(
         admission.require_private_file(stage.path())?;
         let mut db = connection(stage.path())?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(SCHEMA)?;
+        tx.execute_batch(format.schema)?;
         tx.commit()?;
         db.close().map_err(|(_, error)| error)?;
         stage.as_file().sync_all()?;
@@ -125,7 +164,7 @@ fn initialize(
             stage_name,
             stage.as_file(),
             directory,
-            OsStr::new(DB_NAME),
+            OsStr::new(format.database),
         ) {
             Ok(()) => Ok(()),
             // A persistence error after the rename must not look like a lost race.
@@ -141,11 +180,11 @@ fn initialize(
     published
 }
 
-fn verify(db: &Connection) -> Result<()> {
+fn verify(db: &Connection, format: StoreFormat) -> Result<()> {
     let version_table = db
         .query_row(
-            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name='wb_format'",
-            [],
+            "SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?1",
+            [format.marker],
             |_| Ok(()),
         )
         .optional()?;
@@ -153,22 +192,19 @@ fn verify(db: &Connection) -> Result<()> {
         return Err(UnsupportedStoreVersion.into());
     }
     let version = db
-        .query_row("SELECT version FROM wb_format WHERE singleton=1", [], |r| {
-            r.get::<_, String>(0)
-        })
+        .query_row(format.marker_query, [], |r| r.get::<_, String>(0))
         .optional()?;
-    if version.as_deref() != Some(STORE_VERSION) {
+    if version.as_deref() != Some(format.version) {
         return Err(UnsupportedStoreVersion.into());
     }
     let journal: String = db.query_row("PRAGMA journal_mode", [], |row| row.get(0))?;
     ensure!(journal == "delete", "unexpected Workbench journal mode");
-    static EXPECTED: LazyLock<BTreeSet<String>> = LazyLock::new(|| {
-        SCHEMA
-            .split(';')
-            .filter_map(|statement| statement.find("CREATE TABLE").map(|at| &statement[at..]))
-            .map(normalize_definition)
-            .collect()
-    });
+    let expected = format
+        .schema
+        .split(';')
+        .filter_map(|statement| statement.find("CREATE TABLE").map(|at| &statement[at..]))
+        .map(normalize_definition)
+        .collect::<BTreeSet<_>>();
     let mut statement = db.prepare(
         "SELECT sql FROM sqlite_schema
          WHERE type IN ('table','trigger','view') AND name NOT GLOB 'sqlite_*'",
@@ -178,7 +214,7 @@ fn verify(db: &Connection) -> Result<()> {
         .map(|sql| sql.map(|s| normalize_definition(&s)))
         .collect::<rusqlite::Result<BTreeSet<_>>>()?;
     ensure!(
-        actual == *EXPECTED,
+        actual == expected,
         "incompatible Workbench store table layout"
     );
     Ok(())
@@ -190,6 +226,31 @@ fn normalize_definition(sql: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workbench_journal_rechecks_current_entry_and_refuses_persistent_failure()
+    -> anyhow::Result<()> {
+        let temp = tempfile::tempdir()?;
+        let journal = temp.path().join("records.sqlite3-journal");
+        std::fs::write(&journal, b"first journal")?;
+        let mut checks = 0;
+        super::require_private_journal(&journal, || {
+            checks += 1;
+            if checks == 1 {
+                std::fs::remove_file(&journal)?;
+                std::fs::write(&journal, b"next journal")?;
+                anyhow::bail!("previous journal handle retired");
+            }
+            assert_eq!(std::fs::read(&journal)?, b"next journal");
+            Ok(())
+        })?;
+        assert_eq!(checks, 2);
+        assert!(
+            super::require_private_journal(&journal, || anyhow::bail!("private file refusal"))
+                .is_err()
+        );
+        Ok(())
+    }
+
     #[test]
     fn retained_store_layout_matches_bootstrap() {
         assert_eq!(

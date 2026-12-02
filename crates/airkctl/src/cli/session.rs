@@ -791,6 +791,7 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         | M::AdminLaunchCode {}
         | M::AdminScopeGrant { .. }
         | M::AgentSettingsApplyOwner { .. }
+        | M::WorkbenchRecordsOwner { .. }
         | M::WorkbenchRecordDisclosure { .. } => Relay::Refuse,
         // W5 belongs to the window plane (contracts §2.5,
         // `fixtures/split/i1/window_plane.json`), not to the operation table.
@@ -850,6 +851,7 @@ fn refused_command(argv: &[String]) -> bool {
     }
     match words.split_first() {
         Some((&"session", _)) => true,
+        Some((&"workbench", ["records", "owner", ..])) => true,
         Some((group, rest)) => REFUSED_COMMANDS
             .iter()
             .any(|(first, second)| first == group && rest.contains(second)),

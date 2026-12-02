@@ -5,6 +5,7 @@ pub mod reads;
 mod record;
 mod strict_json;
 mod trail;
+pub mod transfer;
 
 pub use record::*;
 pub use trail::*;
@@ -15,6 +16,11 @@ use crate::{
 };
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Deserializer, Serialize, de::DeserializeOwned};
+
+/// Check that a UTF-8 payload has unique object keys before typed parsing.
+pub fn require_unique_json_keys(bytes: &[u8]) -> Result<(), FormatRefusal> {
+    strict_json::require_unique_keys(bytes)
+}
 
 pub const MAX_EVENT_BYTES: usize = 65_536;
 pub const MAX_RECORD_BYTES: usize = 1_048_576;

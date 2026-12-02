@@ -11,7 +11,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 pub const TRAIL_SCAN_LIMIT: usize = 256;
 
 pub struct ReadSnapshot<'a> {
-    db: Option<&'a Connection>,
+    pub(super) db: Option<&'a Connection>,
     settings: Option<RecordSettings>,
     pub now_ms: u64,
 }
@@ -38,7 +38,10 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
 
 impl ReadSnapshot<'_> {
     pub fn activity_policy(&self) -> Result<ClassPolicy> {
-        let class = RecordClass::Activity;
+        self.class_policy(RecordClass::Activity)
+    }
+
+    pub(super) fn class_policy(&self, class: RecordClass) -> Result<ClassPolicy> {
         let row = self.db.map_or_else(
             || Ok(ClassPolicy::default_for(class)),
             |db| rows::policy(db, class),

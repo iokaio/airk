@@ -202,6 +202,9 @@ export type WorkbenchSearchResult = {
   selection?: Selection;
 };
 
+type RecordPreviewItem = { id: string; title: string; owner: string; status: string; citations: unknown[]; source?: unknown; snapshot: string };
+type RecordPreview = { selection: Selection; identity: string; recordClass: string; items: RecordPreviewItem[] };
+
 export function browserWorkbenchSearch(port: BrowserPort = call) {
   let metadata: ReturnType<typeof createBrowserNativeMetadataCodec> | undefined;
 
@@ -247,7 +250,50 @@ export function browserWorkbenchSearch(port: BrowserPort = call) {
     indexIds: selection.indexIds, projectIds: selection.projectIds,
   });
 
+  const recordRead = async (tool: string, args: Record<string, unknown>, check: CheckCurrent) => {
+    check();
+    const reply = await port(OPS.searchCall, body.searchCall(tool, args, 'full'));
+    check();
+    return fields(searchBody(resultOf(reply)));
+  };
+
   return {
+    async recordIndexes(check: CheckCurrent) {
+      const found = await catalog(port, check);
+      return found.indexes.map(index => ({ id: index.id, name: index.name }));
+    },
+
+    async recordPreview(index: string, recordClass: string, check: CheckCurrent): Promise<RecordPreview> {
+      const found = await catalog(port, check);
+      if (!found.indexes.some(entry => entry.id === index)) throw Error('The selected index is unavailable.');
+      const selection = { header: found.header, indexIds: [index], projectIds: [] };
+      const identity = await grant(selection, check);
+      const preview = await recordRead('workbench_records_preview', { scope_identity: identity, class: recordClass }, check);
+      if (preview.scope_identity !== identity || !Array.isArray(preview.items)) throw Error('The record preview is unavailable.');
+      const items = preview.items.map(value => {
+        const row = fields(value);
+        const id = string(row.id), snapshot = string(row.snapshot);
+        if (row.class !== recordClass || !isIncarnation(id) || !isDigest(snapshot)) throw Error('The record preview did not match the selection.');
+        return { id, snapshot, title: string(row.title), owner: string(row.decision_owner),
+          status: string(row.status), citations: array(row.citations), source: row.source };
+      });
+      return { selection, identity, recordClass, items };
+    },
+
+    async recordExport(preview: RecordPreview, item: RecordPreviewItem, check: CheckCurrent): Promise<string> {
+      if (!preview.items.includes(item) || await grant(preview.selection, check) !== preview.identity) {
+        throw Error('The record scope changed. Preview the titles again.');
+      }
+      const detail = await recordRead('workbench_record_export', {
+        scope_identity: preview.identity, class: preview.recordClass, snapshot: item.snapshot, id: item.id,
+      }, check);
+      if (detail.id !== item.id || detail.class !== preview.recordClass || detail.snapshot !== item.snapshot
+          || detail.scope_identity !== preview.identity || typeof detail.bundle !== 'string') {
+        throw Error('The record changed or expired. Preview the titles again.');
+      }
+      return detail.bundle;
+    },
+
     async search(query: string, workspace: string | undefined, check: CheckCurrent): Promise<WorkbenchSearchResult> {
       const scope = await catalog(port, check);
       const result: WorkbenchSearchResult = {

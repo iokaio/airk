@@ -56,3 +56,34 @@ test('a replaced grant cannot surface a different selection or dispatch a stale 
   }), /View changed/);
   assert.deepEqual(calls, ['catalog.page']);
 });
+
+test('browser record preview fetches titles and an explicit export fetches exactly one snapshot', async () => {
+  const requests = [];
+  const classCode = 'review_note';
+  const rows = [
+    { id: '00'.repeat(15) + '11', class: classCode, title: 'Release review', snapshot: '12'.repeat(32) },
+    { id: '00'.repeat(15) + '13', class: classCode, title: 'Follow-up review', snapshot: '14'.repeat(32) },
+  ];
+  const native = (value) => ok('search.call', { status: 'tool_result', result: { structuredContent: value } });
+  const bundle = '{"items":["selected private record"]}';
+  const client = browserWorkbenchSearch(async (operation, request) => {
+    if (operation !== 'search.call') return ok(operation, respond(operation, request));
+    const invocation = request.tools_call;
+    requests.push(invocation);
+    if (invocation.tool === 'workbench_records_preview') {
+      return native({ scope_identity: scopeIdentity, items: rows });
+    }
+    assert.equal(invocation.tool, 'workbench_record_export');
+    assert.deepEqual(invocation.arguments, { scope_identity: scopeIdentity, id: rows[0].id, class: classCode, snapshot: rows[0].snapshot });
+    return native({ scope_identity: scopeIdentity, id: rows[0].id, class: classCode, snapshot: rows[0].snapshot, bundle });
+  });
+  const preview = await client.recordPreview(indexes[0].id, classCode, unchanged);
+  assert.equal(requests.length, 1);
+  assert.equal(requests[0].tool, 'workbench_records_preview');
+  assert.equal(preview.items.length, 2);
+  assert.ok(!JSON.stringify(preview).includes('selected private record'));
+  await assert.rejects(client.recordExport(preview, { ...preview.items[1] }, unchanged), /scope changed/);
+  assert.equal(requests.length, 1);
+  assert.equal(await client.recordExport(preview, preview.items[0], unchanged), bundle);
+  assert.equal(requests.length, 2);
+});

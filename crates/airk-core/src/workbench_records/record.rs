@@ -287,6 +287,54 @@ pub enum RecordBody {
 }
 
 impl RecordBody {
+    pub fn report_questions(&self) -> Option<[&[ReportStatement]; 6]> {
+        let Self::ChangeReport {
+            requested,
+            decided_by,
+            rationale,
+            changes,
+            evidence,
+            remaining,
+        } = self
+        else {
+            return None;
+        };
+        Some([
+            requested, decided_by, rationale, changes, evidence, remaining,
+        ])
+    }
+
+    pub fn references(&self) -> Vec<&RecordReference> {
+        match self {
+            Self::Conversation { conversation } => conversation.supersedes.iter().collect(),
+            Self::Decision {
+                references,
+                corrects,
+                ..
+            } => corrects.iter().chain(references).collect(),
+            Self::Brief { references, .. } | Self::ReviewNote { references, .. } => {
+                references.iter().collect()
+            }
+            Self::ChangeReport { .. } => self
+                .report_questions()
+                .into_iter()
+                .flatten()
+                .flatten()
+                .flat_map(|statement| &statement.references)
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    pub fn witnesses(&self) -> &[WitnessReference] {
+        match self {
+            Self::Activity { witnesses, .. } | Self::SelectedEvidence { witnesses, .. } => {
+                witnesses
+            }
+            _ => &[],
+        }
+    }
+
     pub const fn class(&self) -> RecordClass {
         match self {
             Self::Conversation { .. } => RecordClass::Conversation,
@@ -424,9 +472,13 @@ impl WorkRecord {
 
     pub fn decode(bytes: &[u8]) -> Checked<Self> {
         let row: Self = decode(bytes, RECORD_SCHEMA, MAX_RECORD_BYTES)?;
-        row.retention.validate(row.saved_at_ms)?;
-        row.body.validate(row.index_id)?;
+        row.validate()?;
         Ok(row)
+    }
+
+    pub(super) fn validate(&self) -> Checked<()> {
+        self.retention.validate(self.saved_at_ms)?;
+        self.body.validate(self.index_id)
     }
 
     pub fn matches_retry(&self, mut input: RecordDraft, admitted: Option<Capture>) -> bool {

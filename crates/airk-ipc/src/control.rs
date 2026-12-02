@@ -70,7 +70,11 @@ pub async fn request_once_before(
 
 /// How long one control request waits for its response.
 pub fn response_budget(method: &ControlMethod) -> Duration {
-    if matches!(method, ControlMethod::ObserveUpgradeCheckpoint { .. }) {
+    if matches!(
+        method,
+        ControlMethod::ObserveUpgradeCheckpoint { .. }
+            | ControlMethod::WorkbenchRecordsOwner { .. }
+    ) {
         Duration::from_secs(30)
     } else if matches!(method, ControlMethod::UpgradeRecoveryProbe { .. }) {
         Duration::from_secs(10)

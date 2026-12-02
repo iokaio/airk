@@ -302,10 +302,14 @@ impl TrailEvent {
 
     pub fn decode(bytes: &[u8]) -> Checked<Self> {
         let row: Self = decode(bytes, TRAIL_SCHEMA, MAX_EVENT_BYTES)?;
-        require((1..=MAX_JSON_INTEGER).contains(&row.sequence))?;
-        row.retention.validate(row.saved_at_ms)?;
-        row.draft().validate(row.capture)?;
+        row.validate()?;
         Ok(row)
+    }
+
+    pub(super) fn validate(&self) -> Checked<()> {
+        require((1..=MAX_JSON_INTEGER).contains(&self.sequence))?;
+        self.retention.validate(self.saved_at_ms)?;
+        self.draft().validate(self.capture)
     }
 
     pub fn draft(&self) -> TrailDraft {

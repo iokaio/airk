@@ -173,11 +173,15 @@ pub(super) fn record(
     let Some((class, bytes, digest)) = found else {
         return Ok(None);
     };
-    verify(&bytes, &digest, RECORD_SCHEMA)?;
-    let row = WorkRecord::decode(&bytes)?;
+    let row = decode_record(&bytes, &digest)?;
     ensure!(
         row.index_id == index && row.id == id && row.body.class().code() == class,
         "Workbench record storage key mismatch"
     );
     Ok(Some(row))
+}
+
+pub(super) fn decode_record(bytes: &[u8], digest: &[u8]) -> Result<WorkRecord> {
+    verify(bytes, digest, RECORD_SCHEMA)?;
+    Ok(WorkRecord::decode(bytes)?)
 }

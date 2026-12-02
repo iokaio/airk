@@ -55,3 +55,48 @@ boolean. The host retains issuance, rechecks scope and owner before delivery,
 and carries the projected body in the existing frame. Current agent-host
 session registration is needed to distinguish live empty or unsupported
 sessions without a sequence head. Historical reads use exact session IDs.
+
+## Workbench records and transfer on the owner pipe
+
+The verified I1 owner submits `WorkbenchRecordsOwner` with one closed
+`request` action. The browser and MCP cannot call this method. CLI and
+VS Code use the same private method. `airkctl workbench records owner
+--json` reads the request JSON on stdin. In VS Code open the same JSON in
+the editor and choose **AIRK: Run Workbench Record Request**. File operands
+are explicit absolute local paths. Export publishes a new private file
+and refuses an existing destination.
+
+| Action | Fields besides `action` |
+| --- | --- |
+| `export` | `source`, `classes`, `output` |
+| `preview_import` | `input`, `classes` |
+| `apply_import` | `input`, `review` from preview |
+| `reopen_import` | Portable `key`, optional `mapping` |
+| `remove_import` | Portable `key` |
+| `save_report` | Native `scope`, `id`, `input` with only the report body |
+| `reopen_report` | Native `scope`, `id` |
+
+A native scope names `index_id` and lists enabled root IDs in `roots`.
+An empty list selects the index's enabled roots. An export source names
+`kind: native`, `scope` and a logical `workspace`, or `kind: archive`
+and one `origin_scope`. A destination mapping names a native `scope`
+and pairs each incoming `root_scope` with a `source_root_id` in `roots`.
+Mapping only checks indexed metadata in the admitted catalog and keeps
+its result separate from sender provenance.
+
+The preview token binds selection and manifest to this service instance.
+It expires after 30 minutes or eviction from the 64 most recent previews.
+Reopen a preview after a restart. Retry an accepted apply with the same
+review token or a new preview. Current expiry and capture are reapplied.
+
+The browser adapter takes a whole-index Admin selection. It accepts
+`workbench_records_preview` with `class` and `scope_identity` through
+the existing selected-read operation. The request returns summaries.
+The user's download action calls `workbench_record_export` with exactly
+one `id`, `class`, `scope_identity` and the preview's `snapshot`.
+The service admits that snapshot again. It returns the compact standard
+bundle with exactly one item. Linked references keep their locators and
+their target bodies stay in their own detail requests. Conversation and
+Activity are excluded from this browser detail surface. Browser and
+agent routes cannot read files, apply imports or change capture policy.
+[Transfer format](../../../airk-core/src/workbench_records/transfer/CONTRACT.md)

@@ -170,6 +170,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench record show`](#airkctl-workbench-record-show)
 - [`airkctl workbench record trace`](#airkctl-workbench-record-trace)
 - [`airkctl workbench records`](#airkctl-workbench-records)
+- [`airkctl workbench records owner`](#airkctl-workbench-records-owner)
 - [`airkctl workbench records settings`](#airkctl-workbench-records-settings)
 - [`airkctl workbench records settings disclosure`](#airkctl-workbench-records-settings-disclosure)
 - [`airkctl workbench records settings set`](#airkctl-workbench-records-settings-set)
@@ -6446,7 +6447,7 @@ Commands:
   help       Read AIRK Help without starting an agent
   service    Observe service and installation status
   settings   Inspect or change global Workbench settings
-  records    Inspect or change local record policy
+  records    Save, reopen or transfer local records
   chat       Keep an interactive Workbench composer open in the terminal
   preview    Prepare a local 1B preview without sending or acquiring owner authority
   send       Send a reviewed preview using a verified live terminal owner
@@ -7909,12 +7910,51 @@ Options:
 ## airkctl workbench records
 
 ```text
-Inspect or change local record policy
+Save, reopen or transfer local records
 
 Usage: airkctl workbench records [OPTIONS] <COMMAND>
 
 Commands:
   settings  Inspect or change record capture, retention and loopback disclosure
+  owner     Run an explicit record operation from a JSON request on stdin
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench records owner
+
+```text
+Run an explicit record operation from a JSON request on stdin
+
+Usage: airkctl workbench records owner [OPTIONS]
 
 Options:
       --json

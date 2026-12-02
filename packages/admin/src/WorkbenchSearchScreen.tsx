@@ -7,7 +7,9 @@ import { PageVisible } from './pageVisibility';
 import { currentSession } from './session';
 import { browseWorkbenchFolders, browserWorkbenchSearch, type WorkbenchSearchResult } from './workbenchSearch';
 
-type Activity = 'Search' | 'Context' | 'Brief';
+import { WorkbenchRecordTransfer } from './WorkbenchRecordTransfer';
+
+type Activity = 'Search' | 'Context' | 'Brief' | 'Records';
 type Curation = 'Context' | 'Brief';
 type Viewer = {
   citation: SearchCitation;
@@ -151,7 +153,7 @@ export function WorkbenchSearchScreen(props: {
   return <section class="wb-search" aria-labelledby="wb-title">
     <h1 id="wb-title">AIRK Workbench</h1>
     <div class="wb-activities" role="navigation" aria-label="Workbench activities">
-      {(['Search', 'Context', 'Brief'] as const).map(label =>
+      {(['Search', 'Context', 'Brief', 'Records'] as const).map(label =>
         <button key={label} type="button" class={activity === label ? '' : 'secondary'}
           aria-current={activity === label ? 'page' : undefined} onClick={() => navigate(label)}>{label}</button>)}
     </div>
@@ -236,7 +238,8 @@ export function WorkbenchSearchScreen(props: {
         <pre>{JSON.stringify(result.native, null, 2)}</pre>
       </details> : null}
     </section> : null}
-    {activity !== 'Search' ? <section aria-label={activity}>
+    {activity === 'Records' && visible ? <WorkbenchRecordTransfer port={port} /> : null}
+    {activity === 'Brief' || activity === 'Context' ? <section aria-label={activity}>
       <h2>{activity === 'Brief' ? 'Pinned to brief' : 'Selected context'}</h2>
       {kept[activity].length ? <ul class="wb-citations">{kept[activity].map(card)}</ul>
         : <p>{activity === 'Brief' ? 'Pin a search result to keep it in this brief.' : 'Add a search result to keep it in this context.'}</p>}

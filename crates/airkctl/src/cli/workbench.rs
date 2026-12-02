@@ -127,6 +127,9 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
         WorkbenchCommand::Records {
             action: crate::workbench::RecordsCommand::Settings { action },
         } => settings::records(cx, selection, action),
+        WorkbenchCommand::Records {
+            action: crate::workbench::RecordsCommand::Owner,
+        } => record_owner(cx, &selection),
         WorkbenchCommand::Chat { plain, binding } => chat::run(cx, selection, plain, binding),
         WorkbenchCommand::Preview {
             binding,
@@ -169,6 +172,36 @@ fn open(
 #[cfg(not(windows))]
 fn open(_: &mut Context, _: Selection, _: Option<airk_core::index_catalog::QueryProjectId>) -> u8 {
     crate::workbench::open()
+}
+
+fn record_owner(cx: &mut Context, selection: &Selection) -> u8 {
+    let control = match super::control(cx, selection) {
+        Ok(control) => control,
+        Err(code) => return code,
+    };
+    let bytes = match super::bounded(cx.io.stdin, 32 * 1024) {
+        Ok(bytes) => bytes,
+        Err(error) => return fail(cx, &error),
+    };
+    let request = match airk_core::workbench_records::require_unique_json_keys(&bytes)
+        .map_err(anyhow::Error::from)
+        .and_then(|()| serde_json::from_slice(&bytes).map_err(Into::into))
+    {
+        Ok(request) => request,
+        Err(error) => return usage(cx, &format!("Invalid Workbench record request: {error}")),
+    };
+    match crate::service::request(
+        &control,
+        airk_core::service::ControlMethod::WorkbenchRecordsOwner { request },
+        super::VERSION,
+    ) {
+        Ok(ControlResponse::WorkbenchRecords { result }) => match cx.output {
+            Output::Json => json_line(cx, &result),
+            Output::Text => print_json(cx, &result),
+        },
+        Ok(other) => fail(cx, &crate::service::refusal(&other)),
+        Err(error) => fail(cx, &error),
+    }
 }
 
 fn native_read(

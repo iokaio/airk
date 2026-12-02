@@ -35,6 +35,7 @@ mod login;
 mod native_admin;
 mod open_reads;
 mod policy_writer;
+mod record_transfer;
 mod registration;
 mod resolve;
 mod scope_grant;
@@ -113,6 +114,7 @@ struct State {
     agent_hooks: Mutex<agent_hooks::Hooks>,
     workbench_reads: crate::workbench_records::reads::Owner,
     browser_workbench: browser_workbench::Registry,
+    record_transfer_reviews: record_transfer::Reviews,
 }
 
 /// The system clock in Unix milliseconds, as the planes read it.
@@ -322,6 +324,19 @@ fn admin_selection_reader(
                 scope_identity: read.scope_identity,
                 selection_ref: read.selection_ref,
             };
+            if matches!(
+                read.tool.as_str(),
+                record_transfer::BROWSER_PREVIEW | record_transfer::BROWSER_DETAIL
+            ) {
+                return record_transfer::browser_read(
+                    &state,
+                    &grant,
+                    &read.tool,
+                    read.arguments,
+                    context,
+                )
+                .await;
+            }
             match tools_call::selection_read(
                 &state,
                 &grant,
@@ -574,6 +589,9 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                         code: "catalog_admission_unavailable".into(),
                     }
                 }
+            }
+            ControlMethod::WorkbenchRecordsOwner { request } => {
+                record_transfer::respond(state.clone(), request).await
             }
             ControlMethod::AgentSettingsApplyOwner { request } => {
                 agent_hooks::settings_apply(&request, true)
@@ -1431,7 +1449,8 @@ fn canonical_control(
             ControlMethod::AgentSettingsApply { request } => {
                 agent_hooks::settings_apply(&request, false)
             }
-            ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
+            ControlMethod::WorkbenchRecordsOwner { .. }
+            | ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
                 code: "settings_owner_required".into(),
             },
             method => state.management.request_guarded(method, effect_check).await,
@@ -1494,6 +1513,7 @@ fn admin_dispatch(
                 ControlMethod::AgentSettingsApplyOwner { .. }
                     | ControlMethod::WorkbenchRegisterHelper { .. }
                     | ControlMethod::AgentSettingsApply { .. }
+                    | ControlMethod::WorkbenchRecordsOwner { .. }
                     | ControlMethod::WorkbenchRecordDisclosure { .. }
             ) {
                 return Ok(ControlResponse::Failure {
@@ -1827,6 +1847,7 @@ async fn serve_owned(
         agent_hooks: Mutex::new(agent_hooks::Hooks::default()),
         workbench_reads: crate::workbench_records::reads::Owner::new()?,
         browser_workbench: browser_workbench::Registry::default(),
+        record_transfer_reviews: record_transfer::Reviews::default(),
         _answer_jobs: answer_jobs,
     });
     agent_hooks::install_settings(&state.control_root);

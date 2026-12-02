@@ -116,7 +116,7 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: SettingsCommand,
     },
-    /// Inspect or change local record policy.
+    /// Save, reopen or transfer local records.
     Records {
         #[command(subcommand)]
         action: RecordsCommand,
@@ -269,6 +269,8 @@ pub(crate) enum RecordsCommand {
         #[command(subcommand)]
         action: Option<RecordSettingsCommand>,
     },
+    /// Run an explicit record operation from a JSON request on stdin.
+    Owner,
 }
 
 #[derive(Subcommand)]

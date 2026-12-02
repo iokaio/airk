@@ -35,16 +35,16 @@ fn scope() -> RecordScope {
     RecordScope::new(source.index_id, [source.source_root_id])
 }
 
-fn installation() -> (tempfile::TempDir, PathBuf) {
+pub(super) fn installation() -> (tempfile::TempDir, PathBuf) {
     let temp = tempfile::tempdir().unwrap();
     let control = temp.path().join("control");
     std::fs::create_dir(&control).unwrap();
     (temp, control)
 }
 
-type FixtureRepository = RecordRepository<FixtureAdmission>;
+pub(super) type FixtureRepository = RecordRepository<FixtureAdmission>;
 
-struct FixtureAdmission {
+pub(super) struct FixtureAdmission {
     root: SetupDirectory,
     path: PathBuf,
 }
@@ -69,7 +69,7 @@ impl RepositoryAdmission for FixtureAdmission {
     }
 }
 
-fn bind_fixture(control: &Path) -> FixtureRepository {
+pub(super) fn bind_fixture(control: &Path) -> FixtureRepository {
     RecordRepository::bind(
         control,
         FixtureAdmission {

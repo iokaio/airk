@@ -3,10 +3,13 @@
 
 mod database;
 mod read;
+mod report;
 mod rows;
+pub mod transfer;
 
 pub use database::UnsupportedStoreVersion;
 pub use read::{ReadSnapshot, TRAIL_SCAN_LIMIT};
+pub use report::{LinkStatus, ReopenedChangeReport, ReportLink, ReportWitness};
 
 use crate::store_fs::SetupDirectory;
 use airk_core::{
@@ -50,41 +53,18 @@ impl RecordScope {
     }
 
     fn record(&self, draft: &RecordDraft) -> Result<()> {
-        ensure!(
-            draft.index_id == self.index,
-            "foreign Workbench record scope"
-        );
-        let references = |refs: &[RecordReference]| {
-            refs.iter()
-                .filter_map(|r| r.locator.as_ref())
-                .try_for_each(|l| self.locator(l))
-        };
-        match &draft.body {
-            RecordBody::SelectedEvidence { source, .. } => self.locator(source),
-            RecordBody::Brief {
-                references: refs, ..
-            }
-            | RecordBody::Decision {
-                references: refs, ..
-            }
-            | RecordBody::ReviewNote {
-                references: refs, ..
-            } => references(refs),
-            RecordBody::ChangeReport {
-                requested,
-                decided_by,
-                rationale,
-                changes,
-                evidence,
-                remaining,
-            } => [
-                requested, decided_by, rationale, changes, evidence, remaining,
-            ]
-            .into_iter()
-            .flatten()
-            .try_for_each(|statement| references(&statement.references)),
-            _ => Ok(()),
+        self.record_body(draft.index_id, &draft.body)
+    }
+
+    fn record_body(&self, index_id: IndexId, body: &RecordBody) -> Result<()> {
+        ensure!(index_id == self.index, "foreign Workbench record scope");
+        if let RecordBody::SelectedEvidence { source, .. } = body {
+            self.locator(source)?;
         }
+        body.references()
+            .into_iter()
+            .filter_map(|reference| reference.locator.as_ref())
+            .try_for_each(|locator| self.locator(locator))
     }
 }
 
@@ -521,6 +501,9 @@ fn save_one(
             "Workbench record ID conflict"
         );
         return Ok(original);
+    }
+    if input.body.class() == RecordClass::ChangeReport {
+        report::admit(db, scope, &input.body, now)?;
     }
     let row = WorkRecord::stamp(input, now, policy.retention, capture)?;
     rows::insert_record(db, &row)?;

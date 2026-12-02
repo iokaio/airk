@@ -1,0 +1,129 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Titles-first record selection followed by one explicit, exact-snapshot export.
+
+use super::*;
+use crate::service::workbench_records::{RecordScope, rows as native};
+use airk_core::workbench_records::{RecordBody, RecordReference, SourceLocator, WorkbenchId};
+use rusqlite::params;
+
+#[derive(Debug, Serialize)]
+pub struct RecordSummary {
+    pub id: WorkbenchId,
+    pub class: RecordClass,
+    pub title: String,
+    pub status: &'static str,
+    pub decision_owner: Option<String>,
+    pub citations: Vec<RecordReference>,
+    pub source: Option<SourceLocator>,
+    pub snapshot: Sha256Digest,
+}
+
+fn detail_available(class: RecordClass) -> bool {
+    matches!(
+        class,
+        RecordClass::Brief
+            | RecordClass::Decision
+            | RecordClass::SelectedEvidence
+            | RecordClass::ChangeReport
+            | RecordClass::ReviewNote
+    )
+}
+
+impl<A: RepositoryAdmission> RecordRepository<A> {
+    pub fn browser_transfer_preview(
+        &self,
+        scope: &RecordScope,
+        class: RecordClass,
+    ) -> Result<Vec<RecordSummary>> {
+        ensure!(detail_available(class), "browser_record_class_unavailable");
+        self.read_snapshot(|snapshot| {
+            let mut result = Vec::new();
+            let Some(db) = snapshot.db else {
+                return Ok(result);
+            };
+            let mut rows = db.prepare_cached(
+                "SELECT id,payload_json,payload_sha256 FROM wb_record
+                 WHERE index_id=?1 AND class=?2 ORDER BY id",
+            )?;
+            let mut selected = rows.query(params![scope.index.to_string(), class.code()])?;
+            while let Some(candidate) = selected.next()? {
+                let id: String = candidate.get(0)?;
+                let bytes: Vec<u8> = candidate.get(1)?;
+                let digest: Vec<u8> = candidate.get(2)?;
+                let row = native::decode_record(&bytes, &digest)?;
+                ensure!(
+                    row.id == id.parse()? && row.body.class() == class,
+                    "Workbench export storage key mismatch"
+                );
+                if row.retention.expired_at(snapshot.now_ms)
+                    || scope.record_body(row.index_id, &row.body).is_err()
+                {
+                    continue;
+                }
+                ensure!(result.len() < transfer::MAX_ITEMS, Refusal::BundleLimit);
+                let (title, owner, source) = match &row.body {
+                    RecordBody::Brief { .. } => ("Brief", None, None),
+                    RecordBody::Decision { decided_by, .. } => {
+                        ("Decision", Some(decided_by.clone()), None)
+                    }
+                    RecordBody::ReviewNote { .. } => ("Review note", None, None),
+                    RecordBody::ChangeReport { .. } => ("Change report", None, None),
+                    RecordBody::SelectedEvidence { source, .. } => {
+                        ("Selected evidence", None, Some(source.clone()))
+                    }
+                    _ => unreachable!("detail class already admitted"),
+                };
+                result.push(RecordSummary {
+                    id: row.id,
+                    class,
+                    title: title.into(),
+                    status: "retained",
+                    decision_owner: owner,
+                    citations: row.body.references().into_iter().cloned().collect(),
+                    source,
+                    snapshot: airk_core::workbench_records::payload_digest(
+                        airk_core::workbench_records::RECORD_SCHEMA,
+                        &bytes,
+                    ),
+                });
+            }
+            Ok(result)
+        })
+    }
+
+    pub fn browser_transfer_detail(
+        &self,
+        scope: &RecordScope,
+        origin: Origin,
+        class: RecordClass,
+        id: WorkbenchId,
+        expected: Sha256Digest,
+    ) -> Result<Bundle> {
+        ensure!(detail_available(class), "browser_record_class_unavailable");
+        self.read_snapshot(|snapshot| {
+            let row = snapshot
+                .retained_record(scope, id)?
+                .ok_or(Refusal::PreviewChanged)?;
+            ensure!(
+                row.body.class() == class
+                    && !row.retention.expired_at(snapshot.now_ms)
+                    && scope.record_body(row.index_id, &row.body).is_ok(),
+                Refusal::PreviewChanged
+            );
+            ensure!(
+                airk_core::workbench_records::payload_digest(
+                    airk_core::workbench_records::RECORD_SCHEMA,
+                    &serde_json::to_vec(&row)?
+                ) == expected,
+                Refusal::PreviewChanged
+            );
+            let item = Item::from_record(origin.origin_scope, &row)?;
+            Ok(Bundle::build(
+                snapshot.now_ms,
+                vec![class],
+                vec![origin],
+                vec![item],
+            )?)
+        })
+    }
+}
