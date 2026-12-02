@@ -21,3 +21,24 @@ Next action: run the seat checks, starting with Antigravity, then dispatch Phase
 ## 1 December 2026 — Copilot model set
 
 The user asked to retry the Copilot model. Its default in `~/.copilot/settings.json` was `claude-sonnet-5.5` (`config.json` only listed `mai-code-2` as recently used). The coordinator set the default to `mai-code-2`, keeping a backup at `settings.json.bak-20261201`. One prompt run of `copilot -p` with no model flag answered, and its session events record `selectedModel` and every request model as `mai-code-2` (1.17 AI credits). The Copilot model blocker is closed; the remaining seat checks still apply.
+
+## 1 December 2026 — seat checks and Phase 0 dispatch intent
+
+Seat checks (subscription-dispatch guide steps 1–7), run from the verified TYAI\tdotn shell:
+
+| Seat | Launcher and version | Result |
+| --- | --- | --- |
+| Claude (coordinator) | Claude Code 2.1.330, `claude-opus-5-5` | `claude auth status`: logged in, claude.ai, first-party, max. No credential or provider override variables present. Ready. |
+| Codex | codex-cli 0.171.0 | Logged in using ChatGPT; `gpt-6.2-sol` listed in `codex debug models`. Ready. Spending terms beyond included allowance not restated for Workbench; asked the user. |
+| Copilot | GitHub Copilot CLI 1.0.118 | Stored login works; no token, provider or offline overrides; no `providers.json`. Default model `mai-code-2` observed in session events. Ready; not dispatched in the first wave. |
+| Grok | grok 1.0.97 | `grok models`: "You are not authenticated." **Blocked** until the user runs `grok login`. No API-key or auth-provider entries in `~/.grok/config.toml`. |
+| Antigravity | agy 1.5.20, Orca agent `antigravity` | Print-mode prompt succeeded (15,092 tokens). No model pinned in `~/.gemini/antigravity-cli/settings.json`; runs on its default, model name not observed. Ready. |
+
+Data transfer: recorded in the current assignment for Copilot, Grok and Antigravity; Codex as in earlier campaigns. Disk: D: free 1,958,020,882,432 bytes against the 214,748,364,800-byte floor; reservation for four worktrees with Cargo targets up to 240 GB.
+
+Phase 0 dispatch intent, first wave (base `3fd8f112d`, child worktrees, coordinator commits): WB-P0-NATIVE (Codex, `wb-native`), WB-P0-HOST (Codex, `wb-host`, paid ceiling USD 3, Claude probes on Haiku), WB-P0-BUILD (Codex, `wb-build`), WB-P0-INVENTORY plus documentation repair (Antigravity, `wb-inv`). Grok's role fixtures wait for its login; Copilot's webview probe follows the first returned packet.
+Phase 0 first wave started in Orca run `run_b10b411d65b3`: WB-P0-NATIVE `ctx_10d6166928c7`, WB-P0-HOST `ctx_84194294c384`, WB-P0-BUILD `ctx_49a5fe077e69` (Codex, observed `gpt-6.2-sol`); WB-P0-INVENTORY `ctx_ecf4b9084a88` (Antigravity, observed `gemini-4-neon`). The user then logged Grok in; `grok models` reports a grok.com login with `grok-4.7`. WB-P0-FIXTURES `ctx_1240c7cf0eed` started on Grok (`grok-4.7`); its expected outcomes stay in its ignored `temp/workbench-oracles/` until moved to a private root. Copilot's webview packet follows the first returned packet.
+
+## 1 December 2026 — WB-P0-BUILD accepted
+
+Codex `ctx_49a5fe077e69` returned [build-baseline.md](phase0/build-baseline.md); coordinator self-review accepted it. Evidence: inspected sources, 7/7 selected script unit tests, four in-memory gate assertions; no builds or installs. Findings: 1.8.213 carries two unqualified local-test profiles (Focus 0.6B, Compact Context 1.7B) and no scoring entry; the production capture `fixtures/arbiter/publication_catalog.json` is absent and the container inputs still name it; the per-user Inno Setup `ISCC.exe` fails the 6.7.1 compiler-identity check (Phase 5 blocker, build seat); the repository check fails only at the stale `docs/Bearing/FAILURE.md` link (owned by WB-P0-INVENTORY). The proposed service-owned scoring contract needs a recorded wire and digest decision before implementation; the actual installer journey needs an isolated host or an approved exclusive window because the Inno wrapper shares the per-user AppId with the running service.
