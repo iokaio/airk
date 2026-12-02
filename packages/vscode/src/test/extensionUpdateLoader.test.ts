@@ -517,6 +517,18 @@ test('update inventory admits only the four reviewed bootstrap modules',async()=
     } finally {await f.close();}
 });
 
+test('update inventory admits only the five reviewed Workbench host modules',async()=>{
+    const f=await diskFixture();
+    try {
+        for (const name of ['index','panel','contracts','model','webview']) f.files[`out/workbench/${name}.js`]='exports.reviewed=true;';
+        await f.write();
+        const accepted=await readUpdatePayload(f.root);
+        for (const name of ['index','panel','contracts','model','webview']) assert.ok(accepted.files.has(`out/workbench/${name}.js`));
+        f.files['out/workbench/extra.js']='unreviewed';await f.write();
+        await assert.rejects(readUpdatePayload(f.root),/Invalid AIRK update inventory entry/);
+    } finally {await f.close();}
+});
+
 test('update inventory admits the exact bounded Help data filename',async()=>{
     const f=await diskFixture();
     try {

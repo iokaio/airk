@@ -47,6 +47,11 @@
   "files": [
     "airk-update.json",
     "out/*.js",
+    "out/workbench/index.js",
+    "out/workbench/panel.js",
+    "out/workbench/contracts.js",
+    "out/workbench/model.js",
+    "out/workbench/webview.js",
     "out/airkctl/**/*.js",
     "out/*.css",
     "images/*.png",
@@ -194,6 +199,13 @@
           "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution"
         },
         {
+          "command": "airk.workbench2.open"
+        },
+        {
+          "command": "airk.workbench2.searchSelection",
+          "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+        },
+        {
           "command": "airk.workbench.searchSelection",
           "when": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
         },
@@ -306,6 +318,15 @@
         "command": "airk.httpCredential",
         "title": "Resolve Protected MCP Credential",
         "category": "AIRK",
+        "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
+      },
+      {
+        "command": "airk.workbench2.open",
+        "title": "AIRK: Open Workbench (v2)"
+      },
+      {
+        "command": "airk.workbench2.searchSelection",
+        "title": "AIRK: Search selection in Workbench (v2)",
         "enablement": "isWorkspaceTrusted && config.airk.runtime.nativeExecution && airk.nativeCommandsAvailable"
       },
       {

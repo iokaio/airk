@@ -41,7 +41,8 @@ test('the split command set: guidance, agent connections, Explorer and Workbench
     assert.deepEqual([...contributed].sort(), ['airk.checkAgain', 'airk.downloadService', 'airk.enableNativeExecution', 'airk.explorer.open', 'airk.explorer.search',
         'airk.explorer.showSuggestions', 'airk.httpCredential', 'airk.installationInstructions', 'airk.manageVscodeMcp', 'airk.manageWorkspaceTrust', 'airk.openAdmin',
         'airk.reconnectAgents', 'airk.serviceConnect', 'airk.serviceStart', 'airk.setupAgent', 'airk.showExtensionOutput', 'airk.workbench.clearSessions',
-        'airk.workbench.focus', 'airk.workbench.newSession', 'airk.workbench.searchSelection']);
+        'airk.workbench.focus', 'airk.workbench.newSession', 'airk.workbench.searchSelection', 'airk.workbench2.open',
+        'airk.workbench2.searchSelection']);
     const properties = (Array.isArray(manifest.contributes.configuration) ? manifest.contributes.configuration[0] : manifest.contributes.configuration).properties;
     for (const retired of ['airk.cli.autoInstall', 'airk.cli.shellIntegration', 'airk.service.channel', 'airk.service.installDir', 'airk.service.managedSource',
         'airk.service.managedSha256', 'airk.service.managedLifecycle', 'airk.service.managedStateDir', 'airk.storage.path']) {
