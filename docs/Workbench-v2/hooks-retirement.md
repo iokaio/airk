@@ -32,6 +32,48 @@ cargo nextest run --profile ci -p airk-cli --test agent_hooks --no-default-featu
 - Scoped service and CLI Clippy passed in 138.02 s. The first native Nextest run stopped during fixture setup because installer self-test requires embedded inference for a single-executable payload. The private foreground fixture exercises the same I1 control methods without that installer requirement. After the fixture change, scoped CLI Clippy passed in 2.52 s and Nextest passed 1 of 1 in 11.02 s, with 18 filtered out. The running service returned no context or prompt detectors and created no trail or legacy hook records for the unbound session.
 - The full recording path, real old/new installed pair and three settings controls remain unverified. No workspace deletion check ran. The remaining requirements and their owners are listed above.
 
+## Step B validation at d4f1e5c13
+
+The Codex context-limit row is complete. The integrated registration
+already drops `additionalContextLimit`. The two remaining Core helpers,
+`codex_context_limit` and `largest_map_budget`, had no callers outside
+that helper pair. The scoped Clippy compile passed after their removal.
+The Codex repair regression verified unchanged command strings and
+correct repair of stale registrations. The native map's `map_budget`
+and the settings digest stay in use.
+
+The remaining rows need replacement evidence before removal.
+
+- The three Workbench tool flags default to false in Core and can be
+  stored by the settings owner. There are no Rust reads of those flags
+  at tool admission. The map, covering-tests and related-code handlers
+  still enter the Kernel without the contract's `tool_disabled` check.
+  The native reads owner needs to wire the flags in canonical dispatch,
+  including aliases and trail leads, then exercise the off and on states.
+  [Settings contract](../../crates/airk-core/src/agent_assist/CONTRACT.md) · [Native tool handlers](../../crates/airk-mcp/src/lib.rs)
+- The 1D registry accepts qualified receipts in its own tests. Its hook
+  append and vendor binding have no production callers. I1 qualifies
+  legacy receipt fields and dispatches to the silent unbound handler.
+  The host and trail owners need to connect turn registration and
+  operating system peer attestation to admission, then verify a bound
+  receipt by reopening it from the trail. [Admission contract](../../crates/airk-service/src/workbench_records/BINDING_CONTRACT.md) · [Dispatch](../../crates/airk-service/src/service_runtime.rs)
+- The CLI's `agents sessions` list and clear still call the legacy
+  `AgentSessions` service operation. Retain that store and compatibility
+  surface until its surviving owner is resolved. The frozen case
+  dispatcher and historical test harnesses remain for the outstanding
+  per-row replacement checks.
+
+Windows validation used the checked `TYAI\tdotn` SID
+`S-1-5-21-3678370870-3858642417-826968105-1002`, target `target/`
+and `CARGO_INCREMENTAL=1`. Clippy passed in 69.35 s. Nextest passed
+7 of 7 tests in 106.12 s including compilation, with 914 filtered out.
+Timing reports are under `target/cargo-timings/`.
+
+```powershell
+cargo clippy -p airk-core -p airkctl --all-targets --no-default-features --locked --offline --timings -- -D warnings
+cargo nextest run --profile ci -p airk-core -p airkctl --lib --test agent_entries --no-default-features --locked --offline --timings -E 'test(codex_repair_removes_legacy_context_limits_without_changing_commands) | test(a_moved_airkctl_is_repaired_and_disconnect_leaves_other_hooks) | test(hook_entries_are_installed_reported_and_removed_in_a_temporary_profile) | test(registered_hook_commands_) | test(workbench_settings_)'
+```
+
 ## Registration and recording
 
 All entries are user-level. Keep the existing absolute `airkctl` command, platform quoting, event selectors, timeout settings and ceilings. Claude Code uses `command` and `timeout`. Codex uses `command`, `commandWindows` and `timeout`. Copilot CLI and VS Code share the user-level `bash`, `powershell` and `timeoutSec` entries. The Copilot command carries the registered event name as a positional argument. Codex repair removes `additionalContextLimit` from AIRK's own start entries and leaves unrelated configuration intact. Verify the command strings and Codex's trust state after repair. [Registration owner](../../crates/airkctl/src/agents/config/hooks.rs) · [Install, status, repair and removal](../../crates/airkctl/src/agents/manage.rs)

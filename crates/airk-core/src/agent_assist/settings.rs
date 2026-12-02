@@ -489,22 +489,6 @@ impl AssistSettings {
         ((base as f64) * self.map_budget_scale).round().max(100.0) as usize
     }
 
-    /// The largest session-map budget any index size gets, scaled, in tokens.
-    pub fn largest_map_budget(&self) -> usize {
-        [0, 500, 5_000, 50_000]
-            .into_iter()
-            .map(|files| self.map_budget(files))
-            .max()
-            .unwrap_or(100)
-    }
-
-    /// The per-hook output limit AIRK writes into its Codex entries (`additionalContextLimit`, in
-    /// Codex's tokens): the largest map budget and a quarter more, since AIRK's token estimate and
-    /// Codex's count differ, rounded up to a hundred.
-    pub fn codex_context_limit(&self) -> usize {
-        (self.largest_map_budget() * 5 / 4).div_ceil(100) * 100
-    }
-
     /// The hook timeout for a client event name, in seconds.
     pub fn hook_timeout(&self, event: &str) -> Option<u64> {
         Some(match event {
