@@ -172,6 +172,10 @@ Coordinator error corrected in the same commit: decision 19 (`b64f070a7`) linked
 
 User asked to use Codex more. New Codex seats from `9ec34f593`: `wb-browser` (`ctx_ccb9ded94d88`, browser Workbench search), `wb-hooks` (`ctx_08fd3d4c95f8`, recording-only hooks and retirement inventory), `wb-help` (`ctx_742b26ac23e4`, Help and skills contract), `wb-review` (`ctx_60f52cd67a20`, fresh Codex reviewer for Copilot work and non-security Codex work), `wb-integ` (`ctx_bc26262fc828`, integration train: brings approved work onto the branch head, runs checks with direct exit codes, commits on its own branch; the coordinator reviews and fast-forwards `feat/workbench2`). `wb-native` moved to the browser admission handoff. Grok and Antigravity stay on security and contract review. Antigravity confirmed the 1E fixes on `9ec34f593` (`ctx_94644917a15c`).
 
+<<<<<<< Updated upstream
 ## 2 December 2026 — WB-1C-ADMIT accepted
 
 Codex wb-host (ctx_c64ecd9512ce): private I2 workbench_admission_claim transfer and one-use standalone Send for airk.workbench.admission-claim/1, with Antigravity's review fixes (required nullable intended_write_folder, issuer-side owner and claim-id checks, regressions for null folder, lease-field rejection, admin owner rejection and unextended claim deadline). Worker evidence: 26 focused tests, scoped Clippy, repository check, no paid calls in the fix round; the earlier standalone Haiku turn matched its frozen 652-byte attachment (USD 0.00080939). Integrated by wb-integ onto the 1E commit with regenerated I2 types. Antigravity confirms the fixes on the integrated commit.
+=======
+WB-1E-ADMIT design stop (`wb-native`): binding a browser page to an independently started host would need either the service to own the host (contrary to the 1C rule) or a new pairing. Coordinator direction under decision 1: the helper started by `airkctl workbench open` initiates, holds the agent job, obtains a single-use launch bound to its connection and owner generation, opens the browser, and the page binds to that generation through an out-of-URL exchange; no user-typed code. Drafted as a proposal for security review.
+>>>>>>> Stashed changes
