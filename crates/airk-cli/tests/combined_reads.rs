@@ -7552,6 +7552,426 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
     Ok(())
 }
 
+#[tokio::test]
+async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()> {
+    use airk_core::workbench_records::{
+        Authority, Disposition, ExcerptState, LineRange, RecordBody, RecordClass, RecordDraft,
+        RecordReference, SourceLocator, WorkbenchId,
+    };
+    use airk_service::workbench_records::{RecordScope, WriteResult, bind};
+    use sha2::{Digest, Sha256};
+
+    let fixture = Fixture::new(true)?;
+    let index = fixture.indexes[2];
+    let registration = &fixture.registrations[2];
+    let root = SourceRootId::from_identity(Incarnation::from_bytes([52; 16]));
+    let path = "api/policy.md";
+    let kernel = airk_kernel::Kernel::open_service_collection(
+        Path::new(&registration.root),
+        Some(PathBuf::from(&registration.data_root)),
+        &registration.collection,
+    )?;
+    let locator = SourceLocator {
+        index_id: index,
+        source_root_id: root,
+        publication: kernel
+            .recover_service_publication()?
+            .context("fixture publication")?,
+        source_relative_path: path.into(),
+        content_sha256: Some(Sha256Digest::from_bytes(
+            Sha256::digest(fs::read(Path::new(&registration.root).join(path))?).into(),
+        )),
+        lines: Some(LineRange { first: 2, last: 2 }),
+    };
+    drop(kernel);
+    let _service = fixture.start().await?;
+    let repo = bind(&fixture.control)?;
+    let scope = RecordScope::new(index, [root]);
+    let id = |n| -> WorkbenchId { Incarnation::from_bytes([n; 16]).try_into().unwrap() };
+    let reference = RecordReference {
+        class: RecordClass::SelectedEvidence,
+        id: id(4),
+        locator: Some(locator.clone()),
+    };
+    let draft = |n, body| RecordDraft {
+        id: id(n),
+        index_id: index,
+        body,
+    };
+    let evidence = draft(
+        4,
+        RecordBody::SelectedEvidence {
+            source: locator.clone(),
+            excerpt: Some("Original isolated source.".into()),
+            excerpt_state: ExcerptState::SourceExcerpt,
+            witnesses: vec![],
+        },
+    );
+    let note = draft(
+        3,
+        RecordBody::ReviewNote {
+            text: "Hold sign-off pending validation.".into(),
+            author: "Fixture reviewer".into(),
+            disposition: Some(Disposition::HoldSignOff),
+            references: vec![],
+        },
+    );
+    assert!(matches!(
+        repo.save_disposition(&scope, note, vec![evidence])?,
+        WriteResult::Accepted(_)
+    ));
+    let decision_text = format!(
+        "First line\nEvidence still governs.\n{}",
+        "Fixture decision with explicit evidence. ".repeat(125),
+    );
+    for row in [
+        draft(
+            1,
+            RecordBody::Decision {
+                text: decision_text.clone(),
+                decided_by: "Fixture decision owner".into(),
+                authority: Authority::Unverified,
+                scope: "Policy wording".into(),
+                corrects: None,
+                references: vec![
+                    reference.clone(),
+                    RecordReference {
+                        class: RecordClass::Decision,
+                        id: id(7),
+                        locator: None,
+                    },
+                ],
+            },
+        ),
+        draft(
+            2,
+            RecordBody::Brief {
+                version: 2,
+                purpose: "Summarize the source policy".into(),
+                recipient: "Release team".into(),
+                text: "The source policy is unchanged.".into(),
+                references: vec![reference.clone()],
+            },
+        ),
+    ] {
+        assert!(matches!(
+            repo.save_record(&scope, row)?,
+            WriteResult::Accepted(_)
+        ));
+    }
+
+    let clock = pipe::clock(&fixture.control).await?;
+    let mut i2 = AgentParitySession::start(&fixture)?;
+    let selected = i2.call(json!({"scope_select":{"selection":{
+        "namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+        "index_ids":[index],"project_ids":[fixture.projects[2]]
+    }}}))?;
+    assert_eq!(selected["status"], "scope", "{selected}");
+    let index = index.to_string();
+    let project = registration.binding.to_string();
+    let one_shot = |argv: &[&str]| {
+        Ctl::new()
+            .arg("--service-runtime-dir")
+            .arg(&fixture.control)
+            .args(argv)
+            .output()
+    };
+    let owner = |argv: &[&str]| {
+        let mut argv = argv.to_vec();
+        argv.extend(["--index", &index]);
+        one_shot(&argv)
+    };
+    let mut mcp = McpSession::start_configured(&fixture, &index)?;
+    let expected_locator = serde_json::to_value(&locator)?;
+    let decision = id(1).to_string();
+    let no_scope = ["workbench", "decision", "open", &decision, "--json"];
+    for args in [
+        no_scope.to_vec(),
+        [&["--service-project", &project][..], &no_scope[..]].concat(),
+    ] {
+        let refused = one_shot(&args)?;
+        assert_eq!(refused.status.code(), Some(1));
+        assert!(refused.stdout.is_empty());
+        let error: Value = serde_json::from_slice(&refused.stderr)?;
+        assert_eq!(error["code"], "workbench_record_scope_required");
+    }
+    let no_project_bypass = [&["--service-project", &project][..], &no_scope[..]].concat();
+    let refused = i2.call(json!({"invoke":{"argv":no_project_bypass,"deadline_ms":15000}}))?;
+    assert_eq!(refused["exit_code"], 1, "{refused}");
+    assert_eq!(refused["error"]["code"], "workbench_record_scope_required");
+
+    let mut owner_results = Vec::new();
+    for (n, class, command, title, key, text) in [
+        (
+            1,
+            "decision",
+            "decision",
+            "Decision",
+            "text",
+            decision_text.as_str(),
+        ),
+        (
+            2,
+            "brief",
+            "brief",
+            "Brief v2",
+            "text",
+            "The source policy is unchanged.",
+        ),
+        (
+            3,
+            "review_note",
+            "note",
+            "Review note",
+            "text",
+            "Hold sign-off pending validation.",
+        ),
+        (
+            4,
+            "selected_evidence",
+            "evidence",
+            "Selected evidence",
+            "excerpt",
+            "Original isolated source.",
+        ),
+    ] {
+        let request = json!({"ref":{"class":class,"id":id(n)}});
+        let reference_id = id(n).to_string();
+        let argv = ["workbench", command, "open", &reference_id, "--json"];
+        let open = record_cli_envelope(owner(&argv)?, 0)?;
+        let record = &open["structuredContent"]["result"]["record"];
+        assert_eq!(open["structuredContent"]["result"]["status"], "found");
+        assert_eq!(
+            open["structuredContent"]["result"]["disclosure"],
+            "full_text"
+        );
+        assert_eq!(record["title"], title);
+        assert_eq!(record["full_text"]["body"][key], text);
+        if class == "selected_evidence" {
+            assert_eq!(record["locator"], expected_locator);
+        } else {
+            assert_eq!(
+                record["citations"][0]["reference"]["locator"],
+                expected_locator
+            );
+        }
+        let class_flag = class.replace('_', "-");
+        let shown = record_cli_envelope(
+            owner(&[
+                "workbench",
+                "record",
+                "show",
+                &class_flag,
+                &reference_id,
+                "--json",
+            ])?,
+            0,
+        )?;
+        assert_eq!(shown, open);
+        let human = owner(&["workbench", "record", "show", &class_flag, &reference_id])?;
+        assert!(
+            human.status.success(),
+            "{}",
+            String::from_utf8_lossy(&human.stderr)
+        );
+        let human = std::str::from_utf8(&human.stdout)?;
+        assert!(human.starts_with(title));
+        assert!(
+            human.contains(text),
+            "{class}: authorized prose was not preserved"
+        );
+        assert!(human.contains("Status: Found"));
+        assert!(human.contains("api/policy.md"));
+        let i2_out = record_session_invoke(&mut i2, &argv, 0)?;
+        assert_eq!(record_session_envelope(&i2_out)?, open);
+
+        let mut titles = open["structuredContent"].clone();
+        titles["result"]["disclosure"] = json!("titles_only");
+        titles["result"]["record"]["full_text"] = Value::Null;
+        let public = record_mcp_envelope(&mut mcp, 10 + u64::from(n), &request)?;
+        assert_eq!(public["structuredContent"], titles);
+        owner_results.push((n, request, open));
+    }
+    assert_eq!(
+        workbench_policy(&fixture, Some(true)).await?["full_text"],
+        true
+    );
+    for (n, request, open) in owner_results {
+        assert_eq!(
+            record_mcp_envelope(&mut mcp, 20 + u64::from(n), &request)?,
+            open
+        );
+    }
+
+    let human = owner(&["workbench", "record", "trace", "decision", &decision])?;
+    assert!(
+        human.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let human = std::str::from_utf8(&human.stdout)?;
+    assert!(human.contains("First line\nEvidence still governs.\n"));
+    assert!(human.contains(&format!(
+        "Reference (resolved): selected_evidence {}",
+        id(4)
+    )));
+    assert!(human.contains(&format!("Reference (missing): decision {}", id(7))));
+    assert!(human.contains(&format!("Publication: {}", locator.publication)));
+    assert!(human.contains("Source: api/policy.md (lines 2–2)"));
+
+    let argv = [
+        "workbench",
+        "record",
+        "trace",
+        "decision",
+        &decision,
+        "--limit",
+        "1",
+        "--json",
+    ];
+    let mut trace = json!({"ref":{"class":"decision","id":id(1)},"view":"trace","limit":1});
+    let cli_page = record_cli_envelope(owner(&argv)?, 0)?;
+    let i2_page = record_session_envelope(&record_session_invoke(&mut i2, &argv, 0)?)?;
+    let mcp_page = record_mcp_envelope(&mut mcp, 30, &trace)?;
+    let first = &cli_page["structuredContent"]["result"]["references"][0];
+    assert_eq!(first["status"], "resolved");
+    assert_eq!(first["reference"]["id"], json!(id(4)));
+    assert_eq!(first["retained_locator"], expected_locator);
+    assert_eq!(
+        with_scoped_record_cursor(&cli_page)?,
+        with_scoped_record_cursor(&i2_page)?
+    );
+    assert_eq!(
+        with_scoped_record_cursor(&cli_page)?,
+        with_scoped_record_cursor(&mcp_page)?
+    );
+
+    let cursor = |reply: &Value| -> Result<String> {
+        Ok(reply["structuredContent"]["result"]["next_cursor"]
+            .as_str()
+            .context("live cursor")?
+            .to_owned())
+    };
+    let cli_cursor = cursor(&cli_page)?;
+    let window_cursor = cursor(&i2_page)?;
+    let mcp_cursor = cursor(&mcp_page)?;
+    let human_page = owner(&argv[..argv.len() - 1])?;
+    assert!(human_page.status.success());
+    assert!(
+        std::str::from_utf8(&human_page.stdout)?
+            .contains(&format!("Continue with --cursor {cli_cursor}"))
+    );
+    let cli_args = [&argv[..], &["--cursor", cli_cursor.as_str()]].concat();
+    let window_args = [&argv[..], &["--cursor", window_cursor.as_str()]].concat();
+    trace["cursor"] = json!(mcp_cursor);
+    let next_cli = record_cli_envelope(owner(&cli_args)?, 0)?;
+    let next_i2 = record_session_envelope(&record_session_invoke(&mut i2, &window_args, 0)?)?;
+    let next_mcp = record_mcp_envelope(&mut mcp, 31, &trace)?;
+    let second = &next_cli["structuredContent"]["result"];
+    assert_eq!(second["references"].as_array().unwrap().len(), 1);
+    assert_eq!(second["references"][0]["reference"]["id"], json!(id(7)));
+    assert_eq!(second["references"][0]["status"], "missing");
+    assert!(second["next_cursor"].is_null());
+    assert_eq!(next_cli, next_i2);
+    assert_eq!(next_cli, next_mcp);
+
+    // Loopback cursors are not valid on native owner transports.
+    let stale_args = [&argv[..], &["--cursor", mcp_cursor.as_str()]].concat();
+    trace["cursor"] = json!(cli_cursor);
+    let refused_budget = [
+        "workbench",
+        "decision",
+        "open",
+        &decision,
+        "--max-bytes",
+        "4096",
+        "--json",
+    ];
+    for (request_id, argv, request, code) in [
+        (32, stale_args.as_slice(), trace, "cursor_expired"),
+        (
+            33,
+            refused_budget.as_slice(),
+            json!({"ref":{"class":"decision","id":id(1)},"max_bytes":4096}),
+            "byte_limit",
+        ),
+    ] {
+        let expected = record_mcp_envelope(&mut mcp, request_id, &request)?;
+        assert_eq!(expected["structuredContent"]["result"]["reason"], code);
+        let output = owner(argv)?;
+        let error: Value = serde_json::from_slice(&output.stderr)?;
+        assert_eq!(error["code"], code);
+        assert_eq!(error["native"], expected["structuredContent"]["result"]);
+        assert_eq!(record_cli_envelope(output, 1)?, expected);
+        let i2_out = record_session_invoke(&mut i2, argv, 1)?;
+        assert_eq!(i2_out["error"], error);
+        assert_eq!(record_session_envelope(&i2_out)?, expected);
+    }
+    Ok(())
+}
+
+fn record_cli_envelope(output: std::process::Output, code: i32) -> Result<Value> {
+    assert_eq!(
+        output.status.code(),
+        Some(code),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    record_envelope(serde_json::from_slice(&output.stdout)?)
+}
+
+fn record_session_invoke(i2: &mut AgentParitySession, argv: &[&str], code: u8) -> Result<Value> {
+    let response = i2.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
+    assert_eq!(response["status"], "invoked", "{response}");
+    assert_eq!(response["exit_code"], code, "{response}");
+    Ok(response)
+}
+
+fn record_session_envelope(response: &Value) -> Result<Value> {
+    record_envelope(serde_json::from_str(
+        response["stdout"].as_str().context("I2 record stdout")?,
+    )?)
+}
+
+fn record_mcp_envelope(mcp: &mut McpSession, id: u64, request: &Value) -> Result<Value> {
+    let response = mcp.request(
+        id,
+        "tools/call",
+        json!({"name":"read_work","arguments":request}),
+    )?;
+    record_envelope(response["result"].clone())
+}
+
+fn record_envelope(envelope: Value) -> Result<Value> {
+    assert_eq!(envelope["isError"], false, "{envelope}");
+    let [text] = envelope["content"]
+        .as_array()
+        .context("record content")?
+        .as_slice()
+    else {
+        anyhow::bail!("expected one native JSON text copy");
+    };
+    assert_eq!(text["type"], "text");
+    let copy: Value = serde_json::from_str(text["text"].as_str().context("missing text copy")?)?;
+    assert_eq!(copy, envelope["structuredContent"]);
+    Ok(envelope)
+}
+
+// Cursor tokens authenticate their respective scope and disclosure, so each
+// transport resumes its own live token. Compare all other envelope data.
+fn with_scoped_record_cursor(reply: &Value) -> Result<Value> {
+    let mut reply = reply.clone();
+    let body = &mut reply["structuredContent"];
+    ensure!(
+        body["result"]["next_cursor"].is_string(),
+        "missing live cursor"
+    );
+    body["result"]["next_cursor"] = json!("<scope-bound cursor>");
+    let text = body.to_string();
+    reply["content"][0]["text"] = json!(text);
+    Ok(reply)
+}
+
 async fn workbench_policy(fixture: &Fixture, full_text: Option<bool>) -> Result<Value> {
     let mut argv = vec!["agents", "record-disclosure"];
     if let Some(full_text) = full_text {

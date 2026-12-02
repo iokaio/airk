@@ -20,6 +20,8 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl agents remove`](#airkctl-agents-remove)
 - [`airkctl agents repair`](#airkctl-agents-repair)
 - [`airkctl agents sessions`](#airkctl-agents-sessions)
+- [`airkctl agents settings`](#airkctl-agents-settings)
+- [`airkctl agents settings-apply`](#airkctl-agents-settings-apply)
 - [`airkctl agents silence`](#airkctl-agents-silence)
 - [`airkctl arbiter`](#airkctl-arbiter)
 - [`airkctl arbiter cancel`](#airkctl-arbiter-cancel)
@@ -144,8 +146,14 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench agent start`](#airkctl-workbench-agent-start)
 - [`airkctl workbench agent stop`](#airkctl-workbench-agent-stop)
 - [`airkctl workbench agent wait`](#airkctl-workbench-agent-wait)
+- [`airkctl workbench brief`](#airkctl-workbench-brief)
+- [`airkctl workbench brief open`](#airkctl-workbench-brief-open)
 - [`airkctl workbench chat`](#airkctl-workbench-chat)
 - [`airkctl workbench clients`](#airkctl-workbench-clients)
+- [`airkctl workbench decision`](#airkctl-workbench-decision)
+- [`airkctl workbench decision open`](#airkctl-workbench-decision-open)
+- [`airkctl workbench evidence`](#airkctl-workbench-evidence)
+- [`airkctl workbench evidence open`](#airkctl-workbench-evidence-open)
 - [`airkctl workbench find`](#airkctl-workbench-find)
 - [`airkctl workbench help`](#airkctl-workbench-help)
 - [`airkctl workbench index`](#airkctl-workbench-index)
@@ -153,9 +161,14 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench index resume`](#airkctl-workbench-index-resume)
 - [`airkctl workbench index status`](#airkctl-workbench-index-status)
 - [`airkctl workbench index watch`](#airkctl-workbench-index-watch)
+- [`airkctl workbench note`](#airkctl-workbench-note)
+- [`airkctl workbench note open`](#airkctl-workbench-note-open)
 - [`airkctl workbench open`](#airkctl-workbench-open)
 - [`airkctl workbench preview`](#airkctl-workbench-preview)
 - [`airkctl workbench read-work`](#airkctl-workbench-read-work)
+- [`airkctl workbench record`](#airkctl-workbench-record)
+- [`airkctl workbench record show`](#airkctl-workbench-record-show)
+- [`airkctl workbench record trace`](#airkctl-workbench-record-trace)
 - [`airkctl workbench records`](#airkctl-workbench-records)
 - [`airkctl workbench records settings`](#airkctl-workbench-records-settings)
 - [`airkctl workbench related`](#airkctl-workbench-related)
@@ -405,6 +418,8 @@ Agent configuration: endpoint, manual, list, connect, repair and remove; agents 
 Usage: airkctl agents [OPTIONS] <COMMAND>
 
 Commands:
+  settings           Read the canonical global agent settings and revision
+  settings-apply     Apply revision-checked agent settings from a JSON request on standard input
   record-disclosure  Read or change the Workbench loopback saved-record policy from the owner CLI
   endpoint           Read the local HTTPS endpoint agents use (URL and TLS issuer); no token is needed (U110)
   manual             Print exact manual setup text for a selected client and file, without editing it
@@ -863,6 +878,82 @@ Options:
 
       --session <SESSION>
 
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl agents settings
+
+```text
+Read the canonical global agent settings and revision
+
+Usage: airkctl agents settings [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl agents settings-apply
+
+```text
+Apply revision-checked agent settings from a JSON request on standard input
+
+Usage: airkctl agents settings-apply [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --runtime-dir <RUNTIME_DIR>
+
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
 
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
@@ -6340,6 +6431,11 @@ Commands:
   index      Read and control indexing for the selected scope or project
   trail      Read a scoped Workbench activity trail
   read-work  Reopen a saved Workbench record
+  decision   Reopen a saved decision
+  brief      Reopen a saved brief
+  note       Reopen a saved review note
+  evidence   Reopen saved evidence at its retained source location
+  record     Show a saved record or trace its retained references
   help       Read AIRK Help without starting an agent
   service    Observe service and installation status
   records    Inspect or change local record policy
@@ -6676,6 +6772,106 @@ Options:
           Print help
 ```
 
+## airkctl workbench brief
+
+```text
+Reopen a saved brief
+
+Usage: airkctl workbench brief [OPTIONS] <COMMAND>
+
+Commands:
+  open  Reopen this accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench brief open
+
+```text
+Reopen this accepted record snapshot.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl workbench brief open [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ## airkctl workbench chat
 
 ```text
@@ -6759,6 +6955,206 @@ Options:
 
   -h, --help
           Print help
+```
+
+## airkctl workbench decision
+
+```text
+Reopen a saved decision
+
+Usage: airkctl workbench decision [OPTIONS] <COMMAND>
+
+Commands:
+  open  Reopen this accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench decision open
+
+```text
+Reopen this accepted record snapshot.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl workbench decision open [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airkctl workbench evidence
+
+```text
+Reopen saved evidence at its retained source location
+
+Usage: airkctl workbench evidence [OPTIONS] <COMMAND>
+
+Commands:
+  open  Reopen this accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench evidence open
+
+```text
+Reopen this accepted record snapshot.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl workbench evidence open [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## airkctl workbench find
@@ -7090,6 +7486,106 @@ Options:
           Print help
 ```
 
+## airkctl workbench note
+
+```text
+Reopen a saved review note
+
+Usage: airkctl workbench note [OPTIONS] <COMMAND>
+
+Commands:
+  open  Reopen this accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench note open
+
+```text
+Reopen this accepted record snapshot.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl workbench note open [OPTIONS] <ID>
+
+Arguments:
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ## airkctl workbench open
 
 ```text
@@ -7178,7 +7674,9 @@ Options:
 ## airkctl workbench read-work
 
 ```text
-Reopen a saved Workbench record
+Reopen a saved Workbench record.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
 
 Usage: airkctl workbench read-work [OPTIONS]
 
@@ -7225,7 +7723,176 @@ Options:
           [default: default]
 
   -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airkctl workbench record
+
+```text
+Show a saved record or trace its retained references
+
+Usage: airkctl workbench record [OPTIONS] <COMMAND>
+
+Commands:
+  show   Show one saved record and its citations
+  trace  Trace one page of direct references, including retained locators
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
           Print help
+```
+
+## airkctl workbench record show
+
+```text
+Show one saved record and its citations.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl workbench record show [OPTIONS] <CLASS> <ID>
+
+Arguments:
+  <CLASS>
+          [possible values: decision, brief, review-note, selected-evidence]
+
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
+## airkctl workbench record trace
+
+```text
+Trace one page of direct references, including retained locators.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl workbench record trace [OPTIONS] <CLASS> <ID>
+
+Arguments:
+  <CLASS>
+          [possible values: decision, brief, review-note, selected-evidence]
+
+  <ID>
+          ID of the accepted record snapshot
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --limit <LIMIT>
+          Native reference page size
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --cursor <CURSOR>
+          Continue a reference page from the same native selection
+
+  -h, --help
+          Print help (see a summary with '-h')
 ```
 
 ## airkctl workbench records

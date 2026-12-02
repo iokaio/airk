@@ -6,13 +6,24 @@ use super::{
 };
 use crate::{
     contract::{ErrorLine, ExitClass},
-    workbench::{Command as WorkbenchCommand, IndexCommand, ReadInput},
+    workbench::{
+        Command as WorkbenchCommand, IndexCommand, OpenRecordCommand, ReadInput, ReadScope,
+        RecordCommand, RecordReadInput,
+    },
 };
-use airk_core::service::{ControlResponse, ToolSelection};
-use serde_json::Value;
+use airk_core::{
+    service::{ControlResponse, ToolSelection},
+    workbench_records::reads::{
+        READ_WORK_TOOL, ReadRefusal, ReadWork, ReadWorkOutcome, ReadWorkResult, WorkReadClass,
+        WorkReadRef, WorkView,
+    },
+};
+use serde::Deserialize;
+use serde_json::{Map, Value};
 use std::borrow::Cow;
 
 mod chat;
+mod record_text;
 #[cfg(test)]
 mod tests;
 
@@ -38,14 +49,59 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
             "",
             None,
         ),
-        WorkbenchCommand::ReadWork { input } => native_read(
+        WorkbenchCommand::ReadWork { input } => {
+            native_read(cx, selection, READ_WORK_TOOL, input, "", None)
+        }
+        WorkbenchCommand::Decision {
+            action: OpenRecordCommand::Open(input),
+        } => read_record(
             cx,
             selection,
-            airk_core::workbench_records::reads::READ_WORK_TOOL,
             input,
-            "",
+            WorkReadClass::Decision,
+            WorkView::Detail,
             None,
         ),
+        WorkbenchCommand::Brief {
+            action: OpenRecordCommand::Open(input),
+        } => read_record(
+            cx,
+            selection,
+            input,
+            WorkReadClass::Brief,
+            WorkView::Detail,
+            None,
+        ),
+        WorkbenchCommand::Note {
+            action: OpenRecordCommand::Open(input),
+        } => read_record(
+            cx,
+            selection,
+            input,
+            WorkReadClass::ReviewNote,
+            WorkView::Detail,
+            None,
+        ),
+        WorkbenchCommand::Evidence {
+            action: OpenRecordCommand::Open(input),
+        } => read_record(
+            cx,
+            selection,
+            input,
+            WorkReadClass::SelectedEvidence,
+            WorkView::Detail,
+            None,
+        ),
+        WorkbenchCommand::Record { action } => match action {
+            RecordCommand::Show { class, input } => {
+                read_record(cx, selection, input, class.into(), WorkView::Detail, None)
+            }
+            RecordCommand::Trace {
+                class,
+                input,
+                cursor,
+            } => read_record(cx, selection, input, class.into(), WorkView::Trace, cursor),
+        },
         WorkbenchCommand::Help { topic, input } => {
             native_read(cx, selection, "airk_help", input, "topic", topic)
         }
@@ -107,14 +163,60 @@ fn native_read(
         Ok(arguments) => arguments,
         Err(error) => return usage(cx, &format!("{error:#}")),
     };
+    scoped_read(cx, selection, tool, arguments, input.scope)
+}
+
+fn read_record(
+    cx: &mut Context,
+    selection: Selection,
+    input: RecordReadInput,
+    class: WorkReadClass,
+    view: WorkView,
+    cursor: Option<String>,
+) -> u8 {
+    let request = ReadWork {
+        reference: WorkReadRef {
+            class,
+            id: input.id,
+        },
+        view: Some(view),
+        limit: input.limit,
+        max_bytes: input.max_bytes,
+        cursor,
+    };
+    let arguments = match serde_json::to_value(request) {
+        Ok(Value::Object(arguments)) => arguments,
+        _ => return operation_failed(cx, "Could not encode the Workbench record request.".into()),
+    };
+    scoped_read(cx, selection, READ_WORK_TOOL, arguments, input.scope)
+}
+
+fn scoped_read(
+    cx: &mut Context,
+    selection: Selection,
+    tool: &str,
+    arguments: Map<String, Value>,
+    scope: ReadScope,
+) -> u8 {
     let projection = ReadProjection::Workbench;
-    if input.indexes.is_empty() && input.sets.is_empty() && input.workspace.is_none() {
+    if scope.indexes.is_empty() && scope.sets.is_empty() && scope.workspace.is_none() {
+        if tool == READ_WORK_TOOL && (cx.io.window.is_none() || selection.project.is_some()) {
+            return fail(
+                cx,
+                &ErrorLine::new(
+                    ExitClass::Refused,
+                    "workbench_record_scope_required",
+                    false,
+                    "Select one index with --index, --set or --workspace, or use an admitted I2 window.",
+                ),
+            );
+        }
         return call(cx, &selection, tool.into(), arguments, projection);
     }
     let open = ToolSelection::Open {
-        index_ids: input.indexes,
-        index_set_ids: input.sets,
-        workspace: input.workspace,
+        index_ids: scope.indexes,
+        index_set_ids: scope.sets,
+        workspace: scope.workspace,
     };
     open_call(cx, &selection, tool.into(), arguments, open, projection)
 }
@@ -126,14 +228,38 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
         other => return fail(cx, &crate::service::refusal(&other)),
     };
     let body = native_body(&result);
+    let work = ReadWorkResult::deserialize(body.as_ref()).ok();
     let printed = match cx.output {
         Output::Json => json_line(cx, &result),
-        Output::Text => print_json(cx, &body),
+        Output::Text => match &work {
+            Some(work) => record_text::render(cx, &work.result),
+            None => print_json(cx, &body),
+        },
     };
-    if printed != ExitClass::Success.code() || result["isError"] != true {
+    if printed != ExitClass::Success.code() {
         return printed;
     }
-    fail(cx, &native_read_failure(&body))
+    if result["isError"] == true {
+        return fail(cx, &native_read_failure(&body));
+    }
+    if let Some(ReadWorkResult {
+        result: ReadWorkOutcome::Refused(refusal),
+        ..
+    }) = work
+    {
+        let (code, message) = match refusal {
+            ReadRefusal::ByteLimit { .. } => {
+                ("byte_limit", "Saved work exceeds the read byte budget.")
+            }
+            ReadRefusal::CursorExpired => {
+                ("cursor_expired", "Saved work continuation has expired.")
+            }
+        };
+        let mut error = ErrorLine::new(ExitClass::Refused, code, false, message);
+        error.native = body.get("result").cloned();
+        return fail(cx, &error);
+    }
+    printed
 }
 
 fn native_body(result: &Value) -> Cow<'_, Value> {

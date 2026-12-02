@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Temporary Workbench owner process and private provider transports.
+use airk_core::workbench_records::{WorkbenchId, reads::WorkReadClass};
 use clap::Subcommand;
 use std::io::Write;
 
@@ -61,9 +62,37 @@ pub(crate) enum Command {
         input: ReadInput,
     },
     /// Reopen a saved Workbench record.
+    ///
+    /// A one-shot command needs --index, --set or --workspace resolving to one index.
+    /// An I2 session can reuse its admitted window scope.
     ReadWork {
         #[command(flatten)]
         input: ReadInput,
+    },
+    /// Reopen a saved decision.
+    Decision {
+        #[command(subcommand)]
+        action: OpenRecordCommand,
+    },
+    /// Reopen a saved brief.
+    Brief {
+        #[command(subcommand)]
+        action: OpenRecordCommand,
+    },
+    /// Reopen a saved review note.
+    Note {
+        #[command(subcommand)]
+        action: OpenRecordCommand,
+    },
+    /// Reopen saved evidence at its retained source location.
+    Evidence {
+        #[command(subcommand)]
+        action: OpenRecordCommand,
+    },
+    /// Show a saved record or trace its retained references.
+    Record {
+        #[command(subcommand)]
+        action: RecordCommand,
     },
     /// Read AIRK Help without starting an agent.
     Help {
@@ -114,6 +143,12 @@ pub(crate) struct ReadInput {
     /// Read the native JSON argument object from a regular file.
     #[arg(long)]
     pub args_file: Option<std::path::PathBuf>,
+    #[command(flatten)]
+    pub scope: ReadScope,
+}
+
+#[derive(clap::Args, Default)]
+pub(crate) struct ReadScope {
     /// Read a whole index by name or ID (repeatable).
     #[arg(long = "index")]
     pub indexes: Vec<String>,
@@ -123,6 +158,75 @@ pub(crate) struct ReadInput {
     /// Read the saved scope of this absolute workspace folder.
     #[arg(long)]
     pub workspace: Option<String>,
+}
+
+#[derive(clap::Args)]
+pub(crate) struct RecordReadInput {
+    /// ID of the accepted record snapshot.
+    pub id: WorkbenchId,
+    /// Native reference page size.
+    #[arg(long)]
+    pub limit: Option<u16>,
+    /// Native response byte budget.
+    #[arg(long)]
+    pub max_bytes: Option<u32>,
+    #[command(flatten)]
+    pub scope: ReadScope,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum OpenRecordCommand {
+    /// Reopen this accepted record snapshot.
+    ///
+    /// A one-shot command needs --index, --set or --workspace resolving to one index.
+    /// An I2 session can reuse its admitted window scope.
+    Open(RecordReadInput),
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+pub(crate) enum RecordReadClass {
+    Decision,
+    Brief,
+    ReviewNote,
+    SelectedEvidence,
+}
+
+impl From<RecordReadClass> for WorkReadClass {
+    fn from(class: RecordReadClass) -> Self {
+        match class {
+            RecordReadClass::Decision => Self::Decision,
+            RecordReadClass::Brief => Self::Brief,
+            RecordReadClass::ReviewNote => Self::ReviewNote,
+            RecordReadClass::SelectedEvidence => Self::SelectedEvidence,
+        }
+    }
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RecordCommand {
+    /// Show one saved record and its citations.
+    ///
+    /// A one-shot command needs --index, --set or --workspace resolving to one index.
+    /// An I2 session can reuse its admitted window scope.
+    Show {
+        #[arg(value_enum)]
+        class: RecordReadClass,
+        #[command(flatten)]
+        input: RecordReadInput,
+    },
+    /// Trace one page of direct references, including retained locators.
+    ///
+    /// A one-shot command needs --index, --set or --workspace resolving to one index.
+    /// An I2 session can reuse its admitted window scope.
+    Trace {
+        #[arg(value_enum)]
+        class: RecordReadClass,
+        #[command(flatten)]
+        input: RecordReadInput,
+        /// Continue a reference page from the same native selection.
+        #[arg(long)]
+        cursor: Option<String>,
+    },
 }
 
 #[derive(Subcommand)]

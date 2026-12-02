@@ -249,3 +249,5 @@ User direction, 2 December 2026: WebGPU 4-bit results below the CUDA comparison 
 User note, 2 December 2026: WebGPU can be tested on this Windows machine (RTX A6000), which serves as the D3D12 WebGPU qualification host and runs the W4 quality and CUDA comparison runs through a test-only forced profile selection; production selection on NVIDIA stays CUDA.
 
 Terminal owner accepted (wb-host ctx_275ac565608f): terminal_console on workbench-lifecycle/1, accepted only for a retained same-user pipe-server launcher sharing the host's interactive console in a nonzero Windows session, same 30-second lease and one-use claim checks, status-only claim replies; Copilot allow_all off and mai-code-2 rechecked after every mode change; a refused Prepare drops the prior preview; non-Windows refuses. 37 focused tests, no paid calls. Grok WB-REV-TERMINAL APPROVE (ctx_aeee9ed7eb6b).
+
+CLI record commands accepted (wb-cli ctx_085a9a819742): record open, show and trace with human text, admitted scope and full-envelope live cursor parity across CLI, I2 and MCP. Codex WB-REV-CLI-RECORDS REVISE then -2 APPROVE (ctx_16a41b32281f).
