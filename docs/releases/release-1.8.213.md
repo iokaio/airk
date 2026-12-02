@@ -11,7 +11,8 @@ The candidate carries the absolute Claude Code hook registration and typed Cargo
 .NET and pytest receipts from [1.8.212](release-1.8.212.md). The signed installer upgraded the live 1.8.211 installation in silent mode
 with the default alias check. The catalog and settings were preserved. The
 stock Claude Code registrar wrote eight absolute hook commands. The installed
-Cargo and .NET gates both stopped at the first private-instance trial. The
-stock adapter omitted typed receipts when the private endpoint differed
-from the installed control path.
-[Signed build and keep-data upgrade](../Bearing/analysis/phase2-route-proof.md#signed-18213-build-and-keep-data-upgrade-1-december-2026) · [Private gate results](../Bearing/analysis/phase2-route-proof.md#18213-private-instance-delivery-rerun)
+Cargo and .NET delivery gates also stopped at the first live trial. An unpaid
+live replay confirmed typed Cargo receipt attachment. The ordinary prompt
+probe yielded no detectors, and the service's A21 note producer handles Cargo
+libtest. The fixture registrations and receipt switch stay on for the pilot.
+[Signed build and keep-data upgrade](../Bearing/analysis/phase2-route-proof.md#signed-18213-build-and-keep-data-upgrade-1-december-2026) · [Live gate results](../Bearing/analysis/phase2-route-proof.md#live-18213-gates-and-retained-pilot-setup)

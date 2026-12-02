@@ -283,3 +283,98 @@ before-and-after observations. `portable-coexistence.json` has SHA-256
 `d08c1924db0a7a2ce758e59588b2cf5b55ec0aed07d1ac46cab612af1dd396fb`.
 `portable-coexistence-cleanup.json` has SHA-256
 `127a852096d88406a6e7861d060c6799f59e9a4a363ce490cfc19595b6b4298b`.
+
+### Live 1.8.213 gates and retained pilot setup
+
+The before snapshot recorded catalog revision 154 and 76 project
+registrations, the per-user installation pointer and record, service
+identity, agent settings, and the Claude, Codex, and Copilot hook
+registrations. The AIRK agent settings file was absent. All three clients'
+existing hook registrations and configuration hashes matched in the after
+snapshot. The live install pointer and record, service process and
+instance, catalog namespace, and all 76 original project registrations
+also matched. The new private fixtures brought the catalog to revision
+160 and 79 registrations.
+
+The installed registrar wrote eight absolute hook commands in the private
+Claude profile, all invoking the stock adapter with its default installed
+control directory. Two collectors in that profile saved the Bash hook
+input. All three new fixtures indexed successfully with source watching
+off.
+
+#### Wire replay and gate results
+
+The installed adapter returned the native Cargo invocation note for the
+recorded exit-101 Bash event after the unpaid diagnostic submitted the
+explicit test prompt clue directly through the native hook interface.
+This confirms typed receipt attachment to the verified live service. The
+service also reported the receipt capability enabled. Ordinary replay of
+the same failure through the stock prompt hook yielded no note. All five
+50 ms prompt-context probes returned zero detectors, with 62.34–63.15 ms
+round trips. At 20 ms and 10 ms the probes likewise returned empty after
+31.94 ms and 17.35 ms. The live prompt-context path reads the catalog's
+source listing under its short deadline. Supplying the prompt clue
+separately let the otherwise unchanged stock failure path deliver the
+note. [Prompt probe](../../../crates/airkctl/src/hook/prompt_context.rs) · [Service prompt context](../../../crates/airk-service/src/service_runtime/agent_hooks.rs) · [Catalog source listing](../../../crates/airk-service/src/service_runtime/open_reads.rs)
+
+Both paid trials used Claude Code 2.1.330 and `claude-haiku-5-5` with the
+ordinary stock hook sequence. Each completed one foreground Bash failure
+followed immediately by a newly generated final answer. Each had a
+USD 0.08 cap. The .NET case filtered xUnit to `BasicTests`. In this
+build, the stock service's A21 note admission requires a Cargo libtest
+observation. [A21 admission](../../../crates/airk-service/src/service_runtime/agent_hooks/receipts.rs)
+
+| Gate | Trial 1 | Tool result → final answer | Switch-off control | Cost |
+| --- | --- | --- | --- | --- |
+| Cargo | 0 of 1 delivered, exit 101 | Rows 24 → 31 | 0 attempted | USD 0.00098552 |
+| `dotnet test` | 0 of 1 delivered, exit 1 | Rows 23 → 30 | 0 attempted | USD 0.00108494 |
+
+The first-miss rule stopped each gate before the remaining 19 trials and
+the control. Total spend for this rerun was USD 0.00207046. The receipt
+switch stayed on throughout.
+
+#### Pilot retention
+
+The live `<HOME>/AppData/Local/AIRK Service/state/service/agent-settings.json`
+contains the single setting `"hooks.facts.commandReceipts": true`. Its
+SHA-256 is `d20a52187e910b34584c8d6b31a704d3d9e767ff5b2964cd48a4ad402d25734d`.
+The previously absent file and the following three registrations are the
+live changes retained for the pilot. Use the index IDs and reviewed
+retirement workflow after the pilot. [Index retirement](../../service-project-retirement.md)
+
+Source paths in the table are relative to
+`<HOME>/orca/workspaces/airk/bearing-rp-route-runtime`. Storage paths and
+the private `claude-home` are under that directory's
+`live-gates-pilot-213/` folder. The private profile can be retired with the
+fixture setup.
+
+| Collection | Index ID | Source | Storage |
+| --- | --- | --- | --- |
+| `bearing-live-route-cargo` | `idx_974f48664736d034b2dd4b8584134c4c` | `fixture` | `catalog/cargo` |
+| `bearing-live-route-xunit` | `idx_a1ea5a999eb94af0af8878240206c4fb` | `fixture-dotnet-212/xunit/FixtureTests` | `catalog/xunit` |
+| `bearing-live-route-nunit` | `idx_4bf8cd194ecad371080fafa3b9ad1308` | `fixture-dotnet-212/nunit/FixtureTests` | `catalog/nunit` |
+
+An early snapshot command used an incorrect control path and briefly
+started an empty scratch service. It was shut down before the fixture
+changes, and the live baseline was verified after shutdown. Shell policy
+blocked recursive removal of the stopped 547,713-byte scratch catalog at
+`<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/live-gates-213`.
+The live pilot setup uses the distinct `live-gates-pilot-213` folder.
+
+Retained evidence is under
+`<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/evidence/gates-live-213`.
+The full fixture registry bindings and setup receipts are stored there.
+The install pointer SHA-256 stayed
+`b66845feb5f6cc146077fbdc3bf0d2165409ca6025e380bf539e76bcc794ceca`.
+
+| Receipt | SHA-256 |
+| --- | --- |
+| `live-before.json` | `5d85d5b4a1c2f167de146190dd9b52cb8eda718bdee7f29390dcc02cdc4c37e4` |
+| `live-after.json` | `97e3abe77bfe8bbc236fd7cc4e023df42d9c9a3892371294ae745a3d5c91a5d4` |
+| `live-added-fixtures.json` | `9727a4d4143e4c497e8810e5e85d6dc8842be1dad0c1db7a31056d5cea140898` |
+| `live-stock-wire-replay.json` | `6a2a7e5f851731471a11dea7e34595cf205730f2a355ce2cd6c38887efc13ac2` |
+| `live-receipt-transport.json` | `d4793e0d9966c3af3addbdad7bd4293df4d617342fbdbb1f968972e9c3a6d7d3` |
+| `cargo-gate.json` | `6b5b71c231a0785783859898759ac800d71814ce22dfdfbb14ad17ef2b44137c` |
+| `dotnet-gate.json` | `4f53a9c2b0c18cb8f0cce3442722a127cc4e02b9b7a89ee2fe4d06f523b374df` |
+| `private-stock-hooks.json` | `d50fbf1aea9d51861e27bf311431958f944af36a49f9f86f75c7513c696e06c7` |
+| `live-gate-order.json` | `54f1f4676b65d049f97aaf42d2f25c4a71d60325d9045206ee6641371d94c771` |
