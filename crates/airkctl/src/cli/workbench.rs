@@ -24,6 +24,7 @@ use std::borrow::Cow;
 
 mod chat;
 mod record_text;
+mod settings;
 #[cfg(test)]
 mod tests;
 
@@ -122,13 +123,10 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
             },
             selection,
         ),
+        WorkbenchCommand::Settings { action } => settings::run(cx, selection, action),
         WorkbenchCommand::Records {
-            action: crate::workbench::RecordsCommand::Settings,
-        } => unavailable(
-            cx,
-            "workbench_record_policy_unavailable",
-            "The native service has not exposed Workbench record policy.",
-        ),
+            action: crate::workbench::RecordsCommand::Settings { action },
+        } => settings::records(cx, selection, action),
         WorkbenchCommand::Chat { plain, binding } => chat::run(cx, selection, plain, binding),
         WorkbenchCommand::Preview {
             binding,

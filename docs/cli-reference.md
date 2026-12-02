@@ -171,11 +171,18 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench record trace`](#airkctl-workbench-record-trace)
 - [`airkctl workbench records`](#airkctl-workbench-records)
 - [`airkctl workbench records settings`](#airkctl-workbench-records-settings)
+- [`airkctl workbench records settings disclosure`](#airkctl-workbench-records-settings-disclosure)
+- [`airkctl workbench records settings set`](#airkctl-workbench-records-settings-set)
+- [`airkctl workbench records settings show`](#airkctl-workbench-records-settings-show)
 - [`airkctl workbench related`](#airkctl-workbench-related)
 - [`airkctl workbench search`](#airkctl-workbench-search)
 - [`airkctl workbench send`](#airkctl-workbench-send)
 - [`airkctl workbench service`](#airkctl-workbench-service)
 - [`airkctl workbench service status`](#airkctl-workbench-service-status)
+- [`airkctl workbench settings`](#airkctl-workbench-settings)
+- [`airkctl workbench settings child-limit`](#airkctl-workbench-settings-child-limit)
+- [`airkctl workbench settings show`](#airkctl-workbench-settings-show)
+- [`airkctl workbench settings tool`](#airkctl-workbench-settings-tool)
 - [`airkctl workbench trail`](#airkctl-workbench-trail)
 
 ## airkctl
@@ -6438,6 +6445,7 @@ Commands:
   record     Show a saved record or trace its retained references
   help       Read AIRK Help without starting an agent
   service    Observe service and installation status
+  settings   Inspect or change global Workbench settings
   records    Inspect or change local record policy
   chat       Keep an interactive Workbench composer open in the terminal
   preview    Prepare a local 1B preview without sending or acquiring owner authority
@@ -7903,7 +7911,7 @@ Inspect or change local record policy
 Usage: airkctl workbench records [OPTIONS] <COMMAND>
 
 Commands:
-  settings  Read record-class policy and retention
+  settings  Inspect or change record capture, retention and loopback disclosure
 
 Options:
       --json
@@ -7939,9 +7947,150 @@ Options:
 ## airkctl workbench records settings
 
 ```text
-Read record-class policy and retention
+Inspect or change record capture, retention and loopback disclosure
 
-Usage: airkctl workbench records settings [OPTIONS]
+Usage: airkctl workbench records settings [OPTIONS] [COMMAND]
+
+Commands:
+  show        Show the global settings document with the record policies and revision
+  set         Set capture or retention for new records of one class on the owner channel
+  disclosure  Read or change saved-work disclosure on the owner channel
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench records settings disclosure
+
+```text
+Read or change saved-work disclosure on the owner channel
+
+Usage: airkctl workbench records settings disclosure [OPTIONS]
+
+Options:
+      --full-text <FULL_TEXT>
+          Local programs running as you can read saved records when full text is enabled
+
+          [possible values: true, false]
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench records settings set
+
+```text
+Set capture or retention for new records of one class on the owner channel
+
+Usage: airkctl workbench records settings set [OPTIONS] --expected-revision <EXPECTED_REVISION> <CLASS>
+
+Arguments:
+  <CLASS>
+          [possible values: activity, conversation, brief, decision, selected-evidence, change-report, review-note]
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Revision returned by records settings show
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --capture <CAPTURE>
+          Activity and conversation capture level
+
+          [possible values: outline, full_text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --retention <RETENTION>
+          Retention for this record class
+
+          [possible values: days_90, until_removed]
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench records settings show
+
+```text
+Show the global settings document with the record policies and revision
+
+Usage: airkctl workbench records settings show [OPTIONS]
 
 Options:
       --json
@@ -8174,6 +8323,183 @@ Observe service and installation status without starting the service
 Usage: airkctl workbench service status [OPTIONS]
 
 Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench settings
+
+```text
+Inspect or change global Workbench settings
+
+Usage: airkctl workbench settings [OPTIONS] <COMMAND>
+
+Commands:
+  show         Show the global settings document and its revision
+  child-limit  Set the limit for child starts per turn on the owner channel
+  tool         Enable or disable an on-demand tool that replaces hook output
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench settings child-limit
+
+```text
+Set the limit for child starts per turn on the owner channel
+
+Usage: airkctl workbench settings child-limit [OPTIONS] --expected-revision <EXPECTED_REVISION> <LIMIT>
+
+Arguments:
+  <LIMIT>
+          Maximum logical child starts per turn with Allow sub-agents enabled
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Revision returned by settings show
+
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --accept-caution-for <ACCEPT_CAUTION_FOR>
+          Confirm the exact limit above four after reviewing the model use and cost caution
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench settings show
+
+```text
+Show the global settings document and its revision
+
+Usage: airkctl workbench settings show [OPTIONS]
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
+
+  -h, --help
+          Print help
+```
+
+## airkctl workbench settings tool
+
+```text
+Enable or disable an on-demand tool that replaces hook output
+
+Usage: airkctl workbench settings tool [OPTIONS] --expected-revision <EXPECTED_REVISION> <TOOL> <STATE>
+
+Arguments:
+  <TOOL>
+          [possible values: session-map, covering-tests, related]
+
+  <STATE>
+          [possible values: on, off]
+
+Options:
+      --expected-revision <EXPECTED_REVISION>
+          Revision returned by settings show
+
       --json
           Emit complete JSON results and typed JSON errors
 

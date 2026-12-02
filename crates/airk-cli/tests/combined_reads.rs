@@ -7175,6 +7175,284 @@ async fn one_index_window_and_open_explicit_source_selectors_use_original_author
 }
 
 #[tokio::test]
+async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()> {
+    use airk_core::agent_assist::settings::SettingsDocument;
+
+    fn document(output: std::process::Output) -> Result<SettingsDocument> {
+        ensure!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        Ok(serde_json::from_slice(&output.stdout)?)
+    }
+
+    fn value<'a>(document: &'a SettingsDocument, key: &str) -> &'a Value {
+        &document
+            .entries
+            .iter()
+            .find(|entry| entry.key == key)
+            .unwrap()
+            .value
+    }
+
+    let fixture = Fixture::new(true)?;
+    let _service = fixture.start().await?;
+    let call = |argv: &[&str]| {
+        Ctl::new()
+            .arg("--service-runtime-dir")
+            .arg(&fixture.control)
+            .args(argv)
+            .output()
+    };
+    let first = document(call(&["workbench", "settings", "show", "--json"])?)?;
+    assert_eq!(first, document(call(&["agents", "settings"])?)?);
+    assert_eq!(
+        first,
+        document(call(&["workbench", "records", "settings"])?)?
+    );
+    assert_eq!(
+        first,
+        document(call(&[
+            "workbench",
+            "records",
+            "settings",
+            "show",
+            "--json"
+        ])?)?
+    );
+    assert_eq!(value(&first, "workbench.childLimit"), &json!(4));
+
+    let mut session = AgentParitySession::start(&fixture)?;
+    let show = session.call(
+        json!({"invoke":{"argv":["workbench","settings","show","--json"],"deadline_ms":15000}}),
+    )?;
+    assert_eq!(show["exit_code"], 0, "{show}");
+    assert_eq!(
+        serde_json::from_str::<SettingsDocument>(
+            show["stdout"].as_str().context("settings stdout")?
+        )?,
+        first
+    );
+    for tail in [
+        vec![
+            "settings",
+            "child-limit",
+            "8",
+            "--accept-caution-for",
+            "8",
+            "--expected-revision",
+            &first.revision,
+        ],
+        vec![
+            "settings",
+            "tool",
+            "session-map",
+            "on",
+            "--expected-revision",
+            &first.revision,
+        ],
+        vec![
+            "records",
+            "settings",
+            "set",
+            "brief",
+            "--retention",
+            "until_removed",
+            "--expected-revision",
+            &first.revision,
+        ],
+        vec!["records", "settings", "disclosure"],
+        vec!["records", "settings", "disclosure", "--full-text", "true"],
+    ] {
+        let argv: Vec<_> = ["workbench", "--json"].into_iter().chain(tail).collect();
+        let result = session.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
+        assert_eq!(result["exit_code"], 1, "{result}");
+        assert_eq!(
+            result["error"]["code"], "workbench_owner_unverified",
+            "{result}"
+        );
+        assert_eq!(result["stdout"], "", "{result}");
+    }
+
+    for accepted in [None, Some("7")] {
+        let mut argv = vec![
+            "workbench",
+            "settings",
+            "child-limit",
+            "8",
+            "--expected-revision",
+            &first.revision,
+            "--json",
+        ];
+        if let Some(accepted) = accepted {
+            argv.extend(["--accept-caution-for", accepted]);
+        }
+        let refused = call(&argv)?;
+        assert_eq!(refused.status.code(), Some(1));
+        let diagnostics = std::str::from_utf8(&refused.stderr)?;
+        assert!(diagnostics.contains("model use and cost"), "{diagnostics}");
+        let error: Value =
+            serde_json::from_str(diagnostics.lines().last().context("caution refusal")?)?;
+        assert_eq!(error["code"], "workbench_child_limit_caution_required");
+        assert_eq!(
+            error["native"]["code"],
+            "workbench_child_limit_caution_required"
+        );
+        assert!(!fixture.control.join("agent-settings.json").exists());
+    }
+
+    let accepted = call(&[
+        "workbench",
+        "settings",
+        "child-limit",
+        "8",
+        "--accept-caution-for",
+        "8",
+        "--expected-revision",
+        &first.revision,
+        "--json",
+    ])?;
+    assert!(std::str::from_utf8(&accepted.stderr)?.contains("model use and cost"));
+    let raised = document(accepted)?;
+    assert_eq!(value(&raised, "workbench.childLimit"), &json!(8));
+    assert_eq!(
+        value(&raised, "workbench.childLimitCautionAcceptedFor"),
+        &json!(8)
+    );
+    let stale = call(&[
+        "workbench",
+        "settings",
+        "tool",
+        "related",
+        "on",
+        "--expected-revision",
+        &first.revision,
+        "--json",
+    ])?;
+    assert_eq!(stale.status.code(), Some(1));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&stale.stderr)?["code"],
+        "settings_revision_changed"
+    );
+    let mut current = document(call(&[
+        "workbench",
+        "settings",
+        "child-limit",
+        "4",
+        "--expected-revision",
+        &raised.revision,
+        "--json",
+    ])?)?;
+    assert_eq!(value(&current, "workbench.childLimit"), &json!(4));
+    assert_eq!(
+        value(&current, "workbench.childLimitCautionAcceptedFor"),
+        &json!(0)
+    );
+
+    for (name, key) in [
+        ("session-map", "tools.map.enabled"),
+        ("covering-tests", "tools.coveringTests.enabled"),
+        ("related", "tools.related.enabled"),
+    ] {
+        for (state, expected) in [("on", true), ("off", false)] {
+            current = document(call(&[
+                "workbench",
+                "settings",
+                "tool",
+                name,
+                state,
+                "--expected-revision",
+                &current.revision,
+                "--json",
+            ])?)?;
+            assert_eq!(value(&current, key), &json!(expected));
+        }
+    }
+    for (class, key, capture) in [
+        ("activity", "activity", Some("full_text")),
+        ("conversation", "conversation", Some("full_text")),
+        ("brief", "brief", None),
+        ("decision", "decision", None),
+        ("selected-evidence", "selectedEvidence", None),
+        ("change-report", "changeReport", None),
+        ("review-note", "reviewNote", None),
+    ] {
+        let mut argv = vec![
+            "workbench",
+            "records",
+            "settings",
+            "set",
+            class,
+            "--expected-revision",
+            &current.revision,
+            "--retention",
+            "until_removed",
+            "--json",
+        ];
+        if let Some(capture) = capture {
+            argv.extend(["--capture", capture]);
+        }
+        current = document(call(&argv)?)?;
+        assert_eq!(
+            value(&current, &format!("workbench.records.{key}.retention")),
+            &json!("until_removed")
+        );
+        if let Some(capture) = capture {
+            assert_eq!(
+                value(&current, &format!("workbench.records.{key}.capture")),
+                &json!(capture)
+            );
+        }
+    }
+
+    const WARNING: &str =
+        "Local programs running as you can read saved records when full text is enabled.";
+    let original = call(&["workbench", "records", "settings", "disclosure", "--json"])?;
+    assert!(original.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&original.stdout)?,
+        json!({"full_text":false,"warning":WARNING})
+    );
+    for (arg, expected) in [("true", true), ("false", false)] {
+        let change = call(&[
+            "workbench",
+            "records",
+            "settings",
+            "disclosure",
+            "--full-text",
+            arg,
+            "--json",
+        ])?;
+        assert!(
+            change.status.success(),
+            "{}",
+            String::from_utf8_lossy(&change.stderr)
+        );
+        let expected_doc = json!({"full_text":expected,"warning":WARNING});
+        assert_eq!(
+            serde_json::from_slice::<Value>(&change.stdout)?,
+            expected_doc
+        );
+        if expected {
+            assert!(std::str::from_utf8(&change.stderr)?.contains(WARNING));
+        }
+        let native = call(&["agents", "record-disclosure"])?;
+        assert_eq!(
+            serde_json::from_slice::<Value>(&native.stdout)?,
+            expected_doc
+        );
+        let read = document(call(&["workbench", "settings", "show", "--json"])?)?;
+        assert!(
+            !read
+                .entries
+                .iter()
+                .any(|entry| entry.key == "workbench.readWork.loopbackFullText")
+        );
+    }
+    Ok(())
+}
+#[tokio::test]
 async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> {
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};
     let fixture = Fixture::new(true)?;

@@ -1,0 +1,162 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Workbench projections over the revision-checked owner settings routes.
+
+use super::super::{
+    Context, Output, Selection, agent_settings, control, fail, json_line, print_json,
+    record_disclosure, usage,
+};
+use crate::{
+    contract::ExitClass,
+    workbench::{RecordSettingsCommand, SettingState, SettingsCommand},
+};
+use airk_core::{
+    agent_assist::settings::{SettingChange, SettingsApply},
+    service::ControlMethod,
+};
+use serde_json::Value;
+
+const CHILD_CAUTION: &str = "More than four child starts per turn may increase model use and cost. Confirm the exact limit with --accept-caution-for.";
+const DISCLOSURE_CAUTION: &str =
+    "Local programs running as you can read saved records when full text is enabled.";
+
+pub(super) fn run(cx: &mut Context, selection: Selection, action: SettingsCommand) -> u8 {
+    match action {
+        SettingsCommand::Show => show(cx, &selection),
+        SettingsCommand::ChildLimit {
+            limit,
+            expected_revision,
+            accept_caution_for,
+        } => {
+            if limit > 4 && warn(cx, CHILD_CAUTION).is_err() {
+                return ExitClass::Internal.code();
+            }
+            apply(
+                cx,
+                &selection,
+                expected_revision,
+                vec![
+                    change("workbench.childLimit", limit),
+                    change(
+                        "workbench.childLimitCautionAcceptedFor",
+                        accept_caution_for.unwrap_or(0),
+                    ),
+                ],
+            )
+        }
+        SettingsCommand::Tool {
+            tool,
+            state,
+            expected_revision,
+        } => apply(
+            cx,
+            &selection,
+            expected_revision,
+            vec![change(tool.key(), matches!(state, SettingState::On))],
+        ),
+    }
+}
+
+pub(super) fn records(
+    cx: &mut Context,
+    selection: Selection,
+    action: Option<RecordSettingsCommand>,
+) -> u8 {
+    match action {
+        None | Some(RecordSettingsCommand::Show) => show(cx, &selection),
+        Some(RecordSettingsCommand::Set {
+            class,
+            expected_revision,
+            capture,
+            retention,
+        }) => {
+            let mut changes = Vec::new();
+            let name = class.key_segment();
+            if let Some(capture) = capture {
+                if !class.supports_capture() {
+                    return usage(cx, "Capture applies to activity and conversation records.");
+                }
+                changes.push(change(format!("workbench.records.{name}.capture"), capture));
+            }
+            if let Some(retention) = retention {
+                changes.push(change(
+                    format!("workbench.records.{name}.retention"),
+                    retention,
+                ));
+            }
+            apply(cx, &selection, expected_revision, changes)
+        }
+        Some(RecordSettingsCommand::Disclosure { full_text }) => {
+            if full_text == Some(true) && warn(cx, DISCLOSURE_CAUTION).is_err() {
+                return ExitClass::Internal.code();
+            }
+            let control = match control(cx, &selection) {
+                Ok(control) => control,
+                Err(code) => return code,
+            };
+            match record_disclosure(&control, full_text) {
+                Ok(document) => render(cx, &document),
+                Err(error) => fail(cx, &error),
+            }
+        }
+    }
+}
+
+fn warn(cx: &mut Context, caution: &str) -> std::io::Result<()> {
+    writeln!(cx.io.stderr, "{caution}")?;
+    cx.io.stderr.flush()
+}
+
+fn change(key: impl Into<String>, value: impl Into<Value>) -> SettingChange {
+    SettingChange {
+        key: key.into(),
+        value: Some(value.into()),
+    }
+}
+
+fn show(cx: &mut Context, selection: &Selection) -> u8 {
+    settings(
+        cx,
+        selection,
+        ControlMethod::AgentSettings {
+            section: String::new(),
+        },
+    )
+}
+
+fn apply(
+    cx: &mut Context,
+    selection: &Selection,
+    expected_revision: String,
+    changes: Vec<SettingChange>,
+) -> u8 {
+    let request = SettingsApply {
+        expected_revision,
+        section: String::new(),
+        changes,
+        restore_all: false,
+        remove_section: false,
+    };
+    settings(
+        cx,
+        selection,
+        ControlMethod::AgentSettingsApplyOwner { request },
+    )
+}
+
+fn settings(cx: &mut Context, selection: &Selection, method: ControlMethod) -> u8 {
+    let control = match control(cx, selection) {
+        Ok(control) => control,
+        Err(code) => return code,
+    };
+    match agent_settings(&control, method) {
+        Ok(document) => render(cx, &document),
+        Err(error) => fail(cx, &error),
+    }
+}
+
+fn render(cx: &mut Context, document: &Value) -> u8 {
+    match cx.output {
+        Output::Json => json_line(cx, document),
+        Output::Text => print_json(cx, document),
+    }
+}

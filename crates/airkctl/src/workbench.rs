@@ -107,6 +107,11 @@ pub(crate) enum Command {
         #[command(subcommand)]
         action: ServiceCommand,
     },
+    /// Inspect or change global Workbench settings.
+    Settings {
+        #[command(subcommand)]
+        action: SettingsCommand,
+    },
     /// Inspect or change local record policy.
     Records {
         #[command(subcommand)]
@@ -255,8 +260,116 @@ pub(crate) enum ServiceCommand {
 
 #[derive(Subcommand)]
 pub(crate) enum RecordsCommand {
-    /// Read record-class policy and retention.
-    Settings,
+    /// Inspect or change record capture, retention and loopback disclosure.
+    Settings {
+        #[command(subcommand)]
+        action: Option<RecordSettingsCommand>,
+    },
+}
+
+#[derive(Subcommand)]
+pub(crate) enum SettingsCommand {
+    /// Show the global settings document and its revision.
+    Show,
+    /// Set the limit for child starts per turn on the owner channel.
+    ChildLimit {
+        /// Maximum logical child starts per turn with Allow sub-agents enabled.
+        limit: u32,
+        /// Revision returned by settings show.
+        #[arg(long)]
+        expected_revision: String,
+        /// Confirm the exact limit above four after reviewing the model use and cost caution.
+        #[arg(long)]
+        accept_caution_for: Option<u32>,
+    },
+    /// Enable or disable an on-demand tool that replaces hook output.
+    Tool {
+        #[arg(value_enum)]
+        tool: SettingsTool,
+        #[arg(value_enum)]
+        state: SettingState,
+        /// Revision returned by settings show.
+        #[arg(long)]
+        expected_revision: String,
+    },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+pub(crate) enum SettingsTool {
+    SessionMap,
+    CoveringTests,
+    Related,
+}
+
+impl SettingsTool {
+    pub(crate) fn key(self) -> &'static str {
+        match self {
+            Self::SessionMap => "tools.map.enabled",
+            Self::CoveringTests => "tools.coveringTests.enabled",
+            Self::Related => "tools.related.enabled",
+        }
+    }
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+pub(crate) enum SettingState {
+    On,
+    Off,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RecordSettingsCommand {
+    /// Show the global settings document with the record policies and revision.
+    Show,
+    /// Set capture or retention for new records of one class on the owner channel.
+    Set {
+        #[arg(value_enum)]
+        class: SettingsRecordClass,
+        /// Revision returned by records settings show.
+        #[arg(long)]
+        expected_revision: String,
+        /// Activity and conversation capture level.
+        #[arg(long, value_parser = ["outline", "full_text"], required_unless_present = "retention")]
+        capture: Option<String>,
+        /// Retention for this record class.
+        #[arg(long, value_parser = ["days_90", "until_removed"], required_unless_present = "capture")]
+        retention: Option<String>,
+    },
+    /// Read or change saved-work disclosure on the owner channel.
+    Disclosure {
+        /// Local programs running as you can read saved records when full text is enabled.
+        #[arg(long, action = clap::ArgAction::Set)]
+        full_text: Option<bool>,
+    },
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+pub(crate) enum SettingsRecordClass {
+    Activity,
+    Conversation,
+    Brief,
+    Decision,
+    SelectedEvidence,
+    ChangeReport,
+    ReviewNote,
+}
+
+impl SettingsRecordClass {
+    pub(crate) fn key_segment(self) -> &'static str {
+        match self {
+            Self::Activity => "activity",
+            Self::Conversation => "conversation",
+            Self::Brief => "brief",
+            Self::Decision => "decision",
+            Self::SelectedEvidence => "selectedEvidence",
+            Self::ChangeReport => "changeReport",
+            Self::ReviewNote => "reviewNote",
+        }
+    }
+
+    pub(crate) fn supports_capture(self) -> bool {
+        matches!(self, Self::Activity | Self::Conversation)
+    }
 }
 
 #[derive(clap::Args)]
@@ -276,6 +389,17 @@ impl Command {
             Self::Open
                 | Self::Clients
                 | Self::Agent { .. }
+                | Self::Settings {
+                    action: SettingsCommand::ChildLimit { .. } | SettingsCommand::Tool { .. },
+                }
+                | Self::Records {
+                    action: RecordsCommand::Settings {
+                        action: Some(
+                            RecordSettingsCommand::Set { .. }
+                                | RecordSettingsCommand::Disclosure { .. }
+                        ),
+                    },
+                }
                 | Self::Chat { .. }
                 | Self::Send { .. }
                 | Self::Preview {

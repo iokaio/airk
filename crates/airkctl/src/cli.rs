@@ -2041,6 +2041,20 @@ fn agent_settings(control: &Path, method: ControlMethod) -> Result<Value, ErrorL
     }
 }
 
+fn record_disclosure(control: &Path, full_text: Option<bool>) -> Result<Value, ErrorLine> {
+    let response = crate::service::request(
+        control,
+        ControlMethod::WorkbenchRecordDisclosure { full_text },
+        VERSION,
+    )?;
+    match response {
+        ControlResponse::WorkbenchRecordDisclosure { full_text, warning } => {
+            Ok(serde_json::json!({"full_text": full_text, "warning": warning}))
+        }
+        other => Err(crate::service::refusal(&other)),
+    }
+}
+
 fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand) -> u8 {
     use crate::agents::manage;
     let control = match action.runtime_dir().or(selection.control.clone()) {
@@ -2083,19 +2097,9 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
                 agent_settings(&control, ControlMethod::AgentSettingsApplyOwner { request })
             })
         }
-        AgentsCommand::RecordDisclosure { full_text, .. } => crate::service::request(
-            &control,
-            ControlMethod::WorkbenchRecordDisclosure {
-                full_text: *full_text,
-            },
-            VERSION,
-        )
-        .and_then(|response| match response {
-            ControlResponse::WorkbenchRecordDisclosure { full_text, warning } => {
-                Ok(serde_json::json!({"full_text": full_text, "warning": warning}))
-            }
-            other => Err(crate::service::refusal(&other)),
-        }),
+        AgentsCommand::RecordDisclosure { full_text, .. } => {
+            record_disclosure(&control, *full_text)
+        }
         AgentsCommand::Manual {
             client,
             user,
