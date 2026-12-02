@@ -153,3 +153,7 @@ WB-REV-CLI (Grok `ctx_ba81c1c9484b`): REVISE (terminal owner as `terminal_consol
 WB-REV-1E-CODE (Antigravity `ctx_7cfa01b93fa5`): REVISE. Blocker: a producer racing stream revocation can replace the revocation reason with overflow or a silent close. Follow-ups: child events must match the parent click; dead page sources should release their slot; handler regressions for byte overflow, cursor scoping, lease expiry, renewal side effects and page capacity. Verified: single-use bootstrap, constant-time hashed secrets, redaction lists, legacy stream unchanged, bounded queues, content-free trail notices, unfinished launcher paths refusing with 503. Sent to `wb-native`.
 
 Decision 19 resolved by the user: Option 1, two executables `airk` and `airksvc`; `airkctl` dropped as an installed name with zero compatibility releases. The `wb-cli` design (`ctx_4461c42928f3`) is going to Grok for a final re-review including the naming section.
+
+WB-1C-ADMIT returned (`ctx_df16f6387ea9`): private I2 admission-claim transfer and one-use standalone Send; I3 browser handoff documented for 1E. Worker evidence: 24 focused tests, repository check; one real standalone Haiku turn with the frozen 652-byte attachment digest matched, USD 0.00080939 list estimate. Paid-test total about USD 0.0033 of USD 200. Antigravity is reviewing.
+
+User confirmation on decision 19: only `airksvc` loads the Qwen 4B scoring model, once, in the resident service, when settings and use require it; the `airk` client never loads a model. Recorded in decisions.md.
