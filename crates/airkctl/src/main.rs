@@ -29,10 +29,12 @@ fn main() -> ExitCode {
 fn command_main() -> ExitCode {
     let stdout = std::io::stdout();
     let stderr = std::io::stderr();
-    let stdin = std::io::stdin();
+    // Live Workbench chat reads console lines on its input thread. Stdin
+    // shares its internal buffer and takes the lock for each ordinary read.
+    let mut stdin = std::io::stdin();
     let mut io = airkctl::cli::Io {
         read_attempt: None,
-        stdin: &mut stdin.lock(),
+        stdin: &mut stdin,
         stdout: &mut stdout.lock(),
         stderr: &mut stderr.lock(),
         full_responses: std::env::var("AIRK_MCP_RESPONSE_MODE").as_deref() == Ok("full"),

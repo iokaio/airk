@@ -130,7 +130,11 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
         WorkbenchCommand::Records {
             action: crate::workbench::RecordsCommand::Owner,
         } => record_owner(cx, &selection),
-        WorkbenchCommand::Chat { plain, binding } => chat::run(cx, selection, plain, binding),
+        WorkbenchCommand::Chat {
+            plain,
+            binding,
+            live,
+        } => chat::run(cx, selection, plain, binding, live),
         WorkbenchCommand::Preview {
             binding,
             prompt_file,

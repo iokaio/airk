@@ -6913,6 +6913,9 @@ Options:
       --service-project <SERVICE_PROJECT>
           A registered project binding
 
+      --project <PROJECT>
+          Catalog Project for an admitted terminal turn
+
       --root <ROOT>
           The project folder (default: the current folder)
 
@@ -6921,8 +6924,22 @@ Options:
       --data-dir <DATA_DIR>
           The project's data folder (default: the installation's data location)
 
+      --index <INDEX>
+          Included catalog index ID (repeatable)
+
+      --adapter <ADAPTER>
+          Adapter ID from workbench clients
+
+          [default: claude]
+
       --collection <COLLECTION>
           [default: default]
+
+      --edit-mode <EDIT_MODE>
+          Requested edit mode. AIRK refuses an unavailable mode
+
+          [default: automatic]
+          [possible values: automatic, ask-before-editing, read-only]
 
   -h, --help
           Print help

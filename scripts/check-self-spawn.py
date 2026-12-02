@@ -29,6 +29,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # Reviewed roster: (crate-relative path, function) -> reason. Do not derive
 # entries from the scan; add one only with a reviewed reason.
 ALLOWED = {
+    ("crates/airkctl/src/cli/workbench/chat/live/link.rs", "open"):
+        "one private Workbench owner host for an interactive terminal; "
+        "inherits the live console and drains on the verified launcher or pipe closing",
     ("crates/airk-ingest/src/pdf_worker.rs", "extract_inner"):
         "one isolated PDF parse per document, in a Windows job or Unix process group "
         "with the 512 MiB / 10 s CPU / 15 s limits; killed with its job",
@@ -61,6 +64,9 @@ LEGACY_PENDING = {
 # external (a program that is not AIRK), primitive (starts what its caller
 # built; the caller is listed separately).
 STARTS = {
+    ("crates/airkctl/src/cli/workbench/chat/live/link.rs", "open"):
+        "one-shot: private framed Workbench host owned by the same-console terminal (decision 18); "
+        "the helper never starts a vendor on entry, preparation or renewal",
     ("crates/airkctl/src/workbench/claude.rs", "spawn"):
         "external: open a verified Workbench adapter in the owning turn's Windows job",
     ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command"):

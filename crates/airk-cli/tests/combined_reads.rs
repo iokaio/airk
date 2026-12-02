@@ -7947,6 +7947,121 @@ async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
 }
 
 #[tokio::test]
+async fn workbench_terminal_observes_the_live_window_scope_for_each_member_count() -> Result<()> {
+    use airk_core::{
+        combined_reads::SelectedScopeObservation,
+        scoped_reads::SelectionOwnerKind,
+        service::{ToolResponseMode, ToolSelection, WindowScopeSelection},
+    };
+    let fixture = Fixture::new(true)?;
+    let _service = fixture.start().await?;
+    let clock = pipe::clock(&fixture.control).await?;
+    let opened = airk_cli::service_runtime::request(
+        &fixture.control,
+        ControlMethod::WindowOpen {
+            label: "Terminal scope parity".into(),
+            owner_pid: std::process::id(),
+        },
+    )
+    .await?;
+    let ControlResponse::WindowOpened {
+        window_id, lease, ..
+    } = opened
+    else {
+        anyhow::bail!(
+            "terminal window did not open: {}",
+            serde_json::to_string(&opened)?
+        );
+    };
+    for (project, indexes) in [
+        (fixture.projects[2], vec![fixture.indexes[2]]),
+        (
+            fixture.projects[0],
+            vec![fixture.indexes[0], fixture.indexes[1]],
+        ),
+    ] {
+        let selected = airk_cli::service_runtime::request(
+            &fixture.control,
+            ControlMethod::WindowScopeGrant {
+                window_id,
+                lease: lease.clone(),
+                selection: WindowScopeSelection {
+                    namespace: clock.namespace,
+                    expected_catalog_revision: clock.revision,
+                    project_ids: vec![project],
+                    index_ids: indexes.clone(),
+                },
+            },
+        )
+        .await?;
+        let ControlResponse::WindowScopeGranted {
+            scope_identity,
+            catalog_revision,
+            ..
+        } = selected
+        else {
+            anyhow::bail!(
+                "terminal selection refused: {}",
+                serde_json::to_string(&selected)?
+            );
+        };
+        let selection = ToolSelection::Window {
+            window_id,
+            lease: lease.clone(),
+        };
+        let mut observations = Vec::new();
+        for _ in 0..2 {
+            let reply = airk_cli::service_runtime::request(
+                &fixture.control,
+                ControlMethod::ToolsCall {
+                    tool: "airk_status".into(),
+                    arguments: serde_json::Map::from_iter([
+                        ("project_ids".into(), json!([project])),
+                        ("index_ids".into(), json!(indexes)),
+                        ("member_availability".into(), "report".into()),
+                    ]),
+                    selection: selection.clone(),
+                    response_mode: ToolResponseMode::Full,
+                    usage_client: airk_core::usage::ClientFamily::Cli,
+                    read_attempt: None,
+                },
+            )
+            .await?;
+            let ControlResponse::ToolResult { result } = reply else {
+                anyhow::bail!(
+                    "terminal scope observation refused: {}",
+                    serde_json::to_string(&reply)?
+                );
+            };
+            assert_ne!(result["isError"], true, "{result}");
+            let result = body(&result)?;
+            assert_eq!(
+                result["partial"],
+                project == fixture.projects[0],
+                "{result}"
+            );
+            let observed: SelectedScopeObservation =
+                serde_json::from_value(result["selection"].clone())?;
+            assert_eq!(observed.selection.owner, SelectionOwnerKind::Window);
+            assert_eq!(observed.selection.scope_identity, scope_identity);
+            assert_eq!(observed.selection.catalog_revision, catalog_revision);
+            assert_eq!(observed.project_ids, [project]);
+            assert_eq!(observed.index_ids, indexes);
+            observations.push(observed);
+        }
+        assert_eq!(observations[0], observations[1]);
+    }
+    assert!(matches!(
+        airk_cli::service_runtime::request(
+            &fixture.control,
+            ControlMethod::WindowClose { window_id, lease }
+        )
+        .await?,
+        ControlResponse::WindowClosed {}
+    ));
+    Ok(())
+}
+#[tokio::test]
 async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> {
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};
     let fixture = Fixture::new(true)?;

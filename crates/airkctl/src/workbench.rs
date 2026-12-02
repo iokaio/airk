@@ -128,6 +128,8 @@ pub(crate) enum Command {
         plain: bool,
         #[command(flatten)]
         binding: PreviewBinding,
+        #[command(flatten)]
+        live: ChatOptions,
     },
     /// Prepare a local 1B preview without sending or acquiring owner authority.
     Preview {
@@ -375,6 +377,40 @@ impl SettingsRecordClass {
 
     pub(crate) fn supports_capture(self) -> bool {
         matches!(self, Self::Activity | Self::Conversation)
+    }
+}
+
+#[derive(clap::Args)]
+pub(crate) struct ChatOptions {
+    /// Catalog Project for an admitted terminal turn.
+    #[arg(long, requires = "index", conflicts_with_all = ["scope_id", "destination"])]
+    pub project: Option<airk_core::index_catalog::QueryProjectId>,
+    /// Included catalog index ID (repeatable).
+    #[arg(long, requires = "project")]
+    pub index: Vec<airk_core::index_catalog::IndexId>,
+    /// Adapter ID from workbench clients.
+    #[arg(long, default_value = "claude")]
+    pub adapter: String,
+    /// Requested edit mode. AIRK refuses an unavailable mode.
+    #[arg(long, value_enum, default_value = "automatic")]
+    pub edit_mode: ChatEditMode,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+pub(crate) enum ChatEditMode {
+    Automatic,
+    AskBeforeEditing,
+    ReadOnly,
+}
+
+#[cfg(windows)]
+impl From<ChatEditMode> for airk_core::workbench_admission::EditMode {
+    fn from(mode: ChatEditMode) -> Self {
+        match mode {
+            ChatEditMode::Automatic => Self::Automatic,
+            ChatEditMode::AskBeforeEditing => Self::AskBeforeEditing,
+            ChatEditMode::ReadOnly => Self::ReadOnly,
+        }
     }
 }
 

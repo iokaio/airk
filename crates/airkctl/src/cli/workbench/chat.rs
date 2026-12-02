@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
-//! Terminal composer. Preparation is local and cannot confer launch authority.
+//! Terminal composer with local previews and a Windows live owner.
 use super::{Context, Selection, dispatch, fail, unavailable, usage};
 use crate::{
     contract::{ErrorLine, ExitClass},
-    workbench::{Command as WorkbenchCommand, PreviewBinding, ReadInput},
+    workbench::{ChatOptions, Command as WorkbenchCommand, PreviewBinding, ReadInput},
 };
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -14,6 +14,9 @@ use std::{
     io::{self, IsTerminal, Read},
     path::PathBuf,
 };
+
+#[cfg(windows)]
+mod live;
 
 const INPUT_LIMIT: usize = MAX_TURN_REQUEST_JSON_BYTES;
 const COMMANDS: &str = "/search <query>  /help [topic]  /preview  /context on|off  /send  /exit";
@@ -163,6 +166,7 @@ pub(super) fn run(
     selection: Selection,
     _plain: bool,
     binding: PreviewBinding,
+    live: ChatOptions,
 ) -> u8 {
     if !io::stdin().is_terminal() {
         return usage(
@@ -170,11 +174,22 @@ pub(super) fn run(
             "chat requires a terminal; pipe UTF-8 to workbench preview for a local preview",
         );
     }
+    if live.project.is_some() {
+        #[cfg(windows)]
+        return live::run(cx, selection, live);
+        #[cfg(not(windows))]
+        return owner_unavailable(cx);
+    }
     let mut draft = match new_draft(binding) {
         Ok(draft) => draft,
         Err(error) => return fail(cx, &error),
     };
-    if writeln!(cx.io.stderr, "Workbench terminal composer. Local preview only until terminal owner admission is available.\n{COMMANDS}").is_err() {
+    if writeln!(
+        cx.io.stderr,
+        "Workbench terminal composer. Use --project and --index to admit a live turn.\n{COMMANDS}"
+    )
+    .is_err()
+    {
         return ExitClass::Internal.code();
     }
     loop {
