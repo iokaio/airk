@@ -135,11 +135,7 @@ pub(super) async fn call(
 
 pub(super) async fn policy(state: &Arc<State>, full_text: Option<bool>) -> ControlResponse {
     let state = Arc::clone(state);
-    match tokio::task::spawn_blocking(move || {
-        state.workbench_reads.policy(&state.control_root, full_text)
-    })
-    .await
-    {
+    match tokio::task::spawn_blocking(move || state.workbench_reads.policy(full_text)).await {
         Ok(Ok(response)) => response,
         Ok(Err(_)) | Err(_) => ControlResponse::Failure {
             code: "workbench_record_disclosure_unavailable".into(),

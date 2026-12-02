@@ -551,36 +551,55 @@ async fn connection(mut stream: Stream, state: Arc<State>) -> Result<()> {
                     }
                 }
             }
+            ControlMethod::AgentSettingsApplyOwner { request } => {
+                agent_hooks::settings_apply(&request, true)
+            }
             ControlMethod::AgentHookReceipt {
                 service_sha256,
                 mut event,
             } => {
-                if service_sha256.to_string() != state.executable_sha256 {
-                    ControlResponse::Failure {
-                        code: "agent_hook_service_image_changed".into(),
+                use crate::workbench_records::binding::{ReceiptFence, qualify_legacy_receipt};
+                match qualify_legacy_receipt(
+                    &event,
+                    ReceiptFence::InstalledImage {
+                        expected: service_sha256,
+                        actual: &state.executable_sha256,
+                    },
+                    cfg!(windows),
+                    agent_hooks::command_receipts_enabled(),
+                ) {
+                    Ok(qualified) => {
+                        if qualified.is_none() {
+                            event.command_result = None;
+                        }
+                        if !agent_hooks::failure_link_enabled() {
+                            event.failure_link = None;
+                        }
+                        ControlResponse::AgentHook {
+                            reply: agent_hooks::event(&state, event).await,
+                        }
                     }
-                } else if !cfg!(windows)
-                    || event.client != airk_core::agent_assist::hook::HookClient::ClaudeCode
-                    || (event.command_result.is_none() && event.failure_link.is_none())
-                {
-                    ControlResponse::Failure {
-                        code: "agent_hook_receipt_unsupported".into(),
-                    }
-                } else {
-                    if !agent_hooks::command_receipts_enabled() {
-                        event.command_result = None;
-                    }
-                    if !agent_hooks::failure_link_enabled() {
-                        event.failure_link = None;
-                    }
-                    ControlResponse::AgentHook {
-                        reply: agent_hooks::event(&state, event).await,
-                    }
+                    Err(code) => ControlResponse::Failure { code: code.into() },
                 }
             }
             mut method => {
                 if let ControlMethod::AgentHook { event } = &mut method {
-                    if request.expected_instance.is_none() {
+                    use crate::workbench_records::binding::{ReceiptFence, qualify_legacy_receipt};
+                    let fence = if request.expected_instance.is_some() {
+                        ReceiptFence::Instance
+                    } else {
+                        ReceiptFence::Ordinary
+                    };
+                    if qualify_legacy_receipt(
+                        event,
+                        fence,
+                        cfg!(windows),
+                        agent_hooks::command_receipts_enabled(),
+                    )
+                    .ok()
+                    .flatten()
+                    .is_none()
+                    {
                         event.command_result = None;
                     }
                     event.failure_link = None;
@@ -1382,7 +1401,12 @@ fn canonical_control(
                 }
             }
             ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),
-            ControlMethod::AgentSettingsApply { request } => agent_hooks::settings_apply(&request),
+            ControlMethod::AgentSettingsApply { request } => {
+                agent_hooks::settings_apply(&request, false)
+            }
+            ControlMethod::AgentSettingsApplyOwner { .. } => ControlResponse::Failure {
+                code: "settings_owner_required".into(),
+            },
             method => state.management.request_guarded(method, effect_check).await,
         };
         if shutdown {
@@ -1438,7 +1462,11 @@ fn admin_dispatch(
     Arc::new(move |method: ControlMethod| {
         let control = control.clone();
         Box::pin(async move {
-            if matches!(&method, ControlMethod::WorkbenchRecordDisclosure { .. }) {
+            if matches!(
+                &method,
+                ControlMethod::AgentSettingsApplyOwner { .. }
+                    | ControlMethod::WorkbenchRecordDisclosure { .. }
+            ) {
                 return Ok(ControlResponse::Failure {
                     code: "owner_control_required".into(),
                 });

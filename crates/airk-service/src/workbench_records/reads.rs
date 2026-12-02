@@ -80,28 +80,33 @@ impl Scope {
 
 pub(crate) struct Owner {
     cursors: cursor::Codec,
-    disclosure: Mutex<()>,
+    disclosure: Mutex<policy::Policy>,
 }
 
 impl Owner {
     pub fn new() -> Result<Self> {
         Ok(Self {
             cursors: cursor::Codec::new()?,
-            disclosure: Mutex::new(()),
+            disclosure: Mutex::new(policy::Policy::default()),
         })
     }
 
-    pub fn policy(&self, control: &Path, full_text: Option<bool>) -> Result<ControlResponse> {
-        let _guard = self
+    pub fn policy(&self, full_text: Option<bool>) -> Result<ControlResponse> {
+        let mut policy = self
             .disclosure
             .lock()
             .map_err(|_| anyhow!("Workbench policy unavailable"))?;
-        let resolved = match full_text {
-            Some(enabled) => policy::set(control, enabled)?,
-            None => policy::read(control)?,
-        };
+        let settings = airk_core::agent_assist::settings::store()
+            .ok_or_else(|| anyhow!("AgentSettings unavailable"))?;
+        policy.observe(settings.loopback_full_text())?;
+        if let Some(enabled) = full_text {
+            settings
+                .set_loopback_full_text(enabled)
+                .map_err(|(code, _)| anyhow!(code))?;
+        }
+        let resolved = policy.observe(settings.loopback_full_text())?;
         Ok(ControlResponse::WorkbenchRecordDisclosure {
-            full_text: resolved.access().level() == WorkDisclosureLevel::FullText,
+            full_text: resolved.level() == WorkDisclosureLevel::FullText,
             warning: policy::WARNING.into(),
         })
     }
@@ -135,7 +140,7 @@ impl Owner {
             READ_WORK_TOOL => {
                 let request = serde_json::from_value(Value::Object(args))?;
                 // Release and setting mutation are serialized in the service.
-                let _policy = if caller == Caller::Loopback {
+                let mut policy = if caller == Caller::Loopback {
                     Some(
                         self.disclosure
                             .lock()
@@ -144,9 +149,12 @@ impl Owner {
                 } else {
                     None
                 };
-                let access = match caller {
-                    Caller::Loopback => policy::read(control)?.access(),
-                    Caller::Owner => WorkAccess::OwnerPrivate,
+                let access = match policy.as_mut() {
+                    Some(policy) => policy.observe(
+                        airk_core::agent_assist::settings::store()
+                            .is_some_and(|settings| settings.loopback_full_text()),
+                    )?,
+                    None => WorkAccess::OwnerPrivate,
                 };
                 let result = serde_json::to_value(repo.read_snapshot(|snapshot| {
                     work::query(&self.cursors, &snapshot, scope, access, &request, &live)

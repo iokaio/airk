@@ -106,6 +106,44 @@ impl ClassPolicy {
     }
 }
 
+/// One owner-settings snapshot for new record capture and retention.
+#[derive(Clone, Copy)]
+pub struct RecordSettings {
+    pub conversation_capture: Capture,
+    pub activity_capture: Capture,
+    pub conversation_retention: RetentionMode,
+    pub brief_retention: RetentionMode,
+    pub decision_retention: RetentionMode,
+    pub selected_evidence_retention: RetentionMode,
+    pub change_report_retention: RetentionMode,
+    pub review_note_retention: RetentionMode,
+    pub activity_retention: RetentionMode,
+}
+
+impl RecordSettings {
+    fn apply(self, class: RecordClass, policy: ClassPolicy) -> ClassPolicy {
+        let retention = match class {
+            RecordClass::Conversation => self.conversation_retention,
+            RecordClass::Brief => self.brief_retention,
+            RecordClass::Decision => self.decision_retention,
+            RecordClass::SelectedEvidence => self.selected_evidence_retention,
+            RecordClass::ChangeReport => self.change_report_retention,
+            RecordClass::ReviewNote => self.review_note_retention,
+            RecordClass::Activity => self.activity_retention,
+        };
+        let capture = match class {
+            RecordClass::Conversation => Some(self.conversation_capture),
+            RecordClass::Activity => Some(self.activity_capture),
+            _ => None,
+        };
+        ClassPolicy {
+            retention,
+            capture,
+            ..policy
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum WriteResult<T> {
     RecordingOff,
@@ -209,6 +247,11 @@ pub trait RepositoryAdmission {
     /// Apply the service's owner-private regular-file policy before SQLite
     /// opens the fixed database or its owned rollback journal.
     fn require_private_file(&self, path: &Path) -> Result<()>;
+
+    /// The resident service supplies this independently of DB class enablement.
+    fn record_settings(&self) -> Option<RecordSettings> {
+        None
+    }
 }
 
 pub struct RecordRepository<A> {
@@ -266,7 +309,8 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         input: TrailDraft,
     ) -> Result<WriteResult<TrailReceipt>> {
         self.write(|db, now| {
-            let policy = rows::policy(db, RecordClass::Activity)?;
+            let policy =
+                effective_policy(db, RecordClass::Activity, self.admission.record_settings())?;
             if !policy.enabled {
                 return Ok(WriteResult::RecordingOff);
             }
@@ -299,7 +343,8 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         input: RecordDraft,
     ) -> Result<WriteResult<RecordReceipt>> {
         self.write(|db, now| {
-            let policy = rows::policy(db, input.body.class())?;
+            let policy =
+                effective_policy(db, input.body.class(), self.admission.record_settings())?;
             if !policy.enabled {
                 return Ok(WriteResult::RecordingOff);
             }
@@ -330,7 +375,8 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         evidence: Vec<RecordDraft>,
     ) -> Result<WriteResult<DispositionReceipt>> {
         self.write(|db, now| {
-            let policy = rows::policy(db, RecordClass::ReviewNote)?;
+            let settings = self.admission.record_settings();
+            let policy = effective_policy(db, RecordClass::ReviewNote, settings)?;
             if !policy.enabled {
                 return Ok(WriteResult::RecordingOff);
             }
@@ -348,7 +394,7 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
                 references.is_empty(),
                 "disposition references are assigned by the service"
             );
-            let evidence_policy = rows::policy(db, RecordClass::SelectedEvidence)?;
+            let evidence_policy = effective_policy(db, RecordClass::SelectedEvidence, settings)?;
             if let Some(original) = rows::record(db, scope.index, note.id)? {
                 let retained = disposition_references(&original)?.to_vec();
                 if !retained.is_empty() {
@@ -445,6 +491,15 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         tx.commit()?;
         Ok(Lookup::Found(ReopenedDisposition { record, evidence }))
     }
+}
+
+fn effective_policy(
+    db: &Connection,
+    class: RecordClass,
+    settings: Option<RecordSettings>,
+) -> Result<ClassPolicy> {
+    let row = rows::policy(db, class)?;
+    Ok(settings.map_or(row, |settings| settings.apply(class, row)))
 }
 
 fn save_one(

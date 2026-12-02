@@ -1,0 +1,525 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Live 1D recording admission behind the verified native owner boundary.
+
+use super::{RecordRepository, RecordScope, TrailReceipt, WriteResult};
+use airk_core::{
+    agent_assist::{
+        hook::{HookClient, HookEvent},
+        receipt::{
+            CaptureState, CommandResultExtension, Completion, ExecutionDirectory, Termination,
+        },
+    },
+    identity::{Incarnation, RevisionToken, Sha256Digest, framed_digest},
+    index_catalog::{IndexId, SourceRootId},
+    workbench_records::{
+        Client, Gap, GapKind, Observation, Status, TrailDraft, Witness, WitnessKind, WorkbenchId,
+    },
+};
+use anyhow::{Context, Result, bail, ensure};
+use ring::rand::{SecureRandom, SystemRandom};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard},
+};
+
+const MAX_TURNS: usize = 256;
+
+/// Metadata from the live native host and the native scope owner after
+/// validating the 1C receipt and current exact grant. These are process-local
+/// API arguments. No network or session decoder constructs this type.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TurnBinding {
+    pub service_instance: Incarnation,
+    pub owner: Incarnation,
+    pub conversation: WorkbenchId,
+    pub click: WorkbenchId,
+    pub process_owner: Incarnation,
+    pub scope: Sha256Digest,
+    pub index: IndexId,
+    pub roots: BTreeSet<SourceRootId>,
+    pub cwd: PathBuf,
+    pub client: Client,
+    pub expected_vendor_session: Option<String>,
+}
+
+#[derive(Clone, Copy)]
+pub struct TurnHandle {
+    owner: Incarnation,
+    conversation: WorkbenchId,
+    click: WorkbenchId,
+    session: WorkbenchId,
+}
+
+impl TurnHandle {
+    pub fn session(self) -> WorkbenchId {
+        self.session
+    }
+}
+
+#[derive(Clone, Copy)]
+pub enum Origin {
+    Host,
+    ClientStream,
+}
+
+/// Already witnessed by the associated host or attributed client stream.
+/// Execution, when present, is the qualified producer invocation identity.
+pub struct HostObservation {
+    pub id: WorkbenchId,
+    pub at_ms: u64,
+    pub publication: Option<RevisionToken>,
+    pub gaps: Vec<Gap>,
+    pub event: Observation,
+    pub origin: Origin,
+    pub execution: Option<Sha256Digest>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct HookParticipant {
+    /// Empty for the parent. The issuer proves the observed native peer was
+    /// in this exact participant's process domain.
+    pub child: Option<WorkbenchId>,
+    pub client: HookClient,
+    pub vendor_session: String,
+    pub vendor_child: Option<String>,
+}
+
+type TurnKey = (Incarnation, WorkbenchId, WorkbenchId);
+
+struct LiveTurn {
+    binding: TurnBinding,
+    session: WorkbenchId,
+    live: Box<dyn Fn() -> bool + Send + Sync>,
+    parent: Option<String>,
+    children: BTreeMap<WorkbenchId, HookParticipant>,
+    closed: bool,
+}
+
+pub struct Registry {
+    instance: Incarnation,
+    repo: RecordRepository,
+    turns: Mutex<BTreeMap<TurnKey, LiveTurn>>,
+}
+
+impl Registry {
+    pub fn new(instance: Incarnation, control: &Path) -> Result<Self> {
+        Ok(Self {
+            instance,
+            repo: super::bind(control)?,
+            turns: Mutex::new(BTreeMap::new()),
+        })
+    }
+
+    fn turns(&self) -> Result<MutexGuard<'_, BTreeMap<TurnKey, LiveTurn>>> {
+        self.turns
+            .lock()
+            .map_err(|_| anyhow::anyhow!("Workbench binding unavailable"))
+    }
+
+    /// Called after native admission. The supplied check closes over the
+    /// retained owner and exact grant. It must not consult request claims.
+    pub fn register(
+        &self,
+        binding: TurnBinding,
+        live: impl Fn() -> bool + Send + Sync + 'static,
+    ) -> Result<TurnHandle> {
+        ensure!(
+            binding.service_instance == self.instance
+                && binding.owner.as_bytes() != &[0; 16]
+                && binding.process_owner.as_bytes() != &[0; 16]
+                && binding.cwd.is_absolute()
+                && !binding.roots.is_empty()
+                && binding.roots.len() <= airk_core::index_catalog::MAX_SOURCE_ROOTS
+                && binding
+                    .expected_vendor_session
+                    .as_deref()
+                    .is_none_or(valid_vendor_id)
+                && live(),
+            "Workbench binding authority unavailable"
+        );
+        let mut turns = self.turns()?;
+        let key = (binding.owner, binding.conversation, binding.click);
+        if let Some(prior) = turns.get(&key) {
+            ensure!(
+                prior.binding == binding && !prior.closed && (prior.live)(),
+                "Workbench click binding conflict"
+            );
+            return Ok(handle(prior));
+        }
+        ensure!(
+            turns.len() < MAX_TURNS
+                && turns.values().all(|prior| {
+                    prior.binding.process_owner != binding.process_owner
+                        && (prior.binding.conversation != binding.conversation
+                            || prior.closed
+                            || !(prior.live)())
+                }),
+            "Workbench binding capacity or active turn conflict"
+        );
+        let mut bytes = [0; 16];
+        SystemRandom::new()
+            .fill(&mut bytes)
+            .map_err(|_| anyhow::anyhow!("Workbench session identity unavailable"))?;
+        let turn = LiveTurn {
+            binding,
+            session: Incarnation::from_bytes(bytes).try_into()?,
+            live: Box::new(live),
+            parent: None,
+            children: BTreeMap::new(),
+            closed: false,
+        };
+        let admitted = handle(&turn);
+        turns.insert(key, turn);
+        Ok(admitted)
+    }
+
+    /// Positive transport evidence from the already admitted host.
+    pub fn bind_vendor(&self, handle: TurnHandle, vendor_session: &str) -> Result<()> {
+        let mut turns = self.turns()?;
+        let turn = live_turn(&mut turns, handle)?;
+        ensure!(
+            valid_vendor_id(vendor_session)
+                && turn
+                    .binding
+                    .expected_vendor_session
+                    .as_deref()
+                    .is_none_or(|id| id == vendor_session)
+                && turn.parent.as_deref().is_none_or(|id| id == vendor_session),
+            "Workbench vendor session binding mismatch"
+        );
+        turn.parent = Some(vendor_session.into());
+        Ok(())
+    }
+
+    /// The host has already bound this child's native process owner and vendor identity.
+    pub fn bind_child(&self, handle: TurnHandle, child: HookParticipant) -> Result<()> {
+        let id = child.child.context("missing Workbench child identity")?;
+        let mut turns = self.turns()?;
+        let turn = live_turn(&mut turns, handle)?;
+        let known = turn.children.get(&id);
+        ensure!(
+            valid_vendor_id(&child.vendor_session)
+                && child.vendor_child.as_deref().is_some_and(valid_vendor_id)
+                && known.is_none_or(|prior| prior == &child)
+                && (known.is_some() || turn.children.len() < MAX_TURNS),
+            "Workbench child binding mismatch"
+        );
+        turn.children.insert(id, child);
+        Ok(())
+    }
+
+    /// Owner loss, revoked scope, or drained turn. The retained key fences retries.
+    pub fn close(&self, handle: TurnHandle) -> Result<()> {
+        let mut turns = self.turns()?;
+        if let Some(turn) = turns.get_mut(&(handle.owner, handle.conversation, handle.click))
+            && turn.session == handle.session
+        {
+            turn.closed = true;
+        }
+        Ok(())
+    }
+
+    /// Release tombstones only after the native issuer proves this owner
+    /// generation has ended and cannot submit another click.
+    pub fn discard_owner(&self, owner: Incarnation) -> Result<()> {
+        self.turns()?
+            .retain(|(generation, _, _), _| *generation != owner);
+        Ok(())
+    }
+
+    pub fn append_host(
+        &self,
+        handle: TurnHandle,
+        observation: HostObservation,
+    ) -> Result<WriteResult<TrailReceipt>> {
+        let mut turns = self.turns()?;
+        let turn = live_turn(&mut turns, handle)?;
+        let HostObservation {
+            id,
+            at_ms,
+            publication,
+            gaps,
+            mut event,
+            origin,
+            execution,
+        } = observation;
+        let (namespace, witness) = match origin {
+            Origin::Host => (&b"host"[..], WitnessKind::WorkbenchHost),
+            Origin::ClientStream => (&b"stream"[..], WitnessKind::ClientStream),
+        };
+        if let Some(slot) = execution_slot(&mut event) {
+            let invocation = execution.context("missing observed Workbench invocation identity")?;
+            *slot = correlate(turn.session, namespace, invocation.as_bytes())?;
+        } else {
+            ensure!(
+                execution.is_none(),
+                "unexpected Workbench invocation identity"
+            );
+        }
+        let status = if matches!(event, Observation::AgentStatement { .. }) {
+            Status::Asserted
+        } else {
+            Status::Observed
+        };
+        let draft = draft(
+            turn,
+            Witness {
+                kind: witness,
+                client: Some(turn.binding.client),
+                observation_id: Some(id),
+            },
+            status,
+            at_ms,
+            publication,
+            gaps,
+            event,
+            correlate(turn.session, namespace, Incarnation::from(id).as_bytes())?,
+        );
+        append(&self.repo, turn, draft)
+    }
+
+    /// A legacy receipt preserves its I1 qualification and gains a recording
+    /// binding only after the native handoff verifies the exact peer domain.
+    pub fn append_hook_receipt(
+        &self,
+        handle: TurnHandle,
+        peer: &HookParticipant,
+        eligible: &QualifiedReceipt<'_>,
+        at_ms: u64,
+        publication: Option<RevisionToken>,
+    ) -> Result<Option<WriteResult<TrailReceipt>>> {
+        let mut turns = self.turns()?;
+        let turn = live_turn(&mut turns, handle)?;
+        let event = eligible.event;
+        let native_cwd = std::fs::canonicalize(&event.cwd).ok();
+        let registered = match peer.child {
+            None => {
+                trail_client(peer.client) == turn.binding.client
+                    && turn.parent.as_deref() == Some(peer.vendor_session.as_str())
+                    && peer.vendor_child.is_none()
+            }
+            Some(id) => turn.children.get(&id) == Some(peer),
+        };
+        if !registered
+            || event.client != peer.client
+            || event.session != peer.vendor_session
+            || event.agent != peer.vendor_child
+            || native_cwd.as_ref() != Some(&turn.binding.cwd)
+        {
+            return Ok(None);
+        }
+        let Some(CommandResultExtension::Observed(receipt)) = event.command_result.as_ref() else {
+            return Ok(None);
+        };
+        if receipt.execution_dir != ExecutionDirectory::HookCwd {
+            return Ok(None);
+        }
+        // The I1 parser's invocation ID is based on the vendor session and
+        // exact tool-use ID. Scope it again to the identified participant.
+        let participant = peer.child.unwrap_or(turn.binding.click);
+        let invocation = framed_digest(
+            b"airk.workbench.hook-invocation/1",
+            &[
+                Incarnation::from(participant).as_bytes(),
+                receipt.invocation_id.as_bytes(),
+            ],
+        );
+        let id = correlate(turn.session, b"hook-receipt", invocation.as_bytes())?;
+        let execution_id = correlate(turn.session, b"hook", invocation.as_bytes())?;
+        let mut gaps = Vec::new();
+        if receipt.capture.state != CaptureState::Complete {
+            gaps.push(Gap {
+                kind: GapKind::CaptureTruncated,
+                count: None,
+            });
+        }
+        if receipt.completion == Completion::Unknown || receipt.termination == Termination::Unknown
+        {
+            gaps.push(Gap {
+                kind: GapKind::CompletionUnknown,
+                count: None,
+            });
+        }
+        let mut draft = draft(
+            turn,
+            Witness {
+                kind: WitnessKind::TypedReceipt,
+                client: Some(trail_client(peer.client)),
+                observation_id: None,
+            },
+            Status::Observed,
+            at_ms,
+            publication,
+            gaps,
+            Observation::TestReceipt {
+                execution_id,
+                runner: receipt.runner,
+                completion: receipt.completion,
+                capture_state: receipt.capture.state,
+                // The receipt format does not guarantee pass/fail totals or
+                // path-safe labels for all supported runners.
+                counts: None,
+                failing_names: Vec::new(),
+            },
+            id,
+        );
+        if let super::Lookup::Found(prior) = self.repo.read_event(
+            &RecordScope::new(turn.binding.index, turn.binding.roots.iter().copied()),
+            id,
+        )? {
+            draft.observed_at_ms = prior.observed_at_ms;
+        }
+        append(&self.repo, turn, draft).map(Some)
+    }
+}
+
+fn append(
+    repo: &RecordRepository,
+    turn: &LiveTurn,
+    draft: TrailDraft,
+) -> Result<WriteResult<TrailReceipt>> {
+    ensure!(
+        !turn.closed && (turn.live)(),
+        "Workbench recording binding expired"
+    );
+    repo.append(
+        &RecordScope::new(turn.binding.index, turn.binding.roots.iter().copied()),
+        draft,
+    )
+}
+
+fn execution_slot(event: &mut Observation) -> Option<&mut WorkbenchId> {
+    match event {
+        Observation::CommandLaunch { execution_id, .. }
+        | Observation::CommandExit { execution_id, .. }
+        | Observation::OutputAssertion { execution_id, .. }
+        | Observation::TestReceipt { execution_id, .. } => Some(execution_id),
+        _ => None,
+    }
+}
+
+fn handle(turn: &LiveTurn) -> TurnHandle {
+    TurnHandle {
+        owner: turn.binding.owner,
+        conversation: turn.binding.conversation,
+        click: turn.binding.click,
+        session: turn.session,
+    }
+}
+
+fn live_turn(turns: &mut BTreeMap<TurnKey, LiveTurn>, handle: TurnHandle) -> Result<&mut LiveTurn> {
+    let turn = turns
+        .get_mut(&(handle.owner, handle.conversation, handle.click))
+        .context("missing Workbench recording binding")?;
+    if turn.closed || turn.session != handle.session || !(turn.live)() {
+        bail!("Workbench recording binding expired");
+    }
+    Ok(turn)
+}
+
+fn valid_vendor_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= 256 && !id.chars().any(char::is_control)
+}
+
+fn correlate(session: WorkbenchId, domain: &[u8], id: &[u8]) -> Result<WorkbenchId> {
+    let digest = framed_digest(
+        b"airk.workbench.event-identity/1",
+        &[Incarnation::from(session).as_bytes(), domain, id],
+    );
+    let mut bytes = [0; 16];
+    bytes.copy_from_slice(&digest.as_bytes()[..16]);
+    Ok(Incarnation::from_bytes(bytes).try_into()?)
+}
+
+fn trail_client(client: HookClient) -> Client {
+    match client {
+        HookClient::ClaudeCode => Client::ClaudeCode,
+        HookClient::Codex => Client::Codex,
+        HookClient::Copilot => Client::Copilot,
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draft(
+    turn: &LiveTurn,
+    witness: Witness,
+    status: Status,
+    observed_at_ms: u64,
+    publication: Option<RevisionToken>,
+    mut gaps: Vec<Gap>,
+    event: Observation,
+    id: WorkbenchId,
+) -> TrailDraft {
+    if publication.is_none()
+        && !gaps
+            .iter()
+            .any(|gap| gap.kind == GapKind::RevisionUnavailable)
+    {
+        gaps.push(Gap {
+            kind: GapKind::RevisionUnavailable,
+            count: None,
+        });
+    }
+    TrailDraft {
+        id,
+        index_id: turn.binding.index,
+        session_id: turn.session,
+        turn_id: Some(turn.binding.click),
+        observed_at_ms,
+        witness,
+        status,
+        publication,
+        gaps,
+        event,
+    }
+}
+
+/// The direct I1 listener checks protocol, instance and image before it can
+/// issue this non-serializable evidence. Ordinary hook calls yield no proof.
+pub struct QualifiedReceipt<'a> {
+    event: &'a HookEvent,
+}
+
+pub enum ReceiptFence<'a> {
+    Ordinary,
+    Instance,
+    InstalledImage {
+        expected: Sha256Digest,
+        actual: &'a str,
+    },
+}
+
+pub fn qualify_legacy_receipt<'a>(
+    event: &'a HookEvent,
+    fence: ReceiptFence<'_>,
+    windows: bool,
+    receipt_enabled: bool,
+) -> Result<Option<QualifiedReceipt<'a>>, &'static str> {
+    if let ReceiptFence::InstalledImage { expected, actual } = &fence {
+        if expected.to_string() != *actual {
+            return Err("agent_hook_service_image_changed");
+        }
+        if !windows
+            || event.client != HookClient::ClaudeCode
+            || (event.command_result.is_none() && event.failure_link.is_none())
+        {
+            return Err("agent_hook_receipt_unsupported");
+        }
+    }
+    if matches!(fence, ReceiptFence::Ordinary)
+        || !windows
+        || event.client != HookClient::ClaudeCode
+        || !receipt_enabled
+        || event.command_result.is_none()
+    {
+        return Ok(None);
+    }
+    event
+        .validate()
+        .map_err(|_| "agent_hook_receipt_unsupported")?;
+    Ok(Some(QualifiedReceipt { event }))
+}
+
+#[cfg(test)]
+mod tests;

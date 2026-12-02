@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Resident service admission for the Store-owned Workbench repository.
 
+pub mod binding;
 mod policy;
 pub(crate) mod reads;
 
+use airk_core::workbench_records::{Capture, RetentionMode};
 use airk_ipc::{
     endpoint::{create_root_at, require_private_directory_handle, require_protected_parent_handle},
     private_record::private_file,
@@ -45,10 +47,6 @@ pub struct NativeAdmission {
 }
 
 impl NativeAdmission {
-    fn open_workbench(&self, create: bool) -> Result<Option<OpenedDirectory>> {
-        self.open_private_child(OsStr::new("workbench-records"), create)
-    }
-
     fn open_private_child(&self, name: &OsStr, create: bool) -> Result<Option<OpenedDirectory>> {
         let directory = match self.control_pin.open_child(name) {
             Ok(pin) => pin,
@@ -86,6 +84,42 @@ impl RepositoryAdmission for NativeAdmission {
 
     fn require_private_file(&self, path: &Path) -> Result<()> {
         private_file(path)
+    }
+
+    fn record_settings(&self) -> Option<store::RecordSettings> {
+        let settings = airk_core::agent_assist::settings::store()?;
+        if settings.path().parent() != Some(self.control_path.as_path()) {
+            return None;
+        }
+        let resolved = settings.resolve(Some(""), None);
+        let settings = &resolved.settings;
+        let capture = |value: &str| {
+            if value == "full_text" {
+                Capture::FullText
+            } else {
+                Capture::Outline
+            }
+        };
+        let retention = |value: &str| {
+            if value == "until_removed" {
+                RetentionMode::UntilRemoved
+            } else {
+                RetentionMode::Days90
+            }
+        };
+        Some(store::RecordSettings {
+            conversation_capture: capture(&settings.workbench_records_conversation_capture),
+            activity_capture: capture(&settings.workbench_records_activity_capture),
+            conversation_retention: retention(&settings.workbench_records_conversation_retention),
+            brief_retention: retention(&settings.workbench_records_brief_retention),
+            decision_retention: retention(&settings.workbench_records_decision_retention),
+            selected_evidence_retention: retention(
+                &settings.workbench_records_selected_evidence_retention,
+            ),
+            change_report_retention: retention(&settings.workbench_records_change_report_retention),
+            review_note_retention: retention(&settings.workbench_records_review_note_retention),
+            activity_retention: retention(&settings.workbench_records_activity_retention),
+        })
     }
 }
 

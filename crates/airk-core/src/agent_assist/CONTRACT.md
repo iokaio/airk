@@ -738,6 +738,134 @@ start warm is a lifecycle route of its own), and test catalog overrides from
 a file (the catalog is a compiled value that indexing also reads). Neither
 key exists, so nothing claims an effect it lacks.
 
+### Workbench v2 settings
+
+This amendment covers decisions 6–9, 16 and 21. The AgentSettings owner
+declares these global keys in the existing catalog and stores them in
+`agent-settings.json`. A profile or repository override is refused under
+A14. The default is compiled into every setting reader. The conversation's
+**Allow sub-agents** choice starts unchecked and travels with the
+human-confirmed Send. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+
+| Key | Type and accepted values | Default |
+| --- | --- | --- |
+| `workbench.childLimit` | Integer from 1 through 4,294,967,295, the range of the host's nonzero u32 limit | 4 |
+| `workbench.childLimitCautionAcceptedFor` | Integer 0 (no acceptance) or 5 through 4,294,967,295 | 0 |
+| `tools.map.enabled` | Boolean for `airk_session_map` | false |
+| `tools.coveringTests.enabled` | Boolean for `airk_covering_tests` | false |
+| `tools.related.enabled` | Boolean for `related_code` and `airk_related_code` | false |
+| `workbench.records.activity.capture` | Choice `outline` or `full_text` | outline |
+| `workbench.records.conversation.capture` | Choice `outline` or `full_text` | outline |
+| `workbench.records.conversation.retention` | Choice `days_90` or `until_removed` | days_90 |
+| `workbench.records.brief.retention` | Same retention choices | days_90 |
+| `workbench.records.decision.retention` | Same retention choices | days_90 |
+| `workbench.records.selectedEvidence.retention` | Same retention choices | days_90 |
+| `workbench.records.changeReport.retention` | Same retention choices | days_90 |
+| `workbench.records.reviewNote.retention` | Same retention choices | days_90 |
+| `workbench.records.activity.retention` | Same retention choices | days_90 |
+| `workbench.readWork.loopbackFullText` | Boolean, with the owner-only access rules below | false |
+
+Use the authenticated owner I1 channel for every write to these keys.
+The CLI and VS Code use AgentSettingsApplyOwner with the existing
+revision-checked SettingsApply body. The dedicated I1 disclosure
+operation handles the loopback key. The cookieless Admin
+agents.settings_apply operation and all generic AgentSettingsApply
+requests refuse an explicit change to any key in this amendment with
+settings_owner_required. Restoring all defaults from those routes
+preserves these keys. Those routes can still apply pre-existing
+settings. Administrator HTTP origins and the native Admin broker do
+not convey owner I1 settings authority. Agent CLIs and frozen packets
+cannot supply either child setting.
+
+Apply a limit above four and the acceptance for that exact value in the
+same owner revision-checked write after showing the caution. The acceptance
+applies to the stated limit. At a limit of four or fewer the acceptance
+must be zero. Validate the entire candidate after applying all changes.
+A candidate with a mismatched pair refuses the write with
+`workbench_child_limit_caution_required`; an invalid type or range uses
+`settings_invalid_value`. Restoring both defaults clears an earlier
+acceptance. For a hand-edited file with a mismatched pair, expose the
+pair's problem on the global settings read so the host can refuse enabled
+child admission with `workbench_child_limit_caution_required`.
+An invalid value, unavailable owner read, or service/catalog without both
+keys refuses enabled child admission with `workbench_settings_unavailable`.
+A verified read of an absent settings file supplies both compiled defaults.
+
+The host reads the two child keys from one global AgentSettings response
+from the same verified service instance. At Send, if Allow sub-agents is
+enabled, the host freezes the validated u32 limit for that turn. The
+turn's receipt carries that limit, or zero when Allow sub-agents is off.
+Later settings changes apply to later turns. Child starts, terminal and
+ambiguous children count toward the same per-turn allowance under the
+host contract. Operating system resource bounds apply independently.
+[Host child admission](../../../airkctl/src/workbench/CONTRACT.md#children)
+
+The tool flags gate the explicit canonical operation across the surfaces
+and aliases that serve it. A disabled invocation returns `tool_disabled`
+in the existing error response for that transport. The service takes a
+settings snapshot at admission, together with the native scope. The
+session map and covering tests are native catalog operations. Public MCP
+keeps the five-name discovery contract with `related_code` advertised and
+its disabled invocation reported explicitly. Related leads in the trail
+also honor the related flag and report unavailable lead coverage when off.
+The old `hooks.facts.*` settings supply no tool opt-in. Every combination
+of the tool flags keeps hook output empty. [MCP discovery](../../../airk-mcp/src/workbench_reads/CONTRACT.md)
+
+The service takes one current global settings observation for capture
+and retention at each record write. Apply both within the admitted write
+alongside the class recording gate. Activity policies apply to trail
+events and Activity records. Conversation capture projects prompt, reply,
+attachment and attachment hash to null under outline. On-demand tools
+confer no capture authority. An absent or invalid capture selection uses
+outline. An absent or invalid retention selection uses days_90. Stamp
+retention and admitted capture on the accepted row through the record
+format owner. **Keep until I remove it** selects until_removed. A change
+applies to new writes. Retained rows and retries use their original
+acceptance metadata and the narrower capture rule. The resident service
+takes capture and retention from AgentSettings, including when old
+Workbench Store class-policy fields contain different values.
+[Core Workbench record contract](../workbench_records/CONTRACT.md)
+
+The dedicated owner-authenticated I1 disclosure operation reads and
+edits `workbench.readWork.loopbackFullText` through AgentSettings. The
+response and the enable action carry the warning “Local programs running
+as you can read saved records when full text is enabled.” Generic
+AgentSettings documents omit the entry and its stored value. Generic
+AgentSettingsApply refuses explicit changes to the key and preserves it
+during restore-all. Admin search, ToolsCall, MCP and generic I2 cannot
+invoke the owner operation. The former experimental Workbench read-policy
+file supplies no settings and is outside the AgentSettings format.
+
+Sample the effective disclosure from the current authoritative settings
+at loopback read and delivery admission. Serialize owner changes and
+loopback delivery admission. Turning the setting off immediately admits
+titles only and invalidates prior loopback cursors. The runtime binds each
+cursor to the effective mode and an instance-local policy generation that
+advances on every observed mode change, including off followed by on.
+An identical accepted apply preserves the generation. On an unreadable or
+invalid policy, use titles only. Read the current owner-private settings
+bytes at the disclosure boundary so a file cache stamp cannot authorize
+stale prose. Scope, retention and conversation exclusions apply to both
+loopback disclosures. [I1 owner route](../../../airk-ipc/CONTRACT.md#workbench-loopback-disclosure) · [Saved-work read contract](../workbench_records/READ_CONTRACT.md#read_work)
+
+The A14 settings digest is the first 16 lowercase hex characters of
+SHA-256 over the compact UTF-8 JSON of the typed, resolved AssistSettings
+in its declared field order. Every new value, including defaults and both
+child keys, enters that serialization. Add the fields at the end of the
+current settings order and in the table order above. Their serialized field
+names use the listed keys with dots replaced by underscores and each camelCase
+segment converted to snake_case. A missing key and an explicit default
+produce the same resolved digest. Changing the accepted
+value changes that digest, even when the setting will only be sampled by a
+later turn or write. The file revision is the separate SHA-256 prefix of
+the actual file bytes, or the existing `absent` sentinel. It is the
+compare-and-apply condition. Neither value authorizes the owner-only read
+or mutation. Pin the default resolved digest and independent changed-value
+vectors when implementing the catalog. Test the caution pair and atomic
+write against stale revisions, refusal of section overrides and generic
+workbench writes including restore-all, runtime revocation, and each
+tool flag through its real entry points.
+
 ## Decision A15: no change history; freshness from the file itself
 
 Recorded 29 November 2026 with the user's approval of

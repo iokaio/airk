@@ -693,6 +693,19 @@ impl AdminPlane {
         };
         let method: ControlMethod =
             serde_json::from_value(body).map_err(|_| AdminCode::AdminMalformedRequest)?;
+        if let ControlMethod::AgentSettingsApply { request } = &method
+            && request
+                .changes
+                .iter()
+                .any(|change| airk_core::agent_assist::settings::is_workbench_key(&change.key))
+        {
+            return Ok(native(
+                operation,
+                ControlResponse::Failure {
+                    code: "settings_owner_required".into(),
+                },
+            ));
+        }
         if let Some(rule) = row.confirmation {
             confirm::check(&self.dispatch, rule, &method, confirm_text.as_deref()).await?;
         } else if confirm_text.is_some() {

@@ -68,6 +68,7 @@ const REQUEST_STACK_BYTES: usize = 8 * 1024 * 1024;
 const REFUSED_COMMANDS: &[(&str, &str)] = &[
     ("agents", "credential"),
     ("agents", "record-disclosure"),
+    ("agents", "settings-apply"),
     ("admin", "url"),
     ("admin", "open"),
     ("service", "uninstall"),
@@ -789,6 +790,7 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         // admin session, which a window session never is.
         | M::AdminLaunchCode {}
         | M::AdminScopeGrant { .. }
+        | M::AgentSettingsApplyOwner { .. }
         | M::WorkbenchRecordDisclosure { .. } => Relay::Refuse,
         // W5 belongs to the window plane (contracts §2.5,
         // `fixtures/split/i1/window_plane.json`), not to the operation table.

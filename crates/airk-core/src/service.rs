@@ -626,6 +626,10 @@ pub enum ControlMethod {
     AgentSettingsApply {
         request: crate::agent_assist::settings::SettingsApply,
     },
+    /// Change Workbench settings on the direct owner-authenticated I1 listener.
+    AgentSettingsApplyOwner {
+        request: crate::agent_assist::settings::SettingsApply,
+    },
     /// Read or explicitly change loopback disclosure on the private owner pipe.
     WorkbenchRecordDisclosure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -786,6 +790,7 @@ impl ControlMethod {
             | Self::AgentSessions { .. }
             | Self::AgentSettings { .. }
             | Self::AgentSettingsApply { .. }
+            | Self::AgentSettingsApplyOwner { .. }
             | Self::WorkbenchRecordDisclosure { .. } => {
                 return Some("console_method_not_reviewed");
             }

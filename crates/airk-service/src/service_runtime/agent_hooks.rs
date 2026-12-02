@@ -223,6 +223,7 @@ pub(super) fn settings_read(section: &str) -> airk_core::service::ControlRespons
 
 pub(super) fn settings_apply(
     request: &airk_core::agent_assist::settings::SettingsApply,
+    owner: bool,
 ) -> airk_core::service::ControlResponse {
     use airk_core::service::ControlResponse;
     let Some(store) = airk_core::agent_assist::settings::store() else {
@@ -230,7 +231,12 @@ pub(super) fn settings_apply(
             code: "agent_settings_unavailable".into(),
         };
     };
-    match store.apply(request) {
+    let result = if owner {
+        store.apply_owner(request)
+    } else {
+        store.apply(request)
+    };
+    match result {
         Ok(document) => ControlResponse::AgentSettings { document },
         Err((code, _)) => ControlResponse::Failure { code },
     }

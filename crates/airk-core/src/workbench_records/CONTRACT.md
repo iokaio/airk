@@ -36,7 +36,9 @@ row kind (event or record). A conversation ID identifies the continuing
 Workbench conversation across immutable record snapshots. A session ID
 identifies a Workbench agent session, and a turn ID identifies one send.
 These use the same opaque encoding. A vendor session ID, process ID, relative
-path, revision and event sequence each have separate meanings.
+path, revision and event sequence each have separate meanings. The service
+binds registered host turns and attributed hook observations to those IDs.
+[Native session and execution admission](../../../airk-service/src/workbench_records/BINDING_CONTRACT.md)
 
 A record reference has **class, id, locator**. Locator is nullable and
 allowed only for selected_evidence. When the service saves a disposition

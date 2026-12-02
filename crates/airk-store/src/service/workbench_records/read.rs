@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Bounded Workbench reads in one pinned database snapshot.
 
-use super::{ClassPolicy, RecordRepository, RecordScope, RepositoryAdmission, rows};
+use super::{
+    ClassPolicy, RecordRepository, RecordScope, RecordSettings, RepositoryAdmission, rows,
+};
 use airk_core::workbench_records::{RecordClass, TrailEvent, WorkRecord, WorkbenchId};
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -10,6 +12,7 @@ pub const TRAIL_SCAN_LIMIT: usize = 256;
 
 pub struct ReadSnapshot<'a> {
     db: Option<&'a Connection>,
+    settings: Option<RecordSettings>,
     pub now_ms: u64,
 }
 
@@ -18,12 +21,14 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
         let Some((mut db, _pin)) = self.connect(false)? else {
             return read(ReadSnapshot {
                 db: None,
+                settings: self.admission.record_settings(),
                 now_ms: (self.clock)()?,
             });
         };
         let tx = db.transaction()?;
         let result = read(ReadSnapshot {
             db: Some(&tx),
+            settings: self.admission.record_settings(),
             now_ms: (self.clock)()?,
         })?;
         tx.commit()?;
@@ -33,10 +38,14 @@ impl<A: RepositoryAdmission> RecordRepository<A> {
 
 impl ReadSnapshot<'_> {
     pub fn activity_policy(&self) -> Result<ClassPolicy> {
-        self.db.map_or_else(
-            || Ok(ClassPolicy::default_for(RecordClass::Activity)),
-            |db| rows::policy(db, RecordClass::Activity),
-        )
+        let class = RecordClass::Activity;
+        let row = self.db.map_or_else(
+            || Ok(ClassPolicy::default_for(class)),
+            |db| rows::policy(db, class),
+        )?;
+        Ok(self
+            .settings
+            .map_or(row, |settings| settings.apply(class, row)))
     }
 
     pub fn sequence_head(&self, scope: &RecordScope, session: WorkbenchId) -> Result<Option<u64>> {

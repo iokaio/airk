@@ -898,6 +898,38 @@ async fn custody_envelope(
     (status, reply)
 }
 
+#[tokio::test]
+async fn admin_cannot_apply_workbench_owner_settings() {
+    let (plane, sent, _) = scripted_plane(Vec::new());
+    let (cookie, csrf) = sign_in(&plane).await;
+    for change in [
+        json!({"key":"workbench.childLimit","value":8}),
+        json!({"key":"workbench.childLimitCautionAcceptedFor","value":8}),
+        json!({"key":"tools.related.enabled","value":true}),
+        json!({"key":"workbench.records.activity.capture","value":"full_text"}),
+        json!({"key":"workbench.records.reviewNote.retention"}),
+        json!({"key":"workbench.readWork.loopbackFullText","value":true}),
+    ] {
+        let (status, reply) = envelope(
+            &plane,
+            api_call(
+                &cookie,
+                &csrf,
+                "agents.settings_apply",
+                &json!({"agent_settings_apply":{"request":{
+                    "expected_revision":"absent",
+                    "changes":[change]
+                }}})
+                .to_string(),
+            ),
+        )
+        .await;
+        assert_eq!(status, ErrorClass::Refused.status(), "{reply}");
+        assert_eq!(error_code(&reply), "settings_owner_required");
+    }
+    assert!(sent.lock().unwrap().is_empty());
+}
+
 fn error_code(reply: &Value) -> String {
     reply["error"]["code"]
         .as_str()

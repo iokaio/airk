@@ -7175,6 +7175,59 @@ async fn one_index_window_and_open_explicit_source_selectors_use_original_author
 }
 
 #[tokio::test]
+async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> {
+    use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};
+    let fixture = Fixture::new(true)?;
+    let _service = fixture.start().await?;
+    let (code, stdout, stderr) = airkctl_full(&fixture, &["agents", "settings"]).await?;
+    assert_eq!(code, 0, "{stderr}");
+    let first: SettingsDocument = serde_json::from_str(&stdout)?;
+    let request = SettingsApply {
+        expected_revision: first.revision,
+        section: String::new(),
+        changes: vec![
+            SettingChange {
+                key: "workbench.childLimit".into(),
+                value: Some(json!(8)),
+            },
+            SettingChange {
+                key: "workbench.childLimitCautionAcceptedFor".into(),
+                value: Some(json!(8)),
+            },
+        ],
+        restore_all: false,
+        remove_section: false,
+    };
+    let mut session = AgentParitySession::start(&fixture)?;
+    let admin_reply = session.call(json!({"admin_call":{
+        "operation":"agents.settings_apply",
+        "body":ControlMethod::AgentSettingsApply { request: request.clone() },
+        "deadline_ms":15000
+    }}))?;
+    assert_eq!(admin_reply["status"], "admin_chunk", "{admin_reply}");
+    let chunk: airk_core::native_admin::NativeAdminChunk =
+        serde_json::from_value(admin_reply["chunk"].clone())?;
+    chunk.validate()?;
+    let reply: Value = serde_json::from_slice(&chunk.data)?;
+    assert_eq!(reply["error"]["code"], "settings_owner_required");
+    assert!(!fixture.control.join("agent-settings.json").exists());
+
+    let owner_method = ControlMethod::AgentSettingsApplyOwner { request };
+    let refused = session.call(json!({"control":{"method":owner_method}}))?;
+    assert_eq!(refused["code"], "session_command_refused", "{refused}");
+    let response = airk_cli::service_runtime::request(&fixture.control, owner_method).await?;
+    let ControlResponse::AgentSettings { document } = response else {
+        anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
+    };
+    assert_eq!(document.digest, "654cd07439fca87d");
+    let data: Value =
+        serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
+    assert_eq!(data["workbench.childLimit"], 8);
+    assert_eq!(data["workbench.childLimitCautionAcceptedFor"], 8);
+    Ok(())
+}
+
+#[tokio::test]
 async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Result<()> {
     use airk_core::workbench_records::{
         Authority, Capture, Conversation, ConversationState, ConversationTurn, ExcerptState,
@@ -7410,6 +7463,9 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
 
     let on = workbench_policy(&fixture, Some(true)).await?;
     assert_eq!(on["full_text"], true);
+    let stored: Value =
+        serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
+    assert_eq!(stored["workbench.readWork.loopbackFullText"], true);
     let enabled = workbench_mcp(&mut mcp, 6, "read_work", &trace)?;
     assert_eq!(
         enabled["result"]["record"]["full_text"]["body"]["text"],

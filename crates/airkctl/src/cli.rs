@@ -328,6 +328,16 @@ impl AdminPage {
 #[derive(Subcommand)]
 #[command(disable_help_subcommand = true)]
 enum AgentsCommand {
+    /// Read the canonical global agent settings and revision.
+    Settings {
+        #[arg(long)]
+        runtime_dir: Option<PathBuf>,
+    },
+    /// Apply revision-checked agent settings from a JSON request on standard input.
+    SettingsApply {
+        #[arg(long)]
+        runtime_dir: Option<PathBuf>,
+    },
     /// Read or change the Workbench loopback saved-record policy from the owner CLI.
     RecordDisclosure {
         /// The service's control directory.
@@ -1923,7 +1933,9 @@ fn explorer_command(cx: &mut Context, selection: Selection, action: ExplorerComm
 impl AgentsCommand {
     fn runtime_dir(&self) -> Option<PathBuf> {
         match self {
-            AgentsCommand::RecordDisclosure { runtime_dir, .. }
+            AgentsCommand::Settings { runtime_dir }
+            | AgentsCommand::SettingsApply { runtime_dir }
+            | AgentsCommand::RecordDisclosure { runtime_dir, .. }
             | AgentsCommand::Endpoint { runtime_dir }
             | AgentsCommand::Manual { runtime_dir, .. }
             | AgentsCommand::List { runtime_dir, .. }
@@ -2020,6 +2032,15 @@ fn parse_agent_entry(value: &str) -> Result<crate::agents::config::Entry, String
 }
 
 /// `agents …` (split 3e).
+fn agent_settings(control: &Path, method: ControlMethod) -> Result<Value, ErrorLine> {
+    let response = crate::service::request(control, method, VERSION)?;
+    match response {
+        ControlResponse::AgentSettings { document } => serde_json::to_value(document)
+            .map_err(|error| crate::registration::failed(&error.to_string())),
+        other => Err(crate::service::refusal(&other)),
+    }
+}
+
 fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand) -> u8 {
     use crate::agents::manage;
     let control = match action.runtime_dir().or(selection.control.clone()) {
@@ -2046,6 +2067,22 @@ fn agents_command(cx: &mut Context, selection: Selection, action: AgentsCommand)
         };
     let result = match &action {
         AgentsCommand::Endpoint { .. } => crate::agents::endpoint(&control, VERSION),
+        AgentsCommand::Settings { .. } => agent_settings(
+            &control,
+            ControlMethod::AgentSettings {
+                section: String::new(),
+            },
+        ),
+        AgentsCommand::SettingsApply { .. } => {
+            let request = bounded(cx.io.stdin, airk_core::service::MAX_FRAME_BYTES as u64)
+                .and_then(|bytes| {
+                    serde_json::from_slice(&bytes)
+                        .map_err(|error| crate::registration::failed(&error.to_string()))
+                });
+            request.and_then(|request| {
+                agent_settings(&control, ControlMethod::AgentSettingsApplyOwner { request })
+            })
+        }
         AgentsCommand::RecordDisclosure { full_text, .. } => crate::service::request(
             &control,
             ControlMethod::WorkbenchRecordDisclosure {

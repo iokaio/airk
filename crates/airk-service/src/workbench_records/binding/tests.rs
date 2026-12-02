@@ -1,0 +1,232 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::*;
+use airk_core::agent_assist::{
+    hook::{HOOK_SCHEMA, HookEventKind, ToolKind},
+    receipt::{BashHookCapture, parse_bash_hook_capture},
+};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, Ordering},
+};
+
+fn id(byte: u8) -> WorkbenchId {
+    Incarnation::from_bytes([byte; 16]).try_into().unwrap()
+}
+
+fn binding(root: PathBuf) -> TurnBinding {
+    TurnBinding {
+        service_instance: Incarnation::from_bytes([1; 16]),
+        owner: Incarnation::from_bytes([2; 16]),
+        conversation: id(3),
+        click: id(4),
+        process_owner: Incarnation::from_bytes([5; 16]),
+        scope: Sha256Digest::from_bytes([6; 32]),
+        index: IndexId::from_identity(Incarnation::from_bytes([7; 16])),
+        roots: [SourceRootId::from_identity(Incarnation::from_bytes(
+            [8; 16],
+        ))]
+        .into(),
+        cwd: root,
+        client: Client::ClaudeCode,
+        expected_vendor_session: Some("fixture-vendor".into()),
+    }
+}
+
+fn hook(cwd: &std::path::Path) -> HookEvent {
+    let capture = parse_bash_hook_capture(BashHookCapture {
+        argv: &["cargo", "test", "--lib"],
+        session_id: "fixture-vendor",
+        tool_use_id: "fixture-tool",
+        termination: Termination::Exit { code: 0 },
+        capture: CaptureState::Unknown,
+        merged_output: "running 1 test\ntest fixture ... ok\n\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out\n",
+    });
+    assert!(matches!(
+        capture,
+        airk_core::agent_assist::receipt::CommandResult::Observed(_)
+    ));
+    HookEvent {
+        schema: HOOK_SCHEMA.into(),
+        client: HookClient::ClaudeCode,
+        session: "fixture-vendor".into(),
+        agent: None,
+        cwd: cwd.to_string_lossy().into(),
+        event: HookEventKind::PostToolUse {
+            tool: ToolKind::Other,
+            paths: Vec::new(),
+        },
+        observations: Vec::new(),
+        tool_evidence: None,
+        failure_link: None,
+        command_result: Some(capture.into()),
+        profile: None,
+    }
+}
+
+#[test]
+fn workbench_binding_legacy_fences_require_exact_image_and_receipt_support() {
+    let event = hook(&std::env::temp_dir());
+    let actual = "01".repeat(32);
+    let image = Sha256Digest::from_bytes([1; 32]);
+    assert!(
+        qualify_legacy_receipt(&event, ReceiptFence::Ordinary, true, true)
+            .unwrap()
+            .is_none()
+    );
+    assert!(
+        qualify_legacy_receipt(&event, ReceiptFence::Instance, true, true)
+            .unwrap()
+            .is_some()
+    );
+    assert!(
+        qualify_legacy_receipt(&event, ReceiptFence::Instance, true, false)
+            .unwrap()
+            .is_none()
+    );
+    let image_fence = || ReceiptFence::InstalledImage {
+        expected: image,
+        actual: &actual,
+    };
+    assert!(
+        qualify_legacy_receipt(&event, image_fence(), true, true)
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(
+        qualify_legacy_receipt(&event, image_fence(), false, true).err(),
+        Some("agent_hook_receipt_unsupported")
+    );
+    assert_eq!(
+        qualify_legacy_receipt(
+            &event,
+            ReceiptFence::InstalledImage {
+                expected: Sha256Digest::from_bytes([2; 32]),
+                actual: &actual
+            },
+            true,
+            true,
+        )
+        .err(),
+        Some("agent_hook_service_image_changed")
+    );
+}
+
+#[test]
+fn workbench_binding_scopes_receipts_and_stable_execution_identity() -> Result<()> {
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("control");
+    airk_ipc::endpoint::prepare_root(&control)?;
+    let repo = super::super::bind(&control)?;
+    let selected = binding(temp.path().canonicalize()?);
+    let registry = Registry::new(selected.service_instance, &control)?;
+    let live = Arc::new(AtomicBool::new(true));
+    let lease = live.clone();
+    let turn = registry.register(selected.clone(), move || lease.load(Ordering::Acquire))?;
+    let repeated = registry.register(selected.clone(), || true)?;
+    assert_eq!(turn.session(), repeated.session());
+    let mut conflicting = selected.clone();
+    conflicting.scope = Sha256Digest::from_bytes([9; 32]);
+    assert!(registry.register(conflicting, || true).is_err());
+    assert!(registry.bind_vendor(turn, "unapproved").is_err());
+
+    let event = hook(&selected.cwd);
+    let peer = HookParticipant {
+        child: None,
+        client: HookClient::ClaudeCode,
+        vendor_session: "fixture-vendor".into(),
+        vendor_child: None,
+    };
+    let receipt = qualify_legacy_receipt(&event, ReceiptFence::Instance, true, true)
+        .expect("valid receipt route")
+        .expect("qualified receipt");
+    assert!(
+        registry
+            .append_hook_receipt(turn, &peer, &receipt, 10, None)?
+            .is_none()
+    );
+    assert!(!control.join("workbench-records").exists());
+    registry.bind_vendor(turn, &peer.vendor_session)?;
+    assert!(
+        registry
+            .append_hook_receipt(
+                turn,
+                &HookParticipant {
+                    child: Some(id(9)),
+                    ..peer.clone()
+                },
+                &receipt,
+                10,
+                None
+            )?
+            .is_none()
+    );
+
+    let registered = registry
+        .append_hook_receipt(turn, &peer, &receipt, 10, None)?
+        .context("registered receipt absent")?;
+    let WriteResult::Accepted(first) = registered else {
+        bail!("recording unavailable")
+    };
+    let retried = registry.append_hook_receipt(turn, &peer, &receipt, 20, None)?;
+    assert!(matches!(retried, Some(WriteResult::Accepted(ref row)) if row == &first));
+    let scope = RecordScope::new(selected.index, selected.roots.iter().copied());
+    let super::super::Lookup::Found(row) = repo.read_event(&scope, first.id)? else {
+        bail!("receipt missing from native reopen")
+    };
+    assert_eq!(row.session_id, turn.session());
+    assert_eq!(row.turn_id, Some(selected.click));
+    assert!(matches!(row.event, Observation::TestReceipt { .. }));
+
+    let each = |byte, event| HostObservation {
+        id: id(byte),
+        at_ms: 30,
+        publication: None,
+        gaps: Vec::new(),
+        event,
+        origin: Origin::Host,
+        execution: Some(Sha256Digest::from_bytes([10; 32])),
+    };
+    let saved_execution = |receipt| -> Result<WorkbenchId> {
+        let WriteResult::Accepted(saved): WriteResult<TrailReceipt> = receipt else {
+            bail!("host observation refused")
+        };
+        let super::super::Lookup::Found(mut stored) = repo.read_event(&scope, saved.id)? else {
+            bail!("host observation missing")
+        };
+        Ok(*execution_slot(&mut stored.event).context("stored execution missing")?)
+    };
+    let launch = registry.append_host(
+        turn,
+        each(
+            11,
+            Observation::CommandLaunch {
+                execution_id: id(12),
+                command_text: None,
+            },
+        ),
+    )?;
+    let exit = registry.append_host(
+        turn,
+        each(
+            13,
+            Observation::CommandExit {
+                execution_id: id(14),
+                termination: Termination::Exit { code: 0 },
+            },
+        ),
+    )?;
+    assert_eq!(saved_execution(launch)?, saved_execution(exit)?);
+    assert!(
+        Registry::new(Incarnation::from_bytes([15; 16]), &control)?
+            .register(selected, || true)
+            .is_err()
+    );
+    live.store(false, Ordering::Release);
+    assert!(
+        registry
+            .append_hook_receipt(turn, &peer, &receipt, 20, None)
+            .is_err()
+    );
+    Ok(())
+}

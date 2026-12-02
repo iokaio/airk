@@ -99,6 +99,12 @@ retention. Its capture is outline for Activity and Conversations. Each of
 those two classes can select full_text independently. The native repository
 expects the service caller to supply an admitted index and roots, and to
 allow recording for that scope.
+In the resident service the native admission adapter supplies a single
+AgentSettings snapshot for capture and retention. Apply it within the
+transaction to each written class. The database row supplies the class
+enable flag. Read snapshots use the same effective Activity capture.
+[Settings owner](../../../../airk-core/src/agent_assist/CONTRACT.md#workbench-v2-settings)
+
 Policy reads, setting changes, write admission, deduplication and sequence
 allocation are serialized with the affected write. Disabled class admission
 returns recording off before evaluating or serializing submitted content.

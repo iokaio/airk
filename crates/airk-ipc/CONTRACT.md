@@ -359,3 +359,13 @@ A boolean applies it. The workbench_record_disclosure response includes
 full_text and the local-program warning. Console, Admin dispatch,
 generic ToolsCall and editor Invoke cannot reach this operation.
 [Service policy contract](../airk-service/src/workbench_records/READ_POLICY_CONTRACT.md)
+
+### Workbench settings mutation
+
+AgentSettingsApplyOwner is accepted on the direct authenticated I1
+owner listener. It uses the existing SettingsApply body and returns the
+AgentSettings document or a typed refusal. The CLI and VS Code submit
+the revision they just read. The Admin broker and generic console or
+session relays cannot invoke this method. The general AgentSettingsApply
+method refuses explicit changes to the Workbench catalog keys.
+[Settings owner](../airk-core/src/agent_assist/CONTRACT.md#workbench-v2-settings)
