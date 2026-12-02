@@ -19,8 +19,10 @@ The paid contrast uses case a17 from the frozen actor roster. Both private servi
 
 Start the matched Windows candidate in two processes. The host and coordinator
 both resolve the private artifact root relative to their compile-time source
-checkout. Build both from the same checkout as the campaign artifacts. Under
-the verified human shell, check both fresh empty directories and their parents,
+checkout. Build both from historical revision
+`a50294cb95c487c1c1b35fb9dacee4c6fcba95cb` when reproducing the campaign. That revision contains the
+private actor host and the matching Heron fixture. Under the verified human
+shell, check both fresh empty directories and their parents,
 the staged executables, log destinations and child temporary directories before
 launch. Keep logs outside the two empty directories.
 

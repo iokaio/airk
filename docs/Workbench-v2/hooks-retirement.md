@@ -74,6 +74,38 @@ cargo clippy -p airk-core -p airkctl --all-targets --no-default-features --locke
 cargo nextest run --profile ci -p airk-core -p airkctl --lib --test agent_entries --no-default-features --locked --offline --timings -E 'test(codex_repair_removes_legacy_context_limits_without_changing_commands) | test(a_moved_airkctl_is_repaired_and_disconnect_leaves_other_hooks) | test(hook_entries_are_installed_reported_and_removed_in_a_temporary_profile) | test(registered_hook_commands_) | test(workbench_settings_)'
 ```
 
+## Step B review follow-up
+
+The canonical tool gate and Help snapshot are reviewed separately from
+source retirement. The session map, covering tests and related locations
+each require their own default-off setting. The replacement tests exercised
+each setting through CLI and I2, the public related-code aliases through
+MCP, and all three settings together with silent legacy callbacks.
+
+The Focus and Context retirement owner, `wb-scoring`, owns these rows:
+
+- `crates/airk-kernel/src/arbiter/focus.rs` owns the resident-only Focus
+  entry and its placement branch.
+- `crates/airk-kernel/src/agent_assist/related.rs` owns related ranking
+  policy and the shared model-rank caller used by Find.
+- `crates/airk-service/src/service_runtime/arbiter.rs` owns the service
+  resident ranking identity check.
+
+The remaining source removals await an all-targets, all-features native
+compile and Clippy pass. The Windows worktree has no verified static ONNX
+Runtime receipt or staged FP16 MiniLM profile. The unqualified bundle
+covers the hook map, covering, related, prefetch and rendering producers
+in `agent_hooks.rs` and `agent_hooks/covering/`, the MCP covering permit
+and its ingress handling, and the Kernel hook ranking caller. The
+covering graph still calls the resident Focus entry and service identity
+check. Sequence its removal with `wb-scoring`, preserving those callers
+until their owners can validate the closure. The reviewed historical
+actor host and coordinator come from the pinned campaign revision.
+[Heron reproduction](../../scripts/arbiter-answer-eval/heron_ranking.md#local-4b-study)
+
+The frozen cases, prompt, receipts and trace rows that depend on live bound
+hook appends remain with `wb-host` and the trail owner.
+
 ## Registration and recording
 
 All entries are user-level. Keep the existing absolute `airkctl` command, platform quoting, event selectors, timeout settings and ceilings. Claude Code uses `command` and `timeout`. Codex uses `command`, `commandWindows` and `timeout`. Copilot CLI and VS Code share the user-level `bash`, `powershell` and `timeoutSec` entries. The Copilot command carries the registered event name as a positional argument. Codex repair removes `additionalContextLimit` from AIRK's own start entries and leaves unrelated configuration intact. Verify the command strings and Codex's trust state after repair. [Registration owner](../../crates/airkctl/src/agents/config/hooks.rs) · [Install, status, repair and removal](../../crates/airkctl/src/agents/manage.rs)
