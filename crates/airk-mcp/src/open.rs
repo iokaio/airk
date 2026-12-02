@@ -71,12 +71,17 @@ pub fn local_catalog() -> Vec<Tool> {
         .map(|mut tool| {
             let read = native_read(&tool.name, &native);
             let list = tool.name == LIST_SCOPES;
-            let schema = Arc::make_mut(&mut tool.input_schema);
-            if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut)
-                && (read || list)
-            {
-                properties.insert("workspace".into(), workspace_schema(list));
-            }
+            crate::tool_catalog::argument_objects(
+                Arc::make_mut(&mut tool.input_schema),
+                |schema| {
+                    if let Some(properties) =
+                        schema.get_mut("properties").and_then(Value::as_object_mut)
+                        && (read || list)
+                    {
+                        properties.insert("workspace".into(), workspace_schema(list));
+                    }
+                },
+            );
             tool
         })
         .collect()
@@ -135,24 +140,29 @@ fn open_catalog() -> Vec<Tool> {
         .filter(|tool| tool.name != "projects")
         .map(|mut tool| {
             let read = native_read(&tool.name, &native);
-            let schema = Arc::make_mut(&mut tool.input_schema);
-            if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
-                properties.remove("project");
-                // U107: an open read may span several indexes in any choice.
-                if read
-                    && !crate::workbench_reads::is_read(&tool.name)
-                    && properties.contains_key("limit")
-                {
-                    properties.insert(
-                        "limit_per_index".into(),
-                        crate::combined::limit_per_index_schema(),
-                    );
-                }
-                if read {
-                    properties.insert("index_ids".into(), required_selector("Indexes"));
-                    properties.insert("index_set_ids".into(), required_selector("Index sets"));
-                }
-            }
+            let workbench = crate::workbench_reads::is_read(&tool.name);
+            crate::tool_catalog::argument_objects(
+                Arc::make_mut(&mut tool.input_schema),
+                |schema| {
+                    if let Some(properties) =
+                        schema.get_mut("properties").and_then(Value::as_object_mut)
+                    {
+                        properties.remove("project");
+                        // U107: an open read may span several indexes in any choice.
+                        if read && !workbench && properties.contains_key("limit") {
+                            properties.insert(
+                                "limit_per_index".into(),
+                                crate::combined::limit_per_index_schema(),
+                            );
+                        }
+                        if read {
+                            properties.insert("index_ids".into(), required_selector("Indexes"));
+                            properties
+                                .insert("index_set_ids".into(), required_selector("Index sets"));
+                        }
+                    }
+                },
+            );
             tool
         })
         .collect();
@@ -254,6 +264,26 @@ mod tests {
             .unwrap();
         assert!(properties(&list).contains(&"cursor".into()));
         assert!(!properties(&list).contains(&"index_ids".into()));
+    }
+
+    #[test]
+    fn workbench_read_work_union_keeps_transport_scope_on_each_branch() {
+        let local = local_catalog()
+            .into_iter()
+            .find(|tool| tool.name == "read_work")
+            .unwrap();
+        let agent = agent_catalog()
+            .into_iter()
+            .find(|tool| tool.name == "read_work")
+            .unwrap();
+        assert!(takes_workspace("read_work"));
+        assert!(takes_workspace("airk_read_work"));
+        for branch in ["WorkList", "ReadWork"] {
+            for field in ["index_ids", "index_set_ids", "workspace"] {
+                assert!(local.input_schema["$defs"][branch]["properties"][field].is_object());
+                assert!(agent.input_schema["$defs"][branch]["properties"][field].is_null());
+            }
+        }
     }
 
     fn catalog_names_with_workspace() -> Vec<String> {

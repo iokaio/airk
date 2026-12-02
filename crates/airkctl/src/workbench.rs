@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Temporary Workbench owner process and private provider transports.
-use airk_core::workbench_records::{WorkbenchId, reads::WorkReadClass};
+use airk_core::{
+    index_catalog::QueryProjectId,
+    workbench_records::{RetentionMode, WorkbenchId, reads::WorkReadClass},
+};
 use clap::Subcommand;
 use std::io::Write;
 
@@ -200,6 +203,8 @@ pub(crate) enum RecordReadClass {
     Brief,
     ReviewNote,
     SelectedEvidence,
+    ChangeReport,
+    Activity,
 }
 
 impl From<RecordReadClass> for WorkReadClass {
@@ -209,12 +214,60 @@ impl From<RecordReadClass> for WorkReadClass {
             RecordReadClass::Brief => Self::Brief,
             RecordReadClass::ReviewNote => Self::ReviewNote,
             RecordReadClass::SelectedEvidence => Self::SelectedEvidence,
+            RecordReadClass::ChangeReport => Self::ChangeReport,
+            RecordReadClass::Activity => Self::Activity,
+        }
+    }
+}
+
+#[derive(clap::Args)]
+pub(crate) struct RecordListInput {
+    /// Catalog Project to list within the admitted index.
+    #[arg(long)]
+    pub project: QueryProjectId,
+    /// Restrict results to these record classes (repeatable).
+    #[arg(long = "class", value_enum)]
+    pub classes: Vec<RecordReadClass>,
+    /// Restrict results to this saved retention mode.
+    #[arg(long, value_enum)]
+    pub retention: Option<RecordListRetention>,
+    /// Native record page size.
+    #[arg(long)]
+    pub limit: Option<u16>,
+    /// Native response byte budget.
+    #[arg(long)]
+    pub max_bytes: Option<u32>,
+    /// Continue a list page with the same native selection and filters.
+    #[arg(long)]
+    pub cursor: Option<String>,
+    #[command(flatten)]
+    pub scope: ReadScope,
+}
+
+#[derive(clap::ValueEnum, Clone, Copy)]
+pub(crate) enum RecordListRetention {
+    #[value(name = "days_90")]
+    Days90,
+    #[value(name = "until_removed")]
+    UntilRemoved,
+}
+
+impl From<RecordListRetention> for RetentionMode {
+    fn from(retention: RecordListRetention) -> Self {
+        match retention {
+            RecordListRetention::Days90 => Self::Days90,
+            RecordListRetention::UntilRemoved => Self::UntilRemoved,
         }
     }
 }
 
 #[derive(Subcommand)]
 pub(crate) enum RecordCommand {
+    /// List one page of saved records for a catalog Project.
+    ///
+    /// A one-shot command needs --index, --set or --workspace resolving to one index.
+    /// An I2 session can reuse its admitted window scope.
+    List(RecordListInput),
     /// Show one saved record and its citations.
     ///
     /// A one-shot command needs --index, --set or --workspace resolving to one index.

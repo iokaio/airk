@@ -4,6 +4,7 @@
 use super::*;
 use crate::workbench_records::{ClassPolicy, RecordScope, WriteResult};
 use airk_core::workbench_records::{RecordClass, RetentionMode, TrailEvent};
+use anyhow::Context;
 use serde_json::json;
 
 const ROWS: &str =
@@ -16,6 +17,7 @@ fn admitted_scope() -> Scope {
         index: "idx_0000000000000000000000000000000a".parse().unwrap(),
         roots: ["src_0000000000000000000000000000000c".parse().unwrap()].into(),
         current: None,
+        list_project: None,
     }
 }
 
@@ -154,5 +156,115 @@ fn workbench_unindexed_trail_honors_bounds_and_refuses_cursors() -> Result<()> {
 
     let resumed = not_indexed(args(json!({"max_bytes":4096,"cursor":"obsolete"})))?;
     assert_eq!(resumed["result"], json!({"reason":"cursor_expired"}));
+    Ok(())
+}
+
+#[test]
+fn workbench_project_list_titles_filters_and_cursor_fence() -> Result<()> {
+    use airk_core::{
+        index_catalog::{CatalogRevision, PathScope, ScopeAtom},
+        workbench_records::{Authority, RecordBody, RecordDraft},
+    };
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../airk-core/tests/fixtures/workbench_reads/list-v1.json"
+    ))?;
+    let mut request: WorkList = serde_json::from_value(fixture["request"].clone())?;
+    let temp = tempfile::tempdir()?;
+    let control = temp.path().join("control");
+    airk_ipc::endpoint::prepare_root(&control)?;
+    let owner = Owner::new()?;
+    let repo = bind(&control)?;
+    let mut scope = admitted_scope();
+    scope.list_project = Some(WorkListProject {
+        project_id: request.project_id,
+        catalog_revision: CatalogRevision::INITIAL,
+        atoms: scope
+            .roots
+            .iter()
+            .map(|root| ScopeAtom {
+                source_root_id: *root,
+                kind: PathScope::Subtree,
+                path: String::new(),
+            })
+            .collect(),
+        whole_index: true,
+    });
+    let record_scope = RecordScope::new(scope.index, scope.roots.iter().copied());
+    let draft = |suffix: u8| -> Result<RecordDraft> {
+        Ok(RecordDraft {
+            id: format!("000000000000000000000000000000{suffix:02x}").parse()?,
+            index_id: scope.index,
+            body: RecordBody::Decision {
+                text: format!("Private decision {suffix}"),
+                decided_by: "Release owner".into(),
+                authority: Authority::Unverified,
+                scope: "Fixture scope".into(),
+                corrects: None,
+                references: Vec::new(),
+            },
+        })
+    };
+    let WriteResult::Accepted(short) = repo.save_record(&record_scope, draft(0x15)?)? else {
+        anyhow::bail!("expected short-lived record");
+    };
+    repo.set_policy(
+        RecordClass::Decision,
+        ClassPolicy {
+            retention: RetentionMode::UntilRemoved,
+            ..ClassPolicy::default_for(RecordClass::Decision)
+        },
+    )?;
+    let WriteResult::Accepted(keep) = repo.save_record(&record_scope, draft(0x14)?)? else {
+        anyhow::bail!("expected retained record");
+    };
+    let first_clock = u64::max(short.saved_at_ms, keep.saved_at_ms) + 1;
+    let query = |scope: &Scope, request: &WorkList, access, now| {
+        repo.read_snapshot(|mut snapshot| {
+            snapshot.now_ms = now;
+            serde_json::to_value(list::query(
+                &owner.cursors,
+                &snapshot,
+                scope,
+                access,
+                request,
+                &|| Ok(()),
+            )?)
+            .map_err(Into::into)
+        })
+    };
+    let browser = WorkAccess::BrowserTitles;
+    let preview = query(&scope, &request, browser, first_clock)?;
+    assert_eq!(preview, fixture["browser_page"]);
+    assert!(!preview.to_string().contains("Private decision"));
+    let private = query(&scope, &request, WorkAccess::OwnerPrivate, first_clock)?;
+    assert_eq!(
+        private["result"]["records"][0]["record"]["full_text"]["body"]["text"],
+        "Private decision 20"
+    );
+
+    request.retention = None;
+    request.limit = Some(1);
+    let page = query(&scope, &request, browser, first_clock)?;
+    request.cursor = page["result"]["next_cursor"].as_str().map(str::to_owned);
+    assert!(request.cursor.is_some());
+    let later = short.retention.expires_at_ms.context("short lifetime")?;
+    let next = query(&scope, &request, browser, later)?;
+    assert_eq!(next["result"]["records"], json!([]));
+    assert_eq!(next["result"]["next_cursor"], Value::Null);
+    let expired = query(&scope, &request, WorkAccess::OwnerPrivate, later)?;
+    assert_eq!(expired["result"], json!({"reason":"cursor_expired"}));
+    let mut partial = scope;
+    let project = partial.list_project.as_mut().unwrap();
+    project.whole_index = false;
+    project.atoms[0].path = "api".into();
+    assert_eq!(
+        query(&partial, &request, browser, later)?["result"],
+        json!({"reason":"cursor_expired"})
+    );
+    request.cursor = None;
+    assert_eq!(
+        query(&partial, &request, browser, later)?["result"]["records"],
+        json!([])
+    );
     Ok(())
 }

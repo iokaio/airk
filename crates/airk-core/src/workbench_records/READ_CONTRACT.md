@@ -131,10 +131,10 @@ for the slice. Never rebind a captured source to the latest publication.
 ## read_work
 
 The request has ref {class,id} for an accepted decision, brief,
-review_note or selected_evidence row. A retained citation resolves
+review_note, selected_evidence, change_report or activity row. A retained citation resolves
 through its selected_evidence record reference. view is detail by
 default or trace. limit, max_bytes and cursor have the same bounds as
-trail_query. Change reports are deferred to Phase 4. Cursor is valid
+trail_query. Cursor is valid
 only for trace. WorkCursorBinding binds the service instance, admitted
 scope identity, index and exact root set, disclosure including loopback
 policy revision, immutable root record reference, normalized view and
@@ -148,10 +148,10 @@ containing a page or the same typed refusal as trail_query. Page fields
 are status (found, expired or not_found), view, ref, disclosure
 (titles_only or full_text), nullable record, references and nullable
 next_cursor. A found record carries a title, nullable decision_owner,
-citations, nullable locator and nullable full_text. The four 1D classes
+citations, nullable locator and nullable full_text. The listed classes
 have no saved title field. Generate labels from class and, for briefs,
 the stored brief version. The labels are Decision, Brief v{version},
-Review note and Selected evidence. Never derive a title from free text. Use the
+Review note, Selected evidence, Change report and Activity. Never derive a title from free text. Use the
 stored decided_by as nullable decision_owner for decisions, preserving
 its unverified authority. Citations carry their saved reference and
 relation (reference or correction). List a correction first when present.
@@ -194,6 +194,67 @@ trace. Inaccessible targets report missing without their locator. An
 eligible source that cannot be resolved stays unresolved. A byte
 refusal never yields a partial body. The common response ceiling can
 produce byte_limit for a large saved row even at the maximum.
+
+## Project record list
+
+The canonical `read_work` operation accepts a second request shape with
+`view: "list"`, required `project_id`, and optional `classes`,
+`retention`, `limit`, `max_bytes` and `cursor`. It has no `ref`
+field. `classes` is a nonempty set of decision, brief, review_note,
+selected_evidence, change_report or activity. Omit it to admit all six.
+`retention` is `days_90` or `until_removed`. Omit it to admit both.
+Use the existing read_work limits. An unsupported class, duplicate
+class, unknown argument or detail/list selector combination is invalid.
+An Activity record is a saved summary. Trail events continue through
+trail_query.
+
+The caller selects exactly one admitted index and a current Project
+that has a membership in that index. A narrower caller selection must
+already admit that Project. Match row locators against the intersection
+of the Project's current membership atoms and the caller's admitted
+source scope. Require a recorded locator for a partially covered
+index. Unlocated rows are eligible only when the Project covers all of
+the index's enabled roots. A reference with a qualified locator keeps
+that locator. In a partial scope, omit metadata for a reference that
+has no qualified locator and whose record is outside that Project or
+unavailable. Never infer Project membership from prose, a path in an
+unresolved link, or an archive ID.
+
+A page has schema `airk.workbench.read-work-list/1` and a `result`
+containing either a page or the same typed refusal as other Workbench
+reads. Page fields are `project_id`, `index_id`, `disclosure`,
+`records` and nullable `next_cursor`. An item has `ref`, `status:
+"found"`, nullable `owner` and `record` with titles, decision owner,
+citations, locators and optional full text as in an admitted detail
+response. The owner is the recorded decision-maker or review-note author
+when available. Never infer an owner from prose. Change
+report and Activity titles are fixed class labels. Conversation payloads
+and expired rows are absent in every mode. A class switch applies to
+new writes. It does not hide still-retained records. List results never
+follow linked bodies.
+
+The cookieless browser list is always `titles_only` with null
+`full_text`, regardless of the MCP setting. A browser detail action
+must explicitly name one record and the browser's direct full-text
+adapter requires whole-index coverage. CLI and VS Code receive `full_text`
+through the verified owner channel. MCP uses the current decision 8
+policy, with titles only by default. The list adds no advertised tool.
+Use the same native result for every transport with matching input,
+scope, disclosure and snapshot.
+
+Return rows in ascending stable record ID order. On the first page
+sample a Store snapshot, the highest stored ID and a strict save-time
+cutoff at the sampled clock. Skip rows saved at or after that cutoff.
+A fresh list can see them. Recheck expiry and scope on every page.
+Use bounded keyset reads and advance the examined ID through filtered
+rows. An empty page can carry a continuation when the scan budget
+ends. Bind cursor authentication to service instance, catalog revision
+and admission identity, exact index and Project atoms, disclosure
+including the MCP policy revision, normalized filters and limits, cutoff,
+upper ID and last examined ID. A mismatch refuses with `cursor_expired`.
+As with other reads, return `byte_limit` with the required size when
+one eligible item cannot fit on an empty page. Preserve complete items
+and never skip an eligible item at a byte boundary.
 
 ## Native verification
 

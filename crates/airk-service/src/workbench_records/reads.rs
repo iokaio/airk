@@ -2,6 +2,7 @@
 //! Canonical service-owned Workbench reads for admitted native selections.
 
 mod cursor;
+mod list;
 mod trail;
 mod work;
 
@@ -61,6 +62,7 @@ pub(crate) struct Scope {
     pub index: IndexId,
     pub roots: BTreeSet<SourceRootId>,
     pub current: Option<LiveSession>,
+    pub list_project: Option<WorkListProject>,
 }
 
 pub(crate) struct LiveSession {
@@ -144,34 +146,62 @@ impl Owner {
                 })?)?
             }
             READ_WORK_TOOL => {
-                let request: ReadWork = serde_json::from_value(Value::Object(args))?;
+                let request: ReadWorkRequest = serde_json::from_value(Value::Object(args))?;
                 // Release and setting mutation are serialized in the service.
-                let mut policy;
-                let access = match caller {
+                let (access, mut policy) = match caller {
                     Caller::Loopback => {
-                        policy = self
+                        let mut policy = self
                             .disclosure
                             .lock()
                             .map_err(|_| anyhow!("Workbench policy unavailable"))?;
-                        policy.observe(
+                        let access = policy.observe(
                             airk_core::agent_assist::settings::store()
                                 .is_some_and(|settings| settings.loopback_full_text()),
-                        )?
+                        )?;
+                        (access, Some(policy))
                     }
-                    Caller::Browser => WorkAccess::BrowserTitles,
+                    Caller::Browser => (WorkAccess::BrowserTitles, None),
                     Caller::BrowserDetail(reference)
-                        if request.reference == reference
-                            && request.view == Some(WorkView::Detail)
-                            && request.cursor.is_none() =>
+                        if matches!(&request, ReadWorkRequest::Record(request)
+                            if request.reference == reference
+                                && request.view == Some(WorkView::Detail)
+                                && request.cursor.is_none()) =>
                     {
-                        WorkAccess::BrowserDetail { reference }
+                        (WorkAccess::BrowserDetail { reference }, None)
                     }
                     Caller::BrowserDetail(_) => bail!("Browser detail scope changed"),
-                    Caller::Owner => WorkAccess::OwnerPrivate,
+                    Caller::Owner => (WorkAccess::OwnerPrivate, None),
                 };
-                let result = serde_json::to_value(repo.read_snapshot(|snapshot| {
-                    work::query(&self.cursors, &snapshot, scope, access, &request, &live)
-                })?)?;
+                let project = |access| {
+                    repo.read_snapshot(|snapshot| match &request {
+                        ReadWorkRequest::List(request) => Ok(serde_json::to_value(list::query(
+                            &self.cursors,
+                            &snapshot,
+                            scope,
+                            access,
+                            request,
+                            &live,
+                        )?)?),
+                        ReadWorkRequest::Record(request) => Ok(serde_json::to_value(work::query(
+                            &self.cursors,
+                            &snapshot,
+                            scope,
+                            access,
+                            request,
+                            &live,
+                        )?)?),
+                    })
+                };
+                let mut result = project(access)?;
+                if let Some(policy) = policy.as_mut() {
+                    let current = policy.observe(
+                        airk_core::agent_assist::settings::store()
+                            .is_some_and(|settings| settings.loopback_full_text()),
+                    )?;
+                    if current != access {
+                        result = project(current)?;
+                    }
+                }
                 live()?;
                 return Ok(result);
             }

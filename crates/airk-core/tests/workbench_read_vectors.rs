@@ -756,3 +756,33 @@ fn workbench_read_i2_notice_uses_the_admitted_native_page() {
         json!({"status":"trail_read","events":[],"next_cursor":null,"gap":true})
     );
 }
+
+#[test]
+fn workbench_record_list_semantic_vectors() {
+    use airk_core::workbench_records::reads::{ReadWorkRequest, ReadWorkResponse};
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/workbench_reads/list-v1.json")).unwrap();
+    let request: ReadWorkRequest = serde_json::from_value(fixture["request"].clone()).unwrap();
+    let ReadWorkRequest::List(request) = request else {
+        panic!("expected list request")
+    };
+    assert_eq!(
+        request.validate().unwrap(),
+        ReadBounds {
+            limit: 2,
+            max_bytes: 4096
+        }
+    );
+    let page: ReadWorkResponse = serde_json::from_value(fixture["browser_page"].clone()).unwrap();
+    assert_eq!(serde_json::to_value(page).unwrap(), fixture["browser_page"]);
+    for case in cases(&fixture["invalid"]) {
+        if let Ok(ReadWorkRequest::List(parsed)) = serde_json::from_value(case.clone()) {
+            assert!(parsed.validate().is_err(), "{case}");
+        } else {
+            assert!(
+                serde_json::from_value::<ReadWorkRequest>(case.clone()).is_err(),
+                "{case}"
+            );
+        }
+    }
+}

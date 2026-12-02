@@ -3,11 +3,12 @@
 
 use super::super::{Context, written};
 use airk_core::workbench_records::{
-    Authority, Disposition, ExcerptState, RecordClass, RecordReference, RetentionMode,
-    SourceLocator,
+    ActivityState, Authority, Disposition, ExcerptState, RecordClass, RecordReference,
+    ReportStatement, RetentionMode, SourceLocator, StatementBasis,
     reads::{
-        CitationRelation, ReadRefusal, ReadWorkOutcome, SavedWorkBody, SavedWorkText,
-        WorkDisclosureLevel, WorkPage, WorkStatus, WorkTraceStatus, WorkView,
+        CitationRelation, ListedStatus, ReadRefusal, ReadWorkOutcome, ReadWorkResponse,
+        SavedWorkBody, SavedWorkRecord, SavedWorkText, WorkDisclosureLevel, WorkListOutcome,
+        WorkListPage, WorkPage, WorkStatus, WorkTraceStatus, WorkView,
     },
 };
 use std::{
@@ -15,25 +16,61 @@ use std::{
     io::{self, Write},
 };
 
-pub(super) fn render(cx: &mut Context, outcome: &ReadWorkOutcome) -> u8 {
+pub(super) fn render(cx: &mut Context, result: &ReadWorkResponse) -> u8 {
     let out = &mut cx.io.stdout;
-    let result = match outcome {
-        ReadWorkOutcome::Page(page) => render_page(out, page),
-        ReadWorkOutcome::Refused(ReadRefusal::ByteLimit {
-            required_bytes: Some(bytes),
-        }) => {
-            writeln!(out, "Saved work requires {bytes} bytes to render.")
-        }
-        ReadWorkOutcome::Refused(ReadRefusal::ByteLimit {
-            required_bytes: None,
-        }) => {
-            writeln!(out, "Saved work exceeds the read byte budget.")
-        }
-        ReadWorkOutcome::Refused(ReadRefusal::CursorExpired) => {
-            writeln!(out, "Saved work continuation has expired.")
-        }
+    let result = match result {
+        ReadWorkResponse::Record(result) => match &result.result {
+            ReadWorkOutcome::Page(page) => render_page(out, page),
+            ReadWorkOutcome::Refused(refusal) => render_refusal(out, refusal),
+        },
+        ReadWorkResponse::List(result) => match &result.result {
+            WorkListOutcome::Page(page) => render_list(out, page),
+            WorkListOutcome::Refused(refusal) => render_refusal(out, refusal),
+        },
     };
     written(cx, result)
+}
+
+fn render_refusal(out: &mut dyn Write, refusal: &ReadRefusal) -> io::Result<()> {
+    match refusal {
+        ReadRefusal::ByteLimit {
+            required_bytes: Some(bytes),
+        } => writeln!(out, "Saved work requires {bytes} bytes to render."),
+        ReadRefusal::ByteLimit {
+            required_bytes: None,
+        } => writeln!(out, "Saved work exceeds the read byte budget."),
+        ReadRefusal::CursorExpired => writeln!(out, "Saved work continuation has expired."),
+    }
+}
+
+fn disclosure_label(disclosure: WorkDisclosureLevel) -> &'static str {
+    match disclosure {
+        WorkDisclosureLevel::TitlesOnly => "Titles and metadata",
+        WorkDisclosureLevel::FullText => "Full text",
+    }
+}
+
+fn render_list(out: &mut dyn Write, page: &WorkListPage) -> io::Result<()> {
+    writeln!(out, "Saved records for Project {}", page.project_id)?;
+    writeln!(out, "Index: {}", page.index_id)?;
+    writeln!(out, "Disclosure: {}", disclosure_label(page.disclosure))?;
+    if page.records.is_empty() {
+        writeln!(out, "No saved records on this page.")?;
+    }
+    for item in &page.records {
+        let class = RecordClass::from(item.reference.class);
+        let status = match item.status {
+            ListedStatus::Found => "Found",
+        };
+        writeln!(out, "\n{}", safe(&item.record.title, false))?;
+        writeln!(out, "Record: {} {}", class.code(), item.reference.id)?;
+        writeln!(out, "Status: {status}")?;
+        if let Some(owner) = &item.owner {
+            writeln!(out, "Owner: {}", safe(owner, false))?;
+        }
+        render_saved_record(out, &item.record)?;
+    }
+    render_continuation(out, page.next_cursor.as_deref())
 }
 
 fn render_page(out: &mut dyn Write, page: &WorkPage) -> io::Result<()> {
@@ -42,10 +79,7 @@ fn render_page(out: &mut dyn Write, page: &WorkPage) -> io::Result<()> {
         WorkStatus::Expired => "Expired",
         WorkStatus::NotFound => "Not found",
     };
-    let disclosure = match page.disclosure {
-        WorkDisclosureLevel::TitlesOnly => "Titles and metadata",
-        WorkDisclosureLevel::FullText => "Full text",
-    };
+    let disclosure = disclosure_label(page.disclosure);
     let class = RecordClass::from(page.reference.class);
     let title = page
         .record
@@ -64,19 +98,7 @@ fn render_page(out: &mut dyn Write, page: &WorkPage) -> io::Result<()> {
         if let Some(owner) = &record.decision_owner {
             writeln!(out, "Decision owner: {}", safe(owner, false))?;
         }
-        if let Some(locator) = &record.locator {
-            render_locator(out, locator)?;
-        }
-        if let Some(text) = &record.full_text {
-            render_saved_text(out, text)?;
-        }
-        for citation in &record.citations {
-            let label = match citation.relation {
-                CitationRelation::Reference => "Citation",
-                CitationRelation::Correction => "Corrects",
-            };
-            render_reference(out, label, &citation.reference)?;
-        }
+        render_saved_record(out, record)?;
     }
     for item in &page.references {
         let label = match item.status {
@@ -92,8 +114,29 @@ fn render_page(out: &mut dyn Write, page: &WorkPage) -> io::Result<()> {
             render_locator(out, locator)?;
         }
     }
-    if let Some(cursor) = &page.next_cursor {
+    render_continuation(out, page.next_cursor.as_deref())
+}
+
+fn render_continuation(out: &mut dyn Write, cursor: Option<&str>) -> io::Result<()> {
+    if let Some(cursor) = cursor {
         writeln!(out, "Continue with --cursor {}", safe(cursor, false))?;
+    }
+    Ok(())
+}
+
+fn render_saved_record(out: &mut dyn Write, record: &SavedWorkRecord) -> io::Result<()> {
+    if let Some(locator) = &record.locator {
+        render_locator(out, locator)?;
+    }
+    if let Some(text) = &record.full_text {
+        render_saved_text(out, text)?;
+    }
+    for citation in &record.citations {
+        let label = match citation.relation {
+            CitationRelation::Reference => "Citation",
+            CitationRelation::Correction => "Corrects",
+        };
+        render_reference(out, label, &citation.reference)?;
     }
     Ok(())
 }
@@ -166,6 +209,69 @@ fn render_saved_text(out: &mut dyn Write, text: &SavedWorkText) -> io::Result<()
             for witness in witnesses {
                 writeln!(out, "Witness event: {}", witness.event_id)?;
             }
+        }
+        SavedWorkBody::ChangeReport {
+            requested,
+            decided_by,
+            rationale,
+            changes,
+            evidence,
+            remaining,
+        } => {
+            for (question, statements) in [
+                ("What was requested?", requested),
+                ("Who decided?", decided_by),
+                ("Why this approach?", rationale),
+                ("What was done?", changes),
+                ("What does the evidence establish?", evidence),
+                ("What remains?", remaining),
+            ] {
+                render_report_section(out, question, statements)?;
+            }
+        }
+        SavedWorkBody::Activity {
+            session_id,
+            through_sequence,
+            state,
+            witnesses,
+        } => {
+            let state = match state {
+                ActivityState::Reviewed => "Reviewed",
+                ActivityState::Reverted => "Reverted",
+                ActivityState::Observed => "Observed",
+                ActivityState::Passed => "Passed",
+                ActivityState::Unknown => "Unknown",
+            };
+            writeln!(out, "Activity state: {state}")?;
+            writeln!(out, "Session: {session_id}")?;
+            writeln!(out, "Through sequence: {through_sequence}")?;
+            for witness in witnesses {
+                writeln!(out, "Witness event: {}", witness.event_id)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+fn render_report_section(
+    out: &mut dyn Write,
+    question: &str,
+    statements: &[ReportStatement],
+) -> io::Result<()> {
+    writeln!(out, "\n{question}")?;
+    if statements.is_empty() {
+        writeln!(out, "No saved answer.")?;
+    }
+    for statement in statements {
+        let basis = match statement.basis {
+            StatementBasis::ObservedResult => "Observed result",
+            StatementBasis::StatedRationale => "Stated rationale",
+            StatementBasis::InferredRisk => "Inferred risk",
+            StatementBasis::OpenQuestion => "Open question",
+        };
+        writeln!(out, "{basis}: {}", safe(&statement.text, true))?;
+        for reference in &statement.references {
+            render_reference(out, "Record link", reference)?;
         }
     }
     Ok(())

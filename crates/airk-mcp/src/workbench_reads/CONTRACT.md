@@ -10,7 +10,7 @@ CLI and management discovery.
 | Name | Description and schema owner |
 | --- | --- |
 | trail_query | Read a bounded structural slice of the admitted Workbench trail. Includes capture, gaps, witnesses and exact source revision. Core TrailQuery owns the arguments. |
-| read_work | Reopen an admitted saved decision, brief, review note or selected evidence reference. Includes retained provenance and bounded reference trace. Core ReadWork owns the arguments. |
+| read_work | Reopen an admitted saved record or list retained records within one admitted index and Project. Core ReadWorkRequest owns both shapes. The list uses class and retention filters and authenticated continuation. |
 
 Both entries have readOnlyHint and idempotentHint true, destructiveHint
 and openWorldHint false. Discovery and Help use the actual native
@@ -30,7 +30,8 @@ running as the user can read saved records. The setting applies only to
 admitted indexes and roots. Disabling it revokes full text immediately
 and invalidates prior loopback cursors. Verified private CLI and I2
 sessions use owner disclosure. Browser discovery and detail use the
-separate Decision 21 I3 admission and disclosure boundary. All modes
+separate Decision 21 I3 admission and disclosure boundary. Browser lists
+remain titles-only independently of this setting. All modes
 enforce retention and exclude conversations. Wire advertisement
 follows reviewed callable native handlers. Compare the five names,
 alias refusals, request and result schemas, and complete results over

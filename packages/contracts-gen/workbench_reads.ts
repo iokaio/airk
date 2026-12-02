@@ -5,6 +5,8 @@ export const WORKBENCH_READS_CONTRACT = 1;
 
 export type Action = "read" | "edit" | "search";
 
+export type ActivityState = "reviewed" | "reverted" | "observed" | "passed" | "unknown";
+
 export type AssertionOutcome = "passed" | "failed";
 
 export type Authority = "unverified";
@@ -52,6 +54,8 @@ export type LineRange = {
     first: number;
     last: number;
 };
+
+export type ListedStatus = "found";
 
 export type Observation = {
     command_text: string | null;
@@ -116,6 +120,10 @@ export type ReadWork = {
 
 export type ReadWorkOutcome = WorkPage | ReadRefusal;
 
+export type ReadWorkRequest = WorkList | ReadWork;
+
+export type ReadWorkResponse = WorkListResult | ReadWorkResult;
+
 export type ReadWorkResult = {
     result: ReadWorkOutcome;
     schema: ReadWorkVersion;
@@ -136,6 +144,12 @@ export type Recording = "on" | "off" | "unknown";
 export type RelatedLead = {
     basis: LeadBasis;
     locator: SourceLocator;
+};
+
+export type ReportStatement = {
+    basis: StatementBasis;
+    references: Array<RecordReference>;
+    text: string;
 };
 
 export type Retention = {
@@ -170,6 +184,20 @@ export type SavedWorkBody = {
     excerpt: string | null;
     excerpt_state: ExcerptState;
     witnesses: Array<WitnessReference>;
+} | {
+    changes: Array<ReportStatement>;
+    class: "change_report";
+    decided_by: Array<ReportStatement>;
+    evidence: Array<ReportStatement>;
+    rationale: Array<ReportStatement>;
+    remaining: Array<ReportStatement>;
+    requested: Array<ReportStatement>;
+} | {
+    class: "activity";
+    session_id: WorkbenchId;
+    state: ActivityState;
+    through_sequence: number;
+    witnesses: Array<WitnessReference>;
 };
 
 export type SavedWorkRecord = {
@@ -200,6 +228,8 @@ export type SourceLocator = {
 };
 
 export type SourceRootId = string;
+
+export type StatementBasis = "observed_result" | "stated_rationale" | "inferred_risk" | "open_question";
 
 export type Status = "observed" | "asserted";
 
@@ -322,6 +352,42 @@ export type WorkCitation = {
 
 export type WorkDisclosureLevel = "titles_only" | "full_text";
 
+export type WorkList = {
+    classes?: Array<WorkReadClass> | null;
+    cursor?: string | null;
+    limit?: number | null;
+    max_bytes?: number | null;
+    project_id: string;
+    retention?: RetentionMode | null;
+    view: WorkListView;
+};
+
+export type WorkListItem = {
+    owner: string | null;
+    record: SavedWorkRecord;
+    ref: WorkReadRef;
+    status: ListedStatus;
+};
+
+export type WorkListOutcome = WorkListPage | ReadRefusal;
+
+export type WorkListPage = {
+    disclosure: WorkDisclosureLevel;
+    index_id: IndexId;
+    next_cursor: string | null;
+    project_id: string;
+    records: Array<WorkListItem>;
+};
+
+export type WorkListResult = {
+    result: WorkListOutcome;
+    schema: WorkListVersion;
+};
+
+export type WorkListVersion = "airk.workbench.read-work-list/1";
+
+export type WorkListView = "list";
+
 export type WorkPage = {
     disclosure: WorkDisclosureLevel;
     next_cursor: string | null;
@@ -332,7 +398,7 @@ export type WorkPage = {
     view: WorkView;
 };
 
-export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence";
+export type WorkReadClass = "decision" | "brief" | "review_note" | "selected_evidence" | "change_report" | "activity";
 
 export type WorkReadRef = {
     class: WorkReadClass;

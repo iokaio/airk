@@ -233,19 +233,20 @@ pub fn project_saved_work(
         return (WorkStatus::Expired, None);
     }
     let full = access.level() == WorkDisclosureLevel::FullText;
-    let (title, decision_owner, references, corrects, locator, body) = match &row.body {
+    (WorkStatus::Found, Some(project_record(row, full)))
+}
+
+fn project_record(row: &WorkRecord, full: bool) -> SavedWorkRecord {
+    let (title, decision_owner, locator, body) = match &row.body {
         RecordBody::Decision {
             text,
             decided_by,
             authority,
             scope,
-            corrects,
-            references,
+            ..
         } => (
             "Decision".into(),
             Some(decided_by.clone()),
-            references.as_slice(),
-            corrects.as_ref(),
             None,
             full.then(|| SavedWorkBody::Decision {
                 text: text.clone(),
@@ -258,11 +259,9 @@ pub fn project_saved_work(
             purpose,
             recipient,
             text,
-            references,
+            ..
         } => (
             format!("Brief v{version}"),
-            None,
-            references.as_slice(),
             None,
             None,
             full.then(|| SavedWorkBody::Brief {
@@ -276,11 +275,9 @@ pub fn project_saved_work(
             text,
             author,
             disposition,
-            references,
+            ..
         } => (
             "Review note".into(),
-            None,
-            references.as_slice(),
             None,
             None,
             full.then(|| SavedWorkBody::ReviewNote {
@@ -297,8 +294,6 @@ pub fn project_saved_work(
         } => (
             "Selected evidence".into(),
             None,
-            &[][..],
-            None,
             Some(source.clone()),
             full.then(|| SavedWorkBody::SelectedEvidence {
                 excerpt: excerpt.clone(),
@@ -306,16 +301,48 @@ pub fn project_saved_work(
                 witnesses: witnesses.clone(),
             }),
         ),
-        _ => return (WorkStatus::NotFound, None),
+        RecordBody::ChangeReport {
+            requested,
+            decided_by,
+            rationale,
+            changes,
+            evidence,
+            remaining,
+        } => (
+            "Change report".into(),
+            None,
+            None,
+            full.then(|| SavedWorkBody::ChangeReport {
+                requested: requested.clone(),
+                decided_by: decided_by.clone(),
+                rationale: rationale.clone(),
+                changes: changes.clone(),
+                evidence: evidence.clone(),
+                remaining: remaining.clone(),
+            }),
+        ),
+        RecordBody::Activity {
+            session_id,
+            through_sequence,
+            state,
+            witnesses,
+        } => (
+            "Activity".into(),
+            None,
+            None,
+            full.then(|| SavedWorkBody::Activity {
+                session_id: *session_id,
+                through_sequence: *through_sequence,
+                state: *state,
+                witnesses: witnesses.clone(),
+            }),
+        ),
+        RecordBody::Conversation { .. } => {
+            unreachable!("conversation is never admitted by read_work")
+        }
     };
-    let citations = corrects
+    let citations = record_citations(&row.body)
         .into_iter()
-        .map(|reference| (CitationRelation::Correction, reference))
-        .chain(
-            references
-                .iter()
-                .map(|reference| (CitationRelation::Reference, reference)),
-        )
         .map(|(relation, reference)| WorkCitation {
             relation,
             reference: reference.clone(),
@@ -326,15 +353,57 @@ pub fn project_saved_work(
         retention: row.retention,
         body,
     });
-    (
-        WorkStatus::Found,
-        Some(SavedWorkRecord {
-            title,
-            decision_owner,
-            citations,
-            locator,
-            full_text,
-        }),
+    SavedWorkRecord {
+        title,
+        decision_owner,
+        citations,
+        locator,
+        full_text,
+    }
+}
+
+fn record_citations(body: &RecordBody) -> Vec<(CitationRelation, &RecordReference)> {
+    let simple = |reference| (CitationRelation::Reference, reference);
+    match body {
+        RecordBody::Decision {
+            corrects,
+            references,
+            ..
+        } => corrects
+            .iter()
+            .map(|reference| (CitationRelation::Correction, reference))
+            .chain(references.iter().map(simple))
+            .collect(),
+        RecordBody::Brief { references, .. } | RecordBody::ReviewNote { references, .. } => {
+            references.iter().map(simple).collect()
+        }
+        RecordBody::ChangeReport {
+            requested,
+            decided_by,
+            rationale,
+            changes,
+            evidence,
+            remaining,
+        } => [
+            requested, decided_by, rationale, changes, evidence, remaining,
+        ]
+        .into_iter()
+        .flatten()
+        .flat_map(|statement| statement.references.iter().map(simple))
+        .collect(),
+        _ => Vec::new(),
+    }
+}
+
+pub(super) fn record_locators(body: &RecordBody) -> impl Iterator<Item = &SourceLocator> {
+    let direct = match body {
+        RecordBody::SelectedEvidence { source, .. } => Some(source),
+        _ => None,
+    };
+    direct.into_iter().chain(
+        record_citations(body)
+            .into_iter()
+            .filter_map(|(_, reference)| reference.locator.as_ref()),
     )
 }
 
@@ -343,23 +412,6 @@ fn locator_in_scope(locator: &SourceLocator, index: IndexId, roots: &[SourceRoot
 }
 
 fn record_in_scope(row: &WorkRecord, disclosure: &WorkDisclosure<'_>) -> bool {
-    let locator_allowed =
-        |locator: &SourceLocator| locator_in_scope(locator, disclosure.index, disclosure.roots);
-    let reference_allowed =
-        |reference: &RecordReference| reference.locator.as_ref().is_none_or(locator_allowed);
-    match &row.body {
-        RecordBody::SelectedEvidence { source, .. } => locator_allowed(source),
-        RecordBody::Brief { references, .. } | RecordBody::ReviewNote { references, .. } => {
-            references.iter().all(reference_allowed)
-        }
-        RecordBody::Decision {
-            references,
-            corrects,
-            ..
-        } => {
-            corrects.as_ref().is_none_or(reference_allowed)
-                && references.iter().all(reference_allowed)
-        }
-        _ => false,
-    }
+    record_locators(&row.body)
+        .all(|locator| locator_in_scope(locator, disclosure.index, disclosure.roots))
 }

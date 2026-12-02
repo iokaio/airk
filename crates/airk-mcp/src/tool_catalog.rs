@@ -74,8 +74,36 @@ const CONNECTION_SCOPE_FIELDS: [&str; 8] = [
 ];
 
 /// The schema an MCP agent sees: the tool without connection-scope selectors.
+/// Apply transport-only schema decoration to the root and the closed argument
+/// objects referenced by a union. Nested payload objects keep their own schema.
+pub(crate) fn argument_objects(
+    schema: &mut serde_json::Map<String, Value>,
+    mut decorate: impl FnMut(&mut serde_json::Map<String, Value>),
+) {
+    decorate(schema);
+    let branches: Vec<_> = schema
+        .get("anyOf")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|branch| branch.get("$ref")?.as_str()?.strip_prefix("#/$defs/"))
+        .map(str::to_owned)
+        .collect();
+    if let Some(definitions) = schema.get_mut("$defs").and_then(Value::as_object_mut) {
+        for branch in branches {
+            if let Some(object) = definitions.get_mut(&branch).and_then(Value::as_object_mut) {
+                decorate(object);
+            }
+        }
+    }
+}
+
 pub(crate) fn agent_view(mut tool: Tool) -> Tool {
-    let schema = Arc::make_mut(&mut tool.input_schema);
+    argument_objects(Arc::make_mut(&mut tool.input_schema), hide_connection_scope);
+    tool
+}
+
+fn hide_connection_scope(schema: &mut serde_json::Map<String, Value>) {
     if let Some(properties) = schema.get_mut("properties").and_then(Value::as_object_mut) {
         for field in CONNECTION_SCOPE_FIELDS {
             properties.remove(field);
@@ -93,7 +121,6 @@ pub(crate) fn agent_view(mut tool: Tool) -> Tool {
             schema.remove("dependentRequired");
         }
     }
-    tool
 }
 
 pub(crate) fn scoped_tool(mut tool: Tool) -> Tool {

@@ -12,13 +12,16 @@ use crate::workbench_records::reads::{Caller, Scope};
 use airk_core::{
     agent_scope::CatalogListing,
     identity::Sha256Digest,
-    index_catalog::{CatalogRevision, IndexId, PathScope},
+    index_catalog::{CatalogRevision, IndexId, PathScope, SourceRootId},
     service::ControlResponse,
-    workbench_records::reads::{TrailQuery, TrailQueryResult},
+    workbench_records::reads::{
+        READ_WORK_TOOL, ReadRefusal, TrailQuery, TrailQueryResult, WorkList, WorkListProject,
+        WorkListResult,
+    },
 };
 use airk_mcp::read_attempt::ReadAttemptContext;
 use serde_json::{Map, Value};
-use std::sync::Arc;
+use std::{collections::BTreeSet, sync::Arc};
 
 pub(super) struct Admission<'a> {
     pub listing: &'a CatalogListing,
@@ -55,14 +58,41 @@ pub(super) async fn call(
         .map_err(SelectionRead::Failed)?;
     gate.with_live_selection(issue, &selection, || ())
         .map_err(SelectionRead::Failed)?;
-    let mut roots: std::collections::BTreeSet<_> = admission
+    let mut roots: BTreeSet<_> = admission
         .listing
         .sources
         .iter()
         .filter(|source| source.index_id == *index && source.enabled)
         .map(|source| source.id)
         .collect();
-    if let RelatedScope::Private { grant, .. } = &admission.related
+    let list_project = if airk_core::tool_names::operation(&tool) == READ_WORK_TOOL
+        && arguments.get("view").and_then(Value::as_str) == Some("list")
+    {
+        let request: WorkList = serde_json::from_value(Value::Object(arguments.clone()))
+            .map_err(|error| SelectionRead::Failed(error.into()))?;
+        request.validate().map_err(SelectionRead::Failed)?;
+        let Some(project) = admit_project(&admission, *index, &roots, &request) else {
+            if request.cursor.is_some() {
+                let expired =
+                    serde_json::to_value(WorkListResult::refused(ReadRefusal::CursorExpired))
+                        .map_err(|error| SelectionRead::Failed(error.into()))?;
+                return gate
+                    .with_live_selection(issue, &selection, || airk_mcp::unified::success(expired))
+                    .map_err(SelectionRead::Failed);
+            }
+            return Err(SelectionRead::Refused("scoped_read_unavailable"));
+        };
+        roots = project
+            .atoms
+            .iter()
+            .map(|atom| atom.source_root_id)
+            .collect();
+        Some(project)
+    } else {
+        None
+    };
+    if list_project.is_none()
+        && let RelatedScope::Private { grant, .. } = &admission.related
         && !grant.selection.project_ids.is_empty()
     {
         // The 1D read contracts admit entire roots. A prefix or file grant
@@ -88,6 +118,7 @@ pub(super) async fn call(
         index: *index,
         roots,
         current: None,
+        list_project,
     };
     let caller = admission.caller;
     let roots = scope.roots.clone();
@@ -132,6 +163,48 @@ pub(super) async fn call(
     tools_call::require_live(&context).map_err(SelectionRead::Failed)?;
     gate.with_live_selection(issue, &selection, || airk_mcp::unified::success(result))
         .map_err(SelectionRead::Failed)
+}
+
+fn admit_project(
+    admission: &Admission<'_>,
+    index: IndexId,
+    enabled_roots: &BTreeSet<SourceRootId>,
+    request: &WorkList,
+) -> Option<WorkListProject> {
+    if let RelatedScope::Private { grant, .. } = &admission.related
+        && !grant.selection.project_ids.is_empty()
+        && !grant.selection.project_ids.contains(&request.project_id)
+    {
+        return None;
+    }
+    if !admission
+        .listing
+        .projects
+        .iter()
+        .any(|project| project.id == request.project_id)
+    {
+        return None;
+    }
+    let membership = admission.listing.memberships.iter().find(|membership| {
+        membership.project_id == request.project_id && membership.index_id == index
+    })?;
+    let mut atoms = membership.scope.clone();
+    atoms.retain(|atom| enabled_roots.contains(&atom.source_root_id));
+    if atoms.is_empty() {
+        return None;
+    }
+    atoms.sort_unstable();
+    let whole_index = enabled_roots.iter().all(|root| {
+        atoms.iter().any(|atom| {
+            atom.source_root_id == *root && atom.kind == PathScope::Subtree && atom.path.is_empty()
+        })
+    });
+    Some(WorkListProject {
+        project_id: request.project_id,
+        catalog_revision: admission.revision,
+        atoms,
+        whole_index,
+    })
 }
 
 pub(super) async fn policy(state: &Arc<State>, full_text: Option<bool>) -> ControlResponse {

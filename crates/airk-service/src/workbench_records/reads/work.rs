@@ -2,7 +2,7 @@
 //! Saved records and a bounded direct-reference trace from one snapshot.
 
 use super::{Scope, cursor::Codec};
-use airk_core::workbench_records::{RecordClass, RecordReference, reads::*};
+use airk_core::workbench_records::{RecordReference, reads::*};
 use airk_store::service::workbench_records::{ReadSnapshot, RecordScope};
 use anyhow::Result;
 
@@ -129,13 +129,7 @@ fn trace_entry(
     disclosure: &WorkDisclosure<'_>,
     reference: &RecordReference,
 ) -> Result<WorkTraceEntry> {
-    let class = match reference.class {
-        RecordClass::Decision => Some(WorkReadClass::Decision),
-        RecordClass::Brief => Some(WorkReadClass::Brief),
-        RecordClass::ReviewNote => Some(WorkReadClass::ReviewNote),
-        RecordClass::SelectedEvidence => Some(WorkReadClass::SelectedEvidence),
-        _ => None,
-    };
+    let class = WorkReadClass::of(reference.class);
     let mut entry = WorkTraceEntry {
         reference: reference.clone(),
         retained_locator: reference.locator.clone(),

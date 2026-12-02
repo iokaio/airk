@@ -2,15 +2,17 @@
 //! Argument shapes and pure read decisions for an already admitted snapshot.
 
 mod cursor;
+mod list;
 mod projection;
 
 pub use cursor::*;
+pub use list::*;
 pub use projection::*;
 
 use super::{
-    Authority, Capture, Disposition, ExcerptState, GapKind, MAX_JSON_INTEGER, Observation,
-    RecordClass, RecordReference, Retention, SourceLocator, TrailEvent, WitnessReference,
-    WorkbenchId, nullable, nullable_schema,
+    ActivityState, Authority, Capture, Disposition, ExcerptState, GapKind, MAX_JSON_INTEGER,
+    Observation, RecordClass, RecordReference, ReportStatement, Retention, SourceLocator,
+    TrailEvent, WitnessReference, WorkbenchId, nullable, nullable_schema,
 };
 use crate::{
     agent_assist::receipt::Termination,
@@ -200,13 +202,34 @@ impl TrailQuery {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkReadClass {
     Decision,
     Brief,
     ReviewNote,
     SelectedEvidence,
+    ChangeReport,
+    Activity,
+}
+
+impl WorkReadClass {
+    pub const ALL: [Self; 6] = [
+        Self::Decision,
+        Self::Brief,
+        Self::ReviewNote,
+        Self::SelectedEvidence,
+        Self::ChangeReport,
+        Self::Activity,
+    ];
+
+    pub fn of(class: RecordClass) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|candidate| RecordClass::from(*candidate) == class)
+    }
 }
 
 impl From<WorkReadClass> for RecordClass {
@@ -216,6 +239,8 @@ impl From<WorkReadClass> for RecordClass {
             WorkReadClass::Brief => Self::Brief,
             WorkReadClass::ReviewNote => Self::ReviewNote,
             WorkReadClass::SelectedEvidence => Self::SelectedEvidence,
+            WorkReadClass::ChangeReport => Self::ChangeReport,
+            WorkReadClass::Activity => Self::Activity,
         }
     }
 }
@@ -568,6 +593,20 @@ pub enum SavedWorkBody {
         excerpt_state: ExcerptState,
         witnesses: Vec<WitnessReference>,
     },
+    ChangeReport {
+        requested: Vec<ReportStatement>,
+        decided_by: Vec<ReportStatement>,
+        rationale: Vec<ReportStatement>,
+        changes: Vec<ReportStatement>,
+        evidence: Vec<ReportStatement>,
+        remaining: Vec<ReportStatement>,
+    },
+    Activity {
+        session_id: WorkbenchId,
+        through_sequence: u64,
+        state: ActivityState,
+        witnesses: Vec<WitnessReference>,
+    },
 }
 
 /// Adapts an already admitted native page to the Workbench I2 notice body.
@@ -615,11 +654,13 @@ pub fn schema_document() -> serde_json::Value {
     generator.subschema_for::<ReadWork>();
     generator.subschema_for::<TrailQueryResult>();
     generator.subschema_for::<ReadWorkResult>();
+    generator.subschema_for::<ReadWorkRequest>();
+    generator.subschema_for::<ReadWorkResponse>();
     serde_json::json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "AIRK Workbench read contract draft",
         "workbench_reads_contract": 1,
-        "roots": ["TrailQuery", "ReadWork", "TrailQueryResult", "ReadWorkResult"],
+        "roots": ["TrailQuery", "ReadWork", "TrailQueryResult", "ReadWorkResult", "ReadWorkRequest", "ReadWorkResponse", "WorkList", "WorkListResult"],
         "$defs": generator.definitions(),
     })
 }

@@ -168,6 +168,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl workbench preview`](#airkctl-workbench-preview)
 - [`airkctl workbench read-work`](#airkctl-workbench-read-work)
 - [`airkctl workbench record`](#airkctl-workbench-record)
+- [`airkctl workbench record list`](#airkctl-workbench-record-list)
 - [`airkctl workbench record show`](#airkctl-workbench-record-show)
 - [`airkctl workbench record trace`](#airkctl-workbench-record-trace)
 - [`airkctl workbench records`](#airkctl-workbench-records)
@@ -7800,6 +7801,7 @@ Show a saved record or trace its retained references
 Usage: airkctl workbench record [OPTIONS] <COMMAND>
 
 Commands:
+  list   List one page of saved records for a catalog Project
   show   Show one saved record and its citations
   trace  Trace one page of direct references, including retained locators
 
@@ -7834,6 +7836,77 @@ Options:
           Print help
 ```
 
+## airkctl workbench record list
+
+```text
+List one page of saved records for a catalog Project.
+
+A one-shot command needs --index, --set or --workspace resolving to one index. An I2 session can reuse its admitted window scope.
+
+Usage: airkctl workbench record list [OPTIONS] --project <PROJECT>
+
+Options:
+      --json
+          Emit complete JSON results and typed JSON errors
+
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --project <PROJECT>
+          Catalog Project to list within the admitted index
+
+      --class <CLASSES>
+          Restrict results to these record classes (repeatable)
+
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --retention <RETENTION>
+          Restrict results to this saved retention mode
+
+          [possible values: days_90, until_removed]
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --limit <LIMIT>
+          Native record page size
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --max-bytes <MAX_BYTES>
+          Native response byte budget
+
+      --collection <COLLECTION>
+          [default: default]
+
+      --cursor <CURSOR>
+          Continue a list page with the same native selection and filters
+
+      --index <INDEXES>
+          Read a whole index by name or ID (repeatable)
+
+      --set <SETS>
+          Read an index set by name or ID (repeatable)
+
+      --workspace <WORKSPACE>
+          Read the saved scope of this absolute workspace folder
+
+  -h, --help
+          Print help (see a summary with '-h')
+```
+
 ## airkctl workbench record show
 
 ```text
@@ -7845,7 +7918,7 @@ Usage: airkctl workbench record show [OPTIONS] <CLASS> <ID>
 
 Arguments:
   <CLASS>
-          [possible values: decision, brief, review-note, selected-evidence]
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity]
 
   <ID>
           ID of the accepted record snapshot
@@ -7907,7 +7980,7 @@ Usage: airkctl workbench record trace [OPTIONS] <CLASS> <ID>
 
 Arguments:
   <CLASS>
-          [possible values: decision, brief, review-note, selected-evidence]
+          [possible values: decision, brief, review-note, selected-evidence, change-report, activity]
 
   <ID>
           ID of the accepted record snapshot

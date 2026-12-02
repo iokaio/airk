@@ -181,3 +181,73 @@ fn workbench_read_json_keeps_retry_and_truncation_on_one_line() {
         case["input"].pointer(result_pointer).unwrap()
     );
 }
+
+// A native titles-only Activity page does not grant access to its saved body.
+#[test]
+fn workbench_lists_titles_only_activity_and_replays_native_json() {
+    use super::super::{Context, Output};
+    use airk_core::service::ControlResponse;
+    use serde_json::json;
+
+    let body = json!({
+        "schema": "airk.workbench.read-work-list/1",
+        "result": {
+            "project_id": "prj_00000000000000000000000000000002",
+            "index_id": "idx_0000000000000000000000000000000a",
+            "disclosure": "titles_only",
+            "records": [{
+                "ref": {"class": "activity", "id": "00000000000000000000000000000014"},
+                "status": "found",
+                "owner": null,
+                "record": {
+                    "title": "Activity",
+                    "decision_owner": null,
+                    "citations": [],
+                    "locator": null,
+                    "full_text": null
+                }
+            }],
+            "next_cursor": "opaque-fixture-cursor"
+        }
+    });
+    let envelope = json!({
+        "isError": false,
+        "content": [{"type": "text", "text": body.to_string()}],
+        "structuredContent": body
+    });
+
+    for output in [Output::Text, Output::Json] {
+        let mut stdout = Vec::new();
+        let mut stderr = Vec::new();
+        let mut streams = Io {
+            read_attempt: None,
+            stdin: &mut std::io::empty(),
+            stdout: &mut stdout,
+            stderr: &mut stderr,
+            full_responses: false,
+            window: None,
+        };
+        let mut cx = Context {
+            output,
+            io: &mut streams,
+        };
+        let result = ControlResponse::ToolResult {
+            result: envelope.clone(),
+        };
+        assert_eq!(super::read_response(&mut cx, result), 0);
+        assert!(stderr.is_empty());
+        match output {
+            Output::Text => assert_eq!(
+                String::from_utf8(stdout).unwrap(),
+                concat!(
+                    "Saved records for Project prj_00000000000000000000000000000002\n",
+                    "Index: idx_0000000000000000000000000000000a\n",
+                    "Disclosure: Titles and metadata\n\n",
+                    "Activity\nRecord: activity 00000000000000000000000000000014\n",
+                    "Status: Found\nContinue with --cursor opaque-fixture-cursor\n",
+                )
+            ),
+            Output::Json => assert_eq!(serde_json::from_slice::<Value>(&stdout).unwrap(), envelope),
+        }
+    }
+}

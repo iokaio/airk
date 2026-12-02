@@ -8,6 +8,16 @@
       ],
       "type": "string"
     },
+    "ActivityState": {
+      "enum": [
+        "reviewed",
+        "reverted",
+        "observed",
+        "passed",
+        "unknown"
+      ],
+      "type": "string"
+    },
     "AssertionOutcome": {
       "enum": [
         "passed",
@@ -207,6 +217,12 @@
         "last"
       ],
       "type": "object"
+    },
+    "ListedStatus": {
+      "enum": [
+        "found"
+      ],
+      "type": "string"
     },
     "Observation": {
       "oneOf": [
@@ -525,6 +541,26 @@
         }
       ]
     },
+    "ReadWorkRequest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WorkList"
+        },
+        {
+          "$ref": "#/$defs/ReadWork"
+        }
+      ]
+    },
+    "ReadWorkResponse": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WorkListResult"
+        },
+        {
+          "$ref": "#/$defs/ReadWorkResult"
+        }
+      ]
+    },
     "ReadWorkResult": {
       "additionalProperties": false,
       "properties": {
@@ -607,6 +643,29 @@
       "required": [
         "locator",
         "basis"
+      ],
+      "type": "object"
+    },
+    "ReportStatement": {
+      "additionalProperties": false,
+      "properties": {
+        "basis": {
+          "$ref": "#/$defs/StatementBasis"
+        },
+        "references": {
+          "items": {
+            "$ref": "#/$defs/RecordReference"
+          },
+          "type": "array"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "text",
+        "basis",
+        "references"
       ],
       "type": "object"
     },
@@ -771,6 +830,95 @@
             "witnesses"
           ],
           "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "changes": {
+              "items": {
+                "$ref": "#/$defs/ReportStatement"
+              },
+              "type": "array"
+            },
+            "class": {
+              "const": "change_report",
+              "type": "string"
+            },
+            "decided_by": {
+              "items": {
+                "$ref": "#/$defs/ReportStatement"
+              },
+              "type": "array"
+            },
+            "evidence": {
+              "items": {
+                "$ref": "#/$defs/ReportStatement"
+              },
+              "type": "array"
+            },
+            "rationale": {
+              "items": {
+                "$ref": "#/$defs/ReportStatement"
+              },
+              "type": "array"
+            },
+            "remaining": {
+              "items": {
+                "$ref": "#/$defs/ReportStatement"
+              },
+              "type": "array"
+            },
+            "requested": {
+              "items": {
+                "$ref": "#/$defs/ReportStatement"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "class",
+            "requested",
+            "decided_by",
+            "rationale",
+            "changes",
+            "evidence",
+            "remaining"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "class": {
+              "const": "activity",
+              "type": "string"
+            },
+            "session_id": {
+              "$ref": "#/$defs/WorkbenchId"
+            },
+            "state": {
+              "$ref": "#/$defs/ActivityState"
+            },
+            "through_sequence": {
+              "format": "uint64",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "witnesses": {
+              "items": {
+                "$ref": "#/$defs/WitnessReference"
+              },
+              "type": "array"
+            }
+          },
+          "required": [
+            "class",
+            "session_id",
+            "through_sequence",
+            "state",
+            "witnesses"
+          ],
+          "type": "object"
         }
       ]
     },
@@ -906,6 +1054,15 @@
     },
     "SourceRootId": {
       "pattern": "^src_[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "StatementBasis": {
+      "enum": [
+        "observed_result",
+        "stated_rationale",
+        "inferred_risk",
+        "open_question"
+      ],
       "type": "string"
     },
     "Status": {
@@ -1519,6 +1676,163 @@
       ],
       "type": "string"
     },
+    "WorkList": {
+      "additionalProperties": false,
+      "properties": {
+        "classes": {
+          "items": {
+            "$ref": "#/$defs/WorkReadClass"
+          },
+          "type": [
+            "array",
+            "null"
+          ]
+        },
+        "cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "limit": {
+          "format": "uint16",
+          "maximum": 65535,
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "max_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": [
+            "integer",
+            "null"
+          ]
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "retention": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/RetentionMode"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "view": {
+          "$ref": "#/$defs/WorkListView"
+        }
+      },
+      "required": [
+        "view",
+        "project_id"
+      ],
+      "type": "object"
+    },
+    "WorkListItem": {
+      "additionalProperties": false,
+      "properties": {
+        "owner": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "record": {
+          "$ref": "#/$defs/SavedWorkRecord"
+        },
+        "ref": {
+          "$ref": "#/$defs/WorkReadRef"
+        },
+        "status": {
+          "$ref": "#/$defs/ListedStatus"
+        }
+      },
+      "required": [
+        "ref",
+        "status",
+        "owner",
+        "record"
+      ],
+      "type": "object"
+    },
+    "WorkListOutcome": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/WorkListPage"
+        },
+        {
+          "$ref": "#/$defs/ReadRefusal"
+        }
+      ]
+    },
+    "WorkListPage": {
+      "additionalProperties": false,
+      "properties": {
+        "disclosure": {
+          "$ref": "#/$defs/WorkDisclosureLevel"
+        },
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "next_cursor": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "project_id": {
+          "type": "string"
+        },
+        "records": {
+          "items": {
+            "$ref": "#/$defs/WorkListItem"
+          },
+          "type": "array"
+        }
+      },
+      "required": [
+        "project_id",
+        "index_id",
+        "disclosure",
+        "records",
+        "next_cursor"
+      ],
+      "type": "object"
+    },
+    "WorkListResult": {
+      "additionalProperties": false,
+      "properties": {
+        "result": {
+          "$ref": "#/$defs/WorkListOutcome"
+        },
+        "schema": {
+          "$ref": "#/$defs/WorkListVersion"
+        }
+      },
+      "required": [
+        "schema",
+        "result"
+      ],
+      "type": "object"
+    },
+    "WorkListVersion": {
+      "enum": [
+        "airk.workbench.read-work-list/1"
+      ],
+      "type": "string"
+    },
+    "WorkListView": {
+      "enum": [
+        "list"
+      ],
+      "type": "string"
+    },
     "WorkPage": {
       "additionalProperties": false,
       "properties": {
@@ -1573,7 +1887,9 @@
         "decision",
         "brief",
         "review_note",
-        "selected_evidence"
+        "selected_evidence",
+        "change_report",
+        "activity"
       ],
       "type": "string"
     },
@@ -1654,7 +1970,11 @@
     "TrailQuery",
     "ReadWork",
     "TrailQueryResult",
-    "ReadWorkResult"
+    "ReadWorkResult",
+    "ReadWorkRequest",
+    "ReadWorkResponse",
+    "WorkList",
+    "WorkListResult"
   ],
   "title": "AIRK Workbench read contract draft",
   "workbench_reads_contract": 1

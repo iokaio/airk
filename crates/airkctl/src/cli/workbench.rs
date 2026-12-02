@@ -8,14 +8,14 @@ use crate::{
     contract::{ErrorLine, ExitClass},
     workbench::{
         Command as WorkbenchCommand, IndexCommand, OpenRecordCommand, ReadInput, ReadScope,
-        RecordCommand, RecordReadInput,
+        RecordCommand, RecordListInput, RecordReadInput,
     },
 };
 use airk_core::{
     service::{ControlResponse, ToolSelection},
     workbench_records::reads::{
-        READ_WORK_TOOL, ReadRefusal, ReadWork, ReadWorkOutcome, ReadWorkResult, WorkReadClass,
-        WorkReadRef, WorkView,
+        READ_WORK_TOOL, ReadRefusal, ReadWork, ReadWorkOutcome, ReadWorkResponse, WorkList,
+        WorkListOutcome, WorkListView, WorkReadClass, WorkReadRef, WorkView,
     },
 };
 use serde::Deserialize;
@@ -94,6 +94,7 @@ pub(super) fn run(cx: &mut Context, selection: Selection, action: WorkbenchComma
             None,
         ),
         WorkbenchCommand::Record { action } => match action {
+            RecordCommand::List(input) => list_records(cx, selection, input),
             RecordCommand::Show { class, input } => {
                 read_record(cx, selection, input, class.into(), WorkView::Detail, None)
             }
@@ -251,11 +252,34 @@ fn read_record(
         max_bytes: input.max_bytes,
         cursor,
     };
+    read_work(cx, selection, input.scope, request)
+}
+
+fn list_records(cx: &mut Context, selection: Selection, input: RecordListInput) -> u8 {
+    let request = WorkList {
+        view: WorkListView::List,
+        project_id: input.project,
+        classes: (!input.classes.is_empty())
+            .then(|| input.classes.into_iter().map(WorkReadClass::from).collect()),
+        retention: input.retention.map(Into::into),
+        limit: input.limit,
+        max_bytes: input.max_bytes,
+        cursor: input.cursor,
+    };
+    read_work(cx, selection, input.scope, request)
+}
+
+fn read_work(
+    cx: &mut Context,
+    selection: Selection,
+    scope: ReadScope,
+    request: impl serde::Serialize,
+) -> u8 {
     let arguments = match serde_json::to_value(request) {
         Ok(Value::Object(arguments)) => arguments,
         _ => return operation_failed(cx, "Could not encode the Workbench record request.".into()),
     };
-    scoped_read(cx, selection, READ_WORK_TOOL, arguments, input.scope)
+    scoped_read(cx, selection, READ_WORK_TOOL, arguments, scope)
 }
 
 fn scoped_read(
@@ -295,11 +319,11 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
         other => return fail(cx, &crate::service::refusal(&other)),
     };
     let body = native_body(&result);
-    let work = ReadWorkResult::deserialize(body.as_ref()).ok();
+    let work = ReadWorkResponse::deserialize(body.as_ref()).ok();
     let printed = match cx.output {
         Output::Json => json_line(cx, &result),
         Output::Text => match &work {
-            Some(work) => record_text::render(cx, &work.result),
+            Some(work) => record_text::render(cx, work),
             None => print_json(cx, &body),
         },
     };
@@ -309,11 +333,18 @@ pub(super) fn read_response(cx: &mut Context, response: ControlResponse) -> u8 {
     if result["isError"] == true {
         return fail(cx, &native_read_failure(&body));
     }
-    if let Some(ReadWorkResult {
-        result: ReadWorkOutcome::Refused(refusal),
-        ..
-    }) = work
-    {
+    let refusal = match work {
+        Some(ReadWorkResponse::Record(result)) => match result.result {
+            ReadWorkOutcome::Page(_) => None,
+            ReadWorkOutcome::Refused(refusal) => Some(refusal),
+        },
+        Some(ReadWorkResponse::List(result)) => match result.result {
+            WorkListOutcome::Page(_) => None,
+            WorkListOutcome::Refused(refusal) => Some(refusal),
+        },
+        None => None,
+    };
+    if let Some(refusal) = refusal {
         let (code, message) = match refusal {
             ReadRefusal::ByteLimit { .. } => {
                 ("byte_limit", "Saved work exceeds the read byte budget.")

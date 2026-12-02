@@ -8,6 +8,8 @@ use airk_core::workbench_records::{RecordClass, TrailEvent, WorkRecord, Workbenc
 use anyhow::{Result, ensure};
 use rusqlite::{Connection, OptionalExtension, params};
 
+mod record_list;
+
 pub const TRAIL_SCAN_LIMIT: usize = 256;
 
 pub struct ReadSnapshot<'a> {

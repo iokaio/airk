@@ -2,7 +2,8 @@
 //! Service-owned tool definitions. Execution belongs to the resident Workbench read owner.
 
 use airk_core::workbench_records::reads::{
-    READ_WORK_TOOL, ReadWork, ReadWorkResult, TRAIL_QUERY_TOOL, TrailQuery, TrailQueryResult,
+    READ_WORK_TOOL, ReadWorkRequest, ReadWorkResponse, TRAIL_QUERY_TOOL, TrailQuery,
+    TrailQueryResult,
 };
 use rmcp::model::Tool;
 use rmcp::schemars::{JsonSchema, schema_for};
@@ -21,19 +22,26 @@ pub fn tools() -> [Tool; 2] {
             TRAIL_QUERY_TOOL,
             "Read a bounded Workbench trail with witnesses, capture, gaps and exact source revisions.",
         ),
-        definition::<ReadWork, ReadWorkResult>(
+        definition::<ReadWorkRequest, ReadWorkResponse>(
             READ_WORK_TOOL,
-            "Read a saved Workbench decision, brief, review note or evidence reference in the admitted index.",
+            "Read one retained Workbench record or list records in one admitted index and Project.",
         ),
     ]
 }
 
 fn definition<A: JsonSchema, R: JsonSchema>(name: &str, description: &str) -> Tool {
+    let mut input = serde_json::to_value(schema_for!(A)).expect("serialize Workbench arguments");
+    let mut output = serde_json::to_value(schema_for!(R)).expect("serialize Workbench result");
+    input["type"] = json!("object");
+    if input.get("anyOf").is_some() {
+        input["properties"] = json!({});
+    }
+    output["type"] = json!("object");
     serde_json::from_value(json!({
         "name": name,
         "description": description,
-        "inputSchema": schema_for!(A),
-        "outputSchema": schema_for!(R),
+        "inputSchema": input,
+        "outputSchema": output,
         "annotations": {"readOnlyHint": true, "idempotentHint": true, "destructiveHint": false, "openWorldHint": false},
     })).expect("static Workbench tool definition")
 }

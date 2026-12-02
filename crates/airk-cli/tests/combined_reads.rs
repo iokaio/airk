@@ -8425,10 +8425,72 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
         workbench_session(&mut session, "read_work", &detail)?
     );
 
+    let list = json!({"view":"list","project_id":fixture.projects[2]});
+    let owner_list = workbench_session(&mut session, "read_work", &list)?;
+    assert_eq!(
+        owner_list,
+        workbench_cli(&fixture, Some(&index_name), "read_work", &list).await?,
+    );
+    assert_eq!(owner_list["schema"], "airk.workbench.read-work-list/1");
+    assert_eq!(owner_list["result"]["disclosure"], "full_text");
+    let items = owner_list["result"]["records"]
+        .as_array()
+        .context("record list missing")?;
+    assert_eq!(
+        items
+            .iter()
+            .map(|row| row["ref"]["id"].clone())
+            .collect::<Vec<_>>(),
+        [json!(id(1)), json!(id(2)), json!(id(3))]
+    );
+    assert!(
+        items
+            .iter()
+            .all(|row| row["record"]["full_text"].is_object())
+    );
+    assert_eq!(owner_list["result"]["next_cursor"], Value::Null);
+    let public_list = workbench_mcp(&mut mcp, 26, "read_work", &list)?;
+    assert_eq!(public_list["result"]["disclosure"], "titles_only");
+    assert!(
+        !public_list
+            .to_string()
+            .contains("Private synthetic decision")
+    );
+    workbench_policy(&fixture, Some(true)).await?;
+    assert_eq!(owner_list, workbench_mcp(&mut mcp, 27, "read_work", &list)?);
+
+    // The I2 Admin pipe remains a native owner channel, separate from the
+    // cookieless browser endpoint and the loopback MCP setting.
+    let native_admin_scope = select(index, fixture.projects[2]);
+    let grant = session.admin(
+        "search.select_scope",
+        json!({"admin_scope_grant":{
+            "selection": native_admin_scope["scope_select"]["selection"]
+        }}),
+    )?;
+    assert_eq!(grant["result"]["status"], "admin_scope_granted", "{grant}");
+    let native_admin_list = session.admin(
+        "search.call",
+        json!({"tools_call":{
+            "tool":"read_work","arguments":list,"selection":"admin",
+            "response_mode":"full","usage_client":"unknown"
+        }}),
+    )?;
+    assert_eq!(body(&native_admin_list["result"]["result"])?, owner_list);
+    workbench_policy(&fixture, Some(false)).await?;
+
     let restricted = session.call(select(fixture.indexes[0], fixture.projects[0]))?;
     ensure!(
         restricted["status"] == "scope",
         "prefix fixture grant refused: {restricted}"
+    );
+    let foreign_list = session.call(
+        json!({"invoke":{"argv":["tools","call","read_work","--args",list.to_string()],
+        "deadline_ms":15000}}),
+    )?;
+    ensure!(
+        foreign_list.to_string().contains("scoped_read_unavailable"),
+        "foreign Project admitted: {foreign_list}"
     );
     let result = session.call(
         json!({"invoke":{"argv":["tools","call","trail_query","--args",trail.to_string()],
@@ -8444,8 +8506,8 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
 #[tokio::test]
 async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()> {
     use airk_core::workbench_records::{
-        Authority, Disposition, ExcerptState, LineRange, RecordBody, RecordClass, RecordDraft,
-        RecordReference, SourceLocator, WorkbenchId,
+        ActivityState, Authority, Disposition, ExcerptState, LineRange, RecordBody, RecordClass,
+        RecordDraft, RecordReference, ReportStatement, SourceLocator, StatementBasis, WorkbenchId,
     };
     use airk_service::workbench_records::{RecordScope, WriteResult, bind};
     use sha2::{Digest, Sha256};
@@ -8513,6 +8575,11 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         "First line\nEvidence still governs.\n{}",
         "Fixture decision with explicit evidence. ".repeat(125),
     );
+    let stated = |text: &str| ReportStatement {
+        text: text.into(),
+        basis: StatementBasis::StatedRationale,
+        references: vec![],
+    };
     for row in [
         draft(
             1,
@@ -8540,6 +8607,38 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
                 recipient: "Release team".into(),
                 text: "The source policy is unchanged.".into(),
                 references: vec![reference.clone()],
+            },
+        ),
+        draft(
+            5,
+            RecordBody::ChangeReport {
+                requested: vec![stated("Review the release.")],
+                decided_by: vec![stated("The release owner.")],
+                rationale: vec![ReportStatement {
+                    text: "The change may affect reviewers.".into(),
+                    basis: StatementBasis::InferredRisk,
+                    references: vec![],
+                }],
+                changes: vec![stated("Revised the introduction.")],
+                evidence: vec![ReportStatement {
+                    text: "The source records the approved wording.".into(),
+                    basis: StatementBasis::ObservedResult,
+                    references: vec![reference.clone()],
+                }],
+                remaining: vec![ReportStatement {
+                    text: "Can the next release reuse it?".into(),
+                    basis: StatementBasis::OpenQuestion,
+                    references: vec![],
+                }],
+            },
+        ),
+        draft(
+            6,
+            RecordBody::Activity {
+                session_id: id(9),
+                through_sequence: 7,
+                state: ActivityState::Reviewed,
+                witnesses: vec![],
             },
         ),
     ] {
@@ -8692,6 +8791,8 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         );
     }
 
+    assert_workbench_record_list_parity(&fixture, &mut i2, &mut mcp, &owner).await?;
+
     let human = owner(&["workbench", "record", "trace", "decision", &decision])?;
     assert!(
         human.status.success(),
@@ -8796,6 +8897,149 @@ async fn workbench_record_commands_reopen_with_native_disclosure() -> Result<()>
         assert_eq!(i2_out["error"], error);
         assert_eq!(record_session_envelope(&i2_out)?, expected);
     }
+    Ok(())
+}
+
+async fn assert_workbench_record_list_parity(
+    fixture: &Fixture,
+    i2: &mut AgentParitySession,
+    mcp: &mut McpSession,
+    owner: impl Fn(&[&str]) -> std::io::Result<std::process::Output>,
+) -> Result<()> {
+    let project = fixture.projects[2].to_string();
+    let argv = [
+        "workbench",
+        "record",
+        "list",
+        "--project",
+        &project,
+        "--class",
+        "change-report",
+        "--class",
+        "activity",
+        "--retention",
+        "days_90",
+        "--limit",
+        "1",
+    ];
+    let json_argv = [&argv[..], &["--json"]].concat();
+    let request = json!({
+        "view":"list","project_id":fixture.projects[2],"classes":["change_report","activity"],
+        "retention":"days_90","limit":1
+    });
+    let cli = record_cli_envelope(owner(&json_argv)?, 0)?;
+    let window = record_session_envelope(&record_session_invoke(i2, &json_argv, 0)?)?;
+    let loopback = record_mcp_envelope(mcp, 40, &request)?;
+    assert_eq!(
+        with_scoped_record_cursor(&cli)?,
+        with_scoped_record_cursor(&window)?
+    );
+    assert_eq!(
+        with_scoped_record_cursor(&cli)?,
+        with_scoped_record_cursor(&loopback)?
+    );
+    let first = &cli["structuredContent"]["result"];
+    assert_eq!(
+        cli["structuredContent"]["schema"],
+        "airk.workbench.read-work-list/1"
+    );
+    assert_eq!(first["records"][0]["ref"]["class"], "change_report");
+    let report = &first["records"][0]["record"]["full_text"]["body"];
+    assert_eq!(report["evidence"][0]["basis"], "observed_result");
+    assert_eq!(
+        report["evidence"][0]["references"][0]["class"],
+        "selected_evidence"
+    );
+    let human = owner(&argv)?;
+    assert!(
+        human.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let human = std::str::from_utf8(&human.stdout)?;
+    for heading in [
+        "What was requested?",
+        "Who decided?",
+        "Why this approach?",
+        "What was done?",
+        "What does the evidence establish?",
+        "What remains?",
+    ] {
+        assert!(human.contains(heading), "{human}");
+    }
+    assert!(human.contains("Observed result: The source records the approved wording."));
+    assert!(human.contains("Inferred risk: The change may affect reviewers."));
+    assert!(human.contains("Record link: selected_evidence"));
+    assert!(human.contains("Source: api/policy.md (lines 2–2)"));
+    assert!(human.contains("Continue with --cursor "));
+
+    let next = |result: &Value| -> Result<String> {
+        Ok(result["structuredContent"]["result"]["next_cursor"]
+            .as_str()
+            .context("live record list continuation")?
+            .to_owned())
+    };
+    let cli_cursor = next(&cli)?;
+    let window_cursor = next(&window)?;
+    let public_cursor = next(&loopback)?;
+    let cli_next = [&json_argv[..], &["--cursor", cli_cursor.as_str()]].concat();
+    let window_next = [&json_argv[..], &["--cursor", window_cursor.as_str()]].concat();
+    let mut mcp_next = request.clone();
+    mcp_next["cursor"] = json!(public_cursor);
+    let cli = record_cli_envelope(owner(&cli_next)?, 0)?;
+    let window = record_session_envelope(&record_session_invoke(i2, &window_next, 0)?)?;
+    assert_eq!(cli, window);
+    assert_eq!(cli, record_mcp_envelope(mcp, 41, &mcp_next)?);
+    let result = &cli["structuredContent"]["result"];
+    assert_eq!(result["next_cursor"], Value::Null);
+    let activity = &result["records"][0];
+    assert_eq!(activity["ref"]["class"], "activity");
+    assert_eq!(activity["record"]["full_text"]["body"]["state"], "reviewed");
+    assert_eq!(
+        activity["record"]["full_text"]["body"]["through_sequence"],
+        7
+    );
+
+    let activity_id = activity["ref"]["id"]
+        .as_str()
+        .context("saved Activity ID")?;
+    let human = owner(&["workbench", "record", "show", "activity", activity_id])?;
+    assert!(
+        human.status.success(),
+        "{}",
+        String::from_utf8_lossy(&human.stderr)
+    );
+    let human = std::str::from_utf8(&human.stdout)?;
+    assert!(human.starts_with("Activity"));
+    assert!(human.contains("Activity state: Reviewed"));
+    assert!(human.contains("Through sequence: 7"));
+
+    let stale = [&json_argv[..], &["--cursor", public_cursor.as_str()]].concat();
+    let refused = owner(&stale)?;
+    let error: Value = serde_json::from_slice(&refused.stderr)?;
+    assert_eq!(error["code"], "cursor_expired");
+    let envelope = record_cli_envelope(refused, 1)?;
+    assert_eq!(
+        envelope["structuredContent"]["result"],
+        json!({"reason":"cursor_expired"})
+    );
+
+    workbench_policy(fixture, Some(false)).await?;
+    let request = json!({"view":"list","project_id":project,"classes":["activity"]});
+    let titles = record_mcp_envelope(mcp, 42, &request)?;
+    let titles = &titles["structuredContent"]["result"];
+    assert_eq!(titles["disclosure"], "titles_only");
+    let [item] = titles["records"]
+        .as_array()
+        .context("titles-only Activity list")?
+        .as_slice()
+    else {
+        anyhow::bail!("expected one Activity title: {titles}")
+    };
+    assert_eq!(item["record"]["title"], "Activity");
+    assert_eq!(item["status"], "found");
+    assert_eq!(item["record"]["full_text"], Value::Null);
+    workbench_policy(fixture, Some(true)).await?;
     Ok(())
 }
 
