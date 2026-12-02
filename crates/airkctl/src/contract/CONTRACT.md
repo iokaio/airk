@@ -188,7 +188,7 @@ a JSON null when no value is known.
 
 | Request method and fields | Outcome and authority |
 | --- | --- |
-| `hello {protocol,owner_kind}` | First frame only. Version 1 and `browser_page` or `vscode_panel` return `hello {protocol,owner_id,lease_ms}` after native and view authentication. `lease_ms` is 30,000. |
+| `hello {protocol,owner_kind}` | First frame only. Version 1 accepts `browser_page` and `vscode_panel`. After native and owner authentication it returns `hello {protocol,owner_id,lease_ms}` with `lease_ms` of 30,000. The [Decision 18 proposal](#terminal-owner-and-preview) adds `terminal_console` to this same protocol. |
 | `renew_owner {}` | `owner_renewed {lease_ms}` for the original live panel owner before expiry. Browser page renewal uses the versioned I3 page route. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
 | `workbench_admission_claim {transfer:{claim,expires_at_ms}}` | The authenticated native launcher supplies `airk.workbench.admission-claim/1` for this owner. Reply `workbench_admission_held {}`. This private method is outside `SessionMethod`. |
 | `workbench_admission_claim {scope_changed:{owner_generation,conversation_id}}` | The native issuer revokes pending claims for the conversation. Reply `workbench_admission_revoked {}`. |
@@ -681,3 +681,142 @@ is a usage error (exit 2). Neither reaches the service
 (`cli::tests::open_agent_arguments_are_checked_before_the_service`).
 `docs/cli-reference.md` and `airk-mcp`'s `help/cli_commands.json` are
 regenerated from the parser.
+
+## Proposal: Workbench CLI parity and terminal owner (decision 18)
+
+**Proposed for review.** This section describes additions for
+`airk workbench` and its browser/VS Code counterparts. Decision 19 names the
+two shipped executables. The only public CLI is `airk`, and `airksvc` owns
+the resident service and short-lived native roles. The first renamed
+release drops the installed `airkctl` name. [Binary decision](../../../../docs/Workbench-v2/cli-parity.md#binary-names-and-executables-decision-19)
+
+Capability strings, route selectors and frame sketches below are proposed. The Workbench host,
+1E events, service handlers and generated consumer types must agree before
+advertisement. [CLI action map and journeys](../../../../docs/Workbench-v2/cli-parity.md)
+
+### Terminal owner and preview
+
+Add owner kind `terminal_console` to `workbench-lifecycle/1` protocol 1.
+The terminal frontend drives the same `airk workbench open` role. After
+native launcher and live human terminal-session proof,
+`hello {protocol:1,owner_kind:"terminal_console"}` returns the existing
+`hello {protocol,owner_id,lease_ms}` outcome. Use the same four-byte
+big-endian length and JSON codec, frame IDs, bounds, 30-second lease and
+`renew_owner` on the bound channel. The human bound to this owner
+confirms Send and answers permissions. Use the 1C admission handoff's
+reviewed platform proof or refuse `workbench_owner_unverified`. EOF, exit,
+explicit close or expiry revokes this owner and initiates the existing
+bounded process drain. Advertise terminal availability only after its
+platform proof is qualified.
+
+Candidate owner-channel additions are below. They use the existing
+`{id,request:{method:{...}}}` / `{id,outcome:{status:...}}` envelope and
+inherit strict decoding and exact active-owner verification.
+
+| Proposed request | Proposed outcome and authority |
+| --- | --- |
+| `capabilities {conversation_id?}` | `capabilities {clients,scope?}` reports host-verified routes and actual mode/relay/confinement, executable, adapter build, destination, billing or unknown, child destination availability, and capability gaps. A supplied conversation ID needs admitted scope. Observation does not acquire or extend authority. |
+| `children {conversation_id,click_id}` | `children {children}` for the exact live owner, using existing child snapshots. |
+| `child_read {conversation_id,click_id,child_id,cursor?,deadline_ms?}` | `child_read {child,events,next_cursor,gap}` for the exact live owner. An absent deadline reads immediately. A present deadline gives one bounded observation wait under the existing 1–125,000 ms envelope. Cursor scope includes owner, parent and child and remains readable only through this owner route. Deliver only owner-authorized child output and observations. |
+
+The CLI uses existing `send`, `read`, `decide_permission`, `stop`,
+`renew_owner` and `close_owner`. Use the 1E stream for scoped live delivery
+and the existing owner read for replay and gaps. The human host channel
+uses existing child Stop. Direct child start and messages retain
+`workbench-agent/1`, with exclusive coordinator peer admission. A human
+can draft a parent instruction to send on a separately approved turn.
+The child control ABI, refusal output, and lack of permission-answer
+authority stay as specified above.
+
+Browser, VS Code and terminal run one Core transition for each draft edit.
+Each composer keeps only its current draft snapshot in local memory,
+including the state needed for Undo. Preview calls Core `freeze_turn`.
+Preserve its immutable `airk.workbench.turn-result/1` with private local
+omissions for review. Explicit Save calls the owning 1D record operation.
+
+At Send, the native issuer consumes one private
+`airk.workbench.admission-claim/1` before releasing it to the host.
+`owner_generation` equals the submitting `hello.owner_id`. The private
+handoff binds the human-confirmed conversation, click, complete preview,
+current native scope and verified route. The existing framed `send`
+submits the matching turn. The host checks the full binding before the
+admission receipt and fence. A changed request or route requires a new
+preview and human confirmation. The attachment digest retains its 1B
+inputs. A missing, spent or mismatched claim refuses with
+`workbench_packet_binding_mismatch`.
+
+A preview file and redirected stdin are data inputs. A PID, same-user SID,
+W1 lease or W4 lease cannot substitute for the claim. Keep the claim and its
+locator off stdout, NDJSON, CLI arguments, logs, vendor input and public
+projections. If the host is lost after consumption, the issuer never
+reissues the consumed claim. Report outcome unknown when there is no
+receipt. A replacement owner may reopen recorded state under 1D. A new
+dispatch needs a newly confirmed click and its own claim after settlement.
+Reconnect cannot replay Send or acquire a different owner's permission or
+process handles.
+
+### Workbench service operations and CLI output
+
+Reuse existing `Invoke` scope reads and `AdminCall` registered operations.
+For Workbench-specific canonical service operations needing a typed I2
+projection, propose `workbench-service/1` in session protocol 2. The
+browser invokes equivalent authenticated I3 operations. Private
+owner-channel control and the tokenless MCP projection retain their
+separate authority. A one-shot CLI follows the same admission and
+canonical service operation as an I2 client. It carries no browser
+credential and creates no implicit owner bind.
+
+| Proposed protocol-2 shape | Admission and outcome |
+| --- | --- |
+| `WorkCall {operation,body,deadline_ms}` | Closed Rust operation enum with body decoded as that operation's owning type. Bind the verified service incarnation and admitted selection or authenticated management scope at receipt. Return the owning typed result or refusal in the protocol-2 outcome. Reject unserved operations before effects. |
+| `WorkRead {request_id}`, `WorkCancel {request_id}` | Proposed only for operations needing an existing bounded chunk/recovery procedure. Refer to the original request on this I2 session. Preserve its authority and deadline and use its native continuation or cancellation semantics. A protocol request ID never substitutes for a record ID, scoped service cursor or native mutation key. |
+
+Route families and owners are below. These labels reserve no new schema
+or capability on their own.
+
+| Proposed selectors | Canonical owner / dependency |
+| --- | --- |
+| `turn_preview` | 1B and Phase 2 composer project the result of Core `freeze_turn`. The host binds native origin and delivery scope through 1A and 1C. Draft edits share the Core transition and have no I2 service frame. |
+| `conversation_*`, `record_save`, `record_list` | 1D and Phase 2/3 records. Use existing Core record/conversation types and canonical record/disposition operations. The service owns scope, revision, capture and idempotent persistence. |
+| `read_work`, `trail_query` | 1D records packet supplies the admitted read operations, complete authorized result, native continuations and witness availability. 1E supplies events through its existing scoped stream plans. Conversation prose is private, even with the MCP full-text setting on. |
+| `record_policy_*`, `record_remove_*`, `transfer_*`, `saved_query_*` | Phase 4 owners supply reviewed read/preview/apply contracts, transfer manifest and saved-query ownership. Use existing Admin registration where it serves the exact native operation. |
+
+On `--json` (alias of `--output json`), a one-shot success emits the full
+typed result as UTF-8 JSON on stdout. A foreground streaming command emits
+bounded NDJSON with the typed snapshots, events, cursors, gaps and final
+outcome in observation order. Prompts, terminal controls and progress
+rendering stay out of JSON stdout. Error delivery uses the existing exit
+classes and `ErrorLine`, preserving the owning native/host code,
+retryability, retry details and available outcome evidence. The existing
+`workbench-agent/1` coordinator response is exempt from the human CLI
+projection. Private stdout is an authorized local result sink. Shared
+diagnostics and public projections exclude private bodies and choices.
+Output loss never recreates an effect or proves settlement. Unknown
+delivery uses the original observed state, receipt or recovery handle.
+
+Keep protocol-2, existing lifecycle and coordinator shapes for unchanged
+callers. Expose implemented capabilities only on verified pairs. Add
+strict parser, refusal, Unicode and byte fixtures and transport semantic
+cases from the Rust owners. Generate the I2 consumer types from those
+owners. Keep sample expectations independent of implementation catalogs.
+This proposal leaves 1B digest serialization and 1D persisted formats at
+their owning contracts.
+
+### Open questions for the owning packets
+
+- **1C / admission handoff.** Which native launcher/UI proof protects a
+  terminal owner on each supported host, including against code running
+  within the live agent's user account? Settle how a controlling terminal
+  may supply confirmation when stdin is redirected. Use only qualified
+  channels and retain an unavailable outcome elsewhere.
+- **1C / 1E.** Select the private claim transport and issuer correlation
+  for the verified terminal owner. Confirm which event shapes expose
+  routes, available child output, scoped replay and bounded waits. Where
+  a UI offers a human child request during an active turn, settle its
+  shared authority and receipt before exposing it through either entry
+  point.
+- **1D / 1E / native reads.** Select exact operation IDs and the existing
+  Admin/Invoke projections that can be reused. Settle the private
+  conversation/snapshot lookup, mutation keys and lost-result discovery,
+  large transfer/chunk bounds, and public `read_work`/trail allowlists.
+  Define applicable typed refusal codes at their canonical operations.
