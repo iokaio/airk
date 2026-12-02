@@ -85,16 +85,10 @@ async fn new_adapter_sends_legacy_prompt_to_an_old_service_or_disabled_case() ->
             write_message(&mut stream, &reply(), WAIT).await?;
             Ok::<_, anyhow::Error>(())
         };
-        let call = request_before(
-            &root,
-            event(),
-            VERSION,
-            prepare_prompt(PROMPT),
-            Instant::now() + WAIT,
-        );
+        let call = tokio::task::spawn_blocking(move || request(&root, event(), VERSION, PROMPT));
         let (received, served) = tokio::join!(call, serve);
         served?;
-        assert!(matches!(received, Some(ControlResponse::AgentHook { .. })));
+        assert!(received?.is_some());
     }
     Ok(())
 }

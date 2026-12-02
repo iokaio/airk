@@ -153,6 +153,63 @@ fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
 }
 
 #[test]
+fn legacy_hook_requests_cannot_add_context_or_write_an_unbound_trail() -> Result<()> {
+    let root = tempfile::tempdir()?;
+    let state = tempfile::tempdir()?;
+    write(
+        root.path(),
+        "README.md",
+        "# Hook fixture\nA synthetic project.\n",
+    )?;
+    let service = common::Service::start(root.path(), state.path(), "default");
+    let cwd = folder(root.path())?;
+
+    let ControlResponse::AgentHookPromptContext { detectors, .. } =
+        service.request(ControlMethod::AgentHookPromptContext {
+            cwd: cwd.clone(),
+            profile: None,
+            budget_ms: 50,
+        })
+    else {
+        anyhow::bail!("missing legacy prompt probe reply");
+    };
+    assert!(detectors.is_empty());
+
+    let ControlResponse::AgentHookCapabilities { command_result, .. } =
+        service.request(ControlMethod::AgentHookCapabilities {})
+    else {
+        anyhow::bail!("missing legacy capabilities reply");
+    };
+    assert!(!command_result);
+
+    for kind in [
+        HookEventKind::SessionStart {
+            source: StartSource::Startup,
+        },
+        HookEventKind::UserPromptSubmit {
+            names: vec!["FixtureIdentifier".into()],
+            clues: Default::default(),
+        },
+        HookEventKind::PostToolUse {
+            tool: ToolKind::Read,
+            paths: vec!["README.md".into()],
+        },
+    ] {
+        let reply = reply(service.request(event(&cwd, kind)))?;
+        assert_eq!((reply.reason, reply.add), (HookReason::Disabled, None));
+    }
+
+    for name in [
+        "workbench-records",
+        "agent-trace.jsonl",
+        "agent-sessions.json",
+    ] {
+        assert!(!service.control.join(name).exists(), "{name}");
+    }
+    Ok(())
+}
+
+#[test]
 fn an_edit_gets_its_covering_tests_once_and_an_unindexed_folder_gets_nothing() -> Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;

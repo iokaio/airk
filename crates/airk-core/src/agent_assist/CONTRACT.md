@@ -135,6 +135,20 @@ It is reachable from `airkctl tools call` for people and tools. It is not in
   never denies a tool, rewrites arguments, replaces results or runs tests.
   Session start and sub-agent start add the session map in Phase 3.
 
+### Workbench v2 recording-only transition
+
+Decisions 9 and 10 supersede the A4 output behavior above. The command
+always exits 0 with empty stdout and stderr, including when the service is
+unavailable, returns a mismatched protocol, or returns a legacy addition.
+The adapter sends only a structural prompt marker and keeps existing
+typed receipt admission. Codex registration repair drops the old
+`additionalContextLimit` field while preserving its command and timeout.
+
+The existing event and reply wire shapes remain available for older clients.
+The service returns an empty addition and an empty legacy prompt detector
+list. An unbound I1 vendor session cannot create a Workbench trail row.
+[Implementation and remaining admission work](../../../../docs/Workbench-v2/hooks-retirement.md)
+
 ## Decision A5: the session record and its state file, `airk.agent.sessions/1`
 
 - Keyed by client, session and sub-agent; a sub-agent's record is separate,

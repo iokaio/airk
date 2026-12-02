@@ -8,19 +8,15 @@ use airk_core::agent_assist::hook::{
 use serde_json::json;
 
 #[test]
-fn prompt_event_rejects_sensitive_legacy_names_and_accepts_an_older_empty_prompt() {
+fn prompt_marker_discards_text_and_accepts_an_older_empty_prompt() {
     let event = translate_claude(&json!({
         "hook_event_name":"UserPromptSubmit", "session_id":"s1", "cwd":"D:/work",
-        "prompt":"Fix the timeout in src/net/SocketFactory.cs"
+        "prompt":"Fix the timeout in src/net/SocketFactory.cs using sk_live_PaymentId"
     }))
     .unwrap();
     event.validate().unwrap();
     let mut value = serde_json::to_value(event).unwrap();
-    assert_eq!(
-        value["event"]["clues"]["identifiers"],
-        json!(["src/net/SocketFactory.cs"])
-    );
-    assert!(!value.to_string().contains("Fix the timeout"));
+    assert_eq!(value["event"], json!({"kind":"user_prompt_submit"}));
     for secret in [
         "C:/private/ApiFile.cs",
         "gho_AccountValue",

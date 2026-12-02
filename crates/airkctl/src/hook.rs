@@ -3,29 +3,25 @@
 //! Phase 2 step 2.4 and Phase 6 step 6.2; contract `airk-core/src/agent_assist/CONTRACT.md`
 //! decision A4).
 //!
-//! The client starts this command for one event and passes the event as JSON on
-//! standard input. The adapter translates it into the neutral
-//! `airk.agent.hook/1` event, sends it to the service, and
-//! prints what the client expects, or nothing:
-//!
-//! - Claude Code and Codex: `hookSpecificOutput` with `additionalContext`. Their inputs share
-//!   field names (`session_id`, `hook_event_name`, `tool_input`, `agent_id`).
-//! - GitHub Copilot (CLI and VS Code): `{"additionalContext": ...}`. Its camelCase input names no
-//!   event, so the installed command passes the event name as `[event]`.
-//!
-//! It keeps no state; the session lives in the service. It fails open: any error, an unreachable
-//! service, a refusal or a malformed input prints nothing and exits 0, so a session goes on
-//! untouched.
+//! The client passes one JSON event on standard input. AIRK sends a bounded
+//! neutral observation on the private hook route. The command always exits 0
+//! with empty output, including when an older peer returns context. Copilot's
+//! camelCase input omits the event name, which its registration passes as an argument.
+#[cfg(any(test, feature = "test-support"))]
+use airk_core::agent_assist::hook::HookReply;
 use airk_core::agent_assist::hook::{
-    HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, HookReply, MAX_EVENT_PATHS, StartSource,
-    ToolKind,
+    HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, MAX_EVENT_PATHS, StartSource, ToolKind,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(any(test, feature = "test-support"))]
+use serde_json::json;
 
 mod command_result;
 mod edits;
 pub(crate) mod indexed_result;
 mod observations;
+// Retained with the legacy exchange tests until the prompt layer is retired.
+#[cfg(test)]
 mod prompt_context;
 
 /// Bytes of client input read; a larger input is not an event AIRK acts on.
@@ -146,9 +142,7 @@ pub(crate) fn translate_snake(client: HookClient, input: &Value) -> Option<HookE
         "SubagentStart" => HookEventKind::SubagentStart {
             agent_type: text("agent_type"),
         },
-        "UserPromptSubmit" => {
-            prompt_event(input.get("prompt").and_then(Value::as_str).unwrap_or(""))
-        }
+        "UserPromptSubmit" => prompt_marker(),
         "PreToolUse" => {
             let tool = tool()?;
             HookEventKind::PreToolUse {
@@ -230,9 +224,7 @@ pub(crate) fn translate_copilot(event: Option<&str>, input: &Value) -> Option<Ho
         "SubagentStart" => HookEventKind::SubagentStart {
             agent_type: text("agentType").or_else(|| text("agentName")),
         },
-        "UserPromptSubmit" => {
-            prompt_event(input.get("prompt").and_then(Value::as_str).unwrap_or(""))
-        }
+        "UserPromptSubmit" => prompt_marker(),
         "PreToolUse" => {
             let tool = tool()?;
             HookEventKind::PreToolUse {
@@ -279,11 +271,11 @@ pub(crate) fn translate(
     }
 }
 
-fn prompt_event(prompt: &str) -> HookEventKind {
-    use airk_core::agent_assist::hook::{extract_prompt, intent::RequestIntents};
-    let (names, mut clues) = extract_prompt(prompt);
-    clues.situation = RequestIntents::recognize(prompt);
-    HookEventKind::UserPromptSubmit { names, clues }
+fn prompt_marker() -> HookEventKind {
+    HookEventKind::UserPromptSubmit {
+        names: Vec::new(),
+        clues: Default::default(),
+    }
 }
 
 fn observed_tool_paths(
@@ -311,7 +303,8 @@ pub(crate) fn profile_from_env() -> Option<String> {
         })
 }
 
-/// Claude Code's output for a reply: the addition as `additionalContext` for the same event, or nothing.
+/// Historical Claude Code response rendering for Bearing replay tests.
+#[cfg(any(test, feature = "test-support"))]
 pub(crate) fn render_claude(input: &Value, reply: &HookReply) -> Option<String> {
     let added = reply.add.as_ref().filter(|text| !text.is_empty())?;
     let name = input.get("hook_event_name")?.as_str()?;
@@ -336,11 +329,8 @@ pub(crate) fn render_claude(input: &Value, reply: &HookReply) -> Option<String> 
 
 /// Copilot's output: `{"additionalContext": ...}` on the events that take it (session start,
 /// sub-agent start, prompt and after a tool), or nothing.
-pub(crate) fn render_copilot(
-    event: Option<&str>,
-    input: &Value,
-    reply: &HookReply,
-) -> Option<String> {
+#[cfg(test)]
+fn render_copilot(event: Option<&str>, input: &Value, reply: &HookReply) -> Option<String> {
     let added = reply.add.as_ref().filter(|text| !text.is_empty())?;
     let name = input
         .get("hook_event_name")
@@ -357,7 +347,8 @@ pub(crate) fn render_copilot(
 }
 
 /// The client's output for a reply.
-pub(crate) fn render(
+#[cfg(test)]
+fn render(
     client: HookClient,
     event: Option<&str>,
     input: &Value,
@@ -369,14 +360,13 @@ pub(crate) fn render(
     }
 }
 
-/// Run the adapter: read the client's event, ask the service, print. Always exit 0.
+/// Submit the observation for recording and always exit 0.
 pub(crate) fn run(
     client: &str,
     event: Option<&str>,
     control: Option<std::path::PathBuf>,
     version: &str,
     stdin: &mut dyn std::io::Read,
-    stdout: &mut dyn std::io::Write,
 ) -> u8 {
     use std::io::Read;
     let Some(client) = HookClient::parse(client) else {
@@ -413,30 +403,18 @@ pub(crate) fn run(
             .map(|verified| std::path::PathBuf::from(&verified.record.locations.state))
     });
     let Some(control) = control else { return 0 };
-    let reply = if matches!(neutral.event, HookEventKind::UserPromptSubmit { .. })
-        && let Some(prompt) = input.get("prompt").and_then(Value::as_str)
-    {
-        prompt_context::request(&control, neutral, version, prompt)
-    } else {
-        let receipt_service =
-            installation
-                .as_deref()
-                .filter(|_| has_witness)
-                .and_then(|verified| {
-                    crate::install::hook_receipt_service(
-                        verified,
-                        &control,
-                        &std::env::current_exe().ok()?,
-                        version,
-                    )
-                });
-        command_result::request_hook(&control, neutral, version, receipt_service)
-    };
-    let Some(reply) = reply else { return 0 };
-    if let Some(output) = render(client, event, &input, &reply) {
-        let _ = writeln!(stdout, "{output}");
-        let _ = stdout.flush();
-    }
+    let receipt_service = installation
+        .as_deref()
+        .filter(|_| has_witness)
+        .and_then(|verified| {
+            crate::install::hook_receipt_service(
+                verified,
+                &control,
+                &std::env::current_exe().ok()?,
+                version,
+            )
+        });
+    let _ = command_result::request_hook(&control, neutral, version, receipt_service);
     0
 }
 

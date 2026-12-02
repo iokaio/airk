@@ -17,6 +17,7 @@ use tokio::time::Instant;
 mod tests;
 
 pub(super) const HOOK_BUDGET: Duration = Duration::from_secs(5);
+const OBSERVATION_BUDGET: Duration = Duration::from_secs(1);
 const MAX_COMMAND_BYTES: usize = 4_096;
 
 pub(super) fn start(
@@ -266,24 +267,33 @@ pub(super) fn request_hook(
     version: &str,
     receipt_service: Option<Sha256Digest>,
 ) -> Option<HookReply> {
-    let reply = if let Some(service_sha256) = receipt_service {
-        let deadline = Instant::now() + HOOK_BUDGET;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .ok()?;
-        runtime.block_on(request_receipt(
-            control,
-            event,
-            version,
-            service_sha256,
-            deadline,
-        ))
+    let budget = if receipt_service.is_some() {
+        HOOK_BUDGET
     } else {
-        event.command_result = None;
-        event.failure_link = None;
-        crate::service::request(control, ControlMethod::AgentHook { event }, version).ok()
+        OBSERVATION_BUDGET
     };
+    let deadline = Instant::now() + budget;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .ok()?;
+    let reply = runtime.block_on(async {
+        if let Some(service_sha256) = receipt_service {
+            request_receipt(control, event, version, service_sha256, deadline).await
+        } else {
+            event.command_result = None;
+            event.failure_link = None;
+            airk_ipc::control::request_once_before(
+                control,
+                ControlMethod::AgentHook { event },
+                version,
+                None,
+                deadline,
+            )
+            .await
+            .ok()
+        }
+    });
     match reply? {
         ControlResponse::AgentHook { reply } => Some(reply),
         _ => None,

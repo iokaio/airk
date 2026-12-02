@@ -497,7 +497,7 @@ fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> R
             .iter()
             .all(|e| e["installed"] == true && e["current"] == true)
     );
-    // Codex: a new hooks.json, with the map events' output limit raised above the largest budget.
+    // Codex: a new hooks.json with both shell commands and no context limit.
     let codex = run_for(Some("codex"), "install")?;
     assert_eq!(codex["changed"], true);
     assert!(
@@ -518,11 +518,7 @@ fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> R
             .as_str()
             .is_some_and(|c| c.starts_with("& \"") && c.ends_with(" hook codex"))
     );
-    assert!(
-        start["additionalContextLimit"]
-            .as_u64()
-            .is_some_and(|limit| limit >= 6_000)
-    );
+    assert!(start.get("additionalContextLimit").is_none());
     assert_eq!(run_for(Some("codex"), "install")?["changed"], false);
     // Copilot: its settings.json keeps the user's settings and gains one entry per event.
     assert_eq!(run_for(Some("copilot"), "install")?["changed"], true);
@@ -561,5 +557,193 @@ fn hook_entries_are_installed_reported_and_removed_in_a_temporary_profile() -> R
     let codex_file: serde_json::Value =
         serde_json::from_str(&fs::read_to_string(codex_home.path().join("hooks.json"))?)?;
     assert_eq!(codex_file, serde_json::json!({}));
+    Ok(())
+}
+
+/// Run the installed command's argument shape, with only the control root redirected.
+fn run_hook(
+    control: &Path,
+    client: &str,
+    event: &str,
+    input: &Value,
+) -> Result<std::process::Output> {
+    use std::{io::Write, process::Stdio};
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_airkctl"));
+    command
+        .arg("--service-runtime-dir")
+        .arg(control)
+        .args(["hook", client]);
+    if client == "copilot" {
+        command.arg(event);
+    }
+    let mut child = command
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    child
+        .stdin
+        .take()
+        .context("hook stdin")?
+        .write_all(input.to_string().as_bytes())?;
+    Ok(child.wait_with_output()?)
+}
+
+fn hook_payload(client: &str, event: &str) -> Value {
+    if client == "copilot" {
+        json!({
+            "sessionId": "fixture-session", "cwd": "C:/fixture", "source": "new",
+            "toolName": "view", "toolArgs": {"path": "src/lib.rs"},
+            "prompt": "Fix the timeout in src/net/SocketFactory.cs using sk_live_HookCanary",
+        })
+    } else {
+        json!({
+            "session_id": "fixture-session", "cwd": "C:/fixture", "source": "startup",
+            "hook_event_name": event, "tool_name": "Bash", "tool_use_id": "fixture-tool",
+            "tool_input": {"command": "cargo test example"}, "is_interrupt": false,
+            "error": "Exit code 101",
+            "prompt": "Fix the timeout in src/net/SocketFactory.cs using sk_live_HookCanary",
+        })
+    }
+}
+
+fn assert_silent(output: std::process::Output) {
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    assert!(output.stdout.is_empty(), "{output:?}");
+    assert!(output.stderr.is_empty(), "{output:?}");
+}
+
+#[test]
+fn registered_hook_commands_are_silent_when_the_service_is_down() -> Result<()> {
+    let control = Editable::private();
+    let codex = [
+        "SessionStart",
+        "SubagentStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PreCompact",
+        "SessionEnd",
+    ];
+    let claude = [
+        "SessionStart",
+        "SubagentStart",
+        "UserPromptSubmit",
+        "PreToolUse",
+        "PostToolUse",
+        "PostToolUseFailure",
+        "PreCompact",
+        "SessionEnd",
+    ];
+    for (client, events) in [
+        ("claude-code", &claude[..]),
+        ("codex", &codex[..]),
+        (
+            "copilot",
+            &[
+                "sessionStart",
+                "subagentStart",
+                "userPromptSubmitted",
+                "postToolUse",
+                "preCompact",
+                "sessionEnd",
+            ][..],
+        ),
+    ] {
+        for event in events {
+            assert_silent(run_hook(
+                control.path(),
+                client,
+                event,
+                &hook_payload(client, event),
+            )?);
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn registered_hook_commands_ignore_legacy_context_and_version_mismatch() -> Result<()> {
+    use airk_core::{
+        agent_assist::hook::HookReply,
+        identity::Incarnation,
+        service::{BrokerStatus, ControlResponse, PROTOCOL_VERSION, QueryAllowance, ServiceHealth},
+        service_logs::LogTelemetry,
+    };
+    use airk_ipc::endpoint::{Listener, current_user, endpoint, read_message, write_message};
+
+    let wait = Duration::from_secs(8);
+    let control = Editable::private();
+    let mut listener = Listener::bind(&endpoint(control.path(), "control")?)?;
+    let session = Incarnation::from_bytes([4; 16]);
+    for (client, event) in [
+        ("claude-code", "UserPromptSubmit"),
+        ("codex", "UserPromptSubmit"),
+        ("copilot", "userPromptSubmitted"),
+    ] {
+        for reply in [
+            ControlResponse::AgentHook {
+                reply: HookReply::added("legacy context canary".into()),
+            },
+            ControlResponse::Incompatible {
+                protocol: PROTOCOL_VERSION + 1,
+            },
+            ControlResponse::Health {
+                observation: Box::new(ServiceHealth {
+                    catalog_clock: None,
+                    storage_formats: None,
+                    build: None,
+                    build_error: None,
+                    logs: LogTelemetry {
+                        available: false,
+                        dropped_records: 0,
+                        write_failures: 0,
+                    },
+                    version: "mismatched-hook-fixture-version".into(),
+                    protocol: PROTOCOL_VERSION,
+                    instance: session,
+                    process_id: std::process::id(),
+                    executable_sha256: "1".repeat(64),
+                    runtime_sha256: None,
+                    user: current_user()?,
+                    uptime_ms: 0,
+                    policy: BrokerStatus {
+                        service: session,
+                        accepting: true,
+                        projects: 0,
+                        draining_projects: 0,
+                        pending_connections: 0,
+                        allocated: QueryAllowance {
+                            concurrent_queries: 0,
+                            response_bytes: 0,
+                        },
+                        active_queries: 0,
+                        reserved_response_bytes: 0,
+                    },
+                }),
+            },
+        ] {
+            let root = control.path().to_owned();
+            let child = tokio::task::spawn_blocking(move || {
+                run_hook(&root, client, event, &hook_payload(client, event))
+            });
+            let serve = async {
+                let mut stream = tokio::time::timeout(wait, listener.accept()).await??;
+                let request: Value = read_message(&mut stream, wait)
+                    .await?
+                    .context("hook request")?;
+                let hook = &request["method"]["agent_hook"]["event"];
+                assert_eq!(hook["session"], "fixture-session");
+                assert_eq!(hook["event"], json!({"kind": "user_prompt_submit"}));
+                assert!(!request.to_string().contains("HookCanary"));
+                write_message(&mut stream, &reply, wait).await?;
+                Ok::<_, anyhow::Error>(())
+            };
+            let (output, served) = tokio::join!(child, serve);
+            served?;
+            assert_silent(output??);
+        }
+    }
     Ok(())
 }

@@ -5,6 +5,16 @@ connections and dispatches them to their native owning components. The I1
 request/response formats remain owned by `airk-ipc` and Core; this contract
 records the service lifetime obligations at the connection delivery boundary.
 
+## Agent hook control methods
+
+Agent hook methods preserve their legacy control message shapes during the
+Workbench v2 transition. The service returns an empty addition, no prompt
+detectors, and receipt capability unavailable while I1 hook requests lack
+an admitted Workbench session. The hook path performs no automatic reads,
+scoring or legacy cache writes. The installed receipt route still checks the
+original service image and producer boundaries.
+[Workbench hook recording contract](../../../../docs/Workbench-v2/hooks-retirement.md)
+
 ## Setup exclusion at startup
 
 Every foreground, detached, login and OS-manager entry converges on the same

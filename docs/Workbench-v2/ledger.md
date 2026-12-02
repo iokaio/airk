@@ -209,3 +209,9 @@ wb-cli WB-2-CLI (ctx_317267271d76): Workbench CLI read projections and a local 1
 Orca restarted on 2 December; three queued messages were resent (WB-2-SETTINGS, WB-REV-CLI-CODE, the VS Code Send fixes). Paid-test total about USD 0.0033 of USD 200.
 
 trail_query and read_work implementation accepted (wb-records ctx_b224e8a9cd51 and ctx_cb9ddaafa6d9): Store-backed reads, CLI and session routes, five-tool MCP catalog, owner-only I1 disclosure policy (airkctl agents record-disclosure), unselected Admin search limited to Help, live withholding regressions, unindexed byte budget. Antigravity WB-REV-TRAIL-CODE REVISE then WB-REV-TRAIL-FIX CONFIRMED (ctx_af65a1f4b9e9) with two decision 20 flags now governed by decision 21.
+
+Hooks Step A accepted (wb-hooks ctx_67d90b3f1bc9): all 21 registrations silent recorders, marker-only prompts, Codex legacy repair, legacy service additions suppressed, Copilot preToolUse uninstalled, old producers kept behind disabled dispatch. Grok WB-REV-HOOKS-A APPROVE (ctx_7613d6bc3835). Step B deletions wait for WB-2-SETTINGS.
+
+Known pre-existing test failures on d906a77e9, reproduced without the hook patch: the boxed-future source invariant (owner: native reads) and the Cargo test fixture that inherits ancestor .cargo/config.toml and Cargo.toml from a worktree (owner: build); deferred, not caused by Workbench.
+
+agent_hooks native-runtime fixture cases (five) fail during fixture setup on base in this worktree because the native runtime self-test cannot run without its runtime inputs; the wb-hooks worker ran the real foreground I1 test separately (1 of 1 passed); owner: build

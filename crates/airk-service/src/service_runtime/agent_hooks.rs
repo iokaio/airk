@@ -92,6 +92,11 @@ pub(super) const SILENT_FILE: &str = "agent-silent-folders.json";
 const MAX_STATE_BYTES: usize = 4 * 1024 * 1024;
 const MAX_SILENT_BYTES: usize = 256 * 1024;
 
+// Decisions 9 and 10 cut off automatic context in the service as well as in
+// the adapter. Keep the dormant implementation together for the separate
+// reviewed removal, including the legacy wire shapes old adapters still send.
+const LEGACY_HOOK_CONTEXT: bool = false;
+
 #[derive(Default)]
 pub(super) struct Hooks {
     sessions: Sessions,
@@ -269,9 +274,20 @@ fn worktree(cwd: &str) -> Option<(String, String)> {
     None
 }
 
-/// Answer one hook event. Never fails: an error is "nothing". Every reply carries the stamp of
-/// the settings that produced it, and is traced when `trace.level` asks (decision A14).
+/// Answer one hook event without adding context.
 pub(super) async fn event(state: &Arc<State>, event: HookEvent) -> HookReply {
+    if !LEGACY_HOOK_CONTEXT {
+        // An I1 hook's vendor session ID does not authorize a Workbench row.
+        // The trail owner must establish that binding before enabling writes.
+        let reason = if event.validate().is_err() {
+            HookReason::Failed
+        } else if in_silenced_folder(&state.control_root, &event.cwd) {
+            HookReason::Silenced
+        } else {
+            HookReason::Disabled
+        };
+        return HookReply::nothing(reason);
+    }
     let started = std::time::Instant::now();
     let profile = event.profile.clone();
     let traced = event.clone();
@@ -522,7 +538,8 @@ pub(super) async fn prompt_context(
     budget_ms: u8,
 ) -> Vec<airk_core::agent_assist::hook::PromptDetector> {
     use airk_core::agent_assist::hook::{MAX_FIELD_BYTES, PromptDetector};
-    if !(1..=50).contains(&budget_ms)
+    if !LEGACY_HOOK_CONTEXT
+        || !(1..=50).contains(&budget_ms)
         || cwd.is_empty()
         || cwd.len() > MAX_FIELD_BYTES
         || cwd.chars().any(char::is_control)
@@ -556,12 +573,15 @@ pub(super) async fn prompt_context(
 }
 
 pub(super) fn command_receipts_enabled() -> bool {
+    if !LEGACY_HOOK_CONTEXT {
+        return false;
+    }
     let settings = settings::resolve(None, None).settings;
     settings.fact_command_receipts || settings.failure_link != "off"
 }
 
 pub(super) fn failure_link_enabled() -> bool {
-    settings::resolve(None, None).settings.failure_link != "off"
+    LEGACY_HOOK_CONTEXT && settings::resolve(None, None).settings.failure_link != "off"
 }
 
 async fn answer(

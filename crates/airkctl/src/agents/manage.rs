@@ -435,8 +435,7 @@ pub(crate) fn hooks_at(
     let airkctl = hook_airkctl(inputs, development)?
         .to_string_lossy()
         .into_owned();
-    // The settings file of this installation's control root (decision A14): the time limits, and
-    // Codex's output limit raised above the largest map budget.
+    // Read event time limits from this installation's settings (decision A14).
     let settings = airk_core::agent_assist::settings::Store::new(
         inputs
             .control
@@ -447,7 +446,6 @@ pub(crate) fn hooks_at(
     let timeout_of = |event: &str| settings.hook_timeout(event);
     let wanted = config::hooks::Wanted {
         timeout_of: &timeout_of,
-        codex_context_limit: Some(settings.codex_context_limit()),
     };
     let command = config::hooks::command(flavor, &airkctl, flavor.events()[0].name);
     let events = config::hooks::status(flavor, text, &airkctl, &wanted).map_err(refused)?;

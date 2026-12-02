@@ -152,7 +152,7 @@ enum Command {
         owner_watch: bool,
     },
     /// The hook adapter a client runs for one event (`airk.agent.hook/1`): reads the client's event on
-    /// stdin, asks the service, prints the client's output or nothing, and always exits 0.
+    /// stdin, sends an observation to the service and exits 0 without output.
     Hook {
         /// The client whose event format stdin carries: claude-code, codex or copilot.
         client: String,
@@ -3424,17 +3424,13 @@ fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
             options.full_responses = cx.io.full_responses;
             session::serve(options)
         }
-        Command::Hook { client, event } => {
-            // Silent by design: a hook prints only the client's output, or nothing.
-            crate::hook::run(
-                &client,
-                event.as_deref(),
-                selection.control,
-                VERSION,
-                cx.io.stdin,
-                cx.io.stdout,
-            )
-        }
+        Command::Hook { client, event } => crate::hook::run(
+            &client,
+            event.as_deref(),
+            selection.control,
+            VERSION,
+            cx.io.stdin,
+        ),
         Command::Agents { action } => agents_command(cx, selection, action),
         Command::Scope { action } => scope_command(cx, selection, action),
         Command::Admin { action } => admin_command(cx, selection, action),

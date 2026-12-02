@@ -34,7 +34,6 @@ fn install_writes_one_current_group_per_event_and_is_idempotent() {
 fn claude_bash_failure_uses_the_post_tool_command_and_timeout() {
     let wanted = Wanted {
         timeout_of: &|setting| (setting == "PostToolUse").then_some(37),
-        codex_context_limit: None,
     };
     let installed = install_with(HookFlavor::Claude, "{}", AIRKCTL, &wanted).unwrap();
     let value: Value = serde_json::from_str(&installed).unwrap();
@@ -91,7 +90,7 @@ fn a_foreign_shape_is_refused_and_left_alone() {
 }
 
 #[test]
-fn codex_entries_carry_both_shells_the_settings_limits_and_the_map_output_limit() {
+fn codex_repair_removes_legacy_context_limits_without_changing_commands() {
     let timeouts = |event: &str| match event {
         "PostToolUse" => Some(20),
         // Codex clamps a session-end limit to 3 seconds; AIRK writes no more.
@@ -100,7 +99,6 @@ fn codex_entries_carry_both_shells_the_settings_limits_and_the_map_output_limit(
     };
     let wanted = Wanted {
         timeout_of: &timeouts,
-        codex_context_limit: Some(7_500),
     };
     let foreign = "{\n  \"hooks\": {\n    \"Stop\": [{\"hooks\": [{\"type\": \"command\", \"command\": \"notify\"}]}]\n  }\n}\n";
     let once = install_with(HookFlavor::Codex, foreign, AIRKCTL, &wanted).unwrap();
@@ -119,16 +117,13 @@ fn codex_entries_carry_both_shells_the_settings_limits_and_the_map_output_limit(
         "& \"C:\\Users\\person\\AppData\\Local\\AIRK\\bin\\airkctl.exe\" hook codex"
     );
     assert_eq!(start["timeout"], 5);
-    assert_eq!(start["additionalContextLimit"], 7_500);
-    assert_eq!(
-        value["hooks"]["SubagentStart"][0]["hooks"][0]["additionalContextLimit"],
-        7_500
-    );
-    assert!(
-        value["hooks"]["PostToolUse"][0]["hooks"][0]
-            .get("additionalContextLimit")
-            .is_none()
-    );
+    for event in ["SessionStart", "SubagentStart", "PostToolUse"] {
+        assert!(
+            value["hooks"][event][0]["hooks"][0]
+                .get("additionalContextLimit")
+                .is_none()
+        );
+    }
     assert_eq!(value["hooks"]["PostToolUse"][0]["matcher"], "*");
     assert_eq!(value["hooks"]["PostToolUse"][0]["hooks"][0]["timeout"], 20);
     assert_eq!(value["hooks"]["SessionEnd"][0]["hooks"][0]["timeout"], 3);
@@ -138,25 +133,22 @@ fn codex_entries_carry_both_shells_the_settings_limits_and_the_map_output_limit(
             .iter()
             .all(|row| row.installed && row.current)
     );
-    // A raised map budget changes the limit: the entries are no longer current, and repair rewrites them.
-    let raised = Wanted {
-        timeout_of: &timeouts,
-        codex_context_limit: Some(10_000),
-    };
-    let rows = status(HookFlavor::Codex, &once, AIRKCTL, &raised).unwrap();
-    assert!(
-        !rows
-            .iter()
-            .find(|row| row.event == "SessionStart")
-            .unwrap()
-            .current
-    );
-    assert!(
-        rows.iter()
-            .find(|row| row.event == "PreToolUse")
-            .unwrap()
-            .current
-    );
+    let mut legacy = value.clone();
+    for event in ["SessionStart", "SubagentStart"] {
+        legacy["hooks"][event][0]["hooks"][0]["additionalContextLimit"] = json!(7_500);
+    }
+    let legacy = serde_json::to_string(&legacy).unwrap();
+    let rows = status(HookFlavor::Codex, &legacy, AIRKCTL, &wanted).unwrap();
+    assert_eq!(rows.len(), 7);
+    for row in rows {
+        assert!(row.installed);
+        assert_eq!(
+            row.current,
+            !matches!(row.event, "SessionStart" | "SubagentStart")
+        );
+    }
+    let repaired = install_with(HookFlavor::Codex, &legacy, AIRKCTL, &wanted).unwrap();
+    assert_eq!(serde_json::from_str::<Value>(&repaired).unwrap(), value);
     // A Claude Code entry is not Codex's: each client's entries are recognized by their adapter.
     assert!(
         status(HookFlavor::Claude, &once, AIRKCTL, &Wanted::compiled())

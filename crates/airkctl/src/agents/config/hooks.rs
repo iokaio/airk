@@ -5,7 +5,7 @@
 //!
 //! - Claude Code: `settings.json`, one group per event, each running `"<airkctl>" hook claude-code`.
 //! - Codex: `hooks.json`, the same group shape, each running `"<airkctl>" hook codex` (with a
-//!   PowerShell form in `commandWindows`), and the map events carrying `additionalContextLimit`.
+//!   PowerShell form in `commandWindows`).
 //! - GitHub Copilot (CLI and VS Code): the `hooks` key of its `settings.json`, one entry per event,
 //!   each running `"<airkctl>" hook copilot <event>` (bash and PowerShell forms).
 //!
@@ -89,9 +89,6 @@ const COPILOT_EVENTS: [HookEvent; 6] = [
     event("sessionEnd", "SessionEnd", None, 3, 600),
 ];
 
-/// The events whose addition is the session map, which Codex would cut at its default limit.
-const MAP_EVENTS: [&str; 2] = ["SessionStart", "SubagentStart"];
-
 impl HookFlavor {
     pub(crate) const ALL: [Self; 3] = [Self::Claude, Self::Codex, Self::Copilot];
 
@@ -119,19 +116,16 @@ impl HookFlavor {
 }
 
 /// What install writes beyond the command: each event's time limit (the settings'
-/// `hooks.timeoutSeconds.*`, decision A14, else the compiled one) and, for Codex, the output limit
-/// of the map events.
+/// `hooks.timeoutSeconds.*`, decision A14, else the compiled one).
 pub(crate) struct Wanted<'a> {
     pub(crate) timeout_of: &'a dyn Fn(&str) -> Option<u64>,
-    pub(crate) codex_context_limit: Option<usize>,
 }
 
 impl Wanted<'_> {
-    /// The compiled limits, and no output limit.
+    /// The compiled time limits.
     pub(crate) fn compiled() -> Wanted<'static> {
         Wanted {
             timeout_of: &|_| None,
-            codex_context_limit: None,
         }
     }
 }
@@ -292,12 +286,6 @@ fn entry(flavor: HookFlavor, event: &HookEvent, airkctl: &str, wanted: &Wanted<'
             handler.insert("command".into(), json!(posix));
             handler.insert("commandWindows".into(), json!(windows));
             handler.insert("timeout".into(), json!(timeout));
-            if let Some(limit) = wanted
-                .codex_context_limit
-                .filter(|_| MAP_EVENTS.contains(&event.setting))
-            {
-                handler.insert("additionalContextLimit".into(), json!(limit));
-            }
         }
         HookFlavor::Copilot => {
             handler.insert("bash".into(), json!(posix));
