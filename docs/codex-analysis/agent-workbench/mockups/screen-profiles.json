@@ -1,0 +1,514 @@
+[
+  {
+    "id": "01-workflow-guide",
+    "skill": "Workflow planning",
+    "tool": "read_work",
+    "pin": "B3 · assignment",
+    "options": [
+      [
+        "Find the open decision",
+        "Inspect D2 and Q1 to locate the unsettled compatibility question."
+      ],
+      [
+        "Start from a known stage",
+        "Jump to testing and use T7 as the first evidence card."
+      ]
+    ]
+  },
+  {
+    "id": "02-requirements",
+    "skill": "Requirements analysis",
+    "tool": "read_citation",
+    "pin": "Payments.xlsx · D18",
+    "options": [
+      [
+        "Clarify the date",
+        "Compare the requested term with the bank posting date in D18."
+      ],
+      [
+        "Specify the exception",
+        "Draft an acceptance example for a payout that has not posted."
+      ]
+    ]
+  },
+  {
+    "id": "03-reading-path",
+    "skill": "System research",
+    "tool": "related_code",
+    "pin": "F2 · parser at 79ac04e",
+    "options": [
+      [
+        "Trace the strict parser",
+        "Follow the row from the exporter into parse_v1_row."
+      ],
+      [
+        "Identify the release gap",
+        "Locate a release marker that could connect F2 to an installed version."
+      ]
+    ]
+  },
+  {
+    "id": "04-design-options",
+    "skill": "Design comparison",
+    "tool": "trace_change",
+    "pin": "D2 · format decision",
+    "options": [
+      [
+        "Test the cheaper option",
+        "Check the exact-width parser against an appended fourth field."
+      ],
+      [
+        "Sketch a separate format",
+        "Draft a v2 contract with an unchanged v1 fixture."
+      ]
+    ]
+  },
+  {
+    "id": "05-development",
+    "skill": "Implementation planning",
+    "tool": "read_work",
+    "pin": "B3 · Exporter assignment",
+    "options": [
+      [
+        "Prepare the change",
+        "Draft a v2 writer patch inside Exporter using the approved scope."
+      ],
+      [
+        "Establish a baseline",
+        "Run the v1 fixture first and attach its revision to the brief."
+      ]
+    ]
+  },
+  {
+    "id": "06-refactoring",
+    "skill": "Refactor planning",
+    "tool": "covering_tests",
+    "pin": "v1 golden CSV fixture",
+    "options": [
+      [
+        "Characterize the empty date",
+        "Write a focused example before moving the formatter."
+      ],
+      [
+        "Refactor the formatter",
+        "Extract the writer logic and compare v1 bytes before and after."
+      ]
+    ]
+  },
+  {
+    "id": "07-feature-design",
+    "skill": "Feature design",
+    "tool": "read_work",
+    "pin": "R1 · accepted v1 behavior",
+    "options": [
+      [
+        "Protect existing users",
+        "Carry the accepted three-field v1 example into the feature brief."
+      ],
+      [
+        "Resolve format selection",
+        "Compare operator choice with explicit client-side version selection."
+      ]
+    ]
+  },
+  {
+    "id": "08-performance",
+    "skill": "Performance analysis",
+    "tool": "read_receipt",
+    "pin": "Month-end fixture · 100k rows",
+    "options": [
+      [
+        "Check the comparison",
+        "Verify both runs used the same fixture and release profile."
+      ],
+      [
+        "Measure the remaining gap",
+        "Profile the candidate against the 5.0-second target."
+      ]
+    ]
+  },
+  {
+    "id": "09-test-coverage",
+    "skill": "Verification design",
+    "tool": "covering_tests",
+    "pin": "T7 · Exporter at b71e503",
+    "options": [
+      [
+        "Trace the green check",
+        "Read which input T7 verified and which consumer it omitted."
+      ],
+      [
+        "Prepare the missing check",
+        "Build a QA brief for the installed importer and matching fixture."
+      ]
+    ]
+  },
+  {
+    "id": "10-review",
+    "skill": "Independent review",
+    "tool": "trace_change",
+    "pin": "C1 · compatibility objection",
+    "options": [
+      [
+        "Challenge the broad claim",
+        "Compare Agent B’s statement with the revision actually tested."
+      ],
+      [
+        "Record a narrow acceptance",
+        "Draft a disposition that accepts Exporter and leaves QA open."
+      ]
+    ]
+  },
+  {
+    "id": "11-search-and-pin",
+    "skill": "Evidence selection",
+    "tool": "find_code",
+    "pin": "Payments.xlsx · Payouts!D18",
+    "options": [
+      [
+        "Pin the governing passage",
+        "Keep the D18 excerpt with its revision and requirement role."
+      ],
+      [
+        "Find contrary evidence",
+        "Compare the workbook term with the date read by the current writer."
+      ]
+    ]
+  },
+  {
+    "id": "12-definition-comparison",
+    "skill": "Definition comparison",
+    "tool": "read_citation",
+    "pin": "D18 + csv.rs:86",
+    "options": [
+      [
+        "Explain the difference",
+        "Trace when a submission date and posting date can diverge."
+      ],
+      [
+        "Prepare an owner question",
+        "Ask which event governs unposted payouts and attach both passages."
+      ]
+    ]
+  },
+  {
+    "id": "13-impact-map",
+    "skill": "Impact analysis",
+    "tool": "related_code",
+    "pin": "F2 · exact-width parser",
+    "options": [
+      [
+        "Follow verified consumers",
+        "Trace the parser branch that rejects a fourth field."
+      ],
+      [
+        "Investigate a candidate",
+        "Check the reconciliation job’s actual input before claiming an effect."
+      ]
+    ]
+  },
+  {
+    "id": "14-brief-composer",
+    "skill": "Brief drafting",
+    "tool": "read_work",
+    "pin": "D2 + B3 · implementation",
+    "options": [
+      [
+        "Tighten the edit scope",
+        "Revise the draft so the agent can edit Exporter and inspect Importer."
+      ],
+      [
+        "Make completion testable",
+        "Add the byte-comparison fixture and revision to the return criteria."
+      ]
+    ]
+  },
+  {
+    "id": "15-packet-preview",
+    "skill": "Packet preparation",
+    "tool": "read_citation",
+    "pin": "B3 · recipient view",
+    "options": [
+      [
+        "Make the brief portable",
+        "Include the approved workbook excerpt for a recipient without its index."
+      ],
+      [
+        "Check hidden references",
+        "List any private note or inaccessible path in the outgoing packet."
+      ]
+    ]
+  },
+  {
+    "id": "16-brief-history",
+    "skill": "Brief comparison",
+    "tool": "read_work",
+    "pin": "B3 · issued v1 / v2",
+    "options": [
+      [
+        "Explain the scope change",
+        "Trace the new edit permission to D2 and its issuer."
+      ],
+      [
+        "Prepare a clean handoff",
+        "Send only the issued v2 brief and its accepted evidence."
+      ]
+    ]
+  },
+  {
+    "id": "17-agent-activity",
+    "skill": "Run supervision",
+    "tool": "read_receipt",
+    "pin": "T9 · background launch",
+    "options": [
+      [
+        "Catch up since review",
+        "Group the v1 attempt, reversal, and surviving E4 patch."
+      ],
+      [
+        "Resolve the missing result",
+        "Look for a matching receipt before calling the run complete."
+      ]
+    ]
+  },
+  {
+    "id": "18-observer-coverage",
+    "skill": "Observation setup",
+    "tool": "read_receipt",
+    "pin": "Run A · client coverage",
+    "options": [
+      [
+        "Inspect observable events",
+        "Show the client’s supported events and the missing completion."
+      ],
+      [
+        "Attach separate evidence",
+        "Match an independent report to the command, run, and revision."
+      ]
+    ]
+  },
+  {
+    "id": "19-decision-authority",
+    "skill": "Decision review",
+    "tool": "read_work",
+    "pin": "D2 · product owner",
+    "options": [
+      [
+        "Check the edit boundary",
+        "Read the actions and repositories Maya actually authorized."
+      ],
+      [
+        "Document the uncovered edit",
+        "Draft a decision request for the Importer owner."
+      ]
+    ]
+  },
+  {
+    "id": "20-evidence-history",
+    "skill": "Citation verification",
+    "tool": "read_citation",
+    "pin": "F2 · original and moved span",
+    "options": [
+      [
+        "Compare both passages",
+        "Inspect the retained parser lines against the current working file."
+      ],
+      [
+        "Refresh a pin",
+        "Prepare a current citation while retaining the one used for D2."
+      ]
+    ]
+  },
+  {
+    "id": "21-change-report",
+    "skill": "Change reporting",
+    "tool": "trace_change",
+    "pin": "R2 · review record",
+    "options": [
+      [
+        "Draft a review handoff",
+        "Summarize the surviving patch, authority, and known QA gap."
+      ],
+      [
+        "Challenge an outcome",
+        "Follow T7 back to its input before claiming compatibility."
+      ]
+    ]
+  },
+  {
+    "id": "22-export-and-redaction",
+    "skill": "Disclosure review",
+    "tool": "read_work",
+    "pin": "R2 · partner audience",
+    "options": [
+      [
+        "Inspect the partner copy",
+        "Check which excerpts and names reach the recipient."
+      ],
+      [
+        "Explain an omission",
+        "Draft a coverage note that preserves the privacy of restricted records."
+      ]
+    ]
+  },
+  {
+    "id": "23-find-work",
+    "skill": "Work discovery",
+    "tool": "find_work",
+    "pin": "D2 · Exporter and Importer",
+    "options": [
+      [
+        "Filter to implementation",
+        "List runs that changed Exporter after the version decision."
+      ],
+      [
+        "Find unresolved work",
+        "Limit results to open QA tasks and show per-repository coverage."
+      ]
+    ]
+  },
+  {
+    "id": "24-read-work",
+    "skill": "Record inspection",
+    "tool": "read_work",
+    "pin": "B3 · issued revision 2",
+    "options": [
+      [
+        "Inspect authority",
+        "Open the exact decision linked to the issued B3 brief."
+      ],
+      [
+        "Inspect its correction",
+        "Read how C1 narrowed the original compatibility claim."
+      ]
+    ]
+  },
+  {
+    "id": "25-trace-change",
+    "skill": "Decision tracing",
+    "tool": "trace_change",
+    "pin": "D2 → E4 → T7 → Q1",
+    "options": [
+      [
+        "Explain why v2 won",
+        "Follow D2 to the parser evidence and the rejected alternative."
+      ],
+      [
+        "Trace the weakest link",
+        "Open Q1 and show what the tested exporter cannot establish."
+      ]
+    ]
+  },
+  {
+    "id": "26-assignment-board",
+    "skill": "Assignment review",
+    "tool": "find_work",
+    "pin": "Exporter + Importer · two runs",
+    "options": [
+      [
+        "Compare agent assignments",
+        "Show each agent’s root, revision, last action, and open decision."
+      ],
+      [
+        "Locate waiting work",
+        "Identify which consumer check depends on build B."
+      ]
+    ]
+  },
+  {
+    "id": "27-cross-repo-handoff",
+    "skill": "Handoff verification",
+    "tool": "trace_change",
+    "pin": "E4 build B / T6 build A",
+    "options": [
+      [
+        "Compare build identities",
+        "Show which exporter artifact each consumer run saw."
+      ],
+      [
+        "Prepare a recheck",
+        "Draft a read-only handoff that names build B and a matching fixture."
+      ]
+    ]
+  },
+  {
+    "id": "28-next-brief",
+    "skill": "Follow-up planning",
+    "tool": "read_work",
+    "pin": "Q1 · installed compatibility",
+    "options": [
+      [
+        "Carry selected evidence",
+        "Reuse F2 and T7 with their original revision limits."
+      ],
+      [
+        "Recheck authority",
+        "Separate historical Exporter permission from the new QA task."
+      ]
+    ]
+  },
+  {
+    "id": "29-local-records",
+    "skill": "Record stewardship",
+    "tool": "read_work",
+    "pin": "Local record inventory",
+    "options": [
+      [
+        "Preview retention effects",
+        "List reports that would lose a selected excerpt on deletion."
+      ],
+      [
+        "Prepare a backup selection",
+        "Choose durable briefs and decisions and preview the scope."
+      ]
+    ]
+  },
+  {
+    "id": "30-workflow-recipes",
+    "skill": "Workflow design",
+    "tool": "read_work",
+    "pin": "Compatibility recipe",
+    "options": [
+      [
+        "Apply the question sequence",
+        "Reuse the research steps with new sources and owners."
+      ],
+      [
+        "Adapt the recipe",
+        "Add a version-matching check for this project’s consumer."
+      ]
+    ]
+  },
+  {
+    "id": "31-change-attribution",
+    "skill": "Change attribution",
+    "tool": "read_receipt",
+    "pin": "E4 · edit and revert events",
+    "options": [
+      [
+        "Identify the surviving edit",
+        "Compare the starting diff, edit witness, and reviewed snapshot."
+      ],
+      [
+        "Investigate the unknown writer",
+        "Keep the shared-worktree config edit unattributed pending evidence."
+      ]
+    ]
+  },
+  {
+    "id": "32-evidence-actions",
+    "skill": "Source ownership",
+    "tool": "related_code",
+    "pin": "build.rs + payout.yml",
+    "options": [
+      [
+        "Locate the maintained input",
+        "Follow the generated header and build rule to the schema owner."
+      ],
+      [
+        "Check who consumes it",
+        "Trace the generated schema into the exporter before drafting an edit."
+      ]
+    ]
+  }
+]

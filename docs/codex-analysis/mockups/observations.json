@@ -1,0 +1,128 @@
+[
+  {
+    "id": "31-change-attribution",
+    "area": "Activity",
+    "title": "Reconcile who changed what",
+    "subtitle": "Compare events against the starting diff and distinguish the surviving edit from the attempted one.",
+    "kind": "matrix",
+    "panel": "Working-tree reconciliation",
+    "lead": "Exporter worktree · run A. A diff is evidence of a change. Writer attribution needs its own witness.",
+    "body": [
+      [
+        "v1 extra column",
+        "Agent A edit + restore event",
+        "Reverted"
+      ],
+      [
+        "v2 writer",
+        "E4 · agent edit at b71e503",
+        "Observed"
+      ],
+      [
+        "Importer config edit",
+        "Shared worktree · writer unresolved",
+        "Unknown"
+      ],
+      [
+        "Release deployment",
+        "No release or runtime witness",
+        "Unknown"
+      ]
+    ],
+    "inspector": {
+      "label": "Selected finding",
+      "title": "Outside the approved edit scope",
+      "description": "The importer configuration changed during the session. Either a person or the agent could have made the edit. Preserve that uncertainty in the report.",
+      "details": [
+        [
+          "Comparison",
+          "Starting diff → reviewed snapshot"
+        ],
+        [
+          "Authority boundary",
+          "D2 covers Exporter edits only"
+        ],
+        [
+          "Next action",
+          "Ask the worktree owner"
+        ]
+      ],
+      "action": "Annotate the finding"
+    },
+    "columns": [
+      "Changed behavior",
+      "Attribution witness",
+      "Outcome"
+    ],
+    "tabs": [
+      "Activity stream",
+      "Observer coverage",
+      "Attribution"
+    ],
+    "active": 2
+  },
+  {
+    "id": "32-evidence-actions",
+    "area": "Evidence",
+    "title": "Ask for evidence at the source",
+    "subtitle": "Choose a specific question about a file, symbol, or product claim.",
+    "kind": "list",
+    "panel": "Questions for a generated file",
+    "lead": "Selected artifact · Exporter / generated / payout_schema.rs",
+    "body": [
+      [
+        "01",
+        "Find the maintained source",
+        "Inspect generation headers and the build rule.",
+        "Selected"
+      ],
+      [
+        "02",
+        "Compare a claim with its evidence",
+        "Open the requirement and a confirming example.",
+        "Available"
+      ],
+      [
+        "03",
+        "Find likely tests",
+        "Inspect the test relationship and its basis.",
+        "Available"
+      ],
+      [
+        "04",
+        "Explain where this artifact is used",
+        "Trace verified references and candidate matches.",
+        "Available"
+      ]
+    ],
+    "inspector": {
+      "label": "Generator evidence",
+      "title": "schemas/payout.yml",
+      "description": "The generated header and the build rule identify the same source. Pin both witnesses before preparing an edit brief.",
+      "details": [
+        [
+          "Generated output",
+          "generated/payout_schema.rs"
+        ],
+        [
+          "Build rule",
+          "build.rs · schema generation step"
+        ],
+        [
+          "Scope",
+          "Exporter @ b71e503"
+        ]
+      ],
+      "action": "Pin generator evidence"
+    },
+    "selected": 0,
+    "tabs": [
+      "Reading paths",
+      "Comparisons",
+      "Impact",
+      "History",
+      "Evidence actions"
+    ],
+    "active": 4
+  }
+]
