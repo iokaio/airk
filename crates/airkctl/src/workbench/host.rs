@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
 use super::{
+    claims::{BINDING_MISMATCH, Claims, Refusal, TurnKey},
     claude::{self, Event, Launch, Link},
     protocol::{
         Cursor, EditMode, History, OWNER_LEASE_MS, OWNER_PROTOCOL, OwnerKind, Phase, Receipt,
@@ -9,7 +10,7 @@ use super::{
 };
 use crate::contract::{
     MAX_BUFFERED_EVENT_BYTES, MAX_BUFFERED_EVENTS, MAX_REQUEST_FRAME_BYTES,
-    MAX_RESPONSE_FRAME_BYTES,
+    MAX_RESPONSE_FRAME_BYTES, workbench_admission::WorkbenchAdmissionControl,
 };
 use airk_core::{
     combined_reads::{QualifiedOrigin, SelectedScopeObservation},
@@ -34,8 +35,6 @@ const MAX_TURNS: usize = 32;
 const TICK: Duration = Duration::from_millis(20);
 const ACK_LIMIT: Duration = Duration::from_secs(15);
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
-type Refusal = &'static str;
-type TurnKey = (Incarnation, Incarnation);
 
 /// The native owner supplies the confirmed preview, live 1A observation and
 /// admitted origins independently of the Send frame.
@@ -52,9 +51,7 @@ struct Prepared {
 type NativeAdmission<'a> = dyn Fn(TurnKey) -> Result<Prepared, Refusal> + 'a;
 
 fn pending_packet_owner(_: TurnKey) -> Result<Prepared, Refusal> {
-    // Standalone open has no native selection/preview handoff yet. Caller
-    // frames contain observations and bytes, never a native grant.
-    Err("workbench_packet_binding_mismatch")
+    Err(BINDING_MISMATCH)
 }
 
 fn refusal(code: Refusal) -> Value {
@@ -89,7 +86,16 @@ pub(super) fn open() -> u8 {
     let Ok(mut host) = Host::new(OwnerKind::VscodePanel, &pending_packet_owner) else {
         return 8;
     };
-    serve(input, output, &mut host, || !owner.exited())
+    #[cfg(feature = "test-support")]
+    if super::standalone_canary::begin().is_err() {
+        return 8;
+    }
+    let code = serve(input, output, &mut host, || !owner.exited());
+    #[cfg(feature = "test-support")]
+    if super::standalone_canary::finish().is_err() {
+        return 8;
+    }
+    code
 }
 
 fn pipe_server(stream: &impl AsRawHandle) -> Option<u32> {
@@ -152,8 +158,13 @@ fn serve(
             .any(|value| replies.try_send(value).is_err());
         match inbox.recv_timeout(TICK) {
             Ok(frame) if !disconnected => {
+                let now = Instant::now();
+                if !owner_live() {
+                    host.close(now, true);
+                    continue;
+                }
                 let id = frame.id;
-                if let Some(value) = host.request(frame, Instant::now()) {
+                if let Some(value) = host.request(frame, now) {
                     disconnected = replies.try_send(reply(id, value)).is_err();
                 }
             }
@@ -185,6 +196,7 @@ struct Host<'a> {
     closed: bool,
     expired: bool,
     admission: &'a NativeAdmission<'a>,
+    claims: Claims,
     turns: BTreeMap<TurnKey, Turn>,
     outcomes: Vec<Value>,
 }
@@ -202,6 +214,7 @@ impl<'a> Host<'a> {
             closed: false,
             expired: false,
             admission,
+            claims: Claims::default(),
             turns: BTreeMap::new(),
             outcomes: Vec::new(),
         })
@@ -216,6 +229,7 @@ impl<'a> Host<'a> {
             self.expired = true;
             self.close(now, true);
         }
+        self.claims.expire(now);
         for turn in self.turns.values_mut() {
             turn.tick(now, &mut self.outcomes);
         }
@@ -223,6 +237,7 @@ impl<'a> Host<'a> {
 
     fn close(&mut self, now: Instant, owner_lost: bool) {
         self.closed = true;
+        self.claims.close();
         for turn in self.turns.values_mut().filter(|turn| turn.active()) {
             turn.stop(now, owner_lost, &mut self.outcomes);
         }
@@ -273,6 +288,7 @@ impl<'a> Host<'a> {
                 self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
                 Ok(json!({"status":"owner_renewed","lease_ms":OWNER_LEASE_MS}))
             }
+            Request::WorkbenchAdmissionClaim(control) => self.admission_claim(*control, now),
             Request::Send(send) => self.send(*send, now),
             Request::Read {
                 conversation_id,
@@ -323,6 +339,36 @@ impl<'a> Host<'a> {
         Some(result.unwrap_or_else(refusal))
     }
 
+    fn admission_claim(
+        &mut self,
+        control: WorkbenchAdmissionControl,
+        now: Instant,
+    ) -> Result<Value, Refusal> {
+        if self.authenticated_kind != OwnerKind::VscodePanel {
+            return Err("workbench_owner_unverified");
+        }
+        match control {
+            WorkbenchAdmissionControl::Transfer {
+                claim,
+                expires_at_ms,
+            } => {
+                self.claims
+                    .hold(*claim, self.owner_id, expires_at_ms, self.lease, now)?;
+                Ok(json!({"status":"workbench_admission_held"}))
+            }
+            WorkbenchAdmissionControl::ScopeChanged {
+                owner_generation,
+                conversation_id,
+            } => {
+                if owner_generation != self.owner_id {
+                    return Err("workbench_owner_unverified");
+                }
+                self.claims.scope_changed(conversation_id);
+                Ok(json!({"status":"workbench_admission_revoked"}))
+            }
+        }
+    }
+
     fn send(&mut self, input: SendTurn, now: Instant) -> Result<Value, Refusal> {
         let key = (input.conversation_id, input.click_id);
         if let Some(prior) = self.turns.get(&key) {
@@ -356,21 +402,47 @@ impl<'a> Host<'a> {
         {
             return Err("workbench_history_binding_mismatch");
         }
-        let prepared = self.prepare(&input)?;
+        let prepared = self.prepare(&input, now)?;
         let turn = Turn::admit(self.owner_id, input, prepared, now)?;
         let initial = turn.reply();
         self.turns.insert(key, turn);
         Ok(initial)
     }
 
-    fn prepare(&self, input: &SendTurn) -> Result<Prepared, Refusal> {
-        let mismatch = "workbench_packet_binding_mismatch";
+    fn prepare(&mut self, input: &SendTurn, now: Instant) -> Result<Prepared, Refusal> {
+        let mismatch = BINDING_MISMATCH;
+        let key = (input.conversation_id, input.click_id);
+        let claim = self.claims.take(key, now);
         let raw = input.packet.get();
         if raw.len() > MAX_TURN_REQUEST_JSON_BYTES {
             return Err(mismatch);
         }
         let submitted: TurnRequest = serde_json::from_str(raw).map_err(|_| mismatch)?;
-        let mut native = (self.admission)((input.conversation_id, input.click_id))?;
+        let mut native = if let Some(claim) = claim {
+            let binding = claim.binding;
+            if submitted != claim.packet
+                || input.adapter_id != binding.adapter_id
+                || input.history != binding.history
+                || input.turn_kind != binding.turn_kind
+                || input.edit_mode != binding.effective_edit_mode
+            {
+                return Err(mismatch);
+            }
+            let conversation =
+                ConversationScope::capture(claim.captured_scope, binding.working_directory.clone())
+                    .map_err(|_| mismatch)?;
+            Prepared {
+                launch: claude::native_launch(&binding)?,
+                confirmed: claim.packet,
+                conversation,
+                current_scope: claim.current_scope,
+                origins: claim.qualified_origins,
+                adapter_version: binding.adapter_version,
+                destination: binding.destination,
+            }
+        } else {
+            (self.admission)(key)?
+        };
         if submitted != native.confirmed
             || submitted.read_scope_id() != native.conversation.read_scope_id()
         {
@@ -670,21 +742,13 @@ impl Turn {
                     self.lost(now, outcomes);
                     return;
                 }
-                #[cfg(test)]
                 if self
                     .prepared
                     .as_ref()
-                    .is_some_and(|launch| launch.canary.is_some())
+                    .is_some_and(|launch| !launch.verify_account(&response["response"]["account"]))
                 {
-                    let account = &response["response"]["account"];
-                    if account["apiProvider"] != "firstParty"
-                        || account["subscriptionType"]
-                            .as_str()
-                            .is_none_or(str::is_empty)
-                    {
-                        self.lost(now, outcomes);
-                        return;
-                    }
+                    self.lost(now, outcomes);
+                    return;
                 }
                 if let Some(launch) = self.prepared.take() {
                     // The receipt is already in the actor ledger. Record the

@@ -63,7 +63,9 @@ pub fn materialize_combined_read(combined: &serde_json::Value) -> Result<serde_j
     Ok(logical)
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema,
+)]
 #[serde(rename_all = "snake_case")]
 pub enum MemberAvailability {
     #[default]
@@ -275,9 +277,10 @@ pub struct ResolvedSelection {
 /// frozen memberships and union predicates; their digest binds every scope and
 /// revision without serializing those predicates repeatedly in each read.
 /// Its one source is the in-memory selection the read was admitted under.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SelectedScopeObservation {
+    #[schemars(with = "Vec<String>")]
     pub project_ids: Vec<QueryProjectId>,
     pub index_ids: Vec<IndexId>,
     pub selection: crate::scoped_reads::ScopeSelectionObservation,

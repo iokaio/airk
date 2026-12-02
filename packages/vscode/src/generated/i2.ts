@@ -3,6 +3,8 @@
 // Owner: airkctl I2 contract (Rust). Semantic rules stay hand-written and fixture-tested.
 export const I2_CONTRACT = 1;
 
+export type AdmissionClaimSchema = "airk.workbench.admission-claim/1";
+
 /**
  * The agents whose files AIRK reads (`agentMigration.ts` `locations`).
  * Only Claude Code, Codex and VS Code (`copilot`) can be connected (U91).
@@ -84,6 +86,8 @@ export type ClientIdentity = {
     version: string;
 };
 
+export type EditMode = "automatic" | "ask_before_editing" | "read_only";
+
 /**
  * One recognized entry, healthy ones included.
  */
@@ -138,6 +142,24 @@ export type EventTopic = "status" | "jobs" | "assistance";
  */
 export type ExitClass = "success" | "refused" | "usage" | "service_missing" | "incompatible_pair" | "unsupported_capability" | "outcome_unknown" | "installation_unverified" | "internal";
 
+export type History = {
+    kind: "fresh";
+} | {
+    kind: "resume";
+    vendor_session_id: string;
+};
+
+export type HistoryEntry = {
+    role: HistoryRole;
+    text: string;
+};
+
+export type HistoryRole = "user" | "assistant";
+
+export type Incarnation = string;
+
+export type IndexId = string;
+
 export type Installation = {
     airk_version?: string | null;
     install_id?: string | null;
@@ -158,6 +180,8 @@ export type ManualFormat = "json" | "toml";
 
 export type ManualScope = "project" | "user";
 
+export type MemberAvailability = "report" | "require";
+
 export type NativeAdminChunk = {
     data: Array<number>;
     done: boolean;
@@ -172,6 +196,14 @@ export type PublicationMemberRef = {
     member: number;
 };
 
+export type QualifiedOrigin = {
+    index_id: IndexId;
+    project_ids: Array<string>;
+    publication: RevisionEnvelope;
+    source_relative_path: string;
+    source_root_id: string;
+};
+
 export type RankedOrigin = {
     index_id: string;
     project_ids: Array<string>;
@@ -180,9 +212,50 @@ export type RankedOrigin = {
     source_root_id: string;
 };
 
+export type RequestSchema = "airk.workbench.turn-request/1";
+
 export type ResyncReason = "overflow" | "native_gap" | "service_restarted";
 
+export type RevisionEnvelope = {
+    collection: string;
+    generation: number;
+    incarnation: Incarnation;
+    revision: Sha256Digest;
+    token: RevisionToken;
+};
+
+export type RevisionToken = string;
+
 export type Scope = "project" | "user";
+
+/**
+ * Public selection identity; deliberately omits the nonce and service instance.
+ */
+export type ScopeSelectionObservation = {
+    catalog_revision: number;
+    owner: SelectionOwnerKind;
+    scope_identity: Sha256Digest;
+};
+
+/**
+ * Canonical public selection observation. The native owner retains the full
+ * frozen memberships and union predicates; their digest binds every scope and
+ * revision without serializing those predicates repeatedly in each read.
+ * Its one source is the in-memory selection the read was admitted under.
+ */
+export type SelectedScopeObservation = {
+    identity: Sha256Digest;
+    index_ids: Array<IndexId>;
+    member_availability: MemberAvailability;
+    project_ids: Array<string>;
+    selection: ScopeSelectionObservation;
+};
+
+/**
+ * The owner plane of an in-memory selection grant (W4 window, A2 admin,
+ * or a U105 open agent connection).
+ */
+export type SelectionOwnerKind = "window" | "admin" | "agent";
 
 /**
  * Whether the service answers, and what it reports when it does.
@@ -417,6 +490,8 @@ export type SetupReceiptObservation = {
     successful: boolean;
 };
 
+export type Sha256Digest = string;
+
 /**
  * One total budget, allocated without multiplying allowances by member count.
  * Zero allocations are explicit unqueried members, never successful zero hits.
@@ -438,6 +513,26 @@ export type SharedBudgets = {
 };
 
 export type Transport = "stdio" | "https";
+
+export type TurnKind = "work" | "read_only";
+
+/**
+ * This exact value is supplied to the private host. The digest is over the
+ * attachment bytes only. Click reconciliation compares the entire request.
+ */
+export type TurnRequest = {
+    attachment_budget_bytes: number;
+    attachment_utf8: string;
+    context_enabled: boolean;
+    destination: string;
+    history: Array<HistoryEntry>;
+    packet_id: Incarnation;
+    packet_sha256: Sha256Digest;
+    prompt: string;
+    read_scope_id: Sha256Digest;
+    schema: RequestSchema;
+    skill: VisibleSkill | null;
+};
 
 /**
  * `airkctl version --output json`. Local only: it never starts or contacts
@@ -465,6 +560,11 @@ export type VersionDocument = {
     version: string;
 };
 
+export type VisibleSkill = {
+    name: string;
+    text: string;
+};
+
 /**
  * Existing indexes and projects selected as one window's scope.
  */
@@ -473,6 +573,50 @@ export type WindowSelection = {
     index_ids: Array<string>;
     namespace: string;
     project_ids: Array<string>;
+};
+
+export type WorkbenchAdmissionBinding = {
+    adapter_id: string;
+    adapter_version: string;
+    destination: string;
+    effective_edit_mode: EditMode;
+    executable: string;
+    history: History;
+    intended_write_folder: string | null;
+    turn_kind: TurnKind;
+    working_directory: string;
+};
+
+export type WorkbenchAdmissionClaim = {
+    binding: WorkbenchAdmissionBinding;
+    captured_scope: SelectedScopeObservation;
+    claim_id: Incarnation;
+    click_id: Incarnation;
+    conversation_id: Incarnation;
+    current_scope: SelectedScopeObservation;
+    owner_generation: Incarnation;
+    packet: TurnRequest;
+    qualified_origins: Array<QualifiedOrigin>;
+    schema: AdmissionClaimSchema;
+};
+
+export type WorkbenchAdmissionControl = {
+    transfer: {
+        claim: WorkbenchAdmissionClaim;
+        expires_at_ms: number;
+    };
+} | {
+    scope_changed: {
+        conversation_id: Incarnation;
+        owner_generation: Incarnation;
+    };
+};
+
+/**
+ * The private request variant carried within the Workbench owner frame.
+ */
+export type WorkbenchAdmissionRequest = {
+    workbench_admission_claim: WorkbenchAdmissionControl;
 };
 
 export type WorkbenchChildSnapshot = {

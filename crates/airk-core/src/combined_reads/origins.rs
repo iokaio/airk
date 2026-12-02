@@ -12,11 +12,13 @@ use anyhow::{Context, Result, ensure};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct QualifiedOrigin {
     pub index_id: IndexId,
+    #[schemars(with = "String")]
     pub source_root_id: SourceRootId,
+    #[schemars(with = "Vec<String>")]
     pub project_ids: Vec<QueryProjectId>,
     pub source_relative_path: String,
     pub publication: RevisionEnvelope,

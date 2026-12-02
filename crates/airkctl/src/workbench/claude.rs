@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Claude Code's bounded, private NDJSON stream and its exact Windows job.
 use super::protocol::{EditMode, History};
+use crate::contract::workbench_admission::WorkbenchAdmissionBinding;
 use airk_process::child_job::{AtomicJobChild, ChildJob};
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, BufReader, Read, Write},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::mpsc::{self, Receiver, SyncSender, TrySendError},
     thread,
     time::Duration,
@@ -15,14 +16,14 @@ use std::{
 const MAX_LINE: usize = 256 * 1024;
 const OUTPUT_WINDOW: usize = 16;
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[derive(Default)]
 pub(super) struct CanaryObservations {
     pub input: Vec<Vec<u8>>,
     pub result: Option<Value>,
 }
 
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub(super) type Canary = std::sync::Arc<std::sync::Mutex<CanaryObservations>>;
 
 pub(super) struct Launch {
@@ -30,13 +31,95 @@ pub(super) struct Launch {
     pub cwd: PathBuf,
     pub environment: BTreeMap<String, String>,
     pub content: Vec<String>,
+    pub require_subscription: bool,
     #[cfg(test)]
     pub fixture_args: Option<Vec<String>>,
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub canary: Option<Canary>,
 }
 
+pub(super) const NATIVE_DESTINATION: &str = "Claude Code first-party subscription";
+pub(super) const ADAPTER_VERSION: &str = "claude-stream/1";
+
+pub(super) fn native_launch(
+    binding: &WorkbenchAdmissionBinding,
+) -> Result<Launch, super::claims::Refusal> {
+    let unavailable = "workbench_route_unavailable";
+    if binding.adapter_id != "claude"
+        || binding.adapter_version != ADAPTER_VERSION
+        || binding.destination != NATIVE_DESTINATION
+    {
+        return Err(unavailable);
+    }
+    let expected = std::env::var_os("APPDATA")
+        .map(PathBuf::from)
+        .ok_or(unavailable)?
+        .join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe");
+    let executable = expected.canonicalize().map_err(|_| unavailable)?;
+    let requested = Path::new(&binding.executable);
+    if !expected.is_absolute()
+        || !executable.is_file()
+        || !requested.is_absolute()
+        || requested.canonicalize().ok().as_ref() != Some(&executable)
+    {
+        return Err(unavailable);
+    }
+    let cwd = Path::new(&binding.working_directory)
+        .canonicalize()
+        .map_err(|_| unavailable)?;
+    if !cwd.is_dir() {
+        return Err(unavailable);
+    }
+    let environment = std::env::vars_os()
+        .filter_map(|(key, value)| {
+            let key = key.into_string().ok()?;
+            if !matches!(
+                key.to_ascii_uppercase().as_str(),
+                "APPDATA"
+                    | "LOCALAPPDATA"
+                    | "USERPROFILE"
+                    | "HOMEDRIVE"
+                    | "HOMEPATH"
+                    | "SYSTEMROOT"
+                    | "WINDIR"
+                    | "COMSPEC"
+                    | "PATH"
+                    | "TEMP"
+                    | "TMP"
+                    | "CLAUDE_CONFIG_DIR"
+                    | "GIT_CEILING_DIRECTORIES"
+            ) {
+                return None;
+            }
+            value.into_string().ok().map(|value| (key, value))
+        })
+        .collect();
+    #[cfg(feature = "test-support")]
+    let canary = super::standalone_canary::for_launch(&cwd).map_err(|_| unavailable)?;
+    Ok(Launch {
+        executable,
+        cwd,
+        environment,
+        content: Vec::new(),
+        require_subscription: true,
+        #[cfg(test)]
+        fixture_args: None,
+        #[cfg(feature = "test-support")]
+        canary,
+        #[cfg(all(test, not(feature = "test-support")))]
+        canary: None,
+    })
+}
+
 impl Launch {
+    pub fn verify_account(&self, account: &Value) -> bool {
+        !self.require_subscription
+            || account["apiProvider"] == "firstParty"
+                && account["subscriptionType"]
+                    .as_str()
+                    .is_some_and(|kind| !kind.is_empty())
+    }
+
     fn arguments(&self, mode: EditMode, history: &History) -> Vec<String> {
         #[cfg(test)]
         if let Some(args) = &self.fixture_args {
@@ -72,7 +155,7 @@ impl Launch {
         .into_iter()
         .map(str::to_owned)
         .collect();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if self.canary.is_some() {
             let tools = args.iter().position(|arg| arg == "--tools").unwrap();
             args[tools + 1].clear();
@@ -80,7 +163,7 @@ impl Launch {
                 [
                     "--model=claude-haiku-5-5",
                     "--max-turns=1",
-                    "--max-budget-usd=0.50",
+                    "--max-budget-usd=0.25",
                 ]
                 .map(str::to_owned),
             );
@@ -143,7 +226,7 @@ impl Link {
         let (writer, writes) = mpsc::sync_channel(4);
         let (events, reader) = mpsc::sync_channel(OUTPUT_WINDOW);
         let writer_events = events.clone();
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         let (input_audit, output_audit) = (launch.canary.clone(), launch.canary.clone());
         thread::Builder::new()
             .name("workbench-agent-stdin".into())
@@ -152,7 +235,7 @@ impl Link {
                     stdin,
                     writes,
                     writer_events,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     input_audit,
                 )
             })?;
@@ -162,7 +245,7 @@ impl Link {
                 read_loop(
                     stdout,
                     events,
-                    #[cfg(test)]
+                    #[cfg(any(test, feature = "test-support"))]
                     output_audit,
                 )
             })?;
@@ -203,7 +286,11 @@ impl Link {
     }
 }
 
-fn read_loop(stdout: impl Read, events: SyncSender<Event>, #[cfg(test)] audit: Option<Canary>) {
+fn read_loop(
+    stdout: impl Read,
+    events: SyncSender<Event>,
+    #[cfg(any(test, feature = "test-support"))] audit: Option<Canary>,
+) {
     let mut reader = BufReader::new(stdout);
     loop {
         let mut bytes = Vec::new();
@@ -216,7 +303,7 @@ fn read_loop(stdout: impl Read, events: SyncSender<Event>, #[cfg(test)] audit: O
                 let Ok(frame) = serde_json::from_slice::<Value>(&bytes) else {
                     break;
                 };
-                #[cfg(test)]
+                #[cfg(any(test, feature = "test-support"))]
                 if let Some(audit) = &audit
                     && frame["type"] == "result"
                 {
@@ -240,7 +327,7 @@ fn write_loop(
     mut stdin: impl Write,
     writes: Receiver<PendingWrite>,
     events: SyncSender<Event>,
-    #[cfg(test)] audit: Option<Canary>,
+    #[cfg(any(test, feature = "test-support"))] audit: Option<Canary>,
 ) {
     for pending in writes {
         let Ok(data) = serde_json::to_vec(&pending.frame) else {
@@ -253,7 +340,7 @@ fn write_loop(
         {
             break;
         }
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         if let Some(audit) = &audit
             && pending.frame["type"] == "user"
         {

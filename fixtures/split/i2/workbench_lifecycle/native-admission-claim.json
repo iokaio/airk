@@ -54,8 +54,8 @@
       ]
     }
   ],
-  "schema": "airk.workbench.admission-claim-proposal-vectors/1",
-  "status": "proposal",
+  "schema": "airk.workbench.admission-claim-vectors/1",
+  "status": "adopted",
   "transfers": [
     {
       "claim": {
@@ -149,6 +149,93 @@
         },
         "transfers": 1,
         "ui_claim_fields": 0
+      },
+      "native_request": {
+        "workbench_admission_claim": {
+          "transfer": {
+            "claim": {
+              "binding": {
+                "adapter_id": "claude",
+                "adapter_version": "fixture/1",
+                "destination": "fixture-provider",
+                "effective_edit_mode": "ask_before_editing",
+                "executable": "C:/fixture/claude.exe",
+                "history": {
+                  "kind": "fresh"
+                },
+                "intended_write_folder": "C:/fixture/repo",
+                "turn_kind": "work",
+                "working_directory": "C:/fixture/repo"
+              },
+              "captured_scope": {
+                "identity": "3737373737373737373737373737373737373737373737373737373737373737",
+                "index_ids": [
+                  "idx_00000000000000000000000000000001"
+                ],
+                "member_availability": "report",
+                "project_ids": [
+                  "prj_00000000000000000000000000000003"
+                ],
+                "selection": {
+                  "catalog_revision": 1,
+                  "owner": "window",
+                  "scope_identity": "5151515151515151515151515151515151515151515151515151515151515151"
+                }
+              },
+              "claim_id": "70000000000000000000000000000001",
+              "click_id": "30000000000000000000000000000001",
+              "conversation_id": "20000000000000000000000000000001",
+              "current_scope": {
+                "identity": "3737373737373737373737373737373737373737373737373737373737373737",
+                "index_ids": [
+                  "idx_00000000000000000000000000000001"
+                ],
+                "member_availability": "report",
+                "project_ids": [
+                  "prj_00000000000000000000000000000003"
+                ],
+                "selection": {
+                  "catalog_revision": 1,
+                  "owner": "window",
+                  "scope_identity": "5151515151515151515151515151515151515151515151515151515151515151"
+                }
+              },
+              "owner_generation": "10000000000000000000000000000001",
+              "packet": {
+                "attachment_budget_bytes": 4096,
+                "attachment_utf8": "{\"schema\":\"airk.workbench.attachment/1\",\"items\":[{\"origin\":{\"index_id\":\"idx_00000000000000000000000000000001\",\"source_root_id\":\"src_00000000000000000000000000000002\",\"project_ids\":[\"prj_00000000000000000000000000000003\"],\"source_relative_path\":\"docs/report.md\",\"publication\":{\"collection\":\"fixture\",\"incarnation\":\"00000000000000000000000000000004\",\"generation\":2,\"revision\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"token\":\"airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\"}},\"lines\":{\"first\":2,\"last\":5},\"state\":\"original\",\"text\":\"line one\\r\\nRésumé 🔎\\nlast\"}]}",
+                "context_enabled": true,
+                "destination": "fixture-provider",
+                "history": [],
+                "packet_id": "50000000000000000000000000000001",
+                "packet_sha256": "1666a10dadfc892442e722d9241205b25f60cbabc0002d8858a316dae36a55f5",
+                "prompt": "Canary",
+                "read_scope_id": "5151515151515151515151515151515151515151515151515151515151515151",
+                "schema": "airk.workbench.turn-request/1",
+                "skill": null
+              },
+              "qualified_origins": [
+                {
+                  "index_id": "idx_00000000000000000000000000000001",
+                  "project_ids": [
+                    "prj_00000000000000000000000000000003"
+                  ],
+                  "publication": {
+                    "collection": "fixture",
+                    "generation": 2,
+                    "incarnation": "00000000000000000000000000000004",
+                    "revision": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "token": "airk-r1:00000000000000000000000000000004:2:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+                  },
+                  "source_relative_path": "docs/report.md",
+                  "source_root_id": "src_00000000000000000000000000000002"
+                }
+              ],
+              "schema": "airk.workbench.admission-claim/1"
+            },
+            "expires_at_ms": 5001
+          }
+        }
       },
       "operation": "workbench_admission_claim",
       "plane": "I2"
@@ -246,6 +333,7 @@
         "transfers": 1,
         "ui_claim_fields": 0
       },
+      "native_request": null,
       "operation": "workbench.admission.claim",
       "plane": "I3"
     }

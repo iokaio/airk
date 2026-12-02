@@ -241,14 +241,14 @@ There are no descendants between turns, even when the software cannot observe
 a child's exact vendor result. If the adapter cannot enforce off or separate
 children safely, it cannot advertise the corresponding mode.
 
-## Proposal for native admission handoff
+## Native admission handoff
 
-Wire decision pending. The framed Send remains the submission. Standalone
-`workbench open` refuses until it has an authenticated admission owner.
+Adopted in the Workbench wire decision. The framed Send follows a claim
+transfer on the authenticated native owner channel.
 
 ### Private claim schema
 
-The proposed schema ID is `airk.workbench.admission-claim/1`. The suffix
+The schema ID is `airk.workbench.admission-claim/1`. The suffix
 selects version 1. The native transfer contains exactly these fields. Refuse unknown fields and unsupported versions.
 
 | Field | Meaning |
@@ -260,34 +260,58 @@ selects version 1. The native transfer contains exactly these fields. Refuse unk
 | `packet` | The complete frozen 1B `TurnRequest` (`airk.workbench.turn-request/1`) from the approved preview. |
 | `captured_scope`, `current_scope` | Complete 1A `SelectedScopeObservation` values. The native scope owner takes the first at preview capture and samples the second when consuming the claim. The observations must match, and both nested `selection.scope_identity` digests must equal `packet.read_scope_id`. |
 | `qualified_origins` | The unique 1A `QualifiedOrigin` values for the included items, in first attachment appearance order. Use an empty list for an empty attachment. |
-| `binding` | An object with exactly `adapter_id`, `adapter_version`, `executable`, `destination`, `working_directory`, `intended_write_folder`, `history`, `turn_kind` and `effective_edit_mode`. Paths are resolved absolute paths. The intended write folder is null for read-only turns. History, turn kind and edit mode use the lifecycle shapes. |
+| `binding` | An object with exactly `adapter_id`, `adapter_version`, `executable`, `destination`, `working_directory`, `intended_write_folder`, `history`, `turn_kind` and `effective_edit_mode`. Paths are resolved absolute paths. The intended write folder is required and has a JSON null value for read-only turns. History, turn kind and edit mode use the lifecycle shapes. |
 
 W1 window leases and W4 selection leases are never part of the claim, even
 inside nested values. The respective scope owner keeps those leases and the
-selection grant. The expiry deadline and expected native process identity
-stay at the claim issuer.
+selection grant. The native process identity remains on the transport.
+The claim carries neither a process credential nor its transfer deadline.
 
 ### Handoff and consumption
 
-- **VS Code via I2 (`workbench_admission_claim`, proposed).** The window's
-  scope-owning `airkctl session` supplies the claim to the separate
-  `airkctl workbench open` host. Verify the current W1/W4 authority in the
-  session and the same-user peer and panel generation on transfer. The VSIX
-  requests the action through I2 and receives only its status.
-- **Browser via I3 (`workbench.admission.claim`, proposed).** The service's
-  Admin plane verifies the per-page authenticated session and anti-forgery
-  proof for confirmation. Its native bridge transfers the claim directly
-  to the `airkctl workbench open` host bound to that page. Match the same-user
-  peer and retained process identity on the native leg. Keep the claim and
-  locator out of page responses, URLs, browser state and logs.
+- **VS Code via I2 (`workbench_admission_claim`).** The scope-owning native
+  launcher uses the private framed stdio channel to its separate
+  `airkctl workbench open` process. Both pipes must identify the same live
+  retained launcher under the host's user SID. This operation is outside
+  the public `SessionMethod` envelope. The VSIX requests confirmation and
+  receives status through its ordinary I2 channel.
+- **Browser via I3 (`workbench.admission.claim`).** The wb-native 1E owner
+  supplies an Admin-side confirmation handler that verifies the per-page
+  session and anti-forgery proof. It holds the frozen packet and the A2
+  scope under that page generation. Add a direct native connection to the
+  matching host with the same-user peer and retained process identity
+  checks, the same one-use issuer rules, and ordered scope invalidation.
+  The host must admit the Admin observation only on that authenticated
+  browser route. The page receives status only. Keep the claim and locator
+  out of page responses, UI requests, URLs, browser state and logs.
 
-The native issuer checks liveness and the current scope and consumes the
-claim atomically before releasing the payload. A claim has one winner. The
-issuer revokes unconsumed claims on expiry, scope change, view closure or
-owner replacement. `Host::prepare` compares the full submitted binding and
-validates the 1B packet against the native evidence before dispatch. The
-receipt pins the verified scope digest, packet ID and attachment SHA-256.
-A matching repeated click can read a receipt from the original live host.
+The I2 issuer retains its transfer ledger across host replacement. While
+the W4 selection is fenced, sample the current observation and require both
+observations to match and identify a Window selection owner. Refuse repeated
+claim IDs, even for different clicks, and repeated conversation/click pairs
+before reserving either. Reserve the claim ID and click before writing the
+claim. A failed write leaves the transfer spent. This owner uses the earlier of
+the remaining owner or scope lifetime and five seconds for its private
+transfer deadline. The deadline is a same-boot Windows monotonic clock
+value in milliseconds. It stays outside the claim object. Serialize scope
+replacement and transfer under the same native owner lock.
+
+The authenticated I2 control has two request bodies under
+`workbench_admission_claim`.
+
+| Body | Meaning |
+| --- | --- |
+| `{transfer:{claim,expires_at_ms}}` | Hold one approved claim for the live `hello.owner_id`. Reply `workbench_admission_held` with no claim content. Reject invalid or elapsed deadlines. Renewal cannot extend them. |
+| `{scope_changed:{owner_generation,conversation_id}}` | Revoke every unconsumed claim for that conversation. Send this before a subsequent transfer or Send once the source scope changes. Reply `workbench_admission_revoked`. |
+
+The single host actor checks liveness and consumes the held payload on the
+first eligible Send for its conversation and click, even if the packet then
+fails verification. Transfer and click tombstones remain through owner close.
+The host discards unconsumed payloads on expiry, scope replacement, view
+closure or owner loss. `Host::prepare` compares the full submitted binding and
+checks the 1B packet against the native evidence. The receipt pins the scope
+digest, packet ID and attachment SHA-256. A matching duplicate Send reads the
+existing receipt from the live host.
 
 A consumed claim stays unusable even if the host dies before issuing a
 receipt. Version 1 has no replacement-host transfer or recovery receipt.
@@ -304,15 +328,9 @@ incarnation after restart.
 | `workbench_route_unavailable` | The verified adapter, destination or executable binding is unavailable. |
 | `workbench_click_conflict` | A repeated click changes its frozen binding. |
 
-These refusals are non-retryable. The [draft vectors](../../../../fixtures/split/i2/workbench_lifecycle/native-admission-claim-proposal.json)
-pin the common payload and proposed behavior for wire review.
-
-Open questions for the wire review
-
-- Which private connection and correlation mechanism carries each named
-  handoff between the issuer and host?
-- What is the claim lifetime within the owner lease, and how does the issuer
-  serialize scope replacement with claim consumption?
+These refusals are non-retryable. The [admission vectors](../../../../fixtures/split/i2/workbench_lifecycle/native-admission-claim.json)
+pin the common payload and both transport projections. The browser native
+leg remains with the 1E owner.
 
 ## Qualification
 

@@ -632,12 +632,25 @@ fn workbench_lifecycle_semantic_cases() {
 }
 
 #[test]
-fn workbench_native_admission_claim_proposal_vectors() {
+fn workbench_native_admission_claim_vectors() {
     use airk_core::{
         combined_reads::{QualifiedOrigin, SelectedScopeObservation},
         identity::Incarnation,
         workbench_packet::TurnRequest,
     };
+
+    let schema = airkctl::contract::schema_document();
+    let binding = &schema["$defs"]["WorkbenchAdmissionBinding"];
+    assert!(
+        binding["required"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("intended_write_folder"))
+    );
+    assert_eq!(
+        binding["properties"]["intended_write_folder"]["type"],
+        json!(["string", "null"])
+    );
 
     let packet_vectors: Value = serde_json::from_str(include_str!(concat!(
         env!("CARGO_MANIFEST_DIR"),
@@ -694,8 +707,17 @@ fn workbench_native_admission_claim_proposal_vectors() {
         packet
             .validate_with_origins(|candidate| candidate == &origin)
             .unwrap();
+        let native_request = (plane == "I2").then(|| {
+            let frame = json!({"workbench_admission_claim":{"transfer":{
+                "claim":claim,"expires_at_ms":5001,
+            }}});
+            let typed: airkctl::contract::workbench_admission::WorkbenchAdmissionRequest =
+                serde_json::from_value(frame.clone()).unwrap();
+            assert_eq!(serde_json::to_value(typed).unwrap(), frame);
+            frame
+        });
         json!({
-            "plane":plane,"operation":operation,"claim":claim,
+            "plane":plane,"operation":operation,"claim":claim,"native_request":native_request,
             "expect":{
                 "transfers":1,"ui_claim_fields":0,
                 "receipt_fields":{
@@ -707,8 +729,8 @@ fn workbench_native_admission_claim_proposal_vectors() {
         })
     };
     let document = json!({
-        "schema":"airk.workbench.admission-claim-proposal-vectors/1",
-        "status":"proposal",
+        "schema":"airk.workbench.admission-claim-vectors/1",
+        "status":"adopted",
         "transfers":[
             transfer("I2", "workbench_admission_claim", "window", "01", "51"),
             transfer("I3", "workbench.admission.claim", "admin", "02", "52"),
@@ -728,7 +750,7 @@ fn workbench_native_admission_claim_proposal_vectors() {
     });
     let rendered = serde_json::to_string_pretty(&document).unwrap() + "\n";
     let path = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../../fixtures/split/i2/workbench_lifecycle/native-admission-claim-proposal.json");
+        .join("../../fixtures/split/i2/workbench_lifecycle/native-admission-claim.json");
     if std::env::var_os("AIRK_WRITE_WORKBENCH_LIFECYCLE_CASES").as_deref() == Some(OsStr::new("1"))
     {
         std::fs::write(&path, &rendered).unwrap();
@@ -862,6 +884,369 @@ fn workbench_open_native_stdio_rejects_distinct_pipe_servers() {
     drop(foreign.0.stdin.take());
     assert!(foreign.0.wait().unwrap().success());
     reader.join().unwrap();
+}
+
+#[cfg(windows)]
+struct AdmissionClient {
+    process: FixtureChild,
+    input: std::process::ChildStdin,
+    replies: std::sync::mpsc::Receiver<Value>,
+    owner: airk_core::identity::Incarnation,
+}
+
+#[cfg(windows)]
+impl AdmissionClient {
+    fn open() -> Self {
+        use std::{process::Stdio, sync::mpsc};
+        let mut process = launch_workbench(Stdio::piped(), Stdio::piped());
+        let input = process.0.stdin.take().unwrap();
+        let mut output = process.0.stdout.take().unwrap();
+        let (replies, receiver) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            while let Ok(Some(frame)) = airk_ipc::frame::read_frame::<_, Value>(&mut output) {
+                if replies.send(frame).is_err() {
+                    break;
+                }
+            }
+        });
+        let mut client = Self {
+            process,
+            input,
+            replies: receiver,
+            owner: airk_core::identity::Incarnation::from_bytes([0; 16]),
+        };
+        let hello = client.exchange(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}));
+        assert_eq!(hello["status"], "hello");
+        client.owner = serde_json::from_value(hello["owner_id"].clone()).unwrap();
+        client
+    }
+
+    fn exchange(&mut self, body: Value) -> Value {
+        let id = "00000000000000000000000000000001";
+        airk_ipc::frame::write_frame(&mut self.input, &json!({"id":id,"request":body})).unwrap();
+        let frame = self
+            .replies
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap();
+        assert_eq!(frame["id"], id);
+        frame["outcome"].clone()
+    }
+
+    fn close(mut self) {
+        assert_eq!(
+            self.exchange(json!({"close_owner":{}}))["status"],
+            "owner_closed"
+        );
+        drop(self.input);
+        assert!(self.process.0.wait().unwrap().success());
+    }
+}
+
+fn fixture_claim(owner: airk_core::identity::Incarnation) -> Value {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../fixtures/split/i2/workbench_lifecycle/native-admission-claim.json"
+    ))
+    .unwrap();
+    let mut claim = vectors["transfers"][0]["claim"].clone();
+    claim["owner_generation"] = json!(owner);
+    claim
+}
+
+#[cfg(windows)]
+fn transfer_claim(claim: Value, expires_at_ms: u64) -> Value {
+    json!({"workbench_admission_claim":{"transfer":{"claim":claim,"expires_at_ms":expires_at_ms}}})
+}
+
+#[cfg(windows)]
+fn send_claim(claim: &Value) -> Value {
+    json!({"send":{
+        "conversation_id":claim["conversation_id"],"click_id":claim["click_id"],"packet":claim["packet"],
+        "adapter_id":claim["binding"]["adapter_id"],"history":claim["binding"]["history"],
+        "turn_kind":claim["binding"]["turn_kind"],"edit_mode":claim["binding"]["effective_edit_mode"],
+        "allow_subagents":false,
+    }})
+}
+
+#[test]
+fn native_i2_issuer_refuses_foreign_scope_and_duplicate_claim_ids_before_reserving() {
+    use airk_core::{identity::Incarnation, scoped_reads::SelectionOwnerKind};
+    use airkctl::contract::workbench_admission::{
+        WorkbenchAdmissionClaim, WorkbenchAdmissionIssuer,
+    };
+
+    let owner = Incarnation::from_bytes([8; 16]);
+    let mut issuer = WorkbenchAdmissionIssuer::new(owner);
+    let claim: WorkbenchAdmissionClaim = serde_json::from_value(fixture_claim(owner)).unwrap();
+    let scope = &claim.captured_scope;
+    for kind in [SelectionOwnerKind::Admin, SelectionOwnerKind::Agent] {
+        let mut wrong_owner = claim.clone();
+        wrong_owner.current_scope.selection.owner = kind;
+        assert_eq!(
+            issuer.transfer(wrong_owner.clone(), scope, 1, 5_001).err(),
+            Some("workbench_packet_binding_mismatch")
+        );
+        wrong_owner.captured_scope = wrong_owner.current_scope.clone();
+        assert_eq!(
+            issuer
+                .transfer(wrong_owner.clone(), &wrong_owner.captured_scope, 1, 5_001)
+                .err(),
+            Some("workbench_packet_binding_mismatch")
+        );
+    }
+    issuer.transfer(claim.clone(), scope, 1, 5_001).unwrap();
+
+    let replacement = Incarnation::from_bytes([9; 16]);
+    issuer.replace_host(replacement);
+    let mut next = claim.clone();
+    next.owner_generation = replacement;
+    next.click_id = Incarnation::from_bytes([10; 16]);
+    assert_eq!(
+        issuer.transfer(next.clone(), scope, 2, 5_002).err(),
+        Some("workbench_packet_binding_mismatch")
+    );
+    next.claim_id = Incarnation::from_bytes([11; 16]);
+    issuer.transfer(next, scope, 2, 5_002).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn standalone_i2_claim_requires_nullable_folder_and_rejects_lease_fields_and_admin_scope() {
+    use airkctl::contract::workbench_admission::native_claim_clock_ms;
+    let mut host = AdmissionClient::open();
+    let mut claim = fixture_claim(host.owner);
+    claim["binding"]["turn_kind"] = json!("read_only");
+    claim["binding"]["effective_edit_mode"] = json!("read_only");
+    claim["binding"]["intended_write_folder"] = Value::Null;
+
+    let mut missing_folder = claim.clone();
+    missing_folder["binding"]
+        .as_object_mut()
+        .unwrap()
+        .remove("intended_write_folder");
+    let mut w1_lease = claim.clone();
+    w1_lease["w1_lease"] = json!("private-w1-lease");
+    let mut w4_lease = claim.clone();
+    w4_lease["w4_lease"] = json!("private-w4-lease");
+    let mut nested_lease = claim.clone();
+    nested_lease["captured_scope"]["selection"]["w4_lease"] = json!("private-w4-lease");
+    for (label, invalid) in [
+        ("missing write folder", missing_folder),
+        ("W1 lease", w1_lease),
+        ("W4 lease", w4_lease),
+        ("nested W4 lease", nested_lease),
+    ] {
+        assert_eq!(
+            host.exchange(transfer_claim(invalid, native_claim_clock_ms() + 5_000)),
+            json!({"status":"refused","code":"workbench_invalid_request","retryable":false}),
+            "{label}"
+        );
+    }
+
+    let mut admin = claim.clone();
+    admin["captured_scope"]["selection"]["owner"] = json!("admin");
+    admin["current_scope"] = admin["captured_scope"].clone();
+    assert_eq!(
+        host.exchange(transfer_claim(admin, native_claim_clock_ms() + 5_000)),
+        json!({"status":"refused","code":"workbench_packet_binding_mismatch","retryable":false})
+    );
+    assert_eq!(
+        host.exchange(transfer_claim(claim, native_claim_clock_ms() + 5_000)),
+        json!({"status":"workbench_admission_held"})
+    );
+    host.close();
+}
+
+#[cfg(windows)]
+#[test]
+fn standalone_claim_burns_on_substitution_and_cannot_cross_owner_replacement() {
+    use airkctl::contract::workbench_admission::{
+        WorkbenchAdmissionClaim, WorkbenchAdmissionIssuer, native_claim_clock_ms,
+    };
+    let mut host = AdmissionClient::open();
+    let original = fixture_claim(host.owner);
+    let typed: WorkbenchAdmissionClaim = serde_json::from_value(original.clone()).unwrap();
+    let mut issuer = WorkbenchAdmissionIssuer::new(host.owner);
+    let now = native_claim_clock_ms();
+    let request = issuer
+        .transfer(typed.clone(), &typed.captured_scope, now, now + 5_000)
+        .unwrap();
+    let transfer = serde_json::to_value(&request).unwrap();
+    assert_eq!(
+        host.exchange(transfer.clone()),
+        json!({"status":"workbench_admission_held"})
+    );
+    assert_eq!(
+        host.exchange(transfer.clone())["code"],
+        "workbench_packet_binding_mismatch"
+    );
+    let mut substituted = send_claim(&original);
+    substituted["send"]["packet"]["prompt"] =
+        json!("another prompt with unchanged attachment digest");
+    assert_eq!(
+        host.exchange(substituted)["code"],
+        "workbench_packet_binding_mismatch"
+    );
+    assert_eq!(
+        host.exchange(send_claim(&original))["code"],
+        "workbench_packet_binding_mismatch"
+    );
+
+    host.process.0.kill().unwrap();
+    host.process.0.wait().unwrap();
+    let mut replacement = AdmissionClient::open();
+    assert_ne!(replacement.owner, typed.owner_generation);
+    assert_eq!(
+        replacement.exchange(transfer)["code"],
+        "workbench_owner_unverified"
+    );
+    assert_eq!(
+        replacement.exchange(send_claim(&original))["code"],
+        "workbench_packet_binding_mismatch"
+    );
+    issuer.replace_host(replacement.owner);
+    let mut replay = typed.clone();
+    replay.owner_generation = replacement.owner;
+    let now = native_claim_clock_ms();
+    assert_eq!(
+        issuer
+            .transfer(replay, &typed.captured_scope, now, now + 5_000)
+            .err(),
+        Some("workbench_packet_binding_mismatch")
+    );
+    replacement.close();
+}
+
+#[cfg(windows)]
+#[test]
+fn standalone_claim_expires_and_scope_change_revokes_without_disclosure() {
+    use airkctl::contract::{SessionRequest, workbench_admission::native_claim_clock_ms};
+    let mut host = AdmissionClient::open();
+    let mut claim = fixture_claim(host.owner);
+    claim["packet"]["prompt"] = json!("private_workbench_claim_sentinel");
+    let expired = transfer_claim(claim.clone(), native_claim_clock_ms());
+    let public_request = json!({"id":"00000000000000000000000000000001","request":expired});
+    assert!(serde_json::from_value::<SessionRequest>(public_request).is_err());
+    assert!(serde_json::from_value::<airk_core::service::ControlMethod>(expired.clone()).is_err());
+    let refusal = host.exchange(expired);
+    assert_eq!(
+        refusal,
+        json!({"status":"refused","code":"workbench_packet_binding_mismatch","retryable":false})
+    );
+    let transfer = transfer_claim(claim.clone(), native_claim_clock_ms() + 5_000);
+    assert_eq!(
+        host.exchange(transfer.clone()),
+        json!({"status":"workbench_admission_held"})
+    );
+    let revoked = host.exchange(json!({"workbench_admission_claim":{"scope_changed":{
+        "owner_generation":host.owner,"conversation_id":claim["conversation_id"],
+    }}}));
+    assert_eq!(revoked, json!({"status":"workbench_admission_revoked"}));
+    for outcome in [host.exchange(send_claim(&claim)), host.exchange(transfer)] {
+        assert_eq!(outcome["code"], "workbench_packet_binding_mismatch");
+        assert!(
+            !outcome
+                .to_string()
+                .contains("private_workbench_claim_sentinel")
+        );
+    }
+    host.close();
+}
+
+#[cfg(all(windows, feature = "test-support"))]
+#[test]
+#[ignore = "one paid Claude turn through the standalone executable, by explicit authorization"]
+fn paid_haiku_canary_through_standalone_claim() {
+    use airkctl::contract::workbench_admission::{
+        WorkbenchAdmissionClaim, WorkbenchAdmissionIssuer, native_claim_clock_ms,
+    };
+    use std::{
+        path::PathBuf,
+        time::{Duration, Instant},
+    };
+
+    let root = PathBuf::from(std::env::var_os("AIRK_WORKBENCH_ADMIT_CANARY_ROOT").unwrap());
+    let root = root.canonicalize().unwrap();
+    let executable = PathBuf::from(std::env::var_os("APPDATA").unwrap())
+        .join("npm/node_modules/@anthropic-ai/claude-code/bin/claude.exe")
+        .canonicalize()
+        .unwrap();
+    let mut host = AdmissionClient::open();
+    let mut claim = fixture_claim(host.owner);
+    let route = "Claude Code first-party subscription";
+    claim["packet"]["prompt"] = json!("Reply exactly WB1C_ADMIT_OK. Use no tools.");
+    claim["packet"]["destination"] = json!(route);
+    claim["binding"]["destination"] = json!(route);
+    claim["binding"]["adapter_version"] = json!("claude-stream/1");
+    claim["binding"]["executable"] = json!(executable);
+    claim["binding"]["working_directory"] = json!(root);
+    claim["binding"]["intended_write_folder"] = json!(root);
+    let typed: WorkbenchAdmissionClaim = serde_json::from_value(claim.clone()).unwrap();
+    let mut issuer = WorkbenchAdmissionIssuer::new(host.owner);
+    let now = native_claim_clock_ms();
+    let request = issuer
+        .transfer(typed.clone(), &typed.captured_scope, now, now + 5_000)
+        .unwrap();
+    assert_eq!(
+        host.exchange(serde_json::to_value(request).unwrap())["status"],
+        "workbench_admission_held"
+    );
+    let admitted = host.exchange(send_claim(&claim));
+    assert_eq!(admitted["status"], "turn");
+    assert_eq!(
+        admitted["turn"]["receipt"]["packet_sha256"],
+        json!(typed.packet.packet_sha256())
+    );
+    assert_eq!(
+        admitted["turn"]["receipt"]["read_scope_id"],
+        json!(typed.packet.read_scope_id())
+    );
+    let deadline = Instant::now() + Duration::from_secs(70);
+    let mut renewal = Instant::now() + Duration::from_secs(10);
+    let read =
+        json!({"read":{"conversation_id":claim["conversation_id"],"click_id":claim["click_id"]}});
+    let settled = loop {
+        if Instant::now() >= renewal {
+            assert_eq!(
+                host.exchange(json!({"renew_owner":{}}))["status"],
+                "owner_renewed"
+            );
+            renewal = Instant::now() + Duration::from_secs(10);
+        }
+        let view = host.exchange(read.clone());
+        if view["turn"]["stop_status"] == "stopped" {
+            break view;
+        }
+        assert!(Instant::now() < deadline, "standalone turn did not settle");
+    };
+    host.close();
+    let proof: Value =
+        serde_json::from_slice(&std::fs::read(root.join("wire-receipt.json")).unwrap()).unwrap();
+    println!("{proof}");
+    assert_eq!(proof["stdin"].as_array().unwrap().len(), 1);
+    assert_eq!(
+        proof["stdin"][0]["attachment_bytes"],
+        json!(typed.packet.attachment_bytes().len())
+    );
+    assert_eq!(
+        proof["stdin"][0]["attachment_sha256"],
+        json!(typed.packet.packet_sha256())
+    );
+    assert_eq!(proof["vendor"]["is_error"], false);
+    assert_eq!(proof["vendor"]["num_turns"], 1);
+    assert!(
+        proof["vendor"]["total_cost_usd"]
+            .as_f64()
+            .is_some_and(|usd| usd <= 0.25)
+    );
+    assert_eq!(settled["turn"]["terminal_kind"], "completed");
+    let text: String = settled["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|event| event["kind"] == "output")
+        .filter_map(|event| event["text"].as_str())
+        .collect();
+    assert_eq!(text.trim(), "WB1C_ADMIT_OK");
 }
 
 #[cfg(windows)]

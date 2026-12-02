@@ -1,4 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
+use crate::contract::workbench_admission::WorkbenchAdmissionControl;
+pub(super) use crate::contract::workbench_admission::{EditMode, History, TurnKind};
 use airk_core::identity::{Incarnation, Sha256Digest};
 use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
@@ -19,28 +21,6 @@ pub(super) enum OwnerKind {
     VscodePanel,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum TurnKind {
-    Work,
-    ReadOnly,
-}
-
-#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub(super) enum EditMode {
-    Automatic,
-    AskBeforeEditing,
-    ReadOnly,
-}
-
-#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
-#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
-pub(super) enum History {
-    Fresh,
-    Resume { vendor_session_id: String },
-}
-
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct RequestFrame {
@@ -56,6 +36,7 @@ pub(super) enum Request {
         owner_kind: OwnerKind,
     },
     RenewOwner {},
+    WorkbenchAdmissionClaim(Box<WorkbenchAdmissionControl>),
     Send(Box<SendTurn>),
     Read {
         conversation_id: Incarnation,

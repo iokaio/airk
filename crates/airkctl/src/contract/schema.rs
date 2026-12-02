@@ -65,6 +65,7 @@ pub fn document() -> serde_json::Value {
         &mut generator,
         &mut roots,
     );
+    root::<super::workbench_admission::WorkbenchAdmissionRequest>(&mut generator, &mut roots);
     let definitions: std::collections::BTreeMap<String, serde_json::Value> = generator
         .definitions()
         .iter()

@@ -4,11 +4,15 @@ use clap::Subcommand;
 use std::io::Write;
 
 #[cfg(windows)]
+mod claims;
+#[cfg(windows)]
 mod claude;
 #[cfg(windows)]
 mod host;
 #[cfg(windows)]
 mod protocol;
+#[cfg(all(windows, feature = "test-support"))]
+mod standalone_canary;
 
 #[derive(Subcommand)]
 pub(crate) enum Command {

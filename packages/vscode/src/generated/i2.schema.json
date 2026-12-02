@@ -1,5 +1,11 @@
 {
   "$defs": {
+    "AdmissionClaimSchema": {
+      "enum": [
+        "airk.workbench.admission-claim/1"
+      ],
+      "type": "string"
+    },
     "Agent": {
       "description": "The agents whose files AIRK reads (`agentMigration.ts` `locations`).\nOnly Claude Code, Codex and VS Code (`copilot`) can be connected (U91).",
       "enum": [
@@ -292,6 +298,14 @@
       ],
       "type": "object"
     },
+    "EditMode": {
+      "enum": [
+        "automatic",
+        "ask_before_editing",
+        "read_only"
+      ],
+      "type": "string"
+    },
     "Entry": {
       "additionalProperties": false,
       "description": "One recognized entry, healthy ones included.",
@@ -478,6 +492,71 @@
         }
       ]
     },
+    "History": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "fresh",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "resume",
+              "type": "string"
+            },
+            "vendor_session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "vendor_session_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "HistoryEntry": {
+      "additionalProperties": false,
+      "properties": {
+        "role": {
+          "$ref": "#/$defs/HistoryRole"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "role",
+        "text"
+      ],
+      "type": "object"
+    },
+    "HistoryRole": {
+      "enum": [
+        "user",
+        "assistant"
+      ],
+      "type": "string"
+    },
+    "Incarnation": {
+      "pattern": "^[0-9a-f]{32}$",
+      "type": "string"
+    },
+    "IndexId": {
+      "pattern": "^idx_[0-9a-f]{32}$",
+      "type": "string"
+    },
     "Installation": {
       "properties": {
         "airk_version": {
@@ -577,6 +656,13 @@
       ],
       "type": "string"
     },
+    "MemberAvailability": {
+      "enum": [
+        "report",
+        "require"
+      ],
+      "type": "string"
+    },
     "NativeAdminChunk": {
       "additionalProperties": false,
       "properties": {
@@ -643,6 +729,37 @@
       ],
       "type": "object"
     },
+    "QualifiedOrigin": {
+      "additionalProperties": false,
+      "properties": {
+        "index_id": {
+          "$ref": "#/$defs/IndexId"
+        },
+        "project_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "publication": {
+          "$ref": "#/$defs/RevisionEnvelope"
+        },
+        "source_relative_path": {
+          "type": "string"
+        },
+        "source_root_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index_id",
+        "source_root_id",
+        "project_ids",
+        "source_relative_path",
+        "publication"
+      ],
+      "type": "object"
+    },
     "RankedOrigin": {
       "additionalProperties": false,
       "properties": {
@@ -674,6 +791,12 @@
       ],
       "type": "object"
     },
+    "RequestSchema": {
+      "enum": [
+        "airk.workbench.turn-request/1"
+      ],
+      "type": "string"
+    },
     "ResyncReason": {
       "enum": [
         "overflow",
@@ -682,12 +805,121 @@
       ],
       "type": "string"
     },
+    "RevisionEnvelope": {
+      "additionalProperties": false,
+      "properties": {
+        "collection": {
+          "type": "string"
+        },
+        "generation": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "incarnation": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "revision": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "token": {
+          "$ref": "#/$defs/RevisionToken"
+        }
+      },
+      "required": [
+        "collection",
+        "incarnation",
+        "generation",
+        "revision",
+        "token"
+      ],
+      "type": "object"
+    },
+    "RevisionToken": {
+      "pattern": "^airk-r1:[0-9a-f]{32}:(0|[1-9][0-9]{0,19}):[0-9a-f]{64}$",
+      "type": "string"
+    },
     "Scope": {
       "enum": [
         "project",
         "user"
       ],
       "type": "string"
+    },
+    "ScopeSelectionObservation": {
+      "additionalProperties": false,
+      "description": "Public selection identity; deliberately omits the nonce and service instance.",
+      "properties": {
+        "catalog_revision": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "owner": {
+          "$ref": "#/$defs/SelectionOwnerKind"
+        },
+        "scope_identity": {
+          "$ref": "#/$defs/Sha256Digest"
+        }
+      },
+      "required": [
+        "owner",
+        "scope_identity",
+        "catalog_revision"
+      ],
+      "type": "object"
+    },
+    "SelectedScopeObservation": {
+      "additionalProperties": false,
+      "description": "Canonical public selection observation. The native owner retains the full\nfrozen memberships and union predicates; their digest binds every scope and\nrevision without serializing those predicates repeatedly in each read.\nIts one source is the in-memory selection the read was admitted under.",
+      "properties": {
+        "identity": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "index_ids": {
+          "items": {
+            "$ref": "#/$defs/IndexId"
+          },
+          "type": "array"
+        },
+        "member_availability": {
+          "$ref": "#/$defs/MemberAvailability"
+        },
+        "project_ids": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array"
+        },
+        "selection": {
+          "$ref": "#/$defs/ScopeSelectionObservation"
+        }
+      },
+      "required": [
+        "project_ids",
+        "index_ids",
+        "selection",
+        "member_availability",
+        "identity"
+      ],
+      "type": "object"
+    },
+    "SelectionOwnerKind": {
+      "description": "The owner plane of an in-memory selection grant (W4 window, A2 admin,\nor a U105 open agent connection).",
+      "oneOf": [
+        {
+          "enum": [
+            "window",
+            "admin"
+          ],
+          "type": "string"
+        },
+        {
+          "const": "agent",
+          "description": "U105/U106(d): an open agent read. A named index is read whole, so\nits observation may carry no project memberships.",
+          "type": "string"
+        }
+      ]
     },
     "ServiceState": {
       "description": "Whether the service answers, and what it reports when it does.",
@@ -1693,6 +1925,10 @@
       ],
       "type": "object"
     },
+    "Sha256Digest": {
+      "pattern": "^[0-9a-f]{64}$",
+      "type": "string"
+    },
     "SharedBudgets": {
       "additionalProperties": false,
       "description": "One total budget, allocated without multiplying allowances by member count.\nZero allocations are explicit unqueried members, never successful zero hits.",
@@ -1753,6 +1989,78 @@
         "https"
       ],
       "type": "string"
+    },
+    "TurnKind": {
+      "enum": [
+        "work",
+        "read_only"
+      ],
+      "type": "string"
+    },
+    "TurnRequest": {
+      "additionalProperties": false,
+      "description": "This exact value is supplied to the private host. The digest is over the\nattachment bytes only. Click reconciliation compares the entire request.",
+      "properties": {
+        "attachment_budget_bytes": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "attachment_utf8": {
+          "type": "string"
+        },
+        "context_enabled": {
+          "type": "boolean"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "history": {
+          "items": {
+            "$ref": "#/$defs/HistoryEntry"
+          },
+          "type": "array"
+        },
+        "packet_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "packet_sha256": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "prompt": {
+          "type": "string"
+        },
+        "read_scope_id": {
+          "$ref": "#/$defs/Sha256Digest"
+        },
+        "schema": {
+          "$ref": "#/$defs/RequestSchema"
+        },
+        "skill": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/VisibleSkill"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        }
+      },
+      "required": [
+        "schema",
+        "packet_id",
+        "read_scope_id",
+        "destination",
+        "prompt",
+        "history",
+        "skill",
+        "context_enabled",
+        "attachment_budget_bytes",
+        "attachment_utf8",
+        "packet_sha256"
+      ],
+      "type": "object"
     },
     "VersionDocument": {
       "description": "`airkctl version --output json`. Local only: it never starts or contacts\nthe service. Readers ignore unknown fields (forward-compatible handshake).",
@@ -1821,6 +2129,22 @@
       ],
       "type": "object"
     },
+    "VisibleSkill": {
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string"
+        },
+        "text": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "name",
+        "text"
+      ],
+      "type": "object"
+    },
     "WindowSelection": {
       "additionalProperties": false,
       "description": "Existing indexes and projects selected as one window's scope.",
@@ -1852,6 +2176,173 @@
         "expected_catalog_revision",
         "index_ids",
         "project_ids"
+      ],
+      "type": "object"
+    },
+    "WorkbenchAdmissionBinding": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter_id": {
+          "type": "string"
+        },
+        "adapter_version": {
+          "type": "string"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "effective_edit_mode": {
+          "$ref": "#/$defs/EditMode"
+        },
+        "executable": {
+          "type": "string"
+        },
+        "history": {
+          "$ref": "#/$defs/History"
+        },
+        "intended_write_folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "turn_kind": {
+          "$ref": "#/$defs/TurnKind"
+        },
+        "working_directory": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "adapter_id",
+        "adapter_version",
+        "executable",
+        "destination",
+        "working_directory",
+        "intended_write_folder",
+        "history",
+        "turn_kind",
+        "effective_edit_mode"
+      ],
+      "type": "object"
+    },
+    "WorkbenchAdmissionClaim": {
+      "additionalProperties": false,
+      "properties": {
+        "binding": {
+          "$ref": "#/$defs/WorkbenchAdmissionBinding"
+        },
+        "captured_scope": {
+          "$ref": "#/$defs/SelectedScopeObservation"
+        },
+        "claim_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "click_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "conversation_id": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "current_scope": {
+          "$ref": "#/$defs/SelectedScopeObservation"
+        },
+        "owner_generation": {
+          "$ref": "#/$defs/Incarnation"
+        },
+        "packet": {
+          "$ref": "#/$defs/TurnRequest"
+        },
+        "qualified_origins": {
+          "items": {
+            "$ref": "#/$defs/QualifiedOrigin"
+          },
+          "type": "array"
+        },
+        "schema": {
+          "$ref": "#/$defs/AdmissionClaimSchema"
+        }
+      },
+      "required": [
+        "schema",
+        "claim_id",
+        "conversation_id",
+        "click_id",
+        "owner_generation",
+        "packet",
+        "captured_scope",
+        "current_scope",
+        "qualified_origins",
+        "binding"
+      ],
+      "type": "object"
+    },
+    "WorkbenchAdmissionControl": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "transfer": {
+              "additionalProperties": false,
+              "properties": {
+                "claim": {
+                  "$ref": "#/$defs/WorkbenchAdmissionClaim"
+                },
+                "expires_at_ms": {
+                  "format": "uint64",
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "claim",
+                "expires_at_ms"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "transfer"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "scope_changed": {
+              "additionalProperties": false,
+              "properties": {
+                "conversation_id": {
+                  "$ref": "#/$defs/Incarnation"
+                },
+                "owner_generation": {
+                  "$ref": "#/$defs/Incarnation"
+                }
+              },
+              "required": [
+                "owner_generation",
+                "conversation_id"
+              ],
+              "type": "object"
+            }
+          },
+          "required": [
+            "scope_changed"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkbenchAdmissionRequest": {
+      "additionalProperties": false,
+      "description": "The private request variant carried within the Workbench owner frame.",
+      "properties": {
+        "workbench_admission_claim": {
+          "$ref": "#/$defs/WorkbenchAdmissionControl"
+        }
+      },
+      "required": [
+        "workbench_admission_claim"
       ],
       "type": "object"
     },
@@ -2554,7 +3045,8 @@
     "WorkbenchTrailReadRequest",
     "WorkbenchTrailReadOutcome",
     "WorkbenchOwnerEvent",
-    "WorkbenchTurnSnapshot"
+    "WorkbenchTurnSnapshot",
+    "WorkbenchAdmissionRequest"
   ],
   "title": "airkctl I2 contract"
 }

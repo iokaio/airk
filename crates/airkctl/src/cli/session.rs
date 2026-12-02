@@ -400,7 +400,7 @@ struct CommandLine;
 
 impl Invoker for CommandLine {
     fn run(&self, arguments: Vec<OsString>, io: &mut crate::cli::Io) -> u8 {
-        crate::cli::run(arguments, io)
+        super::run_command_line(arguments, io, false)
     }
 }
 

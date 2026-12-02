@@ -166,7 +166,10 @@ impl TurnRequest {
 
     /// Validate the 1B bytes and check each included origin against the native
     /// read evidence the caller retained with the 1A selection.
-    pub fn validate_with_origins(&self, admitted: impl Fn(&QualifiedOrigin) -> bool) -> Result<()> {
+    pub fn validate_with_origins(
+        &self,
+        mut admitted: impl FnMut(&QualifiedOrigin) -> bool,
+    ) -> Result<()> {
         self.validate_sections()?;
         ensure!(
             self.attachment_bytes().len() <= self.attachment_budget_bytes as usize

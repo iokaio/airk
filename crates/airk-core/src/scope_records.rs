@@ -6,7 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// The owner plane of an in-memory selection grant (W4 window, A2 admin,
 /// or a U105 open agent connection).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum SelectionOwnerKind {
     Window,
@@ -54,11 +54,12 @@ impl std::fmt::Debug for SelectionScopeRef {
 }
 
 /// Public selection identity; deliberately omits the nonce and service instance.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, schemars::JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ScopeSelectionObservation {
     pub owner: SelectionOwnerKind,
     pub scope_identity: Sha256Digest,
+    #[schemars(with = "u64")]
     pub catalog_revision: crate::index_catalog::CatalogRevision,
 }
 

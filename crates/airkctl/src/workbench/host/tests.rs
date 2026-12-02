@@ -82,6 +82,7 @@ fn prepare(root: &Path, scenario: &str) -> Prepared {
             cwd: root.canonicalize().unwrap(),
             environment,
             content: Vec::new(),
+            require_subscription: false,
             fixture_args: Some(FIXTURE_ARGS.iter().map(|arg| (*arg).to_owned()).collect()),
             canary: None,
         },
@@ -95,11 +96,12 @@ fn prepare(root: &Path, scenario: &str) -> Prepared {
 }
 
 fn request(host: &mut Host<'_>, id: u8, body: Value) -> Option<Value> {
+    request_at(host, id, body, Instant::now())
+}
+
+fn request_at(host: &mut Host<'_>, id: u8, body: Value, now: Instant) -> Option<Value> {
     let wire = json!({"id":identity(id),"request":body});
-    host.request(
-        serde_json::from_str(&wire.to_string()).unwrap(),
-        Instant::now(),
-    )
+    host.request(serde_json::from_str(&wire.to_string()).unwrap(), now)
 }
 
 fn hello(host: &mut Host<'_>, kind: &str) {
@@ -448,6 +450,66 @@ fn owner_loss_drains_active_descendants_and_closes_authority() {
 }
 
 #[test]
+fn renewing_owner_keeps_the_held_claim_deadline_and_closure_discards_claims() {
+    use crate::contract::workbench_admission::native_claim_clock_ms;
+    let vector: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/split/i2/workbench_lifecycle/native-admission-claim.json"
+    ))
+    .unwrap();
+    let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
+    hello(&mut host, "vscode_panel");
+    let mut claim = vector["transfers"][0]["claim"].clone();
+    claim["owner_generation"] = json!(host.owner_id);
+    let hold = |claim| {
+        json!({"workbench_admission_claim":{"transfer":{
+            "claim":claim,"expires_at_ms":native_claim_clock_ms()+5_000,
+        }}})
+    };
+    let now = Instant::now();
+    let original_deadline = now + Duration::from_secs(2);
+    host.lease = original_deadline;
+    assert_eq!(
+        request_at(&mut host, 9, hold(claim.clone()), now).unwrap()["status"],
+        "workbench_admission_held"
+    );
+    assert_eq!(
+        request_at(
+            &mut host,
+            10,
+            json!({"renew_owner":{}}),
+            now + Duration::from_secs(1),
+        )
+        .unwrap()["status"],
+        "owner_renewed"
+    );
+    assert!(host.lease > original_deadline);
+    let key = (
+        serde_json::from_value(claim["conversation_id"].clone()).unwrap(),
+        serde_json::from_value(claim["click_id"].clone()).unwrap(),
+    );
+    host.tick(original_deadline);
+    assert!(!host.closed);
+    assert!(host.claims.take(key, original_deadline).is_none());
+    assert_eq!(
+        request_at(&mut host, 11, hold(claim.clone()), original_deadline).unwrap()["code"],
+        BINDING_MISMATCH
+    );
+
+    claim["claim_id"] = json!(identity(11));
+    claim["click_id"] = json!(identity(12));
+    assert_eq!(
+        request_at(&mut host, 12, hold(claim), original_deadline).unwrap()["status"],
+        "workbench_admission_held"
+    );
+    host.close(original_deadline, true);
+    assert!(
+        host.claims
+            .take((key.0, identity(12)), original_deadline)
+            .is_none()
+    );
+}
+
+#[test]
 fn owner_lease_does_not_bind_a_different_view_or_renew_after_expiry() {
     let mut host = Host::new(OwnerKind::VscodePanel, &pending_packet_owner).unwrap();
     let wrong = request(
@@ -725,6 +787,7 @@ fn paid_haiku_canary_through_framed_host() {
                 cwd: root.clone(),
                 environment: environment.clone(),
                 content: Vec::new(),
+                require_subscription: true,
                 fixture_args: None,
                 canary: Some(audit.clone()),
             },

@@ -3589,6 +3589,10 @@ pub fn startup_failure(arguments: &[OsString], stderr: &mut dyn Write, message: 
 }
 
 pub fn run(arguments: Vec<OsString>, io: &mut Io) -> u8 {
+    run_command_line(arguments, io, true)
+}
+
+fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -> u8 {
     let output = requested_output(arguments.get(1..).unwrap_or_default());
     let mut cx = Context { output, io };
     let cli = match Cli::try_parse_from(&arguments) {
@@ -3630,6 +3634,17 @@ pub fn run(arguments: Vec<OsString>, io: &mut Io) -> u8 {
         data_dir: cli.data_dir,
         collection: cli.collection,
     };
+    if !native_owner && matches!(&cli.command, Command::Workbench { .. }) {
+        return fail(
+            &mut cx,
+            &ErrorLine::new(
+                ExitClass::Refused,
+                "workbench_owner_unverified",
+                false,
+                "Workbench requires its private native owner channel.",
+            ),
+        );
+    }
     dispatch(&mut cx, cli.command, selection)
 }
 
