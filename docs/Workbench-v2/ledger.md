@@ -12,3 +12,9 @@ Blocker: the Copilot CLI's configured model is `claude-sonnet-5.5`. No Copilot s
 
 Next action: the user answers original design items 1–17; meanwhile Phase 0 work that does not depend on them is dispatched.
 Paid-test scope (user, same day): spot tests and proofs of AIRK driving each CLI interface use every agent CLI installed here. Installed: `claude`, `codex`, `copilot`, `grok` and `agy` (Antigravity).
+
+## 1 December 2026 — design items 1–17 decided
+
+The user answered all 17 open design items; [decisions.md](decisions.md) records each answer, owner and first consuming task. Differences from the design's recommendations: automatic edit mode by default with an Ask before editing checkbox; secrets filtered from outgoing evidence; 4,096-byte default with a user maximum up to 32,768; `read_work` ships as a fifth MCP tool; the sub-agent limit can be raised in settings after a caution; Bearing branches are left untouched. On item 11 the coordinator's recommendation (one versioned contract per new format before its writer, no predecessor migration) was accepted. The orchestration rule in AGENTS.md and CLAUDE.md was amended for item 2. The implementation plan's Phase 0 decision table was updated to match.
+
+Next action: run the seat checks, starting with Antigravity, then dispatch Phase 0. Copilot stays blocked on its model setting.
