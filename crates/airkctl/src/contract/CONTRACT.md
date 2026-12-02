@@ -146,6 +146,207 @@ Related envelope in its ordinary stdout. The I2 schema exports Core's
 read authority when an editor changes its active file.
 [Combined agent evidence](../../../airk-core/src/combined_reads/CONTRACT.md#workbench-agent-code-evidence)
 
+## Workbench lifecycle
+
+`workbench-lifecycle/1` is an additive I2 capability served by `airkctl
+workbench open`. Its private owner channel reuses the four-byte big-endian
+length and JSON codec, canonical AIRK frame IDs, and the I2 request, reply and
+event bounds. Existing `session` protocol 2, W4 and Admin authority keep their
+own framing. No Workbench control passes through generic Invoke, Control or MCP.
+Advertise only the implemented capabilities.
+[Lifecycle and process ownership](../workbench/CONTRACT.md)
+
+The browser bridge checks the existing same-user and Admin session proof, then
+authenticates a separate per-page session. One page session binds one-to-one
+to one host owner generation before `hello`. It cannot be claimed by a sibling
+tab sharing the browser process or Admin cookie. The VS Code bridge binds
+its live panel generation. On Windows both stdio pipe servers must identify
+the same live, same-user launcher captured by the host's owner observer.
+Owner and coordinator authority is local to the
+authenticated channels. The host discloses no lease secret, page credential,
+or native handle in I2 payloads.
+
+Prompts, frozen packet bytes, streamed output text and permission decisions
+never enter the public trail, `trail_query`, `/mcp` or unredacted logs.
+Owner-authorized I2 delivery and the private recording policy are their
+authorized AIRK destinations. Project public metadata separately using an
+allowlist. Raw I2 frames, vendor diagnostics, rejected input, and complete
+permission payloads stay out of unredacted application and transport logs.
+
+### Owner frames
+
+The connection negotiates version 1 in `hello`. Requests are
+`{"id":...,"request":{method:{...}}}`. Replies are
+`{"id":...,"outcome":{"status":...}}`. Events are `{"event":{"kind":...}}`.
+AIRK frame, owner, conversation, click, process owner, permission and child
+identities are canonical Incarnation strings. Vendor identifiers are opaque
+nonempty strings of up to 4,096 UTF-8 bytes, scoped to the adapter and
+vendor session. Reject unknown or missing fields, invalid discriminants,
+noncanonical IDs and oversized input before effects. In the shapes below,
+`?` means the field may be omitted. Fields called nullable are present with
+a JSON null when no value is known.
+
+| Request method and fields | Outcome and authority |
+| --- | --- |
+| `hello {protocol,owner_kind}` | First frame only. Version 1 and `browser_page` or `vscode_panel` return `hello {protocol,owner_id,lease_ms}` after native and view authentication. `lease_ms` is 30,000. |
+| `renew_owner {}` | `owner_renewed {lease_ms}` for the original live owner before expiry. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
+| `send {conversation_id,click_id,packet,adapter_id,history,turn_kind,edit_mode,allow_subagents}` | `turn {turn}`. `packet` is the complete frozen 1B request. `history` is `{kind:"fresh"}` or `{kind:"resume",vendor_session_id}`. `turn_kind` is `work` or `read_only`. `edit_mode` is `automatic`, `ask_before_editing`, or `read_only`. Propose Options and Help use `read_only` with child admission off. |
+| `read {conversation_id,click_id,cursor?}` | `turn_read {turn,events,next_cursor,gap}` for this owner. The cursor observes events and cannot authorize a send. |
+| `decide_permission {conversation_id,click_id,permission_id,choice_id}` | `permission_relayed {permission_id}` once an offered answer is forwarded to the exact active vendor turn. The human answers a child's request under the parent conversation and click. |
+| `stop {conversation_id,click_id,child_id?}` | `turn {turn}` for whole-turn Stop, or `child {child}` for just the exact child when `child_id` is supplied. Repeat observes the same settlement. |
+| `close_owner {}` | `owner_closed {}` closes admission for this owner. Existing snapshots retain their observed settlement. |
+
+A turn is `{receipt,phase,vendor_session_id,vendor_turn_id,terminal_kind,
+uncertain_reason,stop_status}`. The two vendor IDs and the two reason fields
+are nullable. The receipt pins `{owner_id,conversation_id,click_id,
+process_owner_id,adapter_id,packet_id,packet_sha256,intended_write_folder,
+read_scope_id,executable,adapter_version,destination,effective_edit_mode,
+history,turn_kind,allow_subagents,child_limit}`. `packet_sha256` is the
+32-byte digest encoded as 64 lowercase hex characters from 1B, without
+redigesting a reshaped packet. `read_scope_id` is the canonical 1A
+`ScopeSelectionObservation.scope_identity` on the 1B binding, encoded as
+64 lowercase hex characters for the 32-byte `Sha256Digest`. `executable`
+and a present `intended_write_folder` are resolved
+absolute native paths. The latter is nullable when no write folder applies.
+`adapter_version` identifies the exact adapter build. `destination` is the
+verified configured route disclosed before Send. `history` uses the request
+union and pins the bound vendor session on resume. `effective_edit_mode`
+records the actual verified mode. `child_limit` is the captured unsigned
+settings limit, zero with children disabled. A reserved process owner does
+not witness a native spawn.
+
+`phase` is `admitted`, `acknowledged`, `streaming`, `waiting_for_approval`,
+`terminal` or `uncertain`. `terminal_kind` is one of `completed`, `failed`,
+`cancelled`, `refused` only in `terminal`. `uncertain_reason` is one of
+`vendor_ack_missing`, `vendor_completion_missing`, `owner_lost_after_fence`,
+`restart_outcome_unknown` only in `uncertain`. Owner loss without a terminal
+witness uses `owner_lost_after_fence` when an attempt crossed the fence.
+Recovery without sufficient receipt evidence uses `restart_outcome_unknown`.
+Other transport loss uses the acknowledgment or completion variant according to
+the last verified vendor evidence. `stop_status` is `not_started`, `running`,
+`stopping`, `stopped` or `stop_unconfirmed`. These enums apply to children too.
+
+Every event has a turn cursor
+`{owner_id,conversation_id,click_id,sequence}`. `sequence` is u32, starting at
+one, increasing per turn, and never wrapping. On eviction return `gap:true`
+with the retained snapshot. `next_cursor` is the last emitted event cursor
+and is explicitly null on an empty read. A scoped continuation must match
+every identity field, and may not claim an unobserved future sequence.
+
+| `event.kind` | Other exact fields |
+| --- | --- |
+| `turn` | `turn` |
+| `output` | `text` |
+| `permission_request` | `permission_id,child_id,action,options,target_path,target_root,outside_write_root`. Each option is `{choice_id,label}`. `child_id`, `target_path`, `target_root` and `outside_write_root` are nullable. |
+| `permission_resolved` | `permission_id,resolution` where `resolution` is `answered`, `expired` or `unresolved`. No choice is broadcast. |
+| `child` | `child` |
+
+`target_root` is the host-bound intended write root. `target_path` is the
+adapter's observed target, resolved without granting access to it.
+`outside_write_root` is true for a known outside path, false for a verified
+inside path, and null when the comparison cannot be made. A missing
+comparison does not establish in-root write authority. The private host
+retains vendor request IDs and the mapping from presentation option IDs to
+offered vendor responses.
+
+### Coordinator command frames
+
+The exact command prefix is `airkctl workbench agent`. It opens a private
+coordinator-only channel to the original parent process owner. The endpoint
+selector has no authority. The broker verifies the OS peer in the live
+exclusive coordinator domain. Child runs use separate containment and inherit
+neither that endpoint's handles nor its bootstrap data. Neither a foreground
+agent nor any other CLI can answer a human permission request through this
+channel.
+
+The command emits the exact `workbench-agent/1` reply JSON as one line on
+stdout for success and refusal. An exchange refusal exits with the existing
+I2 refusal class and writes no duplicate `ErrorLine` to stderr.
+One version-1 frame uses
+`{"protocol":1,"id":...,"request":{method:{...}}}`. Its reply uses
+`{"protocol":1,"id":...,"outcome":{"status":...}}`. Apply the same frame
+limits and strict decode as the owner channel. The CLI supplies the
+frame ID. Policy refusals use the table below and a nonzero CLI exit. A local
+parser error uses the existing I2 usage error without sending a frame.
+CLI and I2 shapes are pinned in the
+[Rust-emitted vectors](../../../../fixtures/split/i2/workbench_lifecycle/README.md).
+
+| CLI tail after `workbench agent` | Method and exact arguments | Successful outcome |
+| --- | --- | --- |
+| `start --adapter <id> --child-request-id <id> --packet-stdin` | `start {adapter_id,child_request_id,packet}` | `child {child}` |
+| `send --child-id <id> --message-id <id> --message-stdin` | `send {child_id,message_id,message}` | `child {child}` |
+| `read --child-id <id> [--cursor <json>]` | `read {child_id,cursor?}` | `child_read {child,events,next_cursor,gap}` |
+| `wait --child-id <id> --deadline-ms <ms> [--cursor <json>]` | `wait {child_id,deadline_ms,cursor?}` | `child_read {child,events,next_cursor,gap}` |
+| `stop --child-id <id>` | `stop {child_id}` | `child {child}` |
+| `list` | `list {}` | `children {children}` |
+
+The packet is the complete 1B frozen request read from stdin. The message is
+bounded UTF-8 text read unchanged from stdin. Neither goes into argv. A
+cursor argument is a strict JSON child cursor. Wait observes only the
+specified child. Its one deadline starts at complete frame receipt and uses
+I2's 1–125,000 ms envelope. Expiry
+can return an empty read with a snapshot. A child observation contains
+`{child_id,child_request_id,parent_click_id,parent_process_owner_id,
+process_owner_id,adapter_id,phase,stop_status,vendor_session_id,
+vendor_turn_id,terminal_kind,uncertain_reason}`. The four vendor and outcome
+fields follow the same nullable and enum rules as a turn. Child events on this
+channel use a cursor `{owner_id,conversation_id,click_id,
+parent_process_owner_id,child_id,sequence}` scoped to that exact child.
+They contain only `child` snapshots and `output` text. The coordinator learns a
+child is waiting for approval from its phase. The actual request and answer
+remain on the human channel. Child `next_cursor` is explicitly null for an
+empty read. Reads and waits cause no launch or message dispatch.
+
+### Refusals
+
+Both channels use `refused {code,retryable}`. No refusal in v1 authorizes an
+automatic retry. Where a later explicit human action is available, it follows
+ordinary admission. A frame with no trustworthy request ID is closed without
+a fabricated reply. Permission authorization is checked before looking up the
+turn or its option. A foreign owner, absent, expired or answered permission, or
+a coordinator reaching the human endpoint returns `workbench_permission_stale`
+intentionally to withhold permission existence and state.
+
+| Code | Retryable | Boundary |
+| --- | --- | --- |
+| `workbench_invalid_request` | false | Malformed, unknown, oversized or caller-supplied settings data. |
+| `workbench_protocol_mismatch` | false | Unsupported, out-of-sequence or repeated handshake. |
+| `workbench_owner_unverified` | false | Initial page, panel, launcher or native peer proof failed. |
+| `workbench_owner_renew_invalid` | false | Renewal from a foreign view or channel. |
+| `workbench_owner_expired` | false | Owner lease expired. No renewal or revived authority. |
+| `workbench_owner_closed` | false | Owner admission closed, including an operation after explicit Close. |
+| `workbench_turn_not_found` | false | Turn unavailable to the owner for Read or Stop. Permission calls follow the non-disclosure rule above. |
+| `workbench_click_conflict` | false | A repeated click supplies a different frozen binding. |
+| `workbench_active_turn_conflict` | false | A different click targets a conversation whose previous turn has yet to settle. |
+| `workbench_admission_capacity` | false | No bounded owner, receipt, event-owner or native job capacity for new work. |
+| `workbench_admission_unavailable` | false | Receipt or send fence cannot be established before dispatch. |
+| `workbench_packet_binding_mismatch` | false | Frozen bytes, 1B digest or authorized scope do not match. |
+| `workbench_history_binding_mismatch` | false | Resume history cannot use the exact approved vendor/adapter binding. |
+| `workbench_edit_mode_unavailable` | false | Effective edit mode or read-only constraint cannot be upheld, or Ask lacks a relay. |
+| `workbench_route_unavailable` | false | The adapter, vendor destination, executable or capability is unavailable or unapproved. |
+| `workbench_cursor_scope_mismatch` | false | Wrong owner, turn or child, expired cursor, or future sequence. |
+| `workbench_permission_stale` | false | Foreign, forbidden, absent, expired or already consumed permission authority. |
+| `workbench_permission_choice_refused` | false | A live owner offered an answer outside the allowed options. |
+| `workbench_permission_relay_unavailable` | false | The consumed answer could not be confirmed forwarded to the original endpoint. |
+| `workbench_subagents_off` | false | Child start with children disabled, including a read-only turn. An enabled turn also refuses while the Phase 2 coordinator and settings owners are unavailable. |
+| `workbench_child_authority_refused` | false | Unverified coordinator, child or target outside this parent, or expired parent authority. |
+| `workbench_child_not_live` | false | A live, bound parent tries to message a child that cannot accept it. |
+| `workbench_child_limit_reached` | false | The parent exhausted its reserved child starts. |
+| `workbench_child_request_conflict` | false | Duplicate child request ID with changed binding or payload. |
+| `workbench_child_message_conflict` | false | Duplicate message ID with changed child or text. |
+| `workbench_settings_unavailable` | false | Owner-verified canonical settings observation absent or invalid. |
+| `workbench_child_limit_caution_required` | false | Canonical settings request above four lacks confirmation for that exact limit. |
+
+The owner-verified native settings read is `ControlMethod::AgentSettings
+{section:""}` from the verified service instance's owner control channel.
+It returns the canonical global values and revision. Proposed global keys
+`workbench.childLimit` and `workbench.childLimitCautionAcceptedFor` are owned by
+the existing settings store. Read both from one revision. A caller cannot pass
+either key in a packet or coordinator frame. Missing verified settings block
+enabled child admission. The settings owner must land the keys before enabled
+child admission is advertised. The shared generated I2 schema gains these
+private roots with the reviewed implementation.
+
 ## Invariants
 
 - Extension consumers observe every session child retirement/replacement as a

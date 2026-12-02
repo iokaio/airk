@@ -1,0 +1,889 @@
+// SPDX-License-Identifier: Apache-2.0
+use super::{
+    claude::{self, Event, Launch, Link},
+    protocol::{
+        Cursor, EditMode, History, OWNER_LEASE_MS, OWNER_PROTOCOL, OwnerKind, Phase, Receipt,
+        Request, RequestFrame, SendTurn, StopStatus, Terminal, TurnKind, TurnSnapshot, Uncertain,
+        new_id,
+    },
+};
+use crate::contract::{
+    MAX_BUFFERED_EVENT_BYTES, MAX_BUFFERED_EVENTS, MAX_REQUEST_FRAME_BYTES,
+    MAX_RESPONSE_FRAME_BYTES,
+};
+use airk_core::identity::{Incarnation, Sha256Digest};
+use airk_ipc::frame::{read_frame_limited, write_frame_limited};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, VecDeque},
+    io::{Read, Write},
+    os::windows::io::AsRawHandle,
+    path::{Path, PathBuf},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
+use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+
+const MAX_TURNS: usize = 32;
+const TICK: Duration = Duration::from_millis(20);
+const ACK_LIMIT: Duration = Duration::from_secs(15);
+const DRAIN_LIMIT: Duration = Duration::from_millis(250);
+type Refusal = &'static str;
+type TurnKey = (Incarnation, Incarnation);
+
+/// Values supplied by the native 1A/1B admission owner, independently of
+/// caller JSON. A fake preparer exists only in Rust tests.
+struct Prepared {
+    launch: Launch,
+    packet_id: Incarnation,
+    packet_sha256: Sha256Digest,
+    read_scope_id: Sha256Digest,
+    adapter_version: String,
+    destination: String,
+}
+
+type Prepare<'a> = dyn Fn(&SendTurn) -> Result<Prepared, Refusal> + 'a;
+
+fn pending_packet_owner(_: &SendTurn) -> Result<Prepared, Refusal> {
+    // The 1B producer is not available on this base. Caller-supplied bytes,
+    // paths, digests, and authorization are not a replacement for that owner.
+    Err("workbench_packet_binding_mismatch")
+}
+
+fn refusal(code: Refusal) -> Value {
+    json!({"status":"refused","code":code,"retryable":false})
+}
+
+fn reply(id: Incarnation, outcome: Value) -> Value {
+    json!({"id":id,"outcome":outcome})
+}
+
+pub(super) fn open() -> u8 {
+    let Ok((input, output)) = airk_process::private_stdio::private_streams() else {
+        return 1;
+    };
+    let Ok(owner) = airk_process::client_owner::observe() else {
+        return 1;
+    };
+    let Some(peer) = matched_pipe_peer(pipe_server(&input), pipe_server(&output)) else {
+        return 1;
+    };
+    let Some(launcher) = owner.windows_launcher(peer) else {
+        return 1;
+    };
+    if !airk_ipc::endpoint::process_handle_user(launcher)
+        .and_then(|actual| Ok(actual == airk_ipc::endpoint::current_user()?))
+        .unwrap_or(false)
+        || owner.exited()
+    {
+        return 1;
+    }
+    // Browser-page authority is wired by 1E, after a per-page bootstrap.
+    let Ok(mut host) = Host::new(OwnerKind::VscodePanel, &pending_packet_owner) else {
+        return 8;
+    };
+    serve(input, output, &mut host, || !owner.exited())
+}
+
+fn pipe_server(stream: &impl AsRawHandle) -> Option<u32> {
+    let mut peer = 0;
+    // SAFETY: the caller holds a live handle and peer is writable storage.
+    let observed = unsafe { GetNamedPipeServerProcessId(stream.as_raw_handle(), &mut peer) };
+    (observed != 0).then_some(peer)
+}
+
+fn matched_pipe_peer(input: Option<u32>, output: Option<u32>) -> Option<u32> {
+    let peer = input?;
+    (peer != 0 && peer != std::process::id() && output == Some(peer)).then_some(peer)
+}
+
+fn serve(
+    mut input: impl Read + Send + 'static,
+    mut output: impl Write + Send + 'static,
+    host: &mut Host<'_>,
+    owner_live: impl Fn() -> bool,
+) -> u8 {
+    let (requests, inbox) = mpsc::sync_channel(16);
+    let (replies, outbox) = mpsc::sync_channel(8);
+    let (writer_failure, writer_state) = mpsc::channel();
+    if thread::Builder::new()
+        .name("workbench-owner-input".into())
+        .spawn(move || {
+            while let Ok(Some(request)) =
+                read_frame_limited::<_, RequestFrame>(&mut input, MAX_REQUEST_FRAME_BYTES)
+            {
+                if requests.send(request).is_err() {
+                    break;
+                }
+            }
+        })
+        .is_err()
+        || thread::Builder::new()
+            .name("workbench-owner-output".into())
+            .spawn(move || {
+                for value in outbox {
+                    if write_frame_limited(&mut output, &value, MAX_RESPONSE_FRAME_BYTES).is_err() {
+                        let _ = writer_failure.send(());
+                        break;
+                    }
+                }
+            })
+            .is_err()
+    {
+        return 8;
+    }
+
+    loop {
+        let now = Instant::now();
+        if !owner_live() || writer_state.try_recv().is_ok() {
+            host.close(now, true);
+        }
+        host.tick(now);
+        let mut disconnected = host
+            .outcomes
+            .drain(..)
+            .any(|value| replies.try_send(value).is_err());
+        match inbox.recv_timeout(TICK) {
+            Ok(frame) if !disconnected => {
+                let id = frame.id;
+                if let Some(value) = host.request(frame, Instant::now()) {
+                    disconnected = replies.try_send(reply(id, value)).is_err();
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                host.close(Instant::now(), true);
+                // A disconnected channel returns immediately from recv_timeout.
+                if !host.settled() {
+                    thread::park_timeout(TICK);
+                }
+            }
+            _ => {}
+        }
+        if disconnected {
+            host.close(Instant::now(), true);
+        }
+        if host.closed && host.settled() {
+            drop(replies);
+            let _ = writer_state.recv_timeout(Duration::from_millis(100));
+            return 0;
+        }
+    }
+}
+
+struct Host<'a> {
+    owner_id: Incarnation,
+    authenticated_kind: OwnerKind,
+    lease: Instant,
+    hello: bool,
+    closed: bool,
+    expired: bool,
+    prepare: &'a Prepare<'a>,
+    turns: BTreeMap<TurnKey, Turn>,
+    outcomes: Vec<Value>,
+}
+
+impl<'a> Host<'a> {
+    fn new(authenticated_kind: OwnerKind, prepare: &'a Prepare<'a>) -> Result<Self, Refusal> {
+        Ok(Self {
+            owner_id: new_id()?,
+            authenticated_kind,
+            lease: Instant::now() + Duration::from_millis(OWNER_LEASE_MS),
+            hello: false,
+            closed: false,
+            expired: false,
+            prepare,
+            turns: BTreeMap::new(),
+            outcomes: Vec::new(),
+        })
+    }
+
+    fn settled(&self) -> bool {
+        self.turns.values().all(|turn| turn.link.is_none())
+    }
+
+    fn tick(&mut self, now: Instant) {
+        if !self.closed && now >= self.lease {
+            self.expired = true;
+            self.close(now, true);
+        }
+        for turn in self.turns.values_mut() {
+            turn.tick(now, &mut self.outcomes);
+        }
+    }
+
+    fn close(&mut self, now: Instant, owner_lost: bool) {
+        self.closed = true;
+        for turn in self.turns.values_mut().filter(|turn| turn.active()) {
+            turn.stop(now, owner_lost, &mut self.outcomes);
+        }
+    }
+
+    fn request(&mut self, frame: RequestFrame, now: Instant) -> Option<Value> {
+        let Ok(request) = serde_json::from_str::<Request>(frame.request.get()) else {
+            return Some(refusal("workbench_invalid_request"));
+        };
+        if now >= self.lease && !self.closed {
+            self.expired = true;
+            self.close(now, true);
+        }
+        if self.closed {
+            return Some(refusal(
+                if matches!(request, Request::DecidePermission { .. }) {
+                    "workbench_permission_stale"
+                } else if self.expired {
+                    "workbench_owner_expired"
+                } else {
+                    "workbench_owner_closed"
+                },
+            ));
+        }
+        if !self.hello {
+            return Some(match request {
+                Request::Hello {
+                    protocol: OWNER_PROTOCOL,
+                    owner_kind,
+                } if owner_kind == self.authenticated_kind => {
+                    self.hello = true;
+                    self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
+                    json!({"status":"hello","protocol":OWNER_PROTOCOL,"owner_id":self.owner_id,"lease_ms":OWNER_LEASE_MS})
+                }
+                Request::Hello {
+                    protocol: OWNER_PROTOCOL,
+                    ..
+                } => refusal("workbench_owner_unverified"),
+                Request::RenewOwner {} => refusal("workbench_owner_renew_invalid"),
+                Request::DecidePermission { .. } => refusal("workbench_permission_stale"),
+                _ => refusal("workbench_protocol_mismatch"),
+            });
+        }
+
+        let result = match request {
+            Request::Hello { .. } => Err("workbench_protocol_mismatch"),
+            Request::RenewOwner {} => {
+                self.lease = now + Duration::from_millis(OWNER_LEASE_MS);
+                Ok(json!({"status":"owner_renewed","lease_ms":OWNER_LEASE_MS}))
+            }
+            Request::Send(send) => self.send(*send, now),
+            Request::Read {
+                conversation_id,
+                click_id,
+                cursor,
+            } => self
+                .turns
+                .get(&(conversation_id, click_id))
+                .ok_or("workbench_turn_not_found")
+                .and_then(|turn| turn.read(cursor)),
+            Request::DecidePermission {
+                conversation_id,
+                click_id,
+                permission_id,
+                choice_id,
+            } => {
+                let decision = self
+                    .turns
+                    .get_mut(&(conversation_id, click_id))
+                    .ok_or("workbench_permission_stale")
+                    .and_then(|turn| {
+                        turn.answer(frame.id, permission_id, &choice_id, now, &mut self.outcomes)
+                    });
+                return decision.err().map(refusal);
+            }
+            Request::Stop {
+                conversation_id,
+                click_id,
+                child_id,
+            } => {
+                if child_id.is_some() {
+                    Err("workbench_child_authority_refused")
+                } else {
+                    self.turns
+                        .get_mut(&(conversation_id, click_id))
+                        .ok_or("workbench_turn_not_found")
+                        .map(|turn| {
+                            turn.stop(now, false, &mut self.outcomes);
+                            turn.reply()
+                        })
+                }
+            }
+            Request::CloseOwner {} => {
+                self.close(now, true);
+                Ok(json!({"status":"owner_closed"}))
+            }
+        };
+        Some(result.unwrap_or_else(refusal))
+    }
+
+    fn send(&mut self, input: SendTurn, now: Instant) -> Result<Value, Refusal> {
+        let key = (input.conversation_id, input.click_id);
+        if let Some(prior) = self.turns.get(&key) {
+            return if prior.input.same_binding(&input) {
+                Ok(prior.reply())
+            } else {
+                Err("workbench_click_conflict")
+            };
+        }
+        if self
+            .turns
+            .iter()
+            .any(|(key, turn)| key.0 == input.conversation_id && turn.active())
+        {
+            return Err("workbench_active_turn_conflict");
+        }
+        if self.turns.len() >= MAX_TURNS {
+            return Err("workbench_admission_capacity");
+        }
+        if input.adapter_id != "claude" {
+            return Err("workbench_route_unavailable");
+        }
+        if (input.turn_kind == TurnKind::ReadOnly) != (input.edit_mode == EditMode::ReadOnly) {
+            return Err("workbench_edit_mode_unavailable");
+        }
+        if input.allow_subagents {
+            return Err("workbench_subagents_off");
+        }
+        if let History::Resume { vendor_session_id } = &input.history
+            && !valid_id(vendor_session_id)
+        {
+            return Err("workbench_history_binding_mismatch");
+        }
+        let prepared = (self.prepare)(&input)?;
+        let turn = Turn::admit(self.owner_id, input, prepared, now)?;
+        let initial = turn.reply();
+        self.turns.insert(key, turn);
+        Ok(initial)
+    }
+}
+
+struct Approval {
+    id: Incarnation,
+    vendor_id: String,
+    input: Value,
+    can_allow: bool,
+}
+
+struct PendingAnswer {
+    permission: Incarnation,
+    vendor_id: String,
+    request_id: Incarnation,
+}
+
+struct Turn {
+    input: SendTurn,
+    snapshot: TurnSnapshot,
+    prepared: Option<Launch>,
+    link: Option<Link>,
+    cwd: PathBuf,
+    approval: Option<Approval>,
+    answer: Option<PendingAnswer>,
+    fenced: bool,
+    acknowledged: bool,
+    ack_deadline: Instant,
+    drain_deadline: Option<Instant>,
+    events: VecDeque<(usize, Value)>,
+    event_bytes: usize,
+    sequence: u32,
+}
+
+impl Turn {
+    fn admit(
+        owner: Incarnation,
+        input: SendTurn,
+        prepared: Prepared,
+        now: Instant,
+    ) -> Result<Self, Refusal> {
+        let process_owner_id = new_id()?;
+        let receipt = Receipt {
+            owner_id: owner,
+            conversation_id: input.conversation_id,
+            click_id: input.click_id,
+            process_owner_id,
+            adapter_id: input.adapter_id.clone(),
+            packet_id: prepared.packet_id,
+            packet_sha256: prepared.packet_sha256,
+            intended_write_folder: (input.turn_kind == TurnKind::Work)
+                .then(|| prepared.launch.cwd.display().to_string()),
+            read_scope_id: prepared.read_scope_id,
+            executable: prepared.launch.executable.display().to_string(),
+            adapter_version: prepared.adapter_version,
+            destination: prepared.destination,
+            effective_edit_mode: input.edit_mode,
+            history: input.history.clone(),
+            turn_kind: input.turn_kind,
+            allow_subagents: false,
+            child_limit: 0,
+        };
+        let mut turn = Self {
+            input,
+            snapshot: TurnSnapshot {
+                receipt,
+                phase: Phase::Admitted,
+                vendor_session_id: None,
+                vendor_turn_id: None,
+                terminal_kind: None,
+                uncertain_reason: None,
+                stop_status: StopStatus::NotStarted,
+            },
+            cwd: prepared.launch.cwd.clone(),
+            prepared: Some(prepared.launch),
+            link: None,
+            approval: None,
+            answer: None,
+            fenced: false,
+            acknowledged: false,
+            ack_deadline: now + ACK_LIMIT,
+            drain_deadline: None,
+            events: VecDeque::new(),
+            event_bytes: 0,
+            sequence: 0,
+        };
+        turn.changed();
+        Ok(turn)
+    }
+
+    fn active(&self) -> bool {
+        self.prepared.is_some() || self.link.is_some()
+    }
+
+    fn reply(&self) -> Value {
+        json!({"status":"turn","turn":self.snapshot})
+    }
+
+    fn cursor(&self) -> Cursor {
+        let receipt = &self.snapshot.receipt;
+        Cursor {
+            owner_id: receipt.owner_id,
+            conversation_id: receipt.conversation_id,
+            click_id: receipt.click_id,
+            sequence: self.sequence,
+        }
+    }
+
+    fn read(&self, cursor: Option<Cursor>) -> Result<Value, Refusal> {
+        let after = if let Some(cursor) = cursor {
+            let current = self.cursor();
+            if cursor.owner_id != current.owner_id
+                || cursor.conversation_id != current.conversation_id
+                || cursor.click_id != current.click_id
+                || cursor.sequence == 0
+                || cursor.sequence > current.sequence
+            {
+                return Err("workbench_cursor_scope_mismatch");
+            }
+            cursor.sequence
+        } else {
+            0
+        };
+        let gap = self.sequence > after
+            && self.events.front().is_none_or(|(_, first)| {
+                first["cursor"]["sequence"].as_u64().unwrap_or(0) > u64::from(after) + 1
+            });
+        let events: Vec<_> = self
+            .events
+            .iter()
+            .map(|(_, e)| e)
+            .filter(|e| e["cursor"]["sequence"].as_u64().unwrap_or(0) > u64::from(after))
+            .collect();
+        let next_cursor = events.last().map(|e| &e["cursor"]);
+        Ok(json!({
+            "status":"turn_read","turn":self.snapshot,
+            "events":events,"next_cursor":next_cursor,"gap":gap,
+        }))
+    }
+
+    fn event(&mut self, mut event: Value) {
+        let Some(sequence) = self.sequence.checked_add(1) else {
+            // Do not wrap or publish a cursor that could bind an older event.
+            return;
+        };
+        self.sequence = sequence;
+        event["cursor"] = json!(self.cursor());
+        let size = event.to_string().len();
+        while self.events.len() >= MAX_BUFFERED_EVENTS
+            || self.event_bytes + size > MAX_BUFFERED_EVENT_BYTES
+        {
+            let Some((removed, _)) = self.events.pop_front() else {
+                return;
+            };
+            self.event_bytes -= removed;
+        }
+        self.events.push_back((size, event));
+        self.event_bytes += size;
+    }
+
+    fn changed(&mut self) {
+        self.event(json!({"kind":"turn","turn":self.snapshot}));
+    }
+
+    fn init_id(&self) -> String {
+        format!("airk-init-{}", self.input.click_id)
+    }
+
+    fn tick(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+        if let Some(launch) = self.prepared.as_ref()
+            && self.link.is_none()
+        {
+            match Link::spawn(launch, self.input.edit_mode, &self.input.history) {
+                Ok(link) => {
+                    let initialized = link.enqueue(claude::initialize(&self.init_id()), None);
+                    self.link = Some(link);
+                    self.snapshot.stop_status = StopStatus::Running;
+                    self.changed();
+                    if !initialized {
+                        self.lost(now, outcomes);
+                    }
+                }
+                Err(_) => self.lost(now, outcomes),
+            }
+        }
+        if self.drain_deadline.is_none() {
+            let events = self
+                .link
+                .as_ref()
+                .map(Link::take_events)
+                .unwrap_or_default();
+            for event in events {
+                match event {
+                    Event::Frame(frame) => self.vendor(frame, now, outcomes),
+                    Event::Written { response_id } => {
+                        if self
+                            .answer
+                            .as_ref()
+                            .is_some_and(|pending| pending.vendor_id == response_id)
+                        {
+                            let pending = self.answer.take().expect("matched pending answer");
+                            self.snapshot.phase = Phase::Streaming;
+                            self.changed();
+                            self.event(json!({"kind":"permission_resolved","permission_id":pending.permission,"resolution":"answered"}));
+                            outcomes.push(reply(pending.request_id, json!({
+                                "status":"permission_relayed","permission_id":pending.permission,
+                            })));
+                        }
+                    }
+                    Event::Closed => self.lost(now, outcomes),
+                }
+                if self.drain_deadline.is_some() {
+                    break;
+                }
+            }
+            if !self.acknowledged && now >= self.ack_deadline && self.link.is_some() {
+                self.lost(now, outcomes);
+            }
+        }
+        self.poll_drain(now, Link::drain);
+    }
+
+    fn poll_drain(&mut self, now: Instant, confirm: impl FnOnce(&mut Link) -> bool) {
+        if let Some(deadline) = self.drain_deadline {
+            if self.link.as_mut().is_none_or(confirm) {
+                self.link = None;
+                self.drain_deadline = None;
+                self.snapshot.stop_status = StopStatus::Stopped;
+                self.changed();
+            } else if now >= deadline && self.snapshot.stop_status != StopStatus::StopUnconfirmed {
+                self.snapshot.stop_status = StopStatus::StopUnconfirmed;
+                self.changed();
+            }
+        }
+    }
+
+    fn vendor(&mut self, frame: Value, now: Instant, outcomes: &mut Vec<Value>) {
+        if let Some(session) = frame.get("session_id").filter(|value| !value.is_null()) {
+            let Some(session) = session.as_str().filter(|value| valid_id(value)) else {
+                self.lost(now, outcomes);
+                return;
+            };
+            if self
+                .snapshot
+                .vendor_session_id
+                .as_deref()
+                .is_some_and(|old| old != session)
+            {
+                self.lost(now, outcomes);
+                return;
+            }
+            if self.snapshot.vendor_session_id.is_none() {
+                if let History::Resume { vendor_session_id } = &self.input.history
+                    && vendor_session_id != session
+                {
+                    self.lost(now, outcomes);
+                    return;
+                }
+                self.snapshot.vendor_session_id = Some(session.into());
+            }
+        }
+
+        let expected_mode = claude::reported_permission_mode(self.input.edit_mode);
+        let session_verified =
+            self.input.history == History::Fresh || self.snapshot.vendor_session_id.is_some();
+        match frame["type"].as_str() {
+            Some("control_response")
+                if frame["response"]["request_id"].as_str() == Some(&self.init_id()) =>
+            {
+                let response = &frame["response"];
+                if response["subtype"] != "success"
+                    || response["response"]["current_permission_mode"].as_str()
+                        != Some(expected_mode)
+                {
+                    self.lost(now, outcomes);
+                    return;
+                }
+                if let Some(launch) = self.prepared.take() {
+                    // The receipt is already in the actor ledger. Record the
+                    // attempt before enqueueing any vendor prompt bytes.
+                    self.fenced = true;
+                    let input =
+                        claude::user_message(&self.input.click_id.to_string(), launch.content);
+                    if !self
+                        .link
+                        .as_ref()
+                        .is_some_and(|link| link.enqueue(input, None))
+                    {
+                        self.lost(now, outcomes);
+                    }
+                }
+            }
+            Some("system") if frame["subtype"] == "init" && self.fenced => {
+                if frame["permissionMode"].as_str() != Some(expected_mode) {
+                    self.lost(now, outcomes);
+                }
+            }
+            Some("user")
+                if self.fenced
+                    && frame["isReplay"] == true
+                    && frame["uuid"].as_str() == Some(&self.input.click_id.to_string()) =>
+            {
+                self.acknowledge();
+            }
+            Some("stream_event") if self.fenced => {
+                if frame["event"]["type"] == "content_block_delta"
+                    && frame["event"]["delta"]["type"] == "text_delta"
+                    && let Some(text) = frame["event"]["delta"]["text"].as_str()
+                {
+                    self.acknowledge();
+                    if self.snapshot.phase != Phase::WaitingForApproval {
+                        self.snapshot.phase = Phase::Streaming;
+                    }
+                    self.event(json!({"kind":"output","text":text}));
+                }
+            }
+            Some("control_request")
+                if self.fenced && frame["request"]["subtype"] == "can_use_tool" =>
+            {
+                if session_verified {
+                    self.permission(&frame, now, outcomes);
+                } else {
+                    self.lost(now, outcomes);
+                }
+            }
+            Some("result") if self.fenced => {
+                if !session_verified {
+                    self.lost(now, outcomes);
+                    return;
+                }
+                let Some(error) = frame["is_error"].as_bool() else {
+                    self.lost(now, outcomes);
+                    return;
+                };
+                self.acknowledge();
+                self.snapshot.phase = Phase::Terminal;
+                self.snapshot.terminal_kind = Some(if error {
+                    Terminal::Failed
+                } else {
+                    Terminal::Completed
+                });
+                self.begin_drain(now, outcomes);
+            }
+            _ => {}
+        }
+    }
+
+    fn acknowledge(&mut self) {
+        if !self.acknowledged {
+            self.acknowledged = true;
+            self.snapshot.phase = Phase::Acknowledged;
+            self.changed();
+        }
+    }
+
+    fn permission(&mut self, frame: &Value, now: Instant, outcomes: &mut Vec<Value>) {
+        if self.approval.is_some()
+            || self.answer.is_some()
+            || self.input.edit_mode != EditMode::AskBeforeEditing
+        {
+            self.lost(now, outcomes);
+            return;
+        }
+        let Some(vendor_id) = frame["request_id"].as_str().filter(|value| valid_id(value)) else {
+            self.lost(now, outcomes);
+            return;
+        };
+        let Ok(id) = new_id() else {
+            self.lost(now, outcomes);
+            return;
+        };
+        self.acknowledge();
+        let request = &frame["request"];
+        let path = request["input"]["file_path"]
+            .as_str()
+            .filter(|value| valid_id(value));
+        let action = match request["tool_name"].as_str() {
+            Some("Write") => "Write",
+            Some("Edit") => "Edit",
+            _ => "Other tool",
+        };
+        let outside = path.and_then(|value| outside_root(Path::new(value), &self.cwd));
+        let can_allow = outside == Some(false) && matches!(action, "Write" | "Edit");
+        let mut options = vec![json!({"choice_id":"deny","label":"Deny"})];
+        if can_allow {
+            options.push(json!({"choice_id":"allow","label":"Allow once"}));
+        }
+        self.approval = Some(Approval {
+            id,
+            vendor_id: vendor_id.into(),
+            input: request["input"].clone(),
+            can_allow,
+        });
+        self.snapshot.phase = Phase::WaitingForApproval;
+        self.changed();
+        self.event(json!({
+            "kind":"permission_request","permission_id":id,"child_id":null,
+            "action":action,"options":options,"target_path":path,
+            "target_root":self.snapshot.receipt.intended_write_folder,"outside_write_root":outside,
+        }));
+    }
+
+    fn answer(
+        &mut self,
+        request_id: Incarnation,
+        permission: Incarnation,
+        choice: &str,
+        now: Instant,
+        outcomes: &mut Vec<Value>,
+    ) -> Result<(), Refusal> {
+        let current = self
+            .approval
+            .as_ref()
+            .filter(|value| value.id == permission)
+            .ok_or("workbench_permission_stale")?;
+        let allow = match choice {
+            "deny" => false,
+            "allow"
+                if current.can_allow
+                    && current.input["file_path"]
+                        .as_str()
+                        .and_then(|path| outside_root(Path::new(path), &self.cwd))
+                        == Some(false) =>
+            {
+                true
+            }
+            _ => return Err("workbench_permission_choice_refused"),
+        };
+        let current = self.approval.take().ok_or("workbench_permission_stale")?;
+        let answer = claude::permission_reply(&current.vendor_id, &current.input, allow);
+        if !self
+            .link
+            .as_ref()
+            .is_some_and(|link| link.enqueue(answer, Some(current.vendor_id.clone())))
+        {
+            self.event(json!({"kind":"permission_resolved","permission_id":permission,"resolution":"unresolved"}));
+            self.lost(now, outcomes);
+            return Err("workbench_permission_relay_unavailable");
+        }
+        self.answer = Some(PendingAnswer {
+            permission,
+            vendor_id: current.vendor_id,
+            request_id,
+        });
+        Ok(())
+    }
+
+    fn lost(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+        if self.snapshot.phase != Phase::Terminal && self.snapshot.phase != Phase::Uncertain {
+            if self.fenced {
+                self.snapshot.phase = Phase::Uncertain;
+                self.snapshot.uncertain_reason = Some(if self.acknowledged {
+                    Uncertain::VendorCompletionMissing
+                } else {
+                    Uncertain::VendorAckMissing
+                });
+            } else {
+                self.snapshot.phase = Phase::Terminal;
+                self.snapshot.terminal_kind = Some(Terminal::Failed);
+            }
+        }
+        self.begin_drain(now, outcomes);
+    }
+
+    fn stop(&mut self, now: Instant, owner_lost: bool, outcomes: &mut Vec<Value>) {
+        if !self.active() {
+            return;
+        }
+        if !matches!(self.snapshot.phase, Phase::Uncertain | Phase::Terminal) {
+            if self.fenced && (owner_lost || !self.acknowledged) {
+                self.snapshot.phase = Phase::Uncertain;
+                self.snapshot.uncertain_reason = Some(if owner_lost {
+                    Uncertain::OwnerLostAfterFence
+                } else {
+                    Uncertain::VendorAckMissing
+                });
+            } else {
+                self.snapshot.phase = Phase::Terminal;
+                self.snapshot.terminal_kind = Some(Terminal::Cancelled);
+            }
+        }
+        self.begin_drain(now, outcomes);
+    }
+
+    fn begin_drain(&mut self, now: Instant, outcomes: &mut Vec<Value>) {
+        if let Some(pending) = self.answer.take() {
+            self.event(json!({"kind":"permission_resolved","permission_id":pending.permission,"resolution":"unresolved"}));
+            outcomes.push(reply(
+                pending.request_id,
+                refusal("workbench_permission_relay_unavailable"),
+            ));
+        }
+        if let Some(approval) = self.approval.take() {
+            self.event(json!({"kind":"permission_resolved","permission_id":approval.id,"resolution":"expired"}));
+        }
+        self.prepared = None;
+        if self.link.is_some() {
+            if self.drain_deadline.is_none() {
+                self.drain_deadline = Some(now + DRAIN_LIMIT);
+                self.snapshot.stop_status = StopStatus::Stopping;
+            }
+        } else {
+            self.snapshot.stop_status = StopStatus::Stopped;
+        }
+        self.changed();
+    }
+}
+
+fn valid_id(value: &str) -> bool {
+    !value.is_empty() && value.len() <= 4096 && !value.contains('\0')
+}
+
+fn outside_root(path: &Path, root: &Path) -> Option<bool> {
+    if !path.is_absolute() {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    let target = match path.canonicalize() {
+        Ok(target) => target,
+        Err(error)
+            if error.kind() == std::io::ErrorKind::NotFound
+                && path
+                    .symlink_metadata()
+                    .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound) =>
+        {
+            let mut parent = path.parent()?.canonicalize().ok()?;
+            parent.push(path.file_name()?);
+            parent
+        }
+        Err(_) => return None,
+    };
+    Some(!target.starts_with(root))
+}
+
+#[cfg(test)]
+mod tests;

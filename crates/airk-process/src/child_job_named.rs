@@ -5,6 +5,8 @@
 use super::ChildJob;
 use anyhow::{Result, ensure};
 use std::{
+    cmp::Ordering,
+    collections::BTreeMap,
     fs::File,
     io,
     mem::{self, size_of, size_of_val},
@@ -22,6 +24,7 @@ use windows_sys::Win32::{
         DUPLICATE_SAME_ACCESS, DuplicateHandle, ERROR_ALREADY_EXISTS, ERROR_FILE_NOT_FOUND, HANDLE,
         SetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT,
     },
+    Globalization::{CSTR_EQUAL, CompareStringOrdinal},
     Security::SECURITY_ATTRIBUTES,
     System::{
         JobObjects::{
@@ -30,15 +33,51 @@ use windows_sys::Win32::{
             OpenJobObjectW, QueryInformationJobObject, SetInformationJobObject,
         },
         Threading::{
-            CREATE_NO_WINDOW, CreateProcessW, DeleteProcThreadAttributeList,
-            EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess, GetExitCodeProcess, INFINITE,
-            InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST,
-            PROC_THREAD_ATTRIBUTE_HANDLE_LIST, PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION,
-            STARTF_USESTDHANDLES, STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute,
-            WaitForSingleObject,
+            CREATE_NO_WINDOW, CREATE_UNICODE_ENVIRONMENT, CreateProcessW,
+            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT, GetCurrentProcess,
+            GetExitCodeProcess, INFINITE, InitializeProcThreadAttributeList,
+            LPPROC_THREAD_ATTRIBUTE_LIST, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+            PROC_THREAD_ATTRIBUTE_JOB_LIST, PROCESS_INFORMATION, STARTF_USESTDHANDLES,
+            STARTUPINFOEXW, TerminateProcess, UpdateProcThreadAttribute, WaitForSingleObject,
         },
     },
 };
+
+fn environment_name_order(left: &[u16], right: &[u16]) -> Ordering {
+    // SAFETY: these validated entries are NUL-terminated UTF-16 keys.
+    unsafe { CompareStringOrdinal(left.as_ptr(), -1, right.as_ptr(), -1, 1) }.cmp(&CSTR_EQUAL)
+}
+
+fn environment_block(environment: &BTreeMap<String, String>) -> Result<Vec<u16>> {
+    let mut entries = Vec::with_capacity(environment.len());
+    for (key, value) in environment {
+        ensure!(
+            !key.is_empty() && !key.contains(['=', '\0']) && !value.contains('\0'),
+            "invalid contained command environment"
+        );
+        let name: Vec<_> = key.encode_utf16().chain(Some(0)).collect();
+        entries.push((name, value.as_str()));
+    }
+    entries.sort_by(|(left, _), (right, _)| environment_name_order(left, right));
+    ensure!(
+        entries
+            .windows(2)
+            .all(|pair| !environment_name_order(&pair[0].0, &pair[1].0).is_eq()),
+        "duplicate contained command environment name"
+    );
+    let mut block = Vec::new();
+    for (name, value) in entries {
+        block.extend_from_slice(&name[..name.len() - 1]);
+        block.push(u16::from(b'='));
+        block.extend(value.encode_utf16());
+        block.push(0);
+    }
+    if block.is_empty() {
+        block.push(0);
+    }
+    block.push(0);
+    Ok(block)
+}
 
 pub enum NamedJobOpen {
     Missing,
@@ -232,17 +271,60 @@ impl ChildJob {
                     .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-'),
             "helper spawn requires an absolute program and fixed native role"
         );
-        let application = program.as_os_str().encode_wide().collect::<Vec<_>>();
+        self.spawn_guarded_pipe(program, &[role.to_owned()], stderr, None, None)
+    }
+
+    /// Atomically launch an already verified CLI in this job. Only its three
+    /// redirected standard streams are inheritable. The caller owns program,
+    /// working-directory and environment admission.
+    pub fn spawn_guarded_command(
+        &self,
+        program: &Path,
+        args: &[String],
+        cwd: &Path,
+        environment: &BTreeMap<String, String>,
+    ) -> Result<AtomicJobChild> {
         ensure!(
-            !application.contains(&0) && !application.contains(&(b'"' as u16)),
-            "invalid native helper program"
+            cwd.is_absolute(),
+            "contained command working directory must be absolute"
         );
-        let mut command = vec![b'"' as u16];
-        command.extend_from_slice(&application);
-        command.extend([b'"' as u16, b' ' as u16]);
-        command.extend(role.encode_utf16());
+        let directory: Vec<_> = cwd.as_os_str().encode_wide().collect();
+        ensure!(
+            !directory.contains(&0),
+            "invalid contained command directory"
+        );
+        let directory: Vec<_> = directory.into_iter().chain(Some(0)).collect();
+        let block = environment_block(environment)?;
+        self.spawn_guarded_pipe(program, args, None, Some(&directory), Some(&block))
+    }
+
+    fn spawn_guarded_pipe(
+        &self,
+        program: &Path,
+        args: &[String],
+        stderr: Option<&File>,
+        cwd: Option<&[u16]>,
+        environment: Option<&[u16]>,
+    ) -> Result<AtomicJobChild> {
+        ensure!(
+            program.is_absolute(),
+            "contained command program must be absolute"
+        );
+        let executable: Vec<_> = program.as_os_str().encode_wide().collect();
+        ensure!(
+            !executable.contains(&0) && !executable.contains(&u16::from(b'"')),
+            "invalid contained command program"
+        );
+        let mut command = vec![u16::from(b'"')];
+        command.extend(&executable);
+        command.push(u16::from(b'"'));
+        for arg in args {
+            ensure!(!arg.contains('\0'), "invalid contained command argument");
+            command.push(u16::from(b' '));
+            command.extend(crate::detached::windows_argument(arg).encode_utf16());
+        }
         command.push(0);
-        let application = application.into_iter().chain(Some(0)).collect::<Vec<_>>();
+        let application: Vec<_> = executable.into_iter().chain(Some(0)).collect();
         let (input_read, input_write) = std::io::pipe()?;
         let (output_read, output_write) = std::io::pipe()?;
         let (error_read, error_write) = std::io::pipe()?;
@@ -278,9 +360,9 @@ impl ChildJob {
                     std::ptr::null(),
                     std::ptr::null(),
                     1,
-                    CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
-                    std::ptr::null(),
-                    std::ptr::null(),
+                    CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT | CREATE_UNICODE_ENVIRONMENT,
+                    environment.map_or(std::ptr::null(), |block| block.as_ptr().cast()),
+                    cwd.map_or(std::ptr::null(), |directory| directory.as_ptr()),
                     &startup.StartupInfo,
                     &mut information,
                 )

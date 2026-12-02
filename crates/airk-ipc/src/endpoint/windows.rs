@@ -9,7 +9,7 @@ use std::{
     io, mem,
     os::windows::{
         ffi::OsStrExt,
-        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        io::{AsHandle, AsRawHandle, BorrowedHandle, FromRawHandle, OwnedHandle},
     },
     path::Path,
     pin::Pin,
@@ -80,6 +80,11 @@ pub fn process_user(pid: u32) -> Result<String> {
     }
     // SAFETY: successful OpenProcess transfers one owned real handle.
     let process = unsafe { OwnedHandle::from_raw_handle(process) };
+    process_handle_user(process.as_handle())
+}
+
+/// Read the SID on an already retained process identity without reopening its PID.
+pub fn process_handle_user(process: BorrowedHandle<'_>) -> Result<String> {
     let mut token = std::ptr::null_mut();
     // SAFETY: process owns a valid handle; token points to writable output storage.
     if unsafe { OpenProcessToken(process.as_raw_handle(), TOKEN_QUERY, &mut token) } == 0 {

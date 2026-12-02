@@ -1,0 +1,813 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Emit independently specified Workbench lifecycle contract vectors.
+use serde_json::{Value, json};
+use std::{collections::BTreeSet, ffi::OsStr, path::Path};
+
+struct Case {
+    name: &'static str,
+    steps: &'static [&'static str],
+    expect: &'static [&'static str],
+}
+
+const CASES: &[Case] = &[
+    Case {
+        name: "one click with separate vendor identities",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","conversation":"conv_a","packet":"frozen_a"}"#,
+            r#"{"observe":"vendor_session","value":"claude-session-A"}"#,
+            r#"{"observe":"vendor_ack","turn":"claude-turn-X"}"#,
+            r#"{"observe":"output","text":"canary"}"#,
+            r#"{"observe":"vendor_completed"}"#,
+            r#"{"observe":"job_drained"}"#,
+        ],
+        expect: &[
+            r#"{"phase_path":["admitted","acknowledged","streaming","terminal"]}"#,
+            r#"{"receipt_count":1,"vendor_send_count":1,"receipt_precedes_send":true}"#,
+            r#"{"vendor_session_id":"claude-session-A","vendor_turn_id":"claude-turn-X"}"#,
+            r#"{"terminal_kind":"completed","stop_status":"stopped"}"#,
+        ],
+    },
+    Case {
+        name: "stop isolates two simultaneous windows",
+        steps: &[
+            r#"{"pair":"page_a","kind":"browser_page","click":"click_a","fake_children":2}"#,
+            r#"{"pair":"panel_b","kind":"vscode_panel","click":"click_b","fake_children":1}"#,
+            r#"{"observe":"streaming","click":["click_a","click_b"]}"#,
+            r#"{"stop":"click_a","owner":"page_a"}"#,
+            r#"{"observe":"job_drained","click":"click_a"}"#,
+            r#"{"observe":"output","click":"click_b","text":"still streaming"}"#,
+        ],
+        expect: &[
+            r#"{"click":"click_a","descendants_remaining":0,"stop_status":"stopped"}"#,
+            r#"{"click":"click_b","phase":"streaming","output":"still streaming","stop_status":"running"}"#,
+            r#"{"owner_ids_distinct":true,"native_jobs_distinct":true}"#,
+        ],
+    },
+    Case {
+        name: "sudden native owner exit with open pipes",
+        steps: &[
+            r#"{"pair":"page_a","kind":"browser_page","click":"click_a","fake_children":2}"#,
+            r#"{"observe":"launcher_exit","owner":"page_a","writer_pipe_still_open":true}"#,
+            r#"{"observe":"job_drained","click":"click_a"}"#,
+        ],
+        expect: &[
+            r#"{"owner":"page_a","lease_active":false,"new_admissions":0}"#,
+            r#"{"click":"click_a","process_owners_remaining":0,"descendants_remaining":0}"#,
+        ],
+    },
+    Case {
+        name: "lost acknowledgement, replay read and duplicate click",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","conversation":"conv_a","packet":"frozen_a","request":"req_1"}"#,
+            r#"{"observe":"input_fenced","reply_delivered":false,"vendor_ack":false}"#,
+            r#"{"observe":"read_subscriber_disconnected","owner":"page_a"}"#,
+            r#"{"observe":"vendor_transport_lost_before_ack"}"#,
+            r#"{"read":"click_a","owner":"page_a","request":"req_2"}"#,
+            r#"{"send":"click_a","owner":"page_a","conversation":"conv_a","packet":"frozen_a","request":"req_3"}"#,
+            r#"{"send":"click_a","owner":"page_a","conversation":"conv_a","packet":"changed","request":"req_4"}"#,
+        ],
+        expect: &[
+            r#"{"phase":"uncertain","uncertain_reason":"vendor_ack_missing","receipt_count":1,"vendor_send_count":1,"observer_reconnect_sends":0}"#,
+            r#"{"read_request":"req_2","same_receipt":true,"terminal_kind":null}"#,
+            r#"{"request":"req_3","same_receipt":true}"#,
+            r#"{"request":"req_4","refused":"workbench_click_conflict","retryable":false}"#,
+        ],
+    },
+    Case {
+        name: "stop before vendor dispatch",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","hold":"pre_dispatch"}"#,
+            r#"{"stop":"click_a","owner":"page_a"}"#,
+            r#"{"release":"pre_dispatch"}"#,
+            r#"{"stop":"click_a","owner":"page_a"}"#,
+        ],
+        expect: &[
+            r#"{"receipt_count":1,"vendor_send_count":0,"terminal_kind":"cancelled","stop_status":"stopped"}"#,
+        ],
+    },
+    Case {
+        name: "ask-before-edit denies only the bound write",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","edit_mode":"ask_before_editing"}"#,
+            r#"{"observe":"permission_request","permission":"perm_a","tool":"Write","choices":["allow","deny"],"target_path":"C:/fixture/repo/write.txt","target_root":"C:/fixture/repo","outside_write_root":false}"#,
+            r#"{"decide":"perm_a","owner":"page_b","click":"click_a","choice":"allow"}"#,
+            r#"{"decide":"perm_a","owner":"page_a","click":"click_a","choice":"not_offered"}"#,
+            r#"{"decide":"perm_a","owner":"page_a","click":"click_a","choice":"deny"}"#,
+            r#"{"observe":"permission_resolved","permission":"perm_a"}"#,
+            r#"{"decide":"perm_a","owner":"page_a","click":"click_a","choice":"allow"}"#,
+        ],
+        expect: &[
+            r#"{"phase":"waiting_for_approval","permission":"perm_a","before":"deny"}"#,
+            r#"{"owner":"page_b","refused":"workbench_permission_stale"}"#,
+            r#"{"choice":"not_offered","refused":"workbench_permission_choice_refused"}"#,
+            r#"{"vendor_replies":["deny"],"file_exists":false,"repeated_reply_refused":"workbench_permission_stale"}"#,
+        ],
+    },
+    Case {
+        name: "stop unconfirmed holds capacity and approval is closed",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","fake_children":2,"allow_subagents":true}"#,
+            r#"{"observe":"permission_request","permission":"perm_child","child":"child_2"}"#,
+            r#"{"stop":"click_a","owner":"page_a"}"#,
+            r#"{"decide":"perm_child","owner":"page_a","click":"click_a","choice":"allow"}"#,
+            r#"{"observe":"drain_deadline","native_tree_empty":false}"#,
+            r#"{"observe":"job_drained","same_native_owner":true}"#,
+        ],
+        expect: &[
+            r#"{"stop_status":"stop_unconfirmed","display":"Stop unconfirmed","capacity_released":false}"#,
+            r#"{"stale_permission":"perm_child","vendor_replies":[]}"#,
+            r#"{"stop_status":"stopped","descendants_remaining":0,"capacity_released":true}"#,
+        ],
+    },
+    Case {
+        name: "owner lease cannot be renewed by a replacement tab",
+        steps: &[
+            r#"{"pair":"page_a","kind":"browser_page","monotonic_ms":0}"#,
+            r#"{"observe":"read_subscriber_disconnected","owner":"page_a"}"#,
+            r#"{"renew_owner":"page_a","from":"page_b","monotonic_ms":29999}"#,
+            r#"{"observe":"lease_deadline","owner":"page_a","monotonic_ms":30000}"#,
+            r#"{"renew_owner":"page_a","from":"page_a","monotonic_ms":30001}"#,
+        ],
+        expect: &[
+            r#"{"at_ms":29999,"owner":"page_a","lease_active":true,"foreign_renewed":false,"refused":"workbench_owner_renew_invalid"}"#,
+            r#"{"at_ms":30000,"owner":"page_a","lease_active":false,"cleanup_started":true}"#,
+            r#"{"at_ms":30001,"late_renewed":false,"new_admissions":0,"refused":"workbench_owner_expired"}"#,
+        ],
+    },
+    Case {
+        name: "stream overflow preserves gap and rejects foreign cursor",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a"}"#,
+            r#"{"observe":"event_overflow","evicted_through":4}"#,
+            r#"{"read":"click_a","owner":"page_a","cursor":{"owner":"page_b","sequence":2}}"#,
+            r#"{"read":"click_a","owner":"page_a","cursor":{"owner":"page_a","sequence":2}}"#,
+        ],
+        expect: &[
+            r#"{"cursor_owner":"page_b","refused":"workbench_cursor_scope_mismatch"}"#,
+            r#"{"cursor_owner":"page_a","gap":true,"snapshot_present":true,"vendor_send_count":1}"#,
+        ],
+    },
+    Case {
+        name: "children default off and foreign roles fail closed",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","default_child_policy":true}"#,
+            r#"{"agent":"start","caller":"coordinating_cli","click":"click_a"}"#,
+            r#"{"agent":"list","caller":"unrelated_same_user_process","click":"click_a"}"#,
+            r#"{"agent":"start","caller":"child_cli","click":"click_a"}"#,
+        ],
+        expect: &[
+            r#"{"allow_subagents":false,"child_limit":0,"native_cli_child_starts":0}"#,
+            r#"{"caller":"coordinating_cli","refused":"workbench_subagents_off"}"#,
+            r#"{"caller":"unrelated_same_user_process","refused":"workbench_child_authority_refused"}"#,
+            r#"{"caller":"child_cli","refused":"workbench_child_authority_refused"}"#,
+        ],
+    },
+    Case {
+        name: "four child starts and a higher acknowledged setting",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","allow_subagents":true}"#,
+            r#"{"race_child_starts":["child_req_1","child_req_2","child_req_3","child_req_4","child_req_5"]}"#,
+            r#"{"observe":"child_terminal","child_request":"child_req_1"}"#,
+            r#"{"agent":"start","child_request":"child_req_1","same_binding":true}"#,
+            r#"{"agent":"start","child_request":"child_req_6"}"#,
+            r#"{"set_child_limit":5,"caution_confirmed":true}"#,
+            r#"{"send":"click_b","owner":"page_a","allow_subagents":true}"#,
+        ],
+        expect: &[
+            r#"{"click":"click_a","child_limit":4,"reserved":4,"racing_refusals":1,"native_starts":4}"#,
+            r#"{"child_request":"child_req_1","existing_child":true,"new_starts":0}"#,
+            r#"{"child_request":"child_req_6","refused":"workbench_child_limit_reached"}"#,
+            r#"{"click":"click_b","child_limit":5,"prior_limit_unchanged":true}"#,
+        ],
+    },
+    Case {
+        name: "child routing stays with original live turn",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","allow_subagents":true,"scope":"scope_a"}"#,
+            r#"{"agent":"start","child_request":"child_req_1","adapter":"adapter_b","packet":"child_packet"}"#,
+            r#"{"agent":"send","child":"child_1","message_id":"message_1","text":"continue"}"#,
+            r#"{"agent":"read","child":"child_1","from_parent":"click_b"}"#,
+            r#"{"agent":"wait","child":"child_1","deadline_ms":1000}"#,
+            r#"{"observe":"permission_request","child":"child_1","permission":"perm_child"}"#,
+            r#"{"decide":"perm_child","caller":"coordinating_cli","choice":"allow"}"#,
+            r#"{"agent":"stop","child":"child_1"}"#,
+            r#"{"agent":"list"}"#,
+        ],
+        expect: &[
+            r#"{"child":"child_1","parent_click":"click_a","scope":"scope_a","new_parent_clicks":0}"#,
+            r#"{"message_id":"message_1","vendor_send_count":1}"#,
+            r#"{"from_parent":"click_b","refused":"workbench_child_authority_refused"}"#,
+            r#"{"operation":"wait","new_starts":0}"#,
+            r#"{"permission":"perm_child","vendor_replies":[],"human_decision_required":true,"refused":"workbench_permission_stale"}"#,
+            r#"{"operation":"list","child_ids":["child_1"]}"#,
+        ],
+    },
+    Case {
+        name: "fresh history and exact resume binding",
+        steps: &[
+            r#"{"send":"click_a","conversation":"conv_a","adapter":"adapter_a","history":"fresh"}"#,
+            r#"{"observe":"vendor_session","value":"session-A","adapter":"adapter_a"}"#,
+            r#"{"send":"click_b","conversation":"conv_a","adapter":"adapter_b","resume":"session-A"}"#,
+            r#"{"send":"click_c","conversation":"conv_a","adapter":"adapter_b","history":"fresh"}"#,
+        ],
+        expect: &[
+            r#"{"click":"click_b","refused":"workbench_history_binding_mismatch","vendor_sends":0}"#,
+            r#"{"click":"click_c","conversation":"conv_a","fresh_vendor_session":true,"old_history_loaded":false}"#,
+        ],
+    },
+    Case {
+        name: "unverified ask mode is not silently approved",
+        steps: &[
+            r#"{"configure":"adapter_a","automatic":true,"verified_permission_relay":false}"#,
+            r#"{"send":"click_a","edit_mode":"ask_before_editing"}"#,
+        ],
+        expect: &[
+            r#"{"refused":"workbench_edit_mode_unavailable","vendor_sends":0,"alternative":"open_in_terminal"}"#,
+        ],
+    },
+    Case {
+        name: "private data never enters public projections or logs",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","prompt":"prompt-sentinel-1C","packet":"packet-sentinel-1C"}"#,
+            r#"{"observe":"output","text":"stream-sentinel-1C"}"#,
+            r#"{"decide":"perm_a","owner":"page_a","choice":"decision-sentinel-1C"}"#,
+            r#"{"observe":"vendor_fault_with_raw_frame","contains_private_values":true}"#,
+            r#"{"inspect":["public_trail","trail_query","/mcp","unredacted_logs"],"include_errors":true}"#,
+        ],
+        expect: &[
+            r#"{"private_witnesses":["prompt-sentinel-1C","packet-sentinel-1C","stream-sentinel-1C","decision-sentinel-1C"]}"#,
+            r#"{"sentinel_count":{"public_trail":0,"trail_query":0,"/mcp":0,"unredacted_logs":0}}"#,
+            r#"{"public_projection":{"event_kind":"turn_status","phase":"terminal"}}"#,
+        ],
+    },
+    Case {
+        name: "shared browser session cannot claim another page",
+        steps: &[
+            r#"{"pair":"page_a","kind":"browser_page","page_session":"authenticated_a"}"#,
+            r#"{"claim":"page_a","from":"page_b","same_admin_cookie":true,"same_browser_pid":true}"#,
+            r#"{"observe":"owner_close","owner":"page_a"}"#,
+            r#"{"renew_owner":"page_a","from":"page_a"}"#,
+        ],
+        expect: &[
+            r#"{"from":"page_b","refused":"workbench_owner_unverified","owner_ids_shared":false}"#,
+            r#"{"from":"page_a","refused":"workbench_owner_closed","new_admissions":0}"#,
+        ],
+    },
+    Case {
+        name: "human Stop drains only the selected child",
+        steps: &[
+            r#"{"pair":"page_a","click":"click_a","fake_children":2,"allow_subagents":true}"#,
+            r#"{"observe":"permission_request","child":"child_1","permission":"perm_a"}"#,
+            r#"{"stop":"click_a","owner":"page_a","child_id":"child_1"}"#,
+            r#"{"decide":"perm_a","owner":"page_a","click":"click_a","choice":"allow"}"#,
+            r#"{"observe":"job_drained","child":"child_1"}"#,
+            r#"{"observe":"output","child":"child_2","text":"sibling continues"}"#,
+        ],
+        expect: &[
+            r#"{"child":"child_1","stop_status":"stopped","descendants_remaining":0,"allowance_released":false}"#,
+            r#"{"child":"child_2","stop_status":"running","output":"sibling continues"}"#,
+            r#"{"click":"click_a","stop_status":"running","phase":"streaming"}"#,
+            r#"{"refused":"workbench_permission_stale","vendor_permission_replies":0}"#,
+        ],
+    },
+    Case {
+        name: "Propose Options and Help use verified read only policy",
+        steps: &[
+            r#"{"send":"click_a","feature":"propose_options","turn_kind":"read_only","edit_mode":"read_only","allow_subagents":false}"#,
+            r#"{"observe":"write_request","click":"click_a"}"#,
+            r#"{"agent":"start","caller":"coordinating_cli","click":"click_a"}"#,
+            r#"{"send":"click_b","feature":"help","turn_kind":"read_only","edit_mode":"read_only","adapter_can_enforce":false}"#,
+        ],
+        expect: &[
+            r#"{"click":"click_a","effective_edit_mode":"read_only","file_writes":0,"write_approvals":0}"#,
+            r#"{"refused":"workbench_subagents_off","child_starts":0}"#,
+            r#"{"click":"click_b","refused":"workbench_edit_mode_unavailable","vendor_sends":0}"#,
+        ],
+    },
+    Case {
+        name: "child limit can rise only from confirmed owner settings",
+        steps: &[
+            r#"{"settings_read":"AgentSettings","section":"","revision":"settings_a","childLimit":5,"childLimitCautionAcceptedFor":null}"#,
+            r#"{"send":"click_a","owner":"page_a","allow_subagents":true}"#,
+            r#"{"attempt":"settings_elevation","caller":"coordinating_cli","child_limit":5,"caution_confirmed":true}"#,
+            r#"{"send":"click_b","owner":"page_a","packet_fields":{"child_limit":5,"caution_confirmed":true}}"#,
+            r#"{"settings_read":"AgentSettings","section":"","revision":"settings_b","childLimit":5,"childLimitCautionAcceptedFor":4}"#,
+            r#"{"send":"click_c","owner":"page_a","allow_subagents":true}"#,
+        ],
+        expect: &[
+            r#"{"click":"click_a","refused":"workbench_child_limit_caution_required","vendor_sends":0}"#,
+            r#"{"caller":"coordinating_cli","refused":"workbench_invalid_request","settings_changed":false}"#,
+            r#"{"click":"click_b","refused":"workbench_invalid_request","settings_changed":false,"vendor_sends":0}"#,
+            r#"{"click":"click_c","refused":"workbench_child_limit_caution_required","vendor_sends":0}"#,
+        ],
+    },
+    Case {
+        name: "child request and message conflicts have no duplicate effects",
+        steps: &[
+            r#"{"agent":"start","child_request_id":"req_a","packet":"fixed_a","adapter":"adapter_a"}"#,
+            r#"{"agent":"start","child_request_id":"req_a","packet":"changed","adapter":"adapter_a"}"#,
+            r#"{"agent":"send","child":"child_1","message_id":"msg_a","message":"first"}"#,
+            r#"{"agent":"send","child":"child_1","message_id":"msg_a","message":"different"}"#,
+        ],
+        expect: &[
+            r#"{"child_request_id":"req_a","refused":"workbench_child_request_conflict","native_starts":1}"#,
+            r#"{"message_id":"msg_a","refused":"workbench_child_message_conflict","vendor_message_sends":1}"#,
+        ],
+    },
+    Case {
+        name: "second concurrent send cannot get a receipt or launch",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","conversation":"conv_a","hold":"pre_dispatch"}"#,
+            r#"{"send":"click_b","owner":"page_a","conversation":"conv_a","packet":"frozen_b"}"#,
+            r#"{"release":"pre_dispatch"}"#,
+        ],
+        expect: &[
+            r#"{"click":"click_b","refused":"workbench_active_turn_conflict","retryable":false}"#,
+            r#"{"conversation":"conv_a","receipt_count":1,"vendor_sends":1}"#,
+        ],
+    },
+    Case {
+        name: "only the bound human may answer a child",
+        steps: &[
+            r#"{"observe":"permission_request","child":"child_1","permission":"perm_a","target_path":"C:/fixture/other/edit.txt","target_root":"C:/fixture/repo","outside_write_root":true}"#,
+            r#"{"decide":"perm_a","caller":"coordinating_cli","click":"click_a","choice":"allow"}"#,
+            r#"{"decide":"perm_missing","owner":"page_b","click":"click_a","choice":"deny"}"#,
+            r#"{"decide":"perm_a","owner":"page_b","click":"click_a","choice":"deny"}"#,
+            r#"{"decide":"perm_a","owner":"page_a","click":"click_a","choice":"deny"}"#,
+        ],
+        expect: &[
+            r#"{"caller":"coordinating_cli","refused":"workbench_permission_stale"}"#,
+            r#"{"owner":"page_b","same_missing_and_present_refusal":true,"refused":"workbench_permission_stale"}"#,
+            r#"{"outside_write_root":true,"offered_actions":["deny","cancel"],"vendor_replies":["deny"]}"#,
+        ],
+    },
+    Case {
+        name: "child cursor is scoped and an empty read has no continuation",
+        steps: &[
+            r#"{"agent":"read","child":"child_1","cursor":{"owner":"page_a","conversation":"conv_a","click":"click_a","parent_process_owner":"proc_a","child":"child_2","sequence":1}}"#,
+            r#"{"agent":"read","child":"child_1","cursor":{"owner":"page_a","conversation":"conv_a","click":"click_a","parent_process_owner":"proc_a","child":"child_1","sequence":1},"new_events":0}"#,
+        ],
+        expect: &[
+            r#"{"cursor_child":"child_2","refused":"workbench_cursor_scope_mismatch"}"#,
+            r#"{"events":[],"next_cursor":null,"gap":false,"snapshot_present":true,"new_starts":0}"#,
+        ],
+    },
+    Case {
+        name: "receipt pins digest, paths and exact execution route",
+        steps: &[
+            r#"{"send":"click_a","owner":"page_a","packet_sha256":"frozen","history":{"kind":"resume","vendor_session_id":"session-A"},"scope":"scope_a"}"#,
+            r#"{"observe":"receipt_before_dispatch","packet_sha256":"frozen","executable":"fake-claude","adapter_version":"1.0.0","destination":"fixture-provider","effective_edit_mode":"ask_before_editing","intended_write_folder":"C:/fixture/repo"}"#,
+            r#"{"send":"click_a","owner":"page_a","packet_sha256":"altered","scope":"scope_a"}"#,
+        ],
+        expect: &[
+            r#"{"receipt_count":1,"vendor_session_id":"session-A","history_kind":"resume","scope":"scope_a","vendor_sends":1}"#,
+            r#"{"changed_digest":"altered","refused":"workbench_click_conflict"}"#,
+        ],
+    },
+];
+
+const FRAMES: &str = r#"[
+    {
+      "name": "browser hello",
+      "request": {"id":"00000000000000000000000000000001","request":{"hello":{"protocol":1,"owner_kind":"browser_page"}}},
+      "reply": {"id":"00000000000000000000000000000001","outcome":{"status":"hello","protocol":1,"owner_id":"10000000000000000000000000000001","lease_ms":30000}}
+    },
+    {
+      "name": "one admitted observation",
+      "event": {"event":{"kind":"turn","cursor":{"owner_id":"10000000000000000000000000000001","conversation_id":"20000000000000000000000000000001","click_id":"30000000000000000000000000000001","sequence":1},"turn":{"receipt":{"owner_id":"10000000000000000000000000000001","conversation_id":"20000000000000000000000000000001","click_id":"30000000000000000000000000000001","process_owner_id":"40000000000000000000000000000001","adapter_id":"claude","packet_id":"50000000000000000000000000000001","packet_sha256":"9898989898989898989898989898989898989898989898989898989898989898","intended_write_folder":"C:/fixture/repo","read_scope_id":"5151515151515151515151515151515151515151515151515151515151515151","executable":"C:/fixture/bin/fake-agent.exe","adapter_version":"1.0.0","destination":"fixture-provider","effective_edit_mode":"ask_before_editing","history":{"kind":"fresh"},"turn_kind":"work","allow_subagents":false,"child_limit":0},"phase":"admitted","vendor_session_id":null,"vendor_turn_id":null,"terminal_kind":null,"uncertain_reason":null,"stop_status":"not_started"}}}
+    },
+    {
+      "name": "stale approval",
+      "request": {"id":"00000000000000000000000000000002","request":{"decide_permission":{"conversation_id":"20000000000000000000000000000001","click_id":"30000000000000000000000000000001","permission_id":"60000000000000000000000000000001","choice_id":"deny"}}},
+      "reply": {"id":"00000000000000000000000000000002","outcome":{"status":"refused","code":"workbench_permission_stale","retryable":false}}
+    }
+  ]"#;
+
+const REFUSALS: &[&str] = &[
+    "workbench_invalid_request",
+    "workbench_protocol_mismatch",
+    "workbench_owner_unverified",
+    "workbench_owner_renew_invalid",
+    "workbench_owner_expired",
+    "workbench_owner_closed",
+    "workbench_turn_not_found",
+    "workbench_click_conflict",
+    "workbench_active_turn_conflict",
+    "workbench_admission_capacity",
+    "workbench_admission_unavailable",
+    "workbench_packet_binding_mismatch",
+    "workbench_history_binding_mismatch",
+    "workbench_edit_mode_unavailable",
+    "workbench_route_unavailable",
+    "workbench_cursor_scope_mismatch",
+    "workbench_permission_stale",
+    "workbench_permission_choice_refused",
+    "workbench_permission_relay_unavailable",
+    "workbench_subagents_off",
+    "workbench_child_authority_refused",
+    "workbench_child_not_live",
+    "workbench_child_limit_reached",
+    "workbench_child_request_conflict",
+    "workbench_child_message_conflict",
+    "workbench_settings_unavailable",
+    "workbench_child_limit_caution_required",
+];
+
+fn json_object(raw: &str) -> Value {
+    let decoded = serde_json::from_str::<Value>(raw).unwrap_or_else(|error| {
+        panic!("invalid Workbench fixture JSON ({error}): {raw}");
+    });
+    assert!(decoded.is_object(), "{raw}");
+    decoded
+}
+
+fn agent_frames() -> Vec<Value> {
+    const CHILD: &str = "70000000000000000000000000000001";
+    const CHILD_REQUEST: &str = "71000000000000000000000000000001";
+    const MESSAGE: &str = "72000000000000000000000000000001";
+    const OWNER: &str = "10000000000000000000000000000001";
+    const CONVERSATION: &str = "20000000000000000000000000000001";
+    const CLICK: &str = "30000000000000000000000000000001";
+    const PARENT_PROCESS_OWNER: &str = "40000000000000000000000000000001";
+    let packet = json!({"fixture_packet":"child-packet-a"});
+    let cursor = json!({
+        "owner_id":OWNER,
+        "conversation_id":CONVERSATION,
+        "click_id":CLICK,
+        "parent_process_owner_id":PARENT_PROCESS_OWNER,
+        "child_id":CHILD,
+        "sequence":1,
+    });
+    let cursor_arg = cursor.to_string();
+    let child = json!({
+        "child_id":CHILD,
+        "child_request_id":CHILD_REQUEST,
+        "parent_click_id":CLICK,
+        "parent_process_owner_id":PARENT_PROCESS_OWNER,
+        "process_owner_id":"73000000000000000000000000000001",
+        "adapter_id":"claude",
+        "phase":"streaming",
+        "stop_status":"running",
+        "vendor_session_id":"child-vendor-session",
+        "vendor_turn_id":"child-vendor-turn",
+        "terminal_kind":null,
+        "uncertain_reason":null,
+    });
+    let mut admitted = child.clone();
+    admitted["phase"] = json!("admitted");
+    admitted["stop_status"] = json!("not_started");
+    admitted["vendor_session_id"] = Value::Null;
+    admitted["vendor_turn_id"] = Value::Null;
+    let mut stopped = child.clone();
+    stopped["phase"] = json!("terminal");
+    stopped["terminal_kind"] = json!("cancelled");
+    stopped["stop_status"] = json!("stopped");
+    let steps = [
+        (
+            "start",
+            vec![
+                "start",
+                "--adapter",
+                "claude",
+                "--child-request-id",
+                CHILD_REQUEST,
+                "--packet-stdin",
+            ],
+            Some(packet.to_string()),
+            json!({"start":{"adapter_id":"claude","child_request_id":CHILD_REQUEST,"packet":packet}}),
+            json!({"status":"child","child":admitted}),
+        ),
+        (
+            "send",
+            vec![
+                "send",
+                "--child-id",
+                CHILD,
+                "--message-id",
+                MESSAGE,
+                "--message-stdin",
+            ],
+            Some("continue".into()),
+            json!({"send":{"child_id":CHILD,"message_id":MESSAGE,"message":"continue"}}),
+            json!({"status":"child","child":child}),
+        ),
+        (
+            "read",
+            vec!["read", "--child-id", CHILD, "--cursor", &cursor_arg],
+            None,
+            json!({"read":{"child_id":CHILD,"cursor":cursor}}),
+            json!({"status":"child_read","child":child,"events":[],"next_cursor":null,"gap":false}),
+        ),
+        (
+            "wait",
+            vec!["wait", "--child-id", CHILD, "--deadline-ms", "1000"],
+            None,
+            json!({"wait":{"child_id":CHILD,"deadline_ms":1000}}),
+            json!({
+                "status":"child_read","child":child,
+                "events":[{"kind":"output","cursor":cursor,"text":"child canary"}],
+                "next_cursor":cursor,"gap":false,
+            }),
+        ),
+        (
+            "stop",
+            vec!["stop", "--child-id", CHILD],
+            None,
+            json!({"stop":{"child_id":CHILD}}),
+            json!({"status":"child","child":stopped}),
+        ),
+        (
+            "list",
+            vec!["list"],
+            None,
+            json!({"list":{}}),
+            json!({"status":"children","children":[stopped]}),
+        ),
+    ];
+    steps
+        .into_iter()
+        .enumerate()
+        .map(|(index, (method, tail, stdin, request, outcome))| {
+            let id = format!("{:032x}", index + 0x80);
+            let mut argv = vec!["airkctl", "workbench", "agent"];
+            argv.extend(tail);
+            json!({
+                "method":method,
+                "argv":argv,
+                "stdin":stdin,
+                "request":{"protocol":1,"id":id,"request":request},
+                "reply":{"protocol":1,"id":id,"outcome":outcome},
+            })
+        })
+        .collect()
+}
+
+#[test]
+fn workbench_lifecycle_semantic_cases() {
+    let mut names = BTreeSet::new();
+    let refusals: BTreeSet<_> = REFUSALS.iter().copied().collect();
+    assert_eq!(refusals.len(), REFUSALS.len());
+    let cases: Vec<_> = CASES
+        .iter()
+        .map(|case| {
+            assert!(names.insert(case.name), "duplicate case {}", case.name);
+            let steps: Vec<_> = case.steps.iter().map(|row| json_object(row)).collect();
+            let expect: Vec<_> = case.expect.iter().map(|row| json_object(row)).collect();
+            assert!(!steps.is_empty() && !expect.is_empty());
+            for row in &expect {
+                if let Some(code) = row.get("refused").and_then(Value::as_str) {
+                    assert!(refusals.contains(code), "{}: {code}", case.name);
+                    assert!(
+                        row.get("retryable")
+                            .is_none_or(|retryable| retryable == false)
+                    );
+                }
+            }
+            json!({"name":case.name,"steps":steps,"expect":expect})
+        })
+        .collect();
+    let frames: Vec<Value> = serde_json::from_str(FRAMES).expect("valid owner wire examples");
+    for frame in &frames {
+        if let Some(reply) = frame.get("reply") {
+            assert_eq!(frame["request"]["id"], reply["id"]);
+            if let Some(code) = reply["outcome"]["code"].as_str() {
+                assert!(refusals.contains(code));
+                assert_eq!(reply["outcome"]["retryable"], false);
+            }
+        }
+    }
+    let mut agent = agent_frames();
+    let actual_methods: Vec<_> = agent
+        .iter()
+        .map(|frame| frame["method"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        actual_methods,
+        ["start", "send", "read", "wait", "stop", "list"]
+    );
+    let refused = json!({
+        "protocol":1,
+        "id":"00000000000000000000000000000086",
+        "outcome":{"status":"refused","code":"workbench_child_authority_refused","retryable":false},
+    });
+    agent.push(json!({
+        "method":"list",
+        "argv":["airkctl","workbench","agent","list"],
+        "stdin":null,
+        "request":{"protocol":1,"id":"00000000000000000000000000000086","request":{"list":{}}},
+        "reply":refused,
+        "stdout":format!("{refused}\n"),
+        "stderr":"",
+        "exit_code":1,
+    }));
+    for frame in &agent {
+        let method = frame["method"].as_str().unwrap();
+        assert_eq!(frame["argv"][3], method);
+        assert!(frame["request"]["request"][method].is_object());
+        assert_eq!(frame["request"]["id"], frame["reply"]["id"]);
+        assert_eq!(frame["request"]["protocol"], 1);
+        assert_eq!(frame["reply"]["protocol"], 1);
+    }
+    let roster: Vec<_> = REFUSALS
+        .iter()
+        .map(|code| json!({"code":code,"retryable":false}))
+        .collect();
+    let document = json!({
+        "schema":"airk.i2.workbench-lifecycle-cases/1",
+        "frames":frames,
+        "agent_frames":agent,
+        "refusals":roster,
+        "cases":cases,
+    });
+    let rendered = serde_json::to_string_pretty(&document).unwrap() + "\n";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../fixtures/split/i2/workbench_lifecycle/cases.json");
+    if std::env::var_os("AIRK_WRITE_WORKBENCH_LIFECYCLE_CASES").as_deref() == Some(OsStr::new("1"))
+    {
+        std::fs::write(&path, &rendered).unwrap();
+    }
+    let saved = std::fs::read_to_string(path).unwrap().replace("\r\n", "\n");
+    assert_eq!(serde_json::from_str::<Value>(&saved).unwrap(), document);
+    assert_eq!(saved, rendered);
+}
+
+#[cfg(windows)]
+struct FixtureChild(std::process::Child);
+
+#[cfg(windows)]
+impl Drop for FixtureChild {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+#[cfg(windows)]
+fn launch_workbench(input: std::process::Stdio, output: std::process::Stdio) -> FixtureChild {
+    use std::{
+        os::windows::process::CommandExt,
+        process::{Command, Stdio},
+    };
+
+    FixtureChild(
+        Command::new(env!("CARGO_BIN_EXE_airkctl"))
+            .args(["workbench", "open"])
+            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+            .stdin(input)
+            .stdout(output)
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    )
+}
+
+#[cfg(windows)]
+#[test]
+fn workbench_open_native_stdio_rejects_non_pipe() {
+    use std::process::Stdio;
+
+    for (input, output) in [
+        (Stdio::piped(), Stdio::null()),
+        (Stdio::null(), Stdio::piped()),
+    ] {
+        let mut host = launch_workbench(input, output);
+        drop(host.0.stdin.take());
+        assert_eq!(host.0.wait().unwrap().code(), Some(1));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn workbench_foreign_stdout_pipe_fixture() {
+    use std::{
+        io::{Read, Write},
+        os::windows::io::AsHandle,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES};
+
+    if std::env::var_os("AIRK_TEST_WORKBENCH_FOREIGN_PIPE").is_none() {
+        return;
+    }
+    let (_read, write) = std::io::pipe().unwrap();
+    let transferred = airk_process::client_owner::duplicate_to_launcher(
+        write.as_handle(),
+        FILE_GENERIC_WRITE | FILE_READ_ATTRIBUTES,
+    )
+    .unwrap();
+    let mut stdout = std::io::stdout().lock();
+    writeln!(stdout, "pipe-handle={transferred}").unwrap();
+    stdout.flush().unwrap();
+    std::io::stdin().read_to_end(&mut Vec::new()).unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn workbench_open_native_stdio_rejects_distinct_pipe_servers() {
+    use std::{
+        io::{BufRead, BufReader},
+        os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::{Command, Stdio},
+        sync::mpsc,
+        time::Duration,
+    };
+    use windows_sys::Win32::System::Pipes::GetNamedPipeServerProcessId;
+
+    let mut foreign = FixtureChild(
+        Command::new(std::env::current_exe().unwrap())
+            .args([
+                "--exact",
+                "workbench_foreign_stdout_pipe_fixture",
+                "--nocapture",
+            ])
+            .env("AIRK_TEST_WORKBENCH_FOREIGN_PIPE", "1")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap(),
+    );
+    let log = BufReader::new(foreign.0.stdout.take().unwrap());
+    let (ready, handle) = mpsc::sync_channel(1);
+    let reader = std::thread::spawn(move || {
+        for line in log.lines().map_while(Result::ok) {
+            if let Some(raw) = line.strip_prefix("pipe-handle=") {
+                let transferred = raw.parse::<usize>().unwrap();
+                // SAFETY: the controlled child duplicated this fresh handle
+                // into this parent and transferred ownership through the pipe.
+                let owned = unsafe { OwnedHandle::from_raw_handle(transferred as _) };
+                if ready.send(owned).is_err() {
+                    break;
+                }
+            }
+        }
+    });
+    let writer = handle.recv_timeout(Duration::from_secs(5)).unwrap();
+    let mut peer = 0;
+    // SAFETY: the transferred handle is retained and peer is writable.
+    assert_ne!(
+        unsafe { GetNamedPipeServerProcessId(writer.as_raw_handle(), &mut peer) },
+        0
+    );
+    assert_eq!(peer, foreign.0.id());
+
+    let mut host = launch_workbench(Stdio::piped(), Stdio::from(writer));
+    drop(host.0.stdin.take());
+    assert_eq!(host.0.wait().unwrap().code(), Some(1));
+
+    drop(foreign.0.stdin.take());
+    assert!(foreign.0.wait().unwrap().success());
+    reader.join().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn workbench_open_native_stdio_refuses_unverified_packet() {
+    use airk_ipc::frame::{read_frame, write_frame};
+    use std::{process::Stdio, sync::mpsc, time::Duration};
+
+    let mut child = launch_workbench(Stdio::piped(), Stdio::piped());
+    let mut to_host = child.0.stdin.take().unwrap();
+    let mut from_host = child.0.stdout.take().unwrap();
+    let (replies, receiver) = mpsc::sync_channel(1);
+    let reader = std::thread::spawn(move || {
+        while let Ok(Some(reply)) = read_frame::<_, Value>(&mut from_host) {
+            if replies.send(reply).is_err() {
+                break;
+            }
+        }
+    });
+    let mut exchange = |request: Value| {
+        let id = "00000000000000000000000000000001";
+        write_frame(&mut to_host, &json!({"id":id,"request":request})).unwrap();
+        let frame = receiver.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert_eq!(frame["id"], id);
+        frame["outcome"].clone()
+    };
+    assert_eq!(
+        exchange(json!({"hello":{"protocol":1,"owner_kind":"browser_page"}}))["code"],
+        "workbench_owner_unverified",
+    );
+    assert_eq!(
+        exchange(json!({"hello":{"protocol":1,"owner_kind":"vscode_panel"}}))["status"],
+        "hello",
+    );
+    assert_eq!(
+        exchange(json!({"send":{
+            "conversation_id":"20000000000000000000000000000001",
+            "click_id":"30000000000000000000000000000001",
+            "packet":{"unverified":"caller packet"},
+            "adapter_id":"claude",
+            "history":{"kind":"fresh"},
+            "turn_kind":"work",
+            "edit_mode":"automatic",
+            "allow_subagents":false
+        }}))["code"],
+        "workbench_packet_binding_mismatch",
+    );
+    assert_eq!(
+        exchange(json!({"close_owner":{}}))["status"],
+        "owner_closed"
+    );
+    drop(to_host);
+    assert!(child.0.wait().unwrap().success());
+    reader.join().unwrap();
+}

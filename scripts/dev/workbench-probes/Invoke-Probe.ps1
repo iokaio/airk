@@ -23,12 +23,17 @@ $null = New-Item -Path $cwd -ItemType Directory
 $null = Assert-AirkCreatedOutput $cwd $root $ExpectedSid
 $null = Assert-AirkOutputParent $out $root $ExpectedSid
 
-$npm = Split-Path (Get-Command claude).Source
-$copilotLoader = Join-Path (Split-Path (Get-Command copilot).Source) 'node_modules/@github/copilot/npm-loader.js'
 $command = switch ($Client) {
-    'claude' { Join-Path $npm 'node_modules/@anthropic-ai/claude-code/bin/claude.exe' }
-    'copilot' { (Get-Command node -CommandType Application).Source; $copilotLoader }
-    default { (Get-Command $Client -CommandType Application).Source }
+    'claude' {
+        $npm = Split-Path (Get-Command claude.cmd -CommandType Application).Source
+        Join-Path $npm 'node_modules/@anthropic-ai/claude-code/bin/claude.exe'
+    }
+    'copilot' {
+        $npm = Split-Path (Get-Command copilot.cmd -CommandType Application).Source
+        (Get-Command node -CommandType Application).Source
+        Join-Path $npm 'node_modules/@github/copilot/npm-loader.js'
+    }
+    default { (Get-Command $Client -CommandType Application | Select-Object -First 1).Source }
 }
 $environment = @{ TEMP = $cwd; TMP = $cwd; GIT_CEILING_DIRECTORIES = (Split-Path $cwd) }
 foreach ($key in $ChildEnvironment.Keys) {

@@ -1,0 +1,1712 @@
+{
+  "agent_frames": [
+    {
+      "argv": [
+        "airkctl",
+        "workbench",
+        "agent",
+        "start",
+        "--adapter",
+        "claude",
+        "--child-request-id",
+        "71000000000000000000000000000001",
+        "--packet-stdin"
+      ],
+      "method": "start",
+      "reply": {
+        "id": "00000000000000000000000000000080",
+        "outcome": {
+          "child": {
+            "adapter_id": "claude",
+            "child_id": "70000000000000000000000000000001",
+            "child_request_id": "71000000000000000000000000000001",
+            "parent_click_id": "30000000000000000000000000000001",
+            "parent_process_owner_id": "40000000000000000000000000000001",
+            "phase": "admitted",
+            "process_owner_id": "73000000000000000000000000000001",
+            "stop_status": "not_started",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": null,
+            "vendor_turn_id": null
+          },
+          "status": "child"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "00000000000000000000000000000080",
+        "protocol": 1,
+        "request": {
+          "start": {
+            "adapter_id": "claude",
+            "child_request_id": "71000000000000000000000000000001",
+            "packet": {
+              "fixture_packet": "child-packet-a"
+            }
+          }
+        }
+      },
+      "stdin": "{\"fixture_packet\":\"child-packet-a\"}"
+    },
+    {
+      "argv": [
+        "airkctl",
+        "workbench",
+        "agent",
+        "send",
+        "--child-id",
+        "70000000000000000000000000000001",
+        "--message-id",
+        "72000000000000000000000000000001",
+        "--message-stdin"
+      ],
+      "method": "send",
+      "reply": {
+        "id": "00000000000000000000000000000081",
+        "outcome": {
+          "child": {
+            "adapter_id": "claude",
+            "child_id": "70000000000000000000000000000001",
+            "child_request_id": "71000000000000000000000000000001",
+            "parent_click_id": "30000000000000000000000000000001",
+            "parent_process_owner_id": "40000000000000000000000000000001",
+            "phase": "streaming",
+            "process_owner_id": "73000000000000000000000000000001",
+            "stop_status": "running",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": "child-vendor-session",
+            "vendor_turn_id": "child-vendor-turn"
+          },
+          "status": "child"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "00000000000000000000000000000081",
+        "protocol": 1,
+        "request": {
+          "send": {
+            "child_id": "70000000000000000000000000000001",
+            "message": "continue",
+            "message_id": "72000000000000000000000000000001"
+          }
+        }
+      },
+      "stdin": "continue"
+    },
+    {
+      "argv": [
+        "airkctl",
+        "workbench",
+        "agent",
+        "read",
+        "--child-id",
+        "70000000000000000000000000000001",
+        "--cursor",
+        "{\"child_id\":\"70000000000000000000000000000001\",\"click_id\":\"30000000000000000000000000000001\",\"conversation_id\":\"20000000000000000000000000000001\",\"owner_id\":\"10000000000000000000000000000001\",\"parent_process_owner_id\":\"40000000000000000000000000000001\",\"sequence\":1}"
+      ],
+      "method": "read",
+      "reply": {
+        "id": "00000000000000000000000000000082",
+        "outcome": {
+          "child": {
+            "adapter_id": "claude",
+            "child_id": "70000000000000000000000000000001",
+            "child_request_id": "71000000000000000000000000000001",
+            "parent_click_id": "30000000000000000000000000000001",
+            "parent_process_owner_id": "40000000000000000000000000000001",
+            "phase": "streaming",
+            "process_owner_id": "73000000000000000000000000000001",
+            "stop_status": "running",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": "child-vendor-session",
+            "vendor_turn_id": "child-vendor-turn"
+          },
+          "events": [],
+          "gap": false,
+          "next_cursor": null,
+          "status": "child_read"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "00000000000000000000000000000082",
+        "protocol": 1,
+        "request": {
+          "read": {
+            "child_id": "70000000000000000000000000000001",
+            "cursor": {
+              "child_id": "70000000000000000000000000000001",
+              "click_id": "30000000000000000000000000000001",
+              "conversation_id": "20000000000000000000000000000001",
+              "owner_id": "10000000000000000000000000000001",
+              "parent_process_owner_id": "40000000000000000000000000000001",
+              "sequence": 1
+            }
+          }
+        }
+      },
+      "stdin": null
+    },
+    {
+      "argv": [
+        "airkctl",
+        "workbench",
+        "agent",
+        "wait",
+        "--child-id",
+        "70000000000000000000000000000001",
+        "--deadline-ms",
+        "1000"
+      ],
+      "method": "wait",
+      "reply": {
+        "id": "00000000000000000000000000000083",
+        "outcome": {
+          "child": {
+            "adapter_id": "claude",
+            "child_id": "70000000000000000000000000000001",
+            "child_request_id": "71000000000000000000000000000001",
+            "parent_click_id": "30000000000000000000000000000001",
+            "parent_process_owner_id": "40000000000000000000000000000001",
+            "phase": "streaming",
+            "process_owner_id": "73000000000000000000000000000001",
+            "stop_status": "running",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": "child-vendor-session",
+            "vendor_turn_id": "child-vendor-turn"
+          },
+          "events": [
+            {
+              "cursor": {
+                "child_id": "70000000000000000000000000000001",
+                "click_id": "30000000000000000000000000000001",
+                "conversation_id": "20000000000000000000000000000001",
+                "owner_id": "10000000000000000000000000000001",
+                "parent_process_owner_id": "40000000000000000000000000000001",
+                "sequence": 1
+              },
+              "kind": "output",
+              "text": "child canary"
+            }
+          ],
+          "gap": false,
+          "next_cursor": {
+            "child_id": "70000000000000000000000000000001",
+            "click_id": "30000000000000000000000000000001",
+            "conversation_id": "20000000000000000000000000000001",
+            "owner_id": "10000000000000000000000000000001",
+            "parent_process_owner_id": "40000000000000000000000000000001",
+            "sequence": 1
+          },
+          "status": "child_read"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "00000000000000000000000000000083",
+        "protocol": 1,
+        "request": {
+          "wait": {
+            "child_id": "70000000000000000000000000000001",
+            "deadline_ms": 1000
+          }
+        }
+      },
+      "stdin": null
+    },
+    {
+      "argv": [
+        "airkctl",
+        "workbench",
+        "agent",
+        "stop",
+        "--child-id",
+        "70000000000000000000000000000001"
+      ],
+      "method": "stop",
+      "reply": {
+        "id": "00000000000000000000000000000084",
+        "outcome": {
+          "child": {
+            "adapter_id": "claude",
+            "child_id": "70000000000000000000000000000001",
+            "child_request_id": "71000000000000000000000000000001",
+            "parent_click_id": "30000000000000000000000000000001",
+            "parent_process_owner_id": "40000000000000000000000000000001",
+            "phase": "terminal",
+            "process_owner_id": "73000000000000000000000000000001",
+            "stop_status": "stopped",
+            "terminal_kind": "cancelled",
+            "uncertain_reason": null,
+            "vendor_session_id": "child-vendor-session",
+            "vendor_turn_id": "child-vendor-turn"
+          },
+          "status": "child"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "00000000000000000000000000000084",
+        "protocol": 1,
+        "request": {
+          "stop": {
+            "child_id": "70000000000000000000000000000001"
+          }
+        }
+      },
+      "stdin": null
+    },
+    {
+      "argv": [
+        "airkctl",
+        "workbench",
+        "agent",
+        "list"
+      ],
+      "method": "list",
+      "reply": {
+        "id": "00000000000000000000000000000085",
+        "outcome": {
+          "children": [
+            {
+              "adapter_id": "claude",
+              "child_id": "70000000000000000000000000000001",
+              "child_request_id": "71000000000000000000000000000001",
+              "parent_click_id": "30000000000000000000000000000001",
+              "parent_process_owner_id": "40000000000000000000000000000001",
+              "phase": "terminal",
+              "process_owner_id": "73000000000000000000000000000001",
+              "stop_status": "stopped",
+              "terminal_kind": "cancelled",
+              "uncertain_reason": null,
+              "vendor_session_id": "child-vendor-session",
+              "vendor_turn_id": "child-vendor-turn"
+            }
+          ],
+          "status": "children"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "00000000000000000000000000000085",
+        "protocol": 1,
+        "request": {
+          "list": {}
+        }
+      },
+      "stdin": null
+    },
+    {
+      "argv": [
+        "airkctl",
+        "workbench",
+        "agent",
+        "list"
+      ],
+      "exit_code": 1,
+      "method": "list",
+      "reply": {
+        "id": "00000000000000000000000000000086",
+        "outcome": {
+          "code": "workbench_child_authority_refused",
+          "retryable": false,
+          "status": "refused"
+        },
+        "protocol": 1
+      },
+      "request": {
+        "id": "00000000000000000000000000000086",
+        "protocol": 1,
+        "request": {
+          "list": {}
+        }
+      },
+      "stderr": "",
+      "stdin": null,
+      "stdout": "{\"id\":\"00000000000000000000000000000086\",\"outcome\":{\"code\":\"workbench_child_authority_refused\",\"retryable\":false,\"status\":\"refused\"},\"protocol\":1}\n"
+    }
+  ],
+  "cases": [
+    {
+      "expect": [
+        {
+          "phase_path": [
+            "admitted",
+            "acknowledged",
+            "streaming",
+            "terminal"
+          ]
+        },
+        {
+          "receipt_count": 1,
+          "receipt_precedes_send": true,
+          "vendor_send_count": 1
+        },
+        {
+          "vendor_session_id": "claude-session-A",
+          "vendor_turn_id": "claude-turn-X"
+        },
+        {
+          "stop_status": "stopped",
+          "terminal_kind": "completed"
+        }
+      ],
+      "name": "one click with separate vendor identities",
+      "steps": [
+        {
+          "conversation": "conv_a",
+          "owner": "page_a",
+          "packet": "frozen_a",
+          "send": "click_a"
+        },
+        {
+          "observe": "vendor_session",
+          "value": "claude-session-A"
+        },
+        {
+          "observe": "vendor_ack",
+          "turn": "claude-turn-X"
+        },
+        {
+          "observe": "output",
+          "text": "canary"
+        },
+        {
+          "observe": "vendor_completed"
+        },
+        {
+          "observe": "job_drained"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "click": "click_a",
+          "descendants_remaining": 0,
+          "stop_status": "stopped"
+        },
+        {
+          "click": "click_b",
+          "output": "still streaming",
+          "phase": "streaming",
+          "stop_status": "running"
+        },
+        {
+          "native_jobs_distinct": true,
+          "owner_ids_distinct": true
+        }
+      ],
+      "name": "stop isolates two simultaneous windows",
+      "steps": [
+        {
+          "click": "click_a",
+          "fake_children": 2,
+          "kind": "browser_page",
+          "pair": "page_a"
+        },
+        {
+          "click": "click_b",
+          "fake_children": 1,
+          "kind": "vscode_panel",
+          "pair": "panel_b"
+        },
+        {
+          "click": [
+            "click_a",
+            "click_b"
+          ],
+          "observe": "streaming"
+        },
+        {
+          "owner": "page_a",
+          "stop": "click_a"
+        },
+        {
+          "click": "click_a",
+          "observe": "job_drained"
+        },
+        {
+          "click": "click_b",
+          "observe": "output",
+          "text": "still streaming"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "lease_active": false,
+          "new_admissions": 0,
+          "owner": "page_a"
+        },
+        {
+          "click": "click_a",
+          "descendants_remaining": 0,
+          "process_owners_remaining": 0
+        }
+      ],
+      "name": "sudden native owner exit with open pipes",
+      "steps": [
+        {
+          "click": "click_a",
+          "fake_children": 2,
+          "kind": "browser_page",
+          "pair": "page_a"
+        },
+        {
+          "observe": "launcher_exit",
+          "owner": "page_a",
+          "writer_pipe_still_open": true
+        },
+        {
+          "click": "click_a",
+          "observe": "job_drained"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "observer_reconnect_sends": 0,
+          "phase": "uncertain",
+          "receipt_count": 1,
+          "uncertain_reason": "vendor_ack_missing",
+          "vendor_send_count": 1
+        },
+        {
+          "read_request": "req_2",
+          "same_receipt": true,
+          "terminal_kind": null
+        },
+        {
+          "request": "req_3",
+          "same_receipt": true
+        },
+        {
+          "refused": "workbench_click_conflict",
+          "request": "req_4",
+          "retryable": false
+        }
+      ],
+      "name": "lost acknowledgement, replay read and duplicate click",
+      "steps": [
+        {
+          "conversation": "conv_a",
+          "owner": "page_a",
+          "packet": "frozen_a",
+          "request": "req_1",
+          "send": "click_a"
+        },
+        {
+          "observe": "input_fenced",
+          "reply_delivered": false,
+          "vendor_ack": false
+        },
+        {
+          "observe": "read_subscriber_disconnected",
+          "owner": "page_a"
+        },
+        {
+          "observe": "vendor_transport_lost_before_ack"
+        },
+        {
+          "owner": "page_a",
+          "read": "click_a",
+          "request": "req_2"
+        },
+        {
+          "conversation": "conv_a",
+          "owner": "page_a",
+          "packet": "frozen_a",
+          "request": "req_3",
+          "send": "click_a"
+        },
+        {
+          "conversation": "conv_a",
+          "owner": "page_a",
+          "packet": "changed",
+          "request": "req_4",
+          "send": "click_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "receipt_count": 1,
+          "stop_status": "stopped",
+          "terminal_kind": "cancelled",
+          "vendor_send_count": 0
+        }
+      ],
+      "name": "stop before vendor dispatch",
+      "steps": [
+        {
+          "hold": "pre_dispatch",
+          "owner": "page_a",
+          "send": "click_a"
+        },
+        {
+          "owner": "page_a",
+          "stop": "click_a"
+        },
+        {
+          "release": "pre_dispatch"
+        },
+        {
+          "owner": "page_a",
+          "stop": "click_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "before": "deny",
+          "permission": "perm_a",
+          "phase": "waiting_for_approval"
+        },
+        {
+          "owner": "page_b",
+          "refused": "workbench_permission_stale"
+        },
+        {
+          "choice": "not_offered",
+          "refused": "workbench_permission_choice_refused"
+        },
+        {
+          "file_exists": false,
+          "repeated_reply_refused": "workbench_permission_stale",
+          "vendor_replies": [
+            "deny"
+          ]
+        }
+      ],
+      "name": "ask-before-edit denies only the bound write",
+      "steps": [
+        {
+          "edit_mode": "ask_before_editing",
+          "owner": "page_a",
+          "send": "click_a"
+        },
+        {
+          "choices": [
+            "allow",
+            "deny"
+          ],
+          "observe": "permission_request",
+          "outside_write_root": false,
+          "permission": "perm_a",
+          "target_path": "C:/fixture/repo/write.txt",
+          "target_root": "C:/fixture/repo",
+          "tool": "Write"
+        },
+        {
+          "choice": "allow",
+          "click": "click_a",
+          "decide": "perm_a",
+          "owner": "page_b"
+        },
+        {
+          "choice": "not_offered",
+          "click": "click_a",
+          "decide": "perm_a",
+          "owner": "page_a"
+        },
+        {
+          "choice": "deny",
+          "click": "click_a",
+          "decide": "perm_a",
+          "owner": "page_a"
+        },
+        {
+          "observe": "permission_resolved",
+          "permission": "perm_a"
+        },
+        {
+          "choice": "allow",
+          "click": "click_a",
+          "decide": "perm_a",
+          "owner": "page_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "capacity_released": false,
+          "display": "Stop unconfirmed",
+          "stop_status": "stop_unconfirmed"
+        },
+        {
+          "stale_permission": "perm_child",
+          "vendor_replies": []
+        },
+        {
+          "capacity_released": true,
+          "descendants_remaining": 0,
+          "stop_status": "stopped"
+        }
+      ],
+      "name": "stop unconfirmed holds capacity and approval is closed",
+      "steps": [
+        {
+          "allow_subagents": true,
+          "fake_children": 2,
+          "owner": "page_a",
+          "send": "click_a"
+        },
+        {
+          "child": "child_2",
+          "observe": "permission_request",
+          "permission": "perm_child"
+        },
+        {
+          "owner": "page_a",
+          "stop": "click_a"
+        },
+        {
+          "choice": "allow",
+          "click": "click_a",
+          "decide": "perm_child",
+          "owner": "page_a"
+        },
+        {
+          "native_tree_empty": false,
+          "observe": "drain_deadline"
+        },
+        {
+          "observe": "job_drained",
+          "same_native_owner": true
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "at_ms": 29999,
+          "foreign_renewed": false,
+          "lease_active": true,
+          "owner": "page_a",
+          "refused": "workbench_owner_renew_invalid"
+        },
+        {
+          "at_ms": 30000,
+          "cleanup_started": true,
+          "lease_active": false,
+          "owner": "page_a"
+        },
+        {
+          "at_ms": 30001,
+          "late_renewed": false,
+          "new_admissions": 0,
+          "refused": "workbench_owner_expired"
+        }
+      ],
+      "name": "owner lease cannot be renewed by a replacement tab",
+      "steps": [
+        {
+          "kind": "browser_page",
+          "monotonic_ms": 0,
+          "pair": "page_a"
+        },
+        {
+          "observe": "read_subscriber_disconnected",
+          "owner": "page_a"
+        },
+        {
+          "from": "page_b",
+          "monotonic_ms": 29999,
+          "renew_owner": "page_a"
+        },
+        {
+          "monotonic_ms": 30000,
+          "observe": "lease_deadline",
+          "owner": "page_a"
+        },
+        {
+          "from": "page_a",
+          "monotonic_ms": 30001,
+          "renew_owner": "page_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "cursor_owner": "page_b",
+          "refused": "workbench_cursor_scope_mismatch"
+        },
+        {
+          "cursor_owner": "page_a",
+          "gap": true,
+          "snapshot_present": true,
+          "vendor_send_count": 1
+        }
+      ],
+      "name": "stream overflow preserves gap and rejects foreign cursor",
+      "steps": [
+        {
+          "owner": "page_a",
+          "send": "click_a"
+        },
+        {
+          "evicted_through": 4,
+          "observe": "event_overflow"
+        },
+        {
+          "cursor": {
+            "owner": "page_b",
+            "sequence": 2
+          },
+          "owner": "page_a",
+          "read": "click_a"
+        },
+        {
+          "cursor": {
+            "owner": "page_a",
+            "sequence": 2
+          },
+          "owner": "page_a",
+          "read": "click_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "allow_subagents": false,
+          "child_limit": 0,
+          "native_cli_child_starts": 0
+        },
+        {
+          "caller": "coordinating_cli",
+          "refused": "workbench_subagents_off"
+        },
+        {
+          "caller": "unrelated_same_user_process",
+          "refused": "workbench_child_authority_refused"
+        },
+        {
+          "caller": "child_cli",
+          "refused": "workbench_child_authority_refused"
+        }
+      ],
+      "name": "children default off and foreign roles fail closed",
+      "steps": [
+        {
+          "default_child_policy": true,
+          "owner": "page_a",
+          "send": "click_a"
+        },
+        {
+          "agent": "start",
+          "caller": "coordinating_cli",
+          "click": "click_a"
+        },
+        {
+          "agent": "list",
+          "caller": "unrelated_same_user_process",
+          "click": "click_a"
+        },
+        {
+          "agent": "start",
+          "caller": "child_cli",
+          "click": "click_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "child_limit": 4,
+          "click": "click_a",
+          "native_starts": 4,
+          "racing_refusals": 1,
+          "reserved": 4
+        },
+        {
+          "child_request": "child_req_1",
+          "existing_child": true,
+          "new_starts": 0
+        },
+        {
+          "child_request": "child_req_6",
+          "refused": "workbench_child_limit_reached"
+        },
+        {
+          "child_limit": 5,
+          "click": "click_b",
+          "prior_limit_unchanged": true
+        }
+      ],
+      "name": "four child starts and a higher acknowledged setting",
+      "steps": [
+        {
+          "allow_subagents": true,
+          "owner": "page_a",
+          "send": "click_a"
+        },
+        {
+          "race_child_starts": [
+            "child_req_1",
+            "child_req_2",
+            "child_req_3",
+            "child_req_4",
+            "child_req_5"
+          ]
+        },
+        {
+          "child_request": "child_req_1",
+          "observe": "child_terminal"
+        },
+        {
+          "agent": "start",
+          "child_request": "child_req_1",
+          "same_binding": true
+        },
+        {
+          "agent": "start",
+          "child_request": "child_req_6"
+        },
+        {
+          "caution_confirmed": true,
+          "set_child_limit": 5
+        },
+        {
+          "allow_subagents": true,
+          "owner": "page_a",
+          "send": "click_b"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "child": "child_1",
+          "new_parent_clicks": 0,
+          "parent_click": "click_a",
+          "scope": "scope_a"
+        },
+        {
+          "message_id": "message_1",
+          "vendor_send_count": 1
+        },
+        {
+          "from_parent": "click_b",
+          "refused": "workbench_child_authority_refused"
+        },
+        {
+          "new_starts": 0,
+          "operation": "wait"
+        },
+        {
+          "human_decision_required": true,
+          "permission": "perm_child",
+          "refused": "workbench_permission_stale",
+          "vendor_replies": []
+        },
+        {
+          "child_ids": [
+            "child_1"
+          ],
+          "operation": "list"
+        }
+      ],
+      "name": "child routing stays with original live turn",
+      "steps": [
+        {
+          "allow_subagents": true,
+          "owner": "page_a",
+          "scope": "scope_a",
+          "send": "click_a"
+        },
+        {
+          "adapter": "adapter_b",
+          "agent": "start",
+          "child_request": "child_req_1",
+          "packet": "child_packet"
+        },
+        {
+          "agent": "send",
+          "child": "child_1",
+          "message_id": "message_1",
+          "text": "continue"
+        },
+        {
+          "agent": "read",
+          "child": "child_1",
+          "from_parent": "click_b"
+        },
+        {
+          "agent": "wait",
+          "child": "child_1",
+          "deadline_ms": 1000
+        },
+        {
+          "child": "child_1",
+          "observe": "permission_request",
+          "permission": "perm_child"
+        },
+        {
+          "caller": "coordinating_cli",
+          "choice": "allow",
+          "decide": "perm_child"
+        },
+        {
+          "agent": "stop",
+          "child": "child_1"
+        },
+        {
+          "agent": "list"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "click": "click_b",
+          "refused": "workbench_history_binding_mismatch",
+          "vendor_sends": 0
+        },
+        {
+          "click": "click_c",
+          "conversation": "conv_a",
+          "fresh_vendor_session": true,
+          "old_history_loaded": false
+        }
+      ],
+      "name": "fresh history and exact resume binding",
+      "steps": [
+        {
+          "adapter": "adapter_a",
+          "conversation": "conv_a",
+          "history": "fresh",
+          "send": "click_a"
+        },
+        {
+          "adapter": "adapter_a",
+          "observe": "vendor_session",
+          "value": "session-A"
+        },
+        {
+          "adapter": "adapter_b",
+          "conversation": "conv_a",
+          "resume": "session-A",
+          "send": "click_b"
+        },
+        {
+          "adapter": "adapter_b",
+          "conversation": "conv_a",
+          "history": "fresh",
+          "send": "click_c"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "alternative": "open_in_terminal",
+          "refused": "workbench_edit_mode_unavailable",
+          "vendor_sends": 0
+        }
+      ],
+      "name": "unverified ask mode is not silently approved",
+      "steps": [
+        {
+          "automatic": true,
+          "configure": "adapter_a",
+          "verified_permission_relay": false
+        },
+        {
+          "edit_mode": "ask_before_editing",
+          "send": "click_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "private_witnesses": [
+            "prompt-sentinel-1C",
+            "packet-sentinel-1C",
+            "stream-sentinel-1C",
+            "decision-sentinel-1C"
+          ]
+        },
+        {
+          "sentinel_count": {
+            "/mcp": 0,
+            "public_trail": 0,
+            "trail_query": 0,
+            "unredacted_logs": 0
+          }
+        },
+        {
+          "public_projection": {
+            "event_kind": "turn_status",
+            "phase": "terminal"
+          }
+        }
+      ],
+      "name": "private data never enters public projections or logs",
+      "steps": [
+        {
+          "owner": "page_a",
+          "packet": "packet-sentinel-1C",
+          "prompt": "prompt-sentinel-1C",
+          "send": "click_a"
+        },
+        {
+          "observe": "output",
+          "text": "stream-sentinel-1C"
+        },
+        {
+          "choice": "decision-sentinel-1C",
+          "decide": "perm_a",
+          "owner": "page_a"
+        },
+        {
+          "contains_private_values": true,
+          "observe": "vendor_fault_with_raw_frame"
+        },
+        {
+          "include_errors": true,
+          "inspect": [
+            "public_trail",
+            "trail_query",
+            "/mcp",
+            "unredacted_logs"
+          ]
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "from": "page_b",
+          "owner_ids_shared": false,
+          "refused": "workbench_owner_unverified"
+        },
+        {
+          "from": "page_a",
+          "new_admissions": 0,
+          "refused": "workbench_owner_closed"
+        }
+      ],
+      "name": "shared browser session cannot claim another page",
+      "steps": [
+        {
+          "kind": "browser_page",
+          "page_session": "authenticated_a",
+          "pair": "page_a"
+        },
+        {
+          "claim": "page_a",
+          "from": "page_b",
+          "same_admin_cookie": true,
+          "same_browser_pid": true
+        },
+        {
+          "observe": "owner_close",
+          "owner": "page_a"
+        },
+        {
+          "from": "page_a",
+          "renew_owner": "page_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "allowance_released": false,
+          "child": "child_1",
+          "descendants_remaining": 0,
+          "stop_status": "stopped"
+        },
+        {
+          "child": "child_2",
+          "output": "sibling continues",
+          "stop_status": "running"
+        },
+        {
+          "click": "click_a",
+          "phase": "streaming",
+          "stop_status": "running"
+        },
+        {
+          "refused": "workbench_permission_stale",
+          "vendor_permission_replies": 0
+        }
+      ],
+      "name": "human Stop drains only the selected child",
+      "steps": [
+        {
+          "allow_subagents": true,
+          "click": "click_a",
+          "fake_children": 2,
+          "pair": "page_a"
+        },
+        {
+          "child": "child_1",
+          "observe": "permission_request",
+          "permission": "perm_a"
+        },
+        {
+          "child_id": "child_1",
+          "owner": "page_a",
+          "stop": "click_a"
+        },
+        {
+          "choice": "allow",
+          "click": "click_a",
+          "decide": "perm_a",
+          "owner": "page_a"
+        },
+        {
+          "child": "child_1",
+          "observe": "job_drained"
+        },
+        {
+          "child": "child_2",
+          "observe": "output",
+          "text": "sibling continues"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "click": "click_a",
+          "effective_edit_mode": "read_only",
+          "file_writes": 0,
+          "write_approvals": 0
+        },
+        {
+          "child_starts": 0,
+          "refused": "workbench_subagents_off"
+        },
+        {
+          "click": "click_b",
+          "refused": "workbench_edit_mode_unavailable",
+          "vendor_sends": 0
+        }
+      ],
+      "name": "Propose Options and Help use verified read only policy",
+      "steps": [
+        {
+          "allow_subagents": false,
+          "edit_mode": "read_only",
+          "feature": "propose_options",
+          "send": "click_a",
+          "turn_kind": "read_only"
+        },
+        {
+          "click": "click_a",
+          "observe": "write_request"
+        },
+        {
+          "agent": "start",
+          "caller": "coordinating_cli",
+          "click": "click_a"
+        },
+        {
+          "adapter_can_enforce": false,
+          "edit_mode": "read_only",
+          "feature": "help",
+          "send": "click_b",
+          "turn_kind": "read_only"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "click": "click_a",
+          "refused": "workbench_child_limit_caution_required",
+          "vendor_sends": 0
+        },
+        {
+          "caller": "coordinating_cli",
+          "refused": "workbench_invalid_request",
+          "settings_changed": false
+        },
+        {
+          "click": "click_b",
+          "refused": "workbench_invalid_request",
+          "settings_changed": false,
+          "vendor_sends": 0
+        },
+        {
+          "click": "click_c",
+          "refused": "workbench_child_limit_caution_required",
+          "vendor_sends": 0
+        }
+      ],
+      "name": "child limit can rise only from confirmed owner settings",
+      "steps": [
+        {
+          "childLimit": 5,
+          "childLimitCautionAcceptedFor": null,
+          "revision": "settings_a",
+          "section": "",
+          "settings_read": "AgentSettings"
+        },
+        {
+          "allow_subagents": true,
+          "owner": "page_a",
+          "send": "click_a"
+        },
+        {
+          "attempt": "settings_elevation",
+          "caller": "coordinating_cli",
+          "caution_confirmed": true,
+          "child_limit": 5
+        },
+        {
+          "owner": "page_a",
+          "packet_fields": {
+            "caution_confirmed": true,
+            "child_limit": 5
+          },
+          "send": "click_b"
+        },
+        {
+          "childLimit": 5,
+          "childLimitCautionAcceptedFor": 4,
+          "revision": "settings_b",
+          "section": "",
+          "settings_read": "AgentSettings"
+        },
+        {
+          "allow_subagents": true,
+          "owner": "page_a",
+          "send": "click_c"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "child_request_id": "req_a",
+          "native_starts": 1,
+          "refused": "workbench_child_request_conflict"
+        },
+        {
+          "message_id": "msg_a",
+          "refused": "workbench_child_message_conflict",
+          "vendor_message_sends": 1
+        }
+      ],
+      "name": "child request and message conflicts have no duplicate effects",
+      "steps": [
+        {
+          "adapter": "adapter_a",
+          "agent": "start",
+          "child_request_id": "req_a",
+          "packet": "fixed_a"
+        },
+        {
+          "adapter": "adapter_a",
+          "agent": "start",
+          "child_request_id": "req_a",
+          "packet": "changed"
+        },
+        {
+          "agent": "send",
+          "child": "child_1",
+          "message": "first",
+          "message_id": "msg_a"
+        },
+        {
+          "agent": "send",
+          "child": "child_1",
+          "message": "different",
+          "message_id": "msg_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "click": "click_b",
+          "refused": "workbench_active_turn_conflict",
+          "retryable": false
+        },
+        {
+          "conversation": "conv_a",
+          "receipt_count": 1,
+          "vendor_sends": 1
+        }
+      ],
+      "name": "second concurrent send cannot get a receipt or launch",
+      "steps": [
+        {
+          "conversation": "conv_a",
+          "hold": "pre_dispatch",
+          "owner": "page_a",
+          "send": "click_a"
+        },
+        {
+          "conversation": "conv_a",
+          "owner": "page_a",
+          "packet": "frozen_b",
+          "send": "click_b"
+        },
+        {
+          "release": "pre_dispatch"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "caller": "coordinating_cli",
+          "refused": "workbench_permission_stale"
+        },
+        {
+          "owner": "page_b",
+          "refused": "workbench_permission_stale",
+          "same_missing_and_present_refusal": true
+        },
+        {
+          "offered_actions": [
+            "deny",
+            "cancel"
+          ],
+          "outside_write_root": true,
+          "vendor_replies": [
+            "deny"
+          ]
+        }
+      ],
+      "name": "only the bound human may answer a child",
+      "steps": [
+        {
+          "child": "child_1",
+          "observe": "permission_request",
+          "outside_write_root": true,
+          "permission": "perm_a",
+          "target_path": "C:/fixture/other/edit.txt",
+          "target_root": "C:/fixture/repo"
+        },
+        {
+          "caller": "coordinating_cli",
+          "choice": "allow",
+          "click": "click_a",
+          "decide": "perm_a"
+        },
+        {
+          "choice": "deny",
+          "click": "click_a",
+          "decide": "perm_missing",
+          "owner": "page_b"
+        },
+        {
+          "choice": "deny",
+          "click": "click_a",
+          "decide": "perm_a",
+          "owner": "page_b"
+        },
+        {
+          "choice": "deny",
+          "click": "click_a",
+          "decide": "perm_a",
+          "owner": "page_a"
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "cursor_child": "child_2",
+          "refused": "workbench_cursor_scope_mismatch"
+        },
+        {
+          "events": [],
+          "gap": false,
+          "new_starts": 0,
+          "next_cursor": null,
+          "snapshot_present": true
+        }
+      ],
+      "name": "child cursor is scoped and an empty read has no continuation",
+      "steps": [
+        {
+          "agent": "read",
+          "child": "child_1",
+          "cursor": {
+            "child": "child_2",
+            "click": "click_a",
+            "conversation": "conv_a",
+            "owner": "page_a",
+            "parent_process_owner": "proc_a",
+            "sequence": 1
+          }
+        },
+        {
+          "agent": "read",
+          "child": "child_1",
+          "cursor": {
+            "child": "child_1",
+            "click": "click_a",
+            "conversation": "conv_a",
+            "owner": "page_a",
+            "parent_process_owner": "proc_a",
+            "sequence": 1
+          },
+          "new_events": 0
+        }
+      ]
+    },
+    {
+      "expect": [
+        {
+          "history_kind": "resume",
+          "receipt_count": 1,
+          "scope": "scope_a",
+          "vendor_sends": 1,
+          "vendor_session_id": "session-A"
+        },
+        {
+          "changed_digest": "altered",
+          "refused": "workbench_click_conflict"
+        }
+      ],
+      "name": "receipt pins digest, paths and exact execution route",
+      "steps": [
+        {
+          "history": {
+            "kind": "resume",
+            "vendor_session_id": "session-A"
+          },
+          "owner": "page_a",
+          "packet_sha256": "frozen",
+          "scope": "scope_a",
+          "send": "click_a"
+        },
+        {
+          "adapter_version": "1.0.0",
+          "destination": "fixture-provider",
+          "effective_edit_mode": "ask_before_editing",
+          "executable": "fake-claude",
+          "intended_write_folder": "C:/fixture/repo",
+          "observe": "receipt_before_dispatch",
+          "packet_sha256": "frozen"
+        },
+        {
+          "owner": "page_a",
+          "packet_sha256": "altered",
+          "scope": "scope_a",
+          "send": "click_a"
+        }
+      ]
+    }
+  ],
+  "frames": [
+    {
+      "name": "browser hello",
+      "reply": {
+        "id": "00000000000000000000000000000001",
+        "outcome": {
+          "lease_ms": 30000,
+          "owner_id": "10000000000000000000000000000001",
+          "protocol": 1,
+          "status": "hello"
+        }
+      },
+      "request": {
+        "id": "00000000000000000000000000000001",
+        "request": {
+          "hello": {
+            "owner_kind": "browser_page",
+            "protocol": 1
+          }
+        }
+      }
+    },
+    {
+      "event": {
+        "event": {
+          "cursor": {
+            "click_id": "30000000000000000000000000000001",
+            "conversation_id": "20000000000000000000000000000001",
+            "owner_id": "10000000000000000000000000000001",
+            "sequence": 1
+          },
+          "kind": "turn",
+          "turn": {
+            "phase": "admitted",
+            "receipt": {
+              "adapter_id": "claude",
+              "adapter_version": "1.0.0",
+              "allow_subagents": false,
+              "child_limit": 0,
+              "click_id": "30000000000000000000000000000001",
+              "conversation_id": "20000000000000000000000000000001",
+              "destination": "fixture-provider",
+              "effective_edit_mode": "ask_before_editing",
+              "executable": "C:/fixture/bin/fake-agent.exe",
+              "history": {
+                "kind": "fresh"
+              },
+              "intended_write_folder": "C:/fixture/repo",
+              "owner_id": "10000000000000000000000000000001",
+              "packet_id": "50000000000000000000000000000001",
+              "packet_sha256": "9898989898989898989898989898989898989898989898989898989898989898",
+              "process_owner_id": "40000000000000000000000000000001",
+              "read_scope_id": "5151515151515151515151515151515151515151515151515151515151515151",
+              "turn_kind": "work"
+            },
+            "stop_status": "not_started",
+            "terminal_kind": null,
+            "uncertain_reason": null,
+            "vendor_session_id": null,
+            "vendor_turn_id": null
+          }
+        }
+      },
+      "name": "one admitted observation"
+    },
+    {
+      "name": "stale approval",
+      "reply": {
+        "id": "00000000000000000000000000000002",
+        "outcome": {
+          "code": "workbench_permission_stale",
+          "retryable": false,
+          "status": "refused"
+        }
+      },
+      "request": {
+        "id": "00000000000000000000000000000002",
+        "request": {
+          "decide_permission": {
+            "choice_id": "deny",
+            "click_id": "30000000000000000000000000000001",
+            "conversation_id": "20000000000000000000000000000001",
+            "permission_id": "60000000000000000000000000000001"
+          }
+        }
+      }
+    }
+  ],
+  "refusals": [
+    {
+      "code": "workbench_invalid_request",
+      "retryable": false
+    },
+    {
+      "code": "workbench_protocol_mismatch",
+      "retryable": false
+    },
+    {
+      "code": "workbench_owner_unverified",
+      "retryable": false
+    },
+    {
+      "code": "workbench_owner_renew_invalid",
+      "retryable": false
+    },
+    {
+      "code": "workbench_owner_expired",
+      "retryable": false
+    },
+    {
+      "code": "workbench_owner_closed",
+      "retryable": false
+    },
+    {
+      "code": "workbench_turn_not_found",
+      "retryable": false
+    },
+    {
+      "code": "workbench_click_conflict",
+      "retryable": false
+    },
+    {
+      "code": "workbench_active_turn_conflict",
+      "retryable": false
+    },
+    {
+      "code": "workbench_admission_capacity",
+      "retryable": false
+    },
+    {
+      "code": "workbench_admission_unavailable",
+      "retryable": false
+    },
+    {
+      "code": "workbench_packet_binding_mismatch",
+      "retryable": false
+    },
+    {
+      "code": "workbench_history_binding_mismatch",
+      "retryable": false
+    },
+    {
+      "code": "workbench_edit_mode_unavailable",
+      "retryable": false
+    },
+    {
+      "code": "workbench_route_unavailable",
+      "retryable": false
+    },
+    {
+      "code": "workbench_cursor_scope_mismatch",
+      "retryable": false
+    },
+    {
+      "code": "workbench_permission_stale",
+      "retryable": false
+    },
+    {
+      "code": "workbench_permission_choice_refused",
+      "retryable": false
+    },
+    {
+      "code": "workbench_permission_relay_unavailable",
+      "retryable": false
+    },
+    {
+      "code": "workbench_subagents_off",
+      "retryable": false
+    },
+    {
+      "code": "workbench_child_authority_refused",
+      "retryable": false
+    },
+    {
+      "code": "workbench_child_not_live",
+      "retryable": false
+    },
+    {
+      "code": "workbench_child_limit_reached",
+      "retryable": false
+    },
+    {
+      "code": "workbench_child_request_conflict",
+      "retryable": false
+    },
+    {
+      "code": "workbench_child_message_conflict",
+      "retryable": false
+    },
+    {
+      "code": "workbench_settings_unavailable",
+      "retryable": false
+    },
+    {
+      "code": "workbench_child_limit_caution_required",
+      "retryable": false
+    }
+  ],
+  "schema": "airk.i2.workbench-lifecycle-cases/1"
+}

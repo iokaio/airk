@@ -118,6 +118,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Open a private Workbench view or address its coordinating process.
+    Workbench {
+        #[command(subcommand)]
+        action: crate::workbench::Command,
+    },
     /// Explicit optional model configuration, provisioning and recovery.
     Arbiter {
         #[command(subcommand)]
@@ -3380,6 +3385,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
 
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
     match command {
+        Command::Workbench { action } => crate::workbench::run(action, cx.io.stdout),
         Command::Version => version(cx),
         Command::Service { action } => service(cx, selection, action),
         Command::Init => init(cx, selection),

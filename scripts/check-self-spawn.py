@@ -61,6 +61,12 @@ LEGACY_PENDING = {
 # external (a program that is not AIRK), primitive (starts what its caller
 # built; the caller is listed separately).
 STARTS = {
+    ("crates/airkctl/src/workbench/claude.rs", "spawn"):
+        "external: open a verified Workbench adapter in the owning turn's Windows job",
+    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_command"):
+        "primitive: verified caller's native argv, cwd and environment; assigned at creation",
+    ("crates/airk-process/src/child_job_named.rs", "spawn_guarded_pipe"):
+        "primitive: atomic job assignment with explicit inherited stdio; no ambient handles",
     ("crates/airk-inference/src/embedding_client.rs", "spawn"):
         "legacy: paired airk-embed helper; verify_helper refuses a single executable",
     ("crates/airk-inference/src/embedding_pool_process.rs", "start_from_main"):
@@ -195,7 +201,7 @@ SELF = re.compile(r"\bcurrent_exe\s*\(")
 START = re.compile(
     r"\bCommand::new\s*\(|\.spawn\s*\(\s*\)|\bspawn_provider\s*\(|\bProviderCommand\s*\{"
     r"|\bnative_process::spawn\s*\(|\brun_limited\s*\(|\bspawn_detached\s*\("
-    r"|\bspawn_guarded(?:_with_stderr|_io)?\s*\(|\bCreateProcess(?:AsUser)?W\s*\("
+    r"|\bspawn_guarded(?:_with_stderr|_io|_command|_pipe)?\s*\(|\bCreateProcess(?:AsUser)?W\s*\("
     r"|\bShellExecute(?:Ex)?W\s*\(|\bposix_spawnp?\s*\(|\bfork\s*\(\s*\)"
     r"|\bexecv[pe]*\s*\(|\bInvocation::new\s*\("
 )

@@ -15,6 +15,26 @@ use windows_sys::Win32::System::{
     },
 };
 
+#[test]
+fn guarded_environment_uses_windows_name_order_and_rejects_duplicates() {
+    let environment = BTreeMap::from([
+        ("Zoo".into(), "last".into()),
+        ("app".into(), "first".into()),
+        ("Mid".into(), "middle".into()),
+    ]);
+    let block = environment_block(&environment).unwrap();
+    assert_eq!(
+        String::from_utf16(&block).unwrap(),
+        "app=first\0Mid=middle\0Zoo=last\0\0"
+    );
+    assert_eq!(environment_block(&BTreeMap::new()).unwrap(), vec![0, 0]);
+    for (first, second) in [("Path", "PATH"), ("Ä", "ä")] {
+        let duplicate =
+            BTreeMap::from([(first.into(), "one".into()), (second.into(), "two".into())]);
+        assert!(environment_block(&duplicate).is_err());
+    }
+}
+
 fn wait_ready_pid(
     path: &Path,
     owner: &mut impl FnMut() -> io::Result<Option<ExitStatus>>,

@@ -34,6 +34,18 @@ impl OwnerObserver {
     pub fn exited(&self) -> bool {
         self.0.exited()
     }
+
+    /// Borrow the retained launcher process if the live native peer matches it.
+    #[cfg(windows)]
+    pub fn windows_launcher(&self, peer: u32) -> Option<std::os::windows::io::BorrowedHandle<'_>> {
+        use std::os::windows::io::{AsHandle, AsRawHandle};
+        use windows_sys::Win32::System::Threading::GetProcessId;
+
+        let launcher = self.0.0.last()?;
+        // SAFETY: the process handle was retained and checked at capture.
+        let launcher_pid = unsafe { GetProcessId(launcher.as_raw_handle()) };
+        (peer != 0 && launcher_pid == peer && !self.exited()).then(|| launcher.as_handle())
+    }
 }
 
 pub fn observe() -> Result<OwnerObserver> {

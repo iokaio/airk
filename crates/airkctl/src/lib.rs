@@ -30,3 +30,4 @@ pub(crate) mod setup_receipt;
 pub mod start;
 pub mod tools;
 pub mod uninstall;
+pub(crate) mod workbench;

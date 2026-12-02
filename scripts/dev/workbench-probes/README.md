@@ -60,3 +60,49 @@ One user click per test prompt and a recorded paid-batch ceiling apply to any
 model-backed rerun. Use the
 [probe matrix](../../../docs/Workbench-v2/phase0/client-matrix.md) for the
 client arguments, effective routes and observed results.
+
+## Workbench lifecycle fixtures
+
+The Rust host tests launch the fake client through the same Windows Job
+Object and stream reader used by the Claude Code adapter. The fixture speaks
+Claude stream-json and supports a held stream, active fake descendants,
+an edit approval and a dropped acknowledgment. It sends no model prompts.
+The tests find an absolute python.exe on PATH and report a skip if it is
+absent. Run the focused tests after scoped Clippy in the checked PowerShell shell.
+
+~~~powershell
+cargo nextest run --profile ci -p airkctl --lib --test workbench_lifecycle_cases --locked --offline --timings -E 'test(workbench::host::tests::) | binary(workbench_lifecycle_cases)'
+~~~
+
+## Codex app-server startup
+
+Run the same transport probe in a Codex worker and in a plain Orca
+PowerShell terminal. Compare the actual process ancestry as well as the
+timings. Rerun with -IsolatedHome to store the entire Codex profile in the
+fresh throwaway directory.
+
+~~~powershell
+./scripts/dev/workbench-probes/Probe-CodexStdio.ps1 -Context worker -ExpectedSid $sid
+./scripts/dev/workbench-probes/Probe-CodexStdio.ps1 -Context terminal -ExpectedSid $sid
+./scripts/dev/workbench-probes/Probe-CodexStdio.ps1 -Context terminal -ExpectedSid $sid -IsolatedHome
+~~~
+
+The probe sends only the app-server initialize request. It uses no
+authentication commands and opens no model turn. Its summary shows the
+process ancestry and names of Codex environment variables without their
+values. The private receipt contains the raw frames and job exit witnesses.
+
+On 2 December 2026, Codex 0.171.0 timed out under both the worker and
+plain terminal with the default profile. With a fresh CODEX_HOME it
+acknowledged initialization in both contexts.
+
+| Profile | Codex worker | Plain Orca terminal |
+| --- | --- | --- |
+| Default | Timeout at 20.050 s, three observed members exited | Timeout at 20.054 s, three observed members exited |
+| Isolated | Acknowledged in 0.335 s, five observed members exited | Acknowledged in 0.356 s, five observed members exited |
+
+The same stdio transport and containment passed with a fresh profile. The
+remaining qualification is to provision a dedicated profile with a verified
+billing route and validate the turn and permission exchange. Until a Codex
+adapter is qualified, offer **Open in terminal** and **Copy verified prompt
+and attachment**.

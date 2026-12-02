@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: Apache-2.0
+//! Claude Code's bounded, private NDJSON stream and its exact Windows job.
+use super::protocol::{EditMode, History};
+use airk_process::child_job::{AtomicJobChild, ChildJob};
+use serde_json::{Value, json};
+use std::{
+    collections::BTreeMap,
+    io::{self, BufRead, BufReader, Read, Write},
+    path::PathBuf,
+    sync::mpsc::{self, Receiver, SyncSender, TrySendError},
+    thread,
+    time::Duration,
+};
+
+const MAX_LINE: usize = 256 * 1024;
+const OUTPUT_WINDOW: usize = 16;
+
+pub(super) struct Launch {
+    pub executable: PathBuf,
+    pub cwd: PathBuf,
+    pub environment: BTreeMap<String, String>,
+    pub content: Vec<String>,
+    #[cfg(test)]
+    pub fixture_args: Option<Vec<String>>,
+}
+
+impl Launch {
+    fn arguments(&self, mode: EditMode, history: &History) -> Vec<String> {
+        #[cfg(test)]
+        if let Some(args) = &self.fixture_args {
+            return args.clone();
+        }
+        let (mode, tools) = match mode {
+            EditMode::Automatic => ("acceptEdits", "Read,Glob,Grep,Edit,Write"),
+            EditMode::AskBeforeEditing => ("manual", "Read,Glob,Grep,Edit,Write"),
+            EditMode::ReadOnly => ("plan", "Read,Glob,Grep"),
+        };
+        let mut args: Vec<String> = [
+            "-p",
+            "--input-format",
+            "stream-json",
+            "--output-format",
+            "stream-json",
+            "--verbose",
+            "--include-partial-messages",
+            "--replay-user-messages",
+            "--permission-prompts",
+            "host",
+            "--permission-prompt-tool",
+            "stdio",
+            "--safe-mode",
+            "--restricted",
+            "--strict-mcp-config",
+            "--disable-slash-commands",
+            "--tools",
+            tools,
+            "--permission-mode",
+            mode,
+        ]
+        .into_iter()
+        .map(str::to_owned)
+        .collect();
+        match history {
+            History::Fresh => args.push("--no-session-persistence".into()),
+            History::Resume { vendor_session_id } => {
+                args.push(format!("--resume={vendor_session_id}"));
+            }
+        }
+        args
+    }
+}
+
+pub(super) enum Event {
+    Frame(Value),
+    Written { response_id: String },
+    Closed,
+}
+
+struct PendingWrite {
+    frame: Value,
+    response_id: Option<String>,
+}
+
+pub(super) struct Link {
+    child: AtomicJobChild,
+    job: ChildJob,
+    tx: SyncSender<PendingWrite>,
+    rx: Receiver<Event>,
+}
+
+impl Link {
+    pub fn spawn(launch: &Launch, mode: EditMode, history: &History) -> anyhow::Result<Self> {
+        let job = ChildJob::unassigned()?;
+        let args = launch.arguments(mode, history);
+        let mut child =
+            job.spawn_guarded_command(&launch.executable, &args, &launch.cwd, &launch.environment)?;
+        anyhow::ensure!(child.assigned_to(&job)?, "agent job witness unavailable");
+        let stdin = child
+            .stdin
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("agent stdin unavailable"))?;
+        let stdout = child
+            .stdout
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("agent stdout unavailable"))?;
+        let stderr = child
+            .stderr
+            .take()
+            .ok_or_else(|| anyhow::anyhow!("agent stderr unavailable"))?;
+        let (writer, writes) = mpsc::sync_channel(4);
+        let (events, reader) = mpsc::sync_channel(OUTPUT_WINDOW);
+        let writer_events = events.clone();
+        thread::Builder::new()
+            .name("workbench-agent-stdin".into())
+            .spawn(move || write_loop(stdin, writes, writer_events))?;
+        thread::Builder::new()
+            .name("workbench-agent-stdout".into())
+            .spawn(move || read_loop(stdout, events))?;
+        thread::Builder::new()
+            .name("workbench-agent-stderr".into())
+            .spawn(move || {
+                let _ = io::copy(&mut &stderr, &mut io::sink());
+            })?;
+        Ok(Self {
+            child,
+            job,
+            tx: writer,
+            rx: reader,
+        })
+    }
+
+    pub fn enqueue(&self, frame: Value, response_id: Option<String>) -> bool {
+        match self.tx.try_send(PendingWrite { frame, response_id }) {
+            Ok(()) => true,
+            Err(TrySendError::Full(_) | TrySendError::Disconnected(_)) => false,
+        }
+    }
+
+    pub fn take_events(&self) -> Vec<Event> {
+        self.rx.try_iter().take(OUTPUT_WINDOW).collect()
+    }
+
+    pub fn drain(&mut self) -> bool {
+        self.job
+            .terminate_and_wait(Duration::from_millis(10))
+            .is_ok()
+            && self.child.try_wait().is_ok_and(|status| status.is_some())
+    }
+
+    #[cfg(test)]
+    pub fn members(&self) -> Vec<u32> {
+        self.job.member_pids().unwrap()
+    }
+}
+
+fn read_loop(stdout: impl Read, events: SyncSender<Event>) {
+    let mut reader = BufReader::new(stdout);
+    loop {
+        let mut bytes = Vec::new();
+        let count = reader
+            .by_ref()
+            .take((MAX_LINE + 1) as u64)
+            .read_until(b'\n', &mut bytes);
+        match count {
+            Ok(1..=MAX_LINE) if bytes.last() == Some(&b'\n') => {
+                let Ok(frame) = serde_json::from_slice::<Value>(&bytes) else {
+                    break;
+                };
+                if events.send(Event::Frame(frame)).is_err() {
+                    return;
+                }
+            }
+            _ => break,
+        }
+    }
+    let _ = events.send(Event::Closed);
+}
+
+fn write_loop(mut stdin: impl Write, writes: Receiver<PendingWrite>, events: SyncSender<Event>) {
+    for pending in writes {
+        let Ok(data) = serde_json::to_vec(&pending.frame) else {
+            break;
+        };
+        if data.len() >= MAX_LINE
+            || stdin.write_all(&data).is_err()
+            || stdin.write_all(b"\n").is_err()
+            || stdin.flush().is_err()
+        {
+            break;
+        }
+        if let Some(response_id) = pending.response_id
+            && events.send(Event::Written { response_id }).is_err()
+        {
+            return;
+        }
+    }
+    let _ = events.send(Event::Closed);
+}
+
+/// Claude reports manual mode as "default" in control and system frames.
+pub(super) fn reported_permission_mode(mode: EditMode) -> &'static str {
+    match mode {
+        EditMode::Automatic => "acceptEdits",
+        EditMode::AskBeforeEditing => "default",
+        EditMode::ReadOnly => "plan",
+    }
+}
+
+pub(super) fn initialize(id: &str) -> Value {
+    json!({"type":"control_request","request_id":id,"request":{"subtype":"initialize"}})
+}
+
+pub(super) fn user_message(id: &str, content: Vec<String>) -> Value {
+    let blocks: Vec<_> = content
+        .into_iter()
+        .map(|text| json!({"type":"text","text":text}))
+        .collect();
+    json!({
+        "type":"user","uuid":id,"session_id":"","parent_tool_use_id":null,
+        "message":{"role":"user","content":blocks},
+    })
+}
+
+pub(super) fn permission_reply(request_id: &str, input: &Value, allow: bool) -> Value {
+    let decision = if allow {
+        json!({"behavior":"allow","updatedInput":input})
+    } else {
+        json!({"behavior":"deny","message":"Declined in Workbench."})
+    };
+    json!({
+        "type":"control_response",
+        "response":{"subtype":"success","request_id":request_id,"response":decision},
+    })
+}

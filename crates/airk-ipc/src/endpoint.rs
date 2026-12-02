@@ -24,7 +24,10 @@ pub use handle_policy::{
 };
 pub use platform::{Listener, Stream, connect, current_user, prepare_root, require_owner_private};
 #[cfg(windows)]
-pub use platform::{create_root, process_user, require_job_user, require_not_writable_by_others};
+pub use platform::{
+    create_root, process_handle_user, process_user, require_job_user,
+    require_not_writable_by_others,
+};
 
 #[cfg(windows)]
 pub use platform::with_current_user_job_security;

@@ -1,0 +1,249 @@
+# Workbench agent lifecycle
+
+The temporary host in `airkctl` owns Workbench agent processes. A browser page
+helper and a VS Code panel both enter through `airkctl workbench open`. The VS Code
+UI ships inside the VSIX and reaches the service only through `airkctl` and
+this host. The
+resident service owns no agent, descendant, approval target or process handle.
+The [I2 contract](../contract/CONTRACT.md#workbench-lifecycle) owns the private
+messages and their negotiation. [Workbench decisions](../../../../docs/Workbench-v2/decisions.md)
+
+## Identity and send
+
+| Identity | Scope and use |
+| --- | --- |
+| Conversation | AIRK identity for the conversation and its bound root and read scope. A fresh vendor session or different adapter can continue it. |
+| Click | One human-authorized send within a conversation. The pair identifies one logical turn across replies, retransmitted requests and reconnects. |
+| Request | I2 frame correlation only. A later read can use a new request ID without authorizing another turn. |
+| Vendor session and vendor turn | Opaque, adapter-scoped identities captured from positive vendor evidence. They may be absent or arrive after admission. Never substitute the click or infer a vendor turn from a session ID. |
+| Process owner | Fresh AIRK identity for the turn's exact native containment and its observed launcher. A PID is diagnostic. Possession of the ID confers no authority. |
+| Page or panel owner | Fresh identity for one live page or panel generation. It is distinct from the service's read-scope window, the browser process and the turn's process owner. |
+
+At Send, confirm the page or panel owner. Pin the 1B `packet_sha256` and
+packet identity, intended write folder, the canonical 1A
+`ScopeSelectionObservation.scope_identity` (`Sha256Digest`, 64 lowercase hex
+characters), resolved executable, adapter version, destination and effective edit mode
+in the receipt. Pin the turn kind and history mode, including the approved
+vendor session ID on resume. Revalidate that binding before vendor dispatch. Fresh vendor history is the default. A resume requires the exact adapter
+and vendor session binding, eligible history, and a visible choice before Send.
+Record unpreviewable vendor history and offer a fresh session with curated
+history. The trusted bridge gives each click its stable ID and binds it to
+this live owner generation. Admit at most one active turn per conversation.
+That turn stays active through process settlement. Advertisement of an
+adapter, a selection change, a permission reply,
+a replay read or a resumed page never sends a prompt.
+
+Publish one admission receipt and fence the attempt before releasing input to the
+vendor. Receipt or fence failure refuses before dispatch. A transport may
+lose the reply, so a matching click and frozen binding
+returns the existing observation. The same click with changed frozen input or
+authority refuses `workbench_click_conflict`. The actor serializes admission
+with stop and owner loss. A stop before the send fence can prove no vendor
+dispatch. Once the fence is crossed and acknowledgment is missing, incomplete
+transport evidence leaves a single uncertain turn. No retry, reconnect or
+restart resends it. A later verified observation can reconcile that same turn.
+The host observes outcome unknown when its prior send fence cannot be resolved.
+Keep enough bounded admission metadata to reject repeated clicks after event
+eviction. Refuse a new admission at capacity while an older click can still
+be submitted by its owner.
+Any durable receipt or restart reconciliation uses the 1D owner. This contract
+introduces no persisted format and provides no cross-restart replay guarantee
+until that owner is available. A replacement host has no dispatch authority
+for a click minted by the prior owner.
+
+## Turn and approval
+
+| State | Evidence |
+| --- | --- |
+| `admitted` | The host accepted a new frozen click and assigned its receipt. |
+| `acknowledged` | The adapter received a matching vendor acknowledgment or an attributable vendor event proving acceptance. A successful pipe write is insufficient. |
+| `streaming` | Attributable user-visible output or activity arrived. Correlated output may establish acknowledgment first. |
+| `waiting_for_approval` | The adapter observed a complete permission request bound to this live turn. |
+| `terminal` | A final observation established `completed`, `failed`, `cancelled` or `refused`. Stop has its own status. |
+| `uncertain` | Delivery or completion lacks a trustworthy witness. Keep the original admission and last known state. |
+
+A terminal observation does not imply the process owner has drained. Conversely,
+a drained job does not establish vendor delivery, undo an edit, or establish a
+model outcome. Preserve both observations. An already known terminal result
+survives cancellation or report-delivery failure. Reconcile an uncertain turn
+only with a matching terminal witness. Stream gaps stay visible after replay.
+
+Start ordinary edits in the configured client's automatic edit mode where it is
+available. For **Ask before editing**, require the effective ask mode and a
+verified interactive permission relay. Otherwise expose the actual availability
+and offer safe read-only work or continuation in the terminal. Never replace
+Ask with automatic approval. Propose Options and Help use `read_only` turns.
+These admit no edit tools, write approvals, or children. If the selected
+adapter cannot enforce these
+conditions, the host refuses the send. Ordinary Help navigation starts no
+process. A cwd is an intended write folder. A separate
+enforcement observation requires platform and adapter evidence. No path rule
+silently expands when the vendor asks for more access.
+
+Only the bound human page or panel can answer. The host maps its permission ID
+to the exact current vendor session, turn, process owner, vendor request ID
+and offered option IDs. Surface `target_path`, the bound `target_root`, and
+`outside_write_root` from the host comparison. A null comparison does not
+prove in-root authority. Outside or unresolved write targets expose only
+refusal or cancellation. Route a child's permission to the parent conversation
+and click with its child ID. The host relays an offered answer once. It records
+receipt of the request, answer accepted for relay, and resolution separately.
+The turn stays waiting until the adapter writer confirms delivery. A drain
+that interrupts a pending answer records an unresolved resolution. A late,
+foreign, repeated, stale or unsupported answer cannot reach the vendor.
+Cancellation and owner loss close the approval path before draining. A
+coordinating CLI cannot answer its own or a child's permission request.
+A foreign owner's answer is `workbench_permission_stale` regardless of its
+claimed IDs. This intentionally withholds whether the permission exists.
+A missing or failed relay leaves the action denied or unresolved according to
+the adapter evidence. The host sends no fabricated permission response.
+
+For Claude Code, headless stream JSON uses the verified SDK `initialize`
+exchange. Use `acceptEdits` for automatic edits and `manual` with
+`--permission-prompts host --permission-prompt-tool stdio` for interactive
+write approval. Require a successful control reply with the requested effective
+mode before sending input. Claude reports `manual` as `default`. Recheck the
+mode on the startup event. A malformed or conflicting vendor session ends the
+exchange. Require the matching session witness on a resumed turn before
+forwarding permissions or accepting a result. Bind `can_use_tool` and replay
+acknowledgments to the live request. Treat unexpected and late frames as diagnostics or refusal according
+to the active binding. A bare print result or EOF is insufficient confirmation
+of teardown. Until the real handshake succeeds, Codex is unavailable in
+Workbench and can offer Open in terminal or Copy verified prompt and attachment.
+[Phase 0 probe matrix](../../../../docs/Workbench-v2/phase0/client-matrix.md)
+
+## Private data boundary
+
+Prompts, frozen packet bytes, streamed output text and permission decisions
+never enter the public trail, `trail_query`, `/mcp` or unredacted logs.
+Owner-authorized delivery and private recording follow their own policies.
+The public projection takes only allowlisted metadata. Keep raw vendor
+messages, sensitive fields in errors, command input and permission answers
+out of ordinary logs, including rejection, timeout and teardown paths.
+
+## Page lease and process lifetime
+
+The bridge proves its live same-human native peer and launcher before it can
+bind the host. For a browser, 1E uses the existing Admin session and
+anti-forgery checks and the platform peer observer. It binds a separate
+per-page authenticated session to the exact host owner generation at launch.
+Use single-use, bounded bootstrap material delivered to the launched
+top-level page in a bootstrap response or POST exchange. The material never
+appears in a URL query string, fragment, browser history or Referer. An
+Admin cookie by itself cannot redeem a page session.
+Subsequent requests prove the page-specific credential issued at that
+exchange. Keep it only in that document's memory. Do not put it in shared
+cookie state, storage that a new tab can copy, logs, or the host I2 frames.
+Binding consumes the bootstrap once. A second tab, navigation or reload
+cannot take over the live owner. Logout or replacement revokes its authority.
+Fail closed when the peer or per-page proof is unavailable.
+
+The VS Code launcher binds the live panel generation to the authenticated
+native channel. On Windows both standard streams must be pipes with the same
+live server process. The host matches that peer to the retained launcher
+handle and checks the user SID on that handle. Use the existing W1
+window-session owner for service scope
+and its lifecycle where applicable. Retain only the verified association to
+the Workbench owner in the bridge. A W1 lease is not itself permission to
+run a CLI. The host captures the native launcher observer and allocates the
+page or panel owner. Renewal carries proof of the original bound generation.
+[Window session](../../../../docs/split/contracts.md#25-window-plane-session-identity-scope-grant-assistance-handoffs-c3),
+[Admin peer and session proof](../../../airk-https/src/admin_plane/CONTRACT.md)
+
+An OS process guard handles abrupt launcher exit,
+and a monotonic lease covers tab closure while the browser stays alive. Renew
+on the bound channel only, with a 30-second ceiling measured from the last
+accepted renewal. Closing the view, EOF of the owner channel, owner-process
+exit or expiry invalidates authority and starts cleanup. Loss of a read
+subscriber alone leaves the live owner intact. A different page or replacement
+launcher establishes a new owner and cannot inherit pending authorizations.
+
+Contain each turn before releasing CLI execution. Use the existing Windows
+`ChildJob` anonymous job, kill-on-close and atomic guarded spawn with explicit
+stdio handles. The guarded runner enters that job before releasing the CLI and
+all permitted descendants. The helper never inherits the job handle or opts
+out of containment. On Unix use the existing process-group owner and qualify
+owner-loss cleanup and escape handling before advertising availability.
+No service API or workbench command accepts an arbitrary PID, process name
+or existing job for adoption or kill. The lease and job authority remain
+live handles in the owner, separate from observable IDs.
+[Windows job](../../../airk-process/src/child_job.rs),
+[Guarded spawn](../../../airk-process/src/child_job_named.rs),
+[Owner observer](../../../airk-process/src/client_owner.rs)
+
+On whole-turn Stop or owner loss, close admission and pending approvals
+first, cancel the adapter where supported, then use bounded drain with the
+same native handles. Human Stop with a child ID revokes just that child's
+pending approvals and drains its separate tree. The parent and its other
+children continue. Whole-turn Stop still overrides all child controls.
+Keep controls idempotent and block sends by the closing owner or on the
+settling turn. A blocked reader or bounded event queue cannot hold the owner
+or its native drain lock. Overflow retains an explicit gap.
+`stopped` needs proof that the exact owned tree is drained or never started. Unavailable
+observation or deadline expiry yields `stop_unconfirmed` (**Stop unconfirmed**).
+Retain the job owner and capacity during uncertain cleanup and publish later
+confirmation if observed. Windows kill-on-close covers abrupt death of the
+sole owning host, but a surviving observer still needs proof before reporting
+`stopped`. Leave sibling page or panel owners and their jobs alone.
+
+## Children
+
+**Allow sub-agents** starts off for each conversation. Phase 1C refuses an
+enabled request until the Phase 2 coordinator and settings owners are wired.
+When enabled, admit at
+most four child starts in the live parent turn by default. A higher setting is
+captured from the verified service instance's owner-only I1
+`ControlMethod::AgentSettings { section: "" }` read. The settings owner
+supplies `workbench.childLimit` and `workbench.childLimitCautionAcceptedFor`
+from the same global revision. A value above four requires confirmation for
+that exact value. Change of the setting does not change a live turn. Missing
+or invalid settings refuse enabled child admission. The agent CLI and frozen
+packet cannot supply either setting. [Settings owner](../../../airk-core/src/agent_assist/CONTRACT.md)
+
+Reserve from that limit before launch so racing starts cannot
+exceed it. Terminal children and ambiguous launches count against that turn's
+allowance. Duplicate child-start and message IDs with identical bindings
+return the existing observation. Changed child payload or message text refuses
+without launching or dispatching again. Bind each child to the exact parent click and process
+owner. The Windows process limit bounds native resource use separately from
+the logical child count. Qualification must prove the adapter cannot bypass the
+logical route, including via vendor teams, workflows or subprocess tools.
+
+The coordinating CLI can use `airkctl workbench agent start|send|read|wait|stop|list`
+only over an owner-verified native endpoint for its live turn. Authenticate
+both the same human and the exact OS-observed peer's membership in the
+exclusive coordinating process domain before any command. On Windows reserve
+a private coordinator job within the turn's containment, pin the peer process
+identity from the native endpoint, and verify its membership using the native
+job handle. A separate child containment is a sibling of that coordinator
+job. Neither the command channel nor bootstrap credentials are inheritable
+by a child CLI. Give each launch an explicit handle list and remove coordinator
+locator and authority material from its environment. A copied locator,
+claimed PID or same-user SID alone cannot grant coordinator access. On hosts
+that cannot prove the exclusive process domain, child commands remain
+unavailable. Whole-turn containment still owns each subordinate tree.
+
+A child inherits the parent's scope, intended write folder and human approval
+authority. Before
+Send, the host exposes the permitted child adapter destinations. A child may
+use only a disclosed and authorized destination. Its
+adapter and vendor identities remain distinct. Children cannot create new
+delegation authority. AIRK performs no autonomous planning, scheduling or
+retry. Human Stop overrides the coordinator, including child work. Normal
+completion accounts for active children before releasing the process owner.
+There are no descendants between turns, even when the software cannot observe
+a child's exact vendor result. If the adapter cannot enforce off or separate
+children safely, it cannot advertise the corresponding mode.
+
+## Qualification
+
+The implementation uses the [semantic cases](../../../../fixtures/split/i2/workbench_lifecycle/README.md)
+for state, authorization and refusal inputs. Run the deterministic client in
+the actual helper process path. Test two simultaneous owner windows, sudden
+owner loss with inherited pipes still present, lost acknowledgment and
+reconnect, permission denial, and Stop with active children. Assert the
+observations from vendor transport, authority, and native process lifetime
+independently. Add missing- or wrong-owner refusals, lease expiry, incomplete
+drain and child-cap races. Real browser and extension relays remain 1E
+qualification. No native Workbench runtime or live provider is exercised by the
+contract fixtures.
