@@ -30,12 +30,12 @@ binds the original pair metadata and images; the original pair remains unchanged
 `--force-build` retains the existing full local build path. Local receipts remain
 local; the hosted standalone packager continues refusing them.
 
-Compiler qualification binds the exact official Inno Setup 6.7.1 payload.
-The installed compiler reports ProductVersion `0.0.0.0`; the authenticated
-official payload has that same value. The execution ledger records the exact
-118-file comparison and all 17 component signature checks. This evidence resolves
-local compiler provenance for those bytes; this mode adds no version override
-and does not alter hosted compiler admission or qualify an untested package.
+Local and hosted packaging use the exact Inno Setup 6.7.1 compiler from the
+[data-only provisioner](../scripts/inno-setup/README.md). The release receipt
+binds the authenticated asset, detached signature, Authenticode signer, ISCC
+and all 118 component files. The producer also verifies the 17 signed
+components. It records the authentic `0.0.0.0` version resources as diagnostics.
+Installer signing and installed qualification remain separate checks.
 
 The public signing identities live in one reviewed file, `scripts/signing-identity.json` (schema `airk-signing-identity/1`): the Windows publisher, identity EKU and Azure Artifact Signing account and profile; the pinned local Artifact Signing client; and the Apple team, Developer ID name, leaf-certificate SHA-256 and the Neo keychain and notary profile names. It holds no secrets. `sign-native.py` loads it, refuses unknown or missing fields, and derives the hosted `AZURE_SIGNING` policy from it unchanged. Tests check that the hosted workflow inputs and the macOS script constants still equal the file.
 

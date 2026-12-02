@@ -57,6 +57,19 @@ continue refusing success. Local provenance never satisfies hosted publication
 admission. Compiler identity and installed-product qualification retain their
 separate requirements; reuse grants neither.
 
+## Windows compiler admission
+
+Local and hosted packaging use the explicit compiler path produced by the
+[data-only Inno Setup provisioner](../scripts/inno-setup/README.md). It pins the
+signed 6.7.1 release asset, detached signature and exact extracted roster. The
+Windows packager rechecks the Authenticode signer, the 118 application files
+and the 17 detached component signatures at prepare, build and record.
+The `airk-standalone-installer/1` receipt's Windows `compiler` evidence is
+`airk-inno-compiler/1` for source version 1.8.213 and later. It binds the asset,
+asset signature, ISCC and roster digests and the Authenticode thumbprint. The
+raw PE version resources are diagnostic strings. Historical versions retain
+the earlier receipt interpretation.
+
 ## Current macOS I4 journey driver
 
 `scripts/check-current-macos-install.py` consumes independently approved genuine

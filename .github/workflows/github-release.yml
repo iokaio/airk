@@ -391,9 +391,15 @@ jobs:
         if: runner.os == 'Windows'
         run: python scripts/ci-windows-sign.py record --pair
         working-directory: ${{ env.AIRK_RELEASE_SOURCE_ROOT }}
+      - name: Provision the authenticated Inno Setup compiler as data
+        if: ${{ runner.os == 'Windows' && !inputs.repair_1_4_4 && inputs.channel == 'stable' }}
+        run: python -B scripts/inno_setup.py provision --output (Join-Path $env:RUNNER_TEMP 'airk-inno-6.7.1')
       - name: Prepare the standalone Windows uninstaller from the signed native payload
         if: ${{ runner.os == 'Windows' && !inputs.repair_1_4_4 && inputs.channel == 'stable' }}
-        run: python scripts/package-standalone-windows.py prepare --runtime-dir artifacts/runtime/${{ matrix.target }} --signed-dir artifacts/signed/${{ matrix.target }}
+        run: >-
+          python scripts/package-standalone-windows.py prepare
+          --runtime-dir artifacts/runtime/${{ matrix.target }} --signed-dir artifacts/signed/${{ matrix.target }}
+          --iscc (Join-Path $env:RUNNER_TEMP 'airk-inno-6.7.1/toolchain/ISCC.exe')
       - name: Sign the standalone Windows uninstaller with the existing Azure profile
         if: ${{ runner.os == 'Windows' && !inputs.repair_1_4_4 && inputs.channel == 'stable' }}
         uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2

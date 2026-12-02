@@ -650,6 +650,141 @@ mod retained_source_tests {
     };
 
     #[test]
+    fn clean_break_rejects_predecessor_defaults_and_usage_policy() -> anyhow::Result<()> {
+        use anyhow::Context;
+
+        let original = tempfile::tempdir()?;
+        let successor = tempfile::tempdir()?;
+        let first = super::super::first_start::ensure_catalog(
+            airk_store::service::ServiceLease::acquire(original.path())?,
+        )?;
+        let next = super::super::first_start::ensure_catalog(
+            airk_store::service::ServiceLease::acquire(successor.path())?,
+        )?;
+        let workspace = "/fixture/workspace";
+        let index = IndexId::from_identity(Incarnation::from_bytes([42; 16]));
+        let old_collection = first.root().join("collections-1.2/project");
+        let new_collection = next.root().join("collections-1.2/project");
+        let backing = ProjectRegistration::new(
+            workspace.into(),
+            "/fixture/old-data".into(),
+            "project".into(),
+        )?;
+        let connection = rusqlite::Connection::open(first.root().join("service-1.4.sqlite3"))?;
+        connection.execute(
+            "INSERT INTO index_definitions VALUES(?1,?2,NULL,?3,?4,'collections-1.4',?5,'Old index',1,1,0,NULL,0,'complete')",
+            rusqlite::params![
+                index.to_string(),
+                backing.binding.to_string(),
+                backing.root,
+                backing.data_root,
+                backing.collection,
+            ],
+        )?;
+        drop(connection);
+        let old = read_listing(first.root(), true).map_err(anyhow::Error::msg)?;
+        let new = read_listing(next.root(), true).map_err(anyhow::Error::msg)?;
+        assert_ne!(old.namespace, new.namespace);
+        assert!(new.indexes.is_empty());
+        assert!(new.projects.is_empty());
+        assert!(new.sources.is_empty());
+
+        let defaults_root = first.root().join("http-1");
+        airk_ipc::endpoint::prepare_root(&defaults_root)?;
+        let mut defaults = WorkspaceDefaults::empty(old.namespace);
+        defaults.apply(&[workspace.to_owned()], &[index], &[], 100)?;
+        let raw = serde_json::to_vec(&defaults)?;
+        airk_ipc::private_record::write_private(
+            &defaults_root,
+            agent_workspace::FILE,
+            &raw,
+            agent_workspace::MAX_FILE_BYTES,
+            false,
+        )?;
+        let stored = read_workspace_defaults(&defaults_root, old.namespace)?;
+        let entry = stored
+            .matching(workspace)
+            .expect("predecessor workspace default");
+        assert_eq!(
+            agent_scope::resolve(
+                &old,
+                agent_scope::Requested::Defaults {
+                    indexes: &entry.index_ids,
+                    sets: &entry.index_set_ids,
+                },
+            )
+            .map_err(anyhow::Error::msg)?,
+            [index],
+        );
+        // The same intact file, even if present, cannot bind the second catalog.
+        assert_eq!(
+            read_workspace_defaults(&defaults_root, new.namespace)?,
+            WorkspaceDefaults::empty(new.namespace),
+        );
+        assert!(agent_scope::index_by_name(&new, &index.to_string()).is_err());
+        assert_eq!(
+            std::fs::read(defaults_root.join(agent_workspace::FILE))?,
+            raw
+        );
+
+        use airk_core::{Snapshot, SnapshotStore, usage::*};
+        use airk_store::usage::{self, UsageStore};
+
+        let mut original_snapshot = Snapshot::empty(workspace.into());
+        original_snapshot.collection = "project".into();
+        airk_store::FileStore::new(&old_collection).save(&original_snapshot)?;
+        let scope = UsageScope {
+            collection: "project".into(),
+            root_binding: [7; 32],
+        };
+        let old_policy = UsagePolicy {
+            aggregate_retention_days: 7,
+            ..Default::default()
+        };
+        let usage_store = UsageStore::open(&old_collection, &scope, &old_policy)?
+            .context("predecessor usage recorder")?;
+        usage::configure(&old_collection, &old_policy)?;
+        usage_store.record(&UsageObservation {
+            schema_version: USAGE_SCHEMA_VERSION,
+            event_id: [34; 16],
+            scope: scope.clone(),
+            unix_ms: usage::unix_ms(),
+            generation: Some(1),
+            operation: UsageOperation::Search,
+            client: ClientFamily::Codex,
+            content_kind: ContentKind::Markdown,
+            outcome: UsageOutcome::Success,
+            elapsed_us: 10,
+            cache: CacheObservation::Unknown,
+            returned_items: 1,
+            truncated: false,
+            response_representation: ResponseRepresentation::LogicalResultJson,
+            response_utf8_bytes: Some(400),
+            baseline_unavailable: None,
+            baseline: Some(ContextBaseline {
+                kind: BaselineKind::FullReturnedSources,
+                generation: 1,
+                representation: ResponseRepresentation::LogicalResultJson,
+                utf8_bytes: 80,
+                unique_sources: 1,
+            }),
+            index_work: None,
+            resources: None,
+        })?;
+        assert_eq!(usage::policy(&old_collection)?.aggregate_retention_days, 7);
+        let old_usage = UsageStore::read(&old_collection, &scope, 0, u64::MAX / 2)?;
+        assert_eq!(
+            old_usage.lifetime.context("predecessor aggregate")?.calls,
+            1
+        );
+        assert_eq!(usage::policy(&new_collection)?.aggregate_retention_days, 30);
+        let new_usage = UsageStore::read(&new_collection, &scope, 0, u64::MAX / 2)?;
+        assert!(new_usage.buckets.is_empty());
+        assert!(new_usage.lifetime.is_none());
+        Ok(())
+    }
+
+    #[test]
     fn historical_retained_sources_refuse_the_real_open_catalog_listing() -> anyhow::Result<()> {
         for variant in ["ordinary", "source", "root"] {
             let owner = tempfile::tempdir()?;

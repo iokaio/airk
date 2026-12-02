@@ -57,6 +57,22 @@ fn binds_the_native_private_workbench_store_only() {
         && row.evidence[0].reference == saved.evidence[0]
         && matches!(row.evidence[0].result, Lookup::Found(_)))
     );
+    let successor = temp.path().join("successor-control");
+    airk_ipc::endpoint::prepare_root(&successor).unwrap();
+    std::fs::write(
+        successor.join("service-1.4.sqlite3"),
+        b"independent successor registry fixture",
+    )
+    .unwrap();
+    assert_eq!(
+        bind(&successor)
+            .unwrap()
+            .reopen_disposition(&scope, note_id)
+            .unwrap(),
+        Lookup::Missing,
+        "same source scope cannot make the predecessor's record visible",
+    );
+    assert!(!successor.join("workbench-records").exists());
     assert_eq!(
         std::fs::read(registry).unwrap(),
         b"independent registry fixture"

@@ -8,6 +8,8 @@ import json
 from pathlib import Path
 import subprocess
 import uuid
+
+import inno_setup
 import time
 import re
 
@@ -15,7 +17,6 @@ ROOT = Path(__file__).resolve().parent.parent
 RUNS = []
 SOURCE = ROOT / "installers/windows/airk-service.iss"
 CSC = Path("C:/Windows/Microsoft.NET/Framework64/v4.0.30319/csc.exe")
-ISCC = Path.home() / "AppData/Local/Programs/Inno Setup 6/ISCC.exe"
 
 STUB = r'''
 using System;
@@ -107,7 +108,7 @@ def replace_procedure(source, name, body):
     return source[:start] + "procedure " + name + ";\nbegin\n" + body + "\nend;" + source[end:]
 
 
-def scenario(root, name, native_exit, path_failure, source_path=None):
+def scenario(root, name, native_exit, path_failure, iscc, source_path=None, *, compile_only=False):
     source_path=source_path or SOURCE
     source_bytes=source_path.read_bytes()
     work = root / name
@@ -145,7 +146,7 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
     script = work / "fixture.iss"
     script.write_text(source, encoding="utf-8-sig")
     digest = lambda path: hashlib.sha256(path.read_bytes()).hexdigest()
-    command = [ISCC, "/Qp", "/DAirkVersion=1.8.35", "/DAirkPayload="+str(payload),
+    command = [iscc, "/Qp", "/DAirkVersion=1.8.35", "/DAirkPayload="+str(payload),
                "/DAirkOutput="+str(work), "/DAirkArtifact=fixture",
                "/DAirkInventorySHA="+digest(payload / "payload-inventory.json"),
                "/DAirkBinarySHA="+digest(payload / "service/airk.exe"),
@@ -153,6 +154,11 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
     result = run(command)
     (work / "compile.log").write_bytes(result.stdout + result.stderr)
     if result.returncode: raise RuntimeError((work / "compile.log").read_text(errors="replace"))
+    if compile_only:
+        return {
+            "name": name, "exit": result.returncode, "fixture_sha256": digest(script),
+            "installer_sha256": digest(work / "fixture.exe"),
+        }
     program = work / "program \u00e9 \u65e5\u672c\u8a9e \U0001f431"
     silent_flags = (
         ["/VERYSILENT", "/SUPPRESSMSGBOXES", "/SKIPPATHALIASCHECK"]
@@ -272,7 +278,7 @@ def scenario(root, name, native_exit, path_failure, source_path=None):
             "fixture_sha256":digest(script),"command":[str(x) for x in command]}
 
 
-def emit_utf8_fixture(root):
+def emit_utf8_fixture(root, iscc):
     """Compile the actual serializer with fixed clock/id and inert synthetic roots."""
     source=SOURCE.read_text(encoding="utf-8")
     source=source.replace('  FinalizationFailed: Boolean;','  FinalizationFailed: Boolean;\n  EmittingUtf8Fixture: Boolean;')
@@ -283,7 +289,7 @@ def emit_utf8_fixture(root):
     procedure="procedure EmitUtf8OperationFixture;\nvar\n  Operation: String;\nbegin\n  EmittingUtf8Fixture := True;\n  try\n    Operation := WriteOperation('install', LocationsJson('"+prefix+"\\Programs\\AIRK', '"+prefix+"\\AIRK', '"+prefix+"\\AIRKCache'), '"+'5'*64+"', 'keep', False, False, False);\n    if not FileCopy(Operation, '"+destination+"', True) then RaiseException('Cannot retain UTF8 fixture');\n  finally\n    EmittingUtf8Fixture := False;\n  end;\nend;\n\n"
     source=source.replace('procedure InitializeWizard;\nbegin',procedure+'procedure InitializeWizard;\nbegin\n  EmitUtf8OperationFixture;')
     path=root/'utf8-source.iss';path.write_text(source,encoding='utf-8')
-    result=scenario(root,'unicode-emission',0,False,path)
+    result=scenario(root,'unicode-emission',0,False,iscc,path)
     raw=(root/'wrapper_utf8_operation.json').read_bytes()
     value=json.loads(raw)
     if value['locations']['program']!=prefix+'\\Programs\\AIRK':raise AssertionError('synthetic Unicode field changed')
@@ -295,12 +301,18 @@ def emit_utf8_fixture(root):
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--iscc", type=Path, required=True)
+    parser.add_argument("--compile-only", action="store_true", help="Compile fixtures without executing setup")
     scenarios = ("native-failure", "path-failure", "seal-failure", "unicode-success",
                  "uninstall-handoff", "resume-placement", "resume-finalization", "uninstall-resume",
                  "resume-native-completion", "skip-path-alias-check")
     parser.add_argument("--scenario", action="append", choices=scenarios)
     parser.add_argument("--emit-utf8",action="store_true",help="Also emit a stable inert canonical I4 operation from the compiled serializer")
     args=parser.parse_args()
+    if args.compile_only and args.emit_utf8:
+        parser.error("--emit-utf8 requires executing the inert installer")
+    compiler = inno_setup.compiler_identity(args.iscc)
+    iscc = args.iscc.absolute()
     output=args.output.resolve()
     output.mkdir(parents=True,exist_ok=False)
     names = args.scenario or list(scenarios)
@@ -308,16 +320,22 @@ def main():
     selected=len(names)+int(args.emit_utf8)
     results=[];started=time.perf_counter();failure=None
     try:
-        for name in names:results.append(scenario(output,name,7 if name in ("native-failure","resume-placement","resume-native-completion") else 0,name in ("path-failure","resume-finalization")))
-        if args.emit_utf8:results.append(emit_utf8_fixture(output))
+        for name in names:
+            results.append(scenario(
+                output, name,
+                7 if name in ("native-failure", "resume-placement", "resume-native-completion") else 0,
+                name in ("path-failure", "resume-finalization"), iscc, compile_only=args.compile_only,
+            ))
+        if args.emit_utf8:results.append(emit_utf8_fixture(output,iscc))
     except Exception as error:
         failure=str(error)
         raise
     finally:
-        receipt={"scope":"compiled inert wrapper only","selected":selected,"passed":len(results),"failure":failure,
+        scope = "compile only, setup never executed" if args.compile_only else "compiled inert wrapper only"
+        receipt={"scope":scope,"selected":selected,"passed":len(results),"failure":failure,
             "elapsed_seconds":time.perf_counter()-started,"harness_sha256":hashlib.sha256(Path(__file__).read_bytes()).hexdigest(),
             "product_source_sha256":hashlib.sha256(SOURCE.read_bytes()).hexdigest(),
-            "compiler_sha256":hashlib.sha256(ISCC.read_bytes()).hexdigest(),"commands":RUNS,"results":results}
+            "compiler_sha256":compiler["sha256"],"compiler":compiler,"commands":RUNS,"results":results}
         (output / "receipt.json").write_text(json.dumps(receipt,indent=2)+"\n",encoding="utf-8")
     print(json.dumps(results,indent=2))
 

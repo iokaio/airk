@@ -54,8 +54,10 @@ Native uninstall
 preserves index data by default. Packaged native executable hashes are checked
 before setup and uninstall; modified executables are not launched.
 
-`scripts/package-standalone-windows.py` uses the existing Windows runner's
-**Inno Setup 6.7.1** compiler and records its version and SHA-256. Its first
+`scripts/package-standalone-windows.py` verifies the explicit **Inno Setup 6.7.1**
+compiler from the [data-only provisioner](../../scripts/inno-setup/README.md)
+at prepare, build and record. The installer receipt binds the authenticated
+release asset and signature and the complete compiler roster. Its first
 compile stops at Inno's unsigned-uninstaller boundary. The existing Azure
 signing action signs that uninstaller, the second compile embeds those verified
 bytes, and the same Azure profile signs the final installer. Public metadata is

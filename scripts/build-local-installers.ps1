@@ -4,7 +4,7 @@
 Force local builds of both AIRK products on Windows (split plan section 10.5.1, U21, U37).
 
 .DESCRIPTION
-Runs scripts/build-local-service-installer.ps1 -ForceBuild, then scripts/build-local-vsix.ps1
+Pass -Iscc from scripts/inno_setup.py provision. Runs the service wrapper first, then scripts/build-local-vsix.ps1
 -ForceBuild, and stops at the first failure with that step's exit code. Each step prints its
 output path and receipt. Nothing is installed, started, trusted or published; installation is a
 separate, explicit action.

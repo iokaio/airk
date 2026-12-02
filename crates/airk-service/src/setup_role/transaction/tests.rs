@@ -1066,3 +1066,103 @@ fn an_expired_owner_without_a_readable_receipt_is_taken_over_only_after_expiry()
     assert!(Owner::observe(&f.pointer)?.is_none());
     Ok(())
 }
+
+#[test]
+fn clean_break_same_build_purge_allows_fresh_install_custody() -> Result<()> {
+    let mut f = fixture(false)?;
+    let source = f._owner.path().join("source-canary.txt");
+    std::fs::write(&source, b"original source")?;
+    let data = Path::new(&f.operation.locations.data);
+    let persisted = data.join("predecessor-state");
+    std::fs::write(&persisted, b"old private index data")?;
+    let mut removing = f.operation.clone();
+    removing.operation_id = Incarnation::from_bytes([0x0f; 16]);
+    removing.kind = OperationKind::Uninstall;
+    removing.acknowledgements.index_reset = true;
+    removing.options.delete_indexes = IndexDeletion::Purge;
+    let installed = Installed {
+        pointer: f.original.pointer.clone(),
+        record: f.original.record.clone(),
+    };
+    let mut removal = Owner::admit(
+        &f.pointer,
+        &removing,
+        removing.created_unix_ms,
+        Some(&installed),
+        None,
+        None,
+    )?;
+    removal.advance(Stage::Prepared)?;
+    removal.retain_before_removal()?;
+    std::fs::remove_file(&f.pointer)?;
+    std::fs::remove_file(Path::new(&removing.locations.program).join(RECORD_FILE))?;
+    removal.advance(Stage::RemovalApplied)?;
+    let held = removal.pinned_root("data")?.context("fixture data root")?;
+    super::super::effects::purge_held(&held, data, &[], &[])?;
+    assert!(!persisted.exists());
+    let receipt = SetupReceipt {
+        schema: SETUP_RECEIPT_SCHEMA.into(),
+        operation_id: removing.operation_id,
+        operation_sha256: files::digest_bytes(&canonical(&removing)),
+        kind: removing.kind,
+        expires_unix_ms: removing.expires_unix_ms,
+        steps: [
+            (SetupPhase::PointerRemoved, "removed"),
+            (SetupPhase::RecordRemoved, "removed"),
+            (SetupPhase::DataPurged, "purged"),
+            (SetupPhase::Complete, "closed"),
+        ]
+        .into_iter()
+        .enumerate()
+        .map(|(step, (phase, outcome))| SetupStep {
+            phase,
+            at_unix_ms: removing.created_unix_ms + step as u64,
+            outcome: outcome.into(),
+            detail: String::new(),
+        })
+        .collect(),
+        retired: vec![],
+        leftovers: vec![],
+        failure: None,
+        closed: true,
+    };
+    files::write_receipt(
+        &OpenedDirectory::open(Path::new(&removing.locations.state))?,
+        &receipt,
+    )?;
+    removal.settle(&receipt)?;
+    drop(removal);
+    assert!(retained_for(&f.pointer, &f.operation.locations)?.is_none());
+
+    let fresh = fixture(true)?;
+    f.candidate.record.install_id = fresh.candidate.record.install_id;
+    f.candidate.pointer.install_id = fresh.candidate.pointer.install_id;
+    f.candidate.pointer.record_sha256 = files::digest_bytes(&canonical(&f.candidate.record));
+    assert_eq!(f.candidate.record.version, f.original.record.version);
+    assert_eq!(
+        canonical(&f.candidate.record.executables),
+        canonical(&f.original.record.executables)
+    );
+    assert_ne!(f.candidate.record.install_id, f.original.record.install_id);
+    let authority = f.pointer.parent().context("fixture authority")?;
+    let settled_bytes = std::fs::read(authority.join(ACTIVE_FILE))?;
+    assert!(Owner::load(&f.pointer, &f.operation)?.is_none());
+    assert_eq!(
+        std::fs::read(
+            authority
+                .join("setup-history")
+                .join(format!("{}.json", removing.operation_id))
+        )?,
+        settled_bytes
+    );
+    let mut successor = admit(&f, true)?;
+    successor.ensure_roots()?;
+    drop(successor);
+    let resumed = Owner::load(&f.pointer, &f.operation)?.context("successor custody")?;
+    assert_eq!(
+        resumed.active.operation_sha256,
+        files::digest_bytes(&canonical(&f.operation))
+    );
+    assert_eq!(std::fs::read(source)?, b"original source");
+    Ok(())
+}

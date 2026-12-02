@@ -15,9 +15,7 @@ This script neither signs through a cloud service nor publishes a release.
 import argparse
 import importlib.util
 import json
-import os
 from pathlib import Path
-import re
 import shutil
 import stat
 import subprocess
@@ -25,7 +23,6 @@ import sys
 
 ROOT = Path(__file__).resolve().parent.parent
 TARGET = "x86_64-pc-windows-msvc"
-INNO_VERSION = "6.7.1"
 SCRIPT = ROOT / "installers/windows/airk.iss"
 SERVICE_SCRIPT = ROOT / "installers/windows/airk-service.iss"
 SERVICE_EXECUTABLES = {"airkctl": "bin/airkctl.exe", "airk": "service/airk.exe"}
@@ -37,6 +34,11 @@ package = signer.pair_package()
 spec = importlib.util.spec_from_file_location("standalone_windows_layout", ROOT / "scripts/package-standalone-linux.py")
 layouts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(layouts)
+spec = importlib.util.spec_from_file_location("standalone_inno_setup", ROOT / "scripts/inno_setup.py")
+inno = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(inno)
+INNO_VERSION = inno.VERSION
+compiler_identity = inno.compiler_identity
 
 
 def split(version):
@@ -109,18 +111,6 @@ def stage_service(runtime, native, license_file, layout, *, cuda=None):
     (layout / "payload-inventory.json").write_text(json.dumps(inventory, indent=1) + "\n", encoding="utf-8",
                                                    newline="\n")
     return package.inventory(layout)
-
-
-def compiler_identity(iscc):
-    plain(iscc, 64 << 20)
-    environment = dict(os.environ, AIRK_ISCC=str(iscc))
-    result = subprocess.run(["pwsh", "-NoProfile", "-NonInteractive", "-Command",
-                             "(Get-Item -LiteralPath $env:AIRK_ISCC).VersionInfo.ProductVersion"],
-                            env=environment, check=True, capture_output=True, text=True, timeout=30)
-    version = result.stdout.strip()
-    if not re.fullmatch(re.escape(INNO_VERSION) + r"(?:\.\d+)?", version):
-        raise ValueError("Expected Inno Setup " + INNO_VERSION + "; prepare the reviewed compiler explicitly")
-    return {"version": version, "sha256": signer.digest(iscc)}
 
 
 def compile_installer(context, work, *, first):
@@ -282,14 +272,14 @@ def main():
     parser.add_argument("--runtime-dir", type=Path)
     parser.add_argument("--signed-dir", type=Path)
     parser.add_argument("--output", type=Path, default=ROOT / "artifacts/standalone" / TARGET)
-    parser.add_argument("--iscc", type=Path, default=Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Inno Setup 6/ISCC.exe")
+    parser.add_argument("--iscc", type=Path, help="Explicit toolchain/ISCC.exe from inno_setup.py provision")
     package.add_cuda_arguments(parser)
     args = parser.parse_args()
     cuda = package.cuda_from_args(args, package.runtime_builder())
     options = {"cuda": cuda} if cuda is not None else {}
     if args.stage == "prepare":
-        if args.runtime_dir is None or args.signed_dir is None:
-            parser.error("prepare requires --runtime-dir and --signed-dir")
+        if args.runtime_dir is None or args.signed_dir is None or args.iscc is None:
+            parser.error("prepare requires --runtime-dir, --signed-dir and --iscc")
         prepare(args.runtime_dir, args.signed_dir, args.output, args.iscc, **options)
     elif args.stage == "build":
         build(args.output, **options)

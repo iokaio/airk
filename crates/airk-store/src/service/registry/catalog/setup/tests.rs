@@ -1000,3 +1000,37 @@ fn setup_with_index_set_creates_one_whole_source_set_exactly_once() -> Result<()
     );
     Ok(())
 }
+
+#[test]
+fn clean_break_first_index_waits_for_an_explicit_review_without_enabling_watch() -> Result<()> {
+    let (_temp, mut registry, mut request) = fixture()?;
+    request.setup_watch = false;
+    let source = Path::new(&request.registration.root).join("original.txt");
+    std::fs::write(&source, b"unchanged source")?;
+    no_work(&registry)?;
+    let reserved = registry.reserve_index_setup(&request)?;
+    no_work(&registry)?;
+    let prepared = registry.record_index_preparation(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &native(&reserved, reserved.catalog_revision)?,
+    )?;
+    no_work(&registry)?;
+    let ready = registry.complete_index_setup(
+        request.caller,
+        &request.key,
+        reserved.request_digest,
+        &completion(&prepared, prepared.catalog_revision),
+    )?;
+    assert_eq!(ready.stage, SetupStage::Ready);
+    let scheduled: (bool, bool, i64) = registry.connection.query_row(
+        "SELECT service_background.source_pending, service_watch.enabled, service_watch.requested
+         FROM service_background JOIN service_watch USING(project)",
+        [],
+        |row| Ok((row.get(0)?, row.get(1)?, row.get(2)?)),
+    )?;
+    assert_eq!(scheduled, (true, false, 0));
+    assert_eq!(std::fs::read(source)?, b"unchanged source");
+    Ok(())
+}

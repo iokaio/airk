@@ -405,6 +405,31 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                 with self.assertRaisesRegex(ValueError, "different native runtime"):
                     release.verify_installer(output, target, COMMIT, "1.8.14", native)
 
+    def test_current_windows_installer_assembly_requires_pinned_compiler_receipt(self):
+        target = "x86_64-pc-windows-msvc"
+        version = "1.8.213"
+        with tempfile.TemporaryDirectory() as directory:
+            output, native, receipt = self.standalone_fixture(Path(directory), target, version, split_fixture)
+            with self.assertRaisesRegex(ValueError, "reviewed Inno Setup"):
+                release.verify_installer(output, target, COMMIT, version, native)
+            receipt["compiler"] = {
+                "schema": "airk-inno-compiler/1",
+                "version": "6.7.1",
+                "sha256": "eb6f4410c8db367a5f74127e8025ad2ccacc0afabbe783959d237df3050f97fb",
+                "asset_sha256": "4d11e8050b6185e0d49bd9e8cc661a7a59f44959a621d31d11033124c4e8a7b0",
+                "asset_signature_sha256": "09ea9b9931a562cae199fecd76583cab22d0a50506912d211a5cfb2fe4ebf2c5",
+                "roster_sha256": "990eea72a4d84742928c02e59072c4a98f997cea80df14c64a3ea7644cda2ba6",
+                "authenticode_thumbprint": "E0AB19C8D38CBF9C44709925122A7A02F8C70CB7",
+                "file_version": "0.0.0.0",
+                "product_version": "0.0.0.0",
+            }
+            self.write_installer(output, receipt)
+            self.assertEqual(release.verify_installer(output, target, COMMIT, version, native)[0], receipt)
+            receipt["compiler"]["roster_sha256"] = "a" * 64
+            self.write_installer(output, receipt)
+            with self.assertRaisesRegex(ValueError, "reviewed Inno Setup"):
+                release.verify_installer(output, target, COMMIT, version, native)
+
     def test_installer_signing_evidence_is_platform_specific_and_cannot_be_relabelled(self):
         for target in release.native.TARGETS:
             with self.subTest(target=target), tempfile.TemporaryDirectory() as temporary:

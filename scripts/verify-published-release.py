@@ -41,6 +41,9 @@ _SPEC.loader.exec_module(publication)
 _SPEC = importlib.util.spec_from_file_location("published_optional_contract", Path(__file__).with_name("optional-publication.py"))
 optional = importlib.util.module_from_spec(_SPEC)
 _SPEC.loader.exec_module(optional)
+_SPEC = importlib.util.spec_from_file_location("published_inno_setup", Path(__file__).with_name("inno_setup.py"))
+inno = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(inno)
 INSTALLERS = {"win32-x64": "exe", "linux-x64": "tar.gz", "darwin-x64": "dmg", "darwin-arm64": "dmg"}
 # Split plan §9.5: where each tested image is placed inside the installer's payload/ folder.
 SERVICE_PATHS = {"win32-x64": {"airk.exe": "payload/service/airk.exe", "airkctl.exe": "payload/bin/airkctl.exe"},
@@ -222,9 +225,17 @@ def verify_split(directory, version, platform, commit, authenticode):
                         break
                     observed[member.name[len(prefix):]] = hashlib.file_digest(packaged.extractfile(member), "sha256").hexdigest()
             checks.expect(observed == roster, f"all {len(roster)} installer archive files match the installer manifest")
-        elif authenticode and platform.startswith("win32"):
-            signatures[installer.name] = authenticode_status(installer)
-            checks.expect(signatures[installer.name].get("status") == "Valid", "the installer has a valid Authenticode signature")
+        elif platform.startswith("win32"):
+            if inno.pin_required(version) or "compiler" in manifest:
+                try:
+                    inno.verify_receipt(manifest.get("compiler"), version)
+                    compiler_valid = True
+                except ValueError:
+                    compiler_valid = False
+                checks.expect(compiler_valid, "the Windows installer binds its required Inno Setup compiler evidence")
+            if authenticode:
+                signatures[installer.name] = authenticode_status(installer)
+                checks.expect(signatures[installer.name].get("status") == "Valid", "the installer has a valid Authenticode signature")
     portable_sha256 = None
     if current_publication:
         spec = importlib.util.spec_from_file_location("published_portable", Path(__file__).with_name("package-portable.py"))

@@ -28,7 +28,6 @@ import argparse
 import hashlib
 import importlib.util
 import json
-import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -96,13 +95,6 @@ def prerequisites(iscc, *, consume=False):
         missing.append(f"Inno Setup ISCC ({iscc})")
     if missing:
         raise SystemExit("Missing prerequisites: " + ", ".join(missing))
-
-
-def default_iscc():
-    """Inno Setup 6's compiler: the machine-wide install, else the per-user one."""
-    machine = Path(os.environ.get("ProgramFiles(x86)", "C:/Program Files (x86)")) / "Inno Setup 6/ISCC.exe"
-    user = Path(os.environ.get("LOCALAPPDATA", "")) / "Programs/Inno Setup 6/ISCC.exe"
-    return machine if machine.is_file() or not os.environ.get("LOCALAPPDATA") or not user.is_file() else user
 
 
 def stage(layout, airk, airkctl, version, signing, verified_notices=None, *, cuda=None):
@@ -236,7 +228,7 @@ def main():
                         help="Consume mode: exact sealed build-admin-assets.py inventory for the tested pair")
     parser.add_argument("--unsigned", action="store_true",
                         help="Label the payload and installer unsigned instead of stopping without signing access")
-    parser.add_argument("--iscc", type=Path, default=default_iscc())
+    parser.add_argument("--iscc", type=Path, required=True, help="Explicit path from inno_setup.py provision")
     load_script("package-native").add_cuda_arguments(parser)
     args = parser.parse_args()
     cuda_requested = any(getattr(args, name) is not None for name in (
@@ -254,6 +246,9 @@ def main():
         if args.admin_inventory is not None:
             parser.error("--admin-inventory requires --runtime-dir")
         prerequisites(args.iscc)
+    inno = load_script("inno_setup")
+    compiler = inno.compiler_identity(args.iscc)
+    args.iscc = args.iscc.absolute()
     version = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))["workspace"]["package"]["version"]
     if not load_script("split_receipts").split_version(version):
         raise SystemExit(f"Version {version} predates the split; increment the patch version before a local build")
@@ -263,7 +258,7 @@ def main():
     run.mkdir(parents=True, exist_ok=False)
     steps = Steps(run)
     receipt = {"schema": "airk-local-service-installer/1", "version": version, "target": TARGET,
-               "commit": commit, "dirty": dirty, "signed": False, "result": "failed"}
+               "commit": commit, "dirty": dirty, "signed": False, "result": "failed", "compiler": compiler}
     try:
         admin = load_script("build-admin-assets")
         runtime = load_script("build-service-runtime")
@@ -335,6 +330,8 @@ def main():
                                                                artifact, run)
             receipt["signing"] = {"provenance": "local", "claim": signing, "artifacts": signer.receipts,
                                   "uninstaller_unsigned_sha256": unsigned_uninstaller}
+        if inno.compiler_identity(args.iscc) != compiler:
+            raise RuntimeError("Inno Setup compiler changed during installer packaging")
         if (runtime.source_identity() != source or (runtime.verify_static_inputs(cuda) if cuda is not None else runtime.verify_static_inputs()) != static_inputs
                 or admin.block_from_inventory(admin_inventory) != admin_block):
             raise RuntimeError("Runtime inputs changed during installer packaging")

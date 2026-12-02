@@ -32,6 +32,7 @@ producers = module("ci_candidates", "ci-candidates.py")
 reads = module("github_read", "github-read.py")
 authority = module("release_authority", "release-authority.py")
 standalone = module("standalone_contract", "standalone-installer-contract.py")
+inno = module("release_inno_setup", "inno_setup.py")
 publication = module("publication_contract", "publication-contract.py")
 optional = module("optional_publication", "optional-publication.py")
 # The C7 owner of the split threshold, receipt validators and release catalog names.
@@ -489,10 +490,9 @@ def verify_installer(directory, target, commit, version, runtime, *, published=F
         if (signing.get("platform") != "Windows" or signing.get("binary_sha256") != digest(archive)
                 or not re.fullmatch(r"[0-9a-f]{64}", uninstaller.get("unsigned_sha256", ""))
                 or not re.fullmatch(r"[0-9a-f]{64}", uninstaller.get("binary_sha256", ""))
-                or receipt.get("installer_source_sha256") != digest(windows_installer_source(version))
-                or not re.fullmatch(r"6\.7\.1(?:\.\d+)?", receipt.get("compiler", {}).get("version", ""))
-                or not re.fullmatch(r"[0-9a-f]{64}", receipt.get("compiler", {}).get("sha256", ""))):
+                or receipt.get("installer_source_sha256") != digest(windows_installer_source(version))):
             raise ValueError("Standalone Windows installer/uninstaller provenance differs")
+        inno.verify_receipt(receipt.get("compiler"), version)
     elif "apple" in target:
         signing = receipt.get("signing", {})
         notarization = signing.get("notarization", {})

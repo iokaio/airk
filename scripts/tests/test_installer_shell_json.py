@@ -98,16 +98,34 @@ class ShellOriginalRecovery(unittest.TestCase):
 
     def test_native_removal_resume_reconciles_before_original_completion(self):
         for wrapper in ['installers/linux/install.sh.in', 'installers/macos/Install AIRK.command.in']:
-            for completed in [False, True]:
-                with self.subTest(wrapper=wrapper, completed=completed), tempfile.TemporaryDirectory(dir=ROOT / 'artifacts') as directory:
-                    root=Path(directory)
+            for boundary in ['before_image_removal', 'already_closed', 'image_removed_receipt_open']:
+                with self.subTest(wrapper=wrapper, boundary=boundary), tempfile.TemporaryDirectory() as directory:
+                    root = Path(directory)
+                    completed = boundary == 'already_closed'
+                    image_removed = boundary == 'image_removed_receipt_open'
                     original=b'opaque original removal request\n'
                     (root / 'operation-request.json').write_bytes(original)
                     fields={'kind':'uninstall', 'requested-by':'airkctl', 'inventory-sha256':'5'*64,
                             'wrapper-lease-held':'true', 'completion-required':'false' if completed else 'true'}
                     fields.update({role:'/original/'+role for role in ['program','data','state','cache','logs']})
                     for name,value in fields.items(): (root / name).write_text(value, encoding='utf-8', newline='')
-                    (root / 'native.sh').write_text('#!/bin/sh\n[ "$4" = "$CASE_ROOT/operation-request.json" ] || exit 81\nif [ "${5:-}" = --recovery-field ]; then cat "$CASE_ROOT/$6"; else printf complete > "$CASE_ROOT/completed"; fi\n', encoding='utf-8', newline='')
+                    receipt = root / 'setup-receipt.json'
+                    closed_receipt = b'{"closed":true}\n'
+                    raw_receipt = closed_receipt if completed else b'{"closed":false}\n'
+                    receipt.write_bytes(raw_receipt)
+                    if image_removed:
+                        (root / 'image-removed').touch()
+                    (root / 'native.sh').write_text(
+                        '#!/bin/sh\n[ "$4" = "$CASE_ROOT/operation-request.json" ] || exit 81\n'
+                        'if [ "${5:-}" = --recovery-field ]; then\n'
+                        '    [ "$6" != completion-required ] || [ ! -f "$CASE_ROOT/image-removed" ] || exit 82\n'
+                        '    cat "$CASE_ROOT/$6"\n'
+                        'else\n'
+                        '    printf complete > "$CASE_ROOT/completed"\n'
+                        '    printf \'{"closed":true}\\n\' > "$CASE_ROOT/setup-receipt.json"\n'
+                        'fi\n',
+                        encoding='utf-8', newline='',
+                    )
                     (root / 'native.sh').chmod(0o700)
                     text=(ROOT / wrapper).read_text(encoding='utf-8')
                     start=text.index('recovery_field() {')
@@ -115,9 +133,18 @@ class ShellOriginalRecovery(unittest.TestCase):
                     script='set -eu\nfail() { echo "$*" >&2; exit 1; }\nwork="$CASE_ROOT"\nresume="$CASE_ROOT/operation-request.json"\nimage="$CASE_ROOT/native.sh"\ninventory_sha256='+'5'*64+'\n'+text[start:end]+'\nexit 91\n'
                     (root / 'case.sh').write_text(script,encoding='utf-8',newline='')
                     result=subprocess.run([SHELL,(root / 'case.sh').as_posix()],cwd=root,env={**os.environ,'CASE_ROOT':root.as_posix()},capture_output=True,timeout=30)
-                    self.assertEqual(result.returncode,0,result.stderr.decode('utf-8','replace'))
-                    self.assertEqual((root / 'completed').exists(),not completed)
-                    self.assertEqual((root / 'operation-request.json').read_bytes(),original)
+                    success = b'Original native removal completed; retained diagnostics are preserved.'
+                    if image_removed:
+                        self.assertEqual(result.returncode, 1)
+                        self.assertIn(b'original removal state could not be reconciled.', result.stderr)
+                        self.assertNotIn(success, result.stdout)
+                        self.assertEqual(receipt.read_bytes(), raw_receipt)
+                    else:
+                        self.assertEqual(result.returncode, 0, result.stderr.decode('utf-8', 'replace'))
+                        self.assertIn(success, result.stdout)
+                        self.assertEqual(receipt.read_bytes(), closed_receipt)
+                    self.assertEqual((root / 'completed').exists(), not (completed or image_removed))
+                    self.assertEqual((root / 'operation-request.json').read_bytes(), original)
 
     def test_scalar_projection_preserves_original_and_completed_resume_skips_prepare(self):
         for wrapper, requested_by in [('installers/linux/install.sh.in', 'install-sh'), ('installers/macos/Install AIRK.command.in', 'dmg')]:
