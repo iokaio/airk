@@ -131,3 +131,5 @@ Spike process-site regression fixed (Copilot `ctx_2bd4e56439c0`): one reviewed `
 ## 2 December 2026 — decision 18: CLI parity and terminal chat
 
 The user asked whether the plan required that everything possible in the Workbench be possible through the CLI. It did not: the plan required read parity (one canonical read for CLI/session, Admin, Workbench and MCP) and the `airkctl workbench open` and `workbench agent` commands only. The user directed that every Workbench action be available through `airkctl` and that `airkctl` gain an interactive chat mode comparable to Claude Code or Codex CLI. Recorded as decision 18, a Phase 2 plan item and a Phase 4 surface-closure check. A new Codex seat `wb-cli` designs it, contract first.
+
+User direction on decision 18: the terminal chat command is `airk workbench chat`. The `wb-cli` design (Codex `ctx_76ffed9211b8`) recommends how `airk` and `airkctl` share it without pulling inference dependencies into the client path. Grok is re-reviewing the revised admission handoff proposal.
