@@ -84,11 +84,14 @@ STARTS = {
     ("crates/airk-endpoint/src/explorer_assistance.rs", "command"):
         "external: VS Code's own JavaScript runtime for the Explorer Assistance server "
         "named by an extension-written, hash-checked descriptor; not an airk process",
+    ("crates/airkctl/src/cli/feedback/gh.rs", "invocation"):
+        "external: a foreground feedback client checks gh sign-in and submits exact "
+        "reviewed issue bytes to the pinned tracker through the bounded runner",
     ("crates/airk-process/src/bounded_command.rs", "execute_native_observation"):
         "primitive: bounded native command with a caller-built invocation",
     ("crates/airk-process/src/bounded_command.rs", "execute_native_program"):
         "primitive: bounded native command with a caller-built invocation",
-    ("crates/airk-process/src/bounded_command.rs", "execute_with_timeout"):
+    ("crates/airk-process/src/bounded_command.rs", "execute_with_stdout"):
         "primitive: the bounded native command runner (no shell, output and time limits)",
     ("crates/airk-process/src/bounded_command.rs", "spawn"):
         "primitive: std spawn without error dialogs; callers build the command",

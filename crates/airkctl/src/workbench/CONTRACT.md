@@ -392,6 +392,23 @@ These refusals are non-retryable. The [admission vectors](../../../../fixtures/s
 pin the common payload and both transport projections. The browser native
 leg remains with the 1E owner.
 
+## Standalone feedback
+
+The foreground `airkctl feedback` command owns its interactive review state.
+It freezes one title and Markdown body, the public-visibility notice and the
+release tracker. Before delivery, it requires live, separate confirmation
+against that review and approval of any displayed redactions. Terminal input
+supplies the confirmation. Redirection and session invocation refuse.
+
+The client alone resolves and starts GitHub CLI after confirmation. The
+runner uses the user's normal profile, removes credential and target overrides,
+uses an explicit tracker argument and supplies the verified body over stdin.
+No argument or environment setting selects the tracker. A missing or invalid
+release pin refuses before any child start or posting handoff. The client
+classifies results and emits only detached receipt metadata and validated issue
+links. Status recovery does not retry a write. Browser and panel adapters
+require their own approved interactive-owner bindings to the shared form.
+
 ## Qualification
 
 The implementation uses the [semantic cases](../../../../fixtures/split/i2/workbench_lifecycle/README.md)

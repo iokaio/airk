@@ -24,6 +24,8 @@ pub struct Invocation {
     pub args: Vec<String>,
     pub env: BTreeMap<String, String>,
     pub input: Option<Vec<u8>>,
+    pub directory: Option<PathBuf>,
+    pub remove_env: Vec<&'static str>,
 }
 impl Invocation {
     pub fn new(program: impl Into<PathBuf>, args: &[&str]) -> Self {
@@ -32,12 +34,20 @@ impl Invocation {
             args: args.iter().map(|arg| (*arg).into()).collect(),
             env: BTreeMap::new(),
             input: None,
+            directory: None,
+            remove_env: Vec::new(),
         }
     }
 }
 pub struct Output {
     pub success: bool,
     pub text: String,
+}
+
+/// Command result with stdout available separately from the combined text.
+pub struct CapturedOutput {
+    pub output: Output,
+    pub stdout: String,
 }
 
 #[cfg(windows)]
@@ -77,6 +87,11 @@ pub fn execute_native_observation(program: &Path, args: &[&str]) -> Result<(bool
     Ok((output.success, output.text))
 }
 pub fn execute_with_timeout(invocation: &Invocation, timeout: Duration) -> Result<Output> {
+    Ok(execute_with_stdout(invocation, timeout)?.output)
+}
+
+/// Run a bounded command whose caller needs to distinguish stdout from stderr.
+pub fn execute_with_stdout(invocation: &Invocation, timeout: Duration) -> Result<CapturedOutput> {
     ensure!(
         invocation
             .input
@@ -85,6 +100,12 @@ pub fn execute_with_timeout(invocation: &Invocation, timeout: Duration) -> Resul
         "manager input exceeds byte allowance"
     );
     let mut command = Command::new(&invocation.program);
+    if let Some(directory) = &invocation.directory {
+        command.current_dir(directory);
+    }
+    for key in &invocation.remove_env {
+        command.env_remove(key);
+    }
     command
         .args(&invocation.args)
         .envs(&invocation.env)
@@ -117,10 +138,13 @@ pub fn execute_with_timeout(invocation: &Invocation, timeout: Duration) -> Resul
         None
     };
     let (sender, receiver) = mpsc::channel();
-    for mut stream in [
+    for (index, mut stream) in [
         Box::new(child.stdout.take().context("missing manager stdout")?) as Box<dyn Read + Send>,
         Box::new(child.stderr.take().context("missing manager stderr")?),
-    ] {
+    ]
+    .into_iter()
+    .enumerate()
+    {
         let sender = sender.clone();
         thread::Builder::new()
             .name("airk-manager-output".into())
@@ -137,7 +161,7 @@ pub fn execute_with_timeout(invocation: &Invocation, timeout: Duration) -> Resul
                         Err(error) => break Err(error),
                     }
                 };
-                let _ = sender.send(result);
+                let _ = sender.send((index, result));
             })?;
     }
     drop(sender);
@@ -158,13 +182,22 @@ pub fn execute_with_timeout(invocation: &Invocation, timeout: Duration) -> Resul
             .context("service manager input did not complete before its deadline")??;
     }
     let mut text = String::new();
+    let mut stdout = String::new();
     for _ in 0..2 {
-        let bytes = receiver
+        let (index, bytes) = receiver
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
-            .context("service manager output did not close before its deadline")??;
-        text.push_str(&String::from_utf8_lossy(&bytes));
+            .context("service manager output did not close before its deadline")?;
+        let bytes = bytes?;
+        let decoded = String::from_utf8_lossy(&bytes);
+        if index == 0 {
+            stdout.push_str(&decoded);
+        }
+        text.push_str(&decoded);
     }
-    Ok(Output { success, text })
+    Ok(CapturedOutput {
+        output: Output { success, text },
+        stdout,
+    })
 }
 
 /// Contain this exact newly spawned child before Init, or terminate and reap it.

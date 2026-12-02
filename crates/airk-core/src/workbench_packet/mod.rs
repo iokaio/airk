@@ -3,6 +3,7 @@
 
 mod prepare;
 mod secrets;
+pub use secrets::detect_secret_text;
 
 pub use prepare::freeze_turn;
 

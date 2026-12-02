@@ -109,6 +109,9 @@ The first match in this fixed rule order is recorded locally.
    followed by at least 16 ASCII identifier characters.
 
 The last three rules scan final text, relative path and collection name.
+The native feedback form uses the same text rules on bounded issue fields,
+selected diagnostics and final issue text. The text-only entry takes no indexed
+origin. Evidence keeps the filename rule, all three input fields and rule precedence.
 This bounded heuristic may remove public examples, sample filenames and
 identifiers. It can miss unrecognized, encoded or fragmented secrets.
 The local preview names the rule and allows the person to inspect and

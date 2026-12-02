@@ -118,6 +118,8 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Review and submit a public bug report, feature request or feedback.
+    Feedback,
     /// Workbench evidence, indexing, records and terminal chat.
     Workbench {
         /// Emit complete JSON results and typed JSON errors.
@@ -3475,6 +3477,7 @@ fn service(cx: &mut Context, mut selection: Selection, action: ServiceCommand) -
 
 fn dispatch(cx: &mut Context, command: Command, selection: Selection) -> u8 {
     match command {
+        Command::Feedback => feedback::run(cx),
         Command::Workbench { action, .. } => workbench::run(cx, selection, action),
         Command::Version => version(cx),
         Command::Service { action } => service(cx, selection, action),
@@ -3738,6 +3741,9 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
         data_dir: cli.data_dir,
         collection: cli.collection,
     };
+    if !native_owner && matches!(&cli.command, Command::Feedback) {
+        return feedback::interactive_required(&mut cx);
+    }
     if !native_owner
         && matches!(&cli.command, Command::Workbench { action, .. } if action.needs_native_owner())
     {
@@ -3755,6 +3761,7 @@ fn run_command_line(arguments: Vec<OsString>, io: &mut Io, native_owner: bool) -
 }
 
 mod arbiter;
+pub(crate) mod feedback;
 mod library;
 mod online_admission;
 pub mod session;

@@ -55,6 +55,15 @@ pub(super) fn detect(origin: &QualifiedOrigin, text: &str) -> Option<SecretRule>
         path,
         origin.publication.collection.to_ascii_lowercase(),
     ];
+    detect_fields(&fields)
+}
+
+/// Apply the 1B text rules to already bounded text without an indexed origin.
+pub fn detect_secret_text(text: &str) -> Option<SecretRule> {
+    detect_fields(&[text.to_ascii_lowercase()])
+}
+
+fn detect_fields(fields: &[String]) -> Option<SecretRule> {
     if fields
         .iter()
         .any(|field| field.contains("private key-----"))

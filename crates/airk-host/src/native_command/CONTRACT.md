@@ -24,7 +24,7 @@ CLI module cycle. Callers now depend on this leaf instead.
 | Item | Visibility | Contract |
 |---|---|---|
 | `MAX_CONFIG` | `pub` | 128 KiB. Bounds command input here, and service configuration files in `service_manager`. One value, so any accepted definition can be passed as input. |
-| `Invocation { program, args, env, input }` | `pub` | A command description. `Invocation::new(program, args)` sets an empty environment overlay and no input. `env` adds to the inherited environment; it never clears it. |
+| `Invocation` | `pub` | A command description. `Invocation::new(program, args)` inherits the current directory and environment and supplies no stdin input. Callers can set the working directory and remove named variables before applying the `env` overlay. |
 | `Output { success, text }` | `pub` | Exit success and the lossy UTF-8 text of stdout and stderr, concatenated in the order the two streams closed. |
 | `execute(&Invocation) -> Result<Output>` | `pub` | `execute_with_timeout` with a 30-second deadline. |
 | `execute_with_timeout(&Invocation, Duration) -> Result<Output>` | `pub`, tests or `test-support` | Fails, rather than truncating, when input exceeds `MAX_CONFIG`, an output stream exceeds 64 KiB, or the child, its input or its output outlives the deadline. Standard input is null unless `input` is set. Windows children get `CREATE_NO_WINDOW`. |
@@ -98,6 +98,11 @@ The items above now live in `airk_process::bounded_command` (with
 `scripts/dev/split_u90b_forwarders.py` so `airkctl` runs the same bounded
 commands. This module re-exports them with the visibility and cfg gates
 listed here; their behavior and bounds are unchanged.
+
+Callers that need to verify stdout separately, such as the feedback client,
+use `airk_process::bounded_command::execute_with_stdout`. It returns the same
+bounded result plus stdout, excluding stderr. The host re-exports the combined
+`Output { success, text }` interface.
 
 Each Cargo selection must report nonzero selected tests. Record selected test
 identities and outcomes; compatibility re-exports do not include dependency

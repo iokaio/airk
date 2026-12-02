@@ -48,6 +48,7 @@ Every public `airkctl` command and subcommand, exactly as `airkctl <command> --h
 - [`airkctl explorer suggest-view`](#airkctl-explorer-suggest-view)
 - [`airkctl explorer validate-draft`](#airkctl-explorer-validate-draft)
 - [`airkctl facts`](#airkctl-facts)
+- [`airkctl feedback`](#airkctl-feedback)
 - [`airkctl files`](#airkctl-files)
 - [`airkctl find`](#airkctl-find)
 - [`airkctl folders`](#airkctl-folders)
@@ -194,6 +195,7 @@ AIRK command-line client: reaches the AIRK service through its local control end
 Usage: airkctl [OPTIONS] <COMMAND>
 
 Commands:
+  feedback       Review and submit a public bug report, feature request or feedback
   workbench      Workbench evidence, indexing, records and terminal chat
   arbiter        Explicit optional model configuration, provisioning and recovery
   version        Print the version document: airkctl, its contracts and the installation
@@ -2215,6 +2217,41 @@ Options:
 
       --max-bytes <MAX_BYTES>
           [default: 8192]
+
+  -h, --help
+          Print help
+```
+
+## airkctl feedback
+
+```text
+Review and submit a public bug report, feature request or feedback
+
+Usage: airkctl feedback [OPTIONS]
+
+Options:
+      --output <OUTPUT>
+          Result and error format: json writes one JSON document or error line
+
+          [default: text]
+          [possible values: json, text]
+
+      --service-runtime-dir <SERVICE_RUNTIME_DIR>
+          The AIRK service's control directory
+
+      --service-project <SERVICE_PROJECT>
+          A registered project binding
+
+      --root <ROOT>
+          The project folder (default: the current folder)
+
+          [default: .]
+
+      --data-dir <DATA_DIR>
+          The project's data folder (default: the installation's data location)
+
+      --collection <COLLECTION>
+          [default: default]
 
   -h, --help
           Print help
