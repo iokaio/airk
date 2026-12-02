@@ -215,3 +215,5 @@ Hooks Step A accepted (wb-hooks ctx_67d90b3f1bc9): all 21 registrations silent r
 Known pre-existing test failures on d906a77e9, reproduced without the hook patch: the boxed-future source invariant (owner: native reads) and the Cargo test fixture that inherits ancestor .cargo/config.toml and Cargo.toml from a worktree (owner: build); deferred, not caused by Workbench.
 
 agent_hooks native-runtime fixture cases (five) fail during fixture setup on base in this worktree because the native runtime self-test cannot run without its runtime inputs; the wb-hooks worker ran the real foreground I1 test separately (1 of 1 passed); owner: build
+
+Browser follow-ups (wb-browser ctx_3c642ce820ba): projectDocuments member-count and duplicate-index checks; R22 picker test moved to the shared browser harness; Admin suite 326 passed, 0 failed, 2 skipped. Coordinator self-review of the two follow-ups Antigravity named.

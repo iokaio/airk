@@ -232,9 +232,12 @@ export function projectDocuments(body: Fields, indexes: readonly SearchIndex[]):
   const citations: SearchCitation[] = [];
   const members = array(body.members), ranking = array(body.ranking);
   const coverage: SearchCoverage[] = [];
+  if (members.length !== indexes.length) throw Error('Document coverage differs from the accepted index scope.');
   for (const [position, value] of members.entries()) {
     const member = fields(value), index = indexes.find(item => item.id === member.index_id);
-    if (!index) throw Error('Document coverage differs from the accepted index scope.');
+    if (!index || coverage.some(row => row.indexId === index.id)) {
+      throw Error('Document coverage differs from the accepted index scope.');
+    }
     const visible = ranking.map(fields).filter(row => row.index_id === index.id);
     const nativeBody = fields(fields(member.result).structuredContent ?? member.result);
     let invalid = false;

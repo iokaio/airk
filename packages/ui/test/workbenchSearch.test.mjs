@@ -44,6 +44,19 @@ test('the developer guide, code leads and workbook cell follow the Workbench rol
   assert.equal(owner.citedText(read, cell), undefined, 'a different indexed revision cannot fill the viewer');
 });
 
+test('document coverage rejects missing, extra and repeated scope members', () => {
+  const missing = packet('document_facts', indexes);
+  missing.members.pop();
+  const extra = packet('document_facts', indexes);
+  extra.members.push(structuredClone(extra.members[0]));
+  const duplicate = packet('document_facts', indexes);
+  duplicate.members[1] = structuredClone(duplicate.members[0]);
+
+  for (const malformed of [missing, extra, duplicate]) {
+    assert.throws(() => owner.projectDocuments(malformed, roots), /Document coverage differs from the accepted index scope/);
+  }
+});
+
 test('code citations keep collisions distinct and reject foreign roots, traversals and crossed pointers', () => {
   const raw = packet('find_code');
   raw.members[1].result.structuredContent.results[0].path = 'src/csv.rs';
