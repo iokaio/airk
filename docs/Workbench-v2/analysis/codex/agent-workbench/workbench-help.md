@@ -9,11 +9,11 @@ Open **Workbench Help** from any feature screen, or open it before choosing a pr
 
 | State | What the user sees |
 | --- | --- |
-| [Quiet entry](images/45-workbench-help-quiet.png) | Help opens from Conversation. The Master Index supplies the applicable curation guide up front. The selected CLI is idle. The person can read the guide or type their own question. |
-| [Propose Options](images/45-workbench-help-options.png) | On request, the selected CLI suggests keeping a decision while excluding brainstorming, or inspecting exactly what will travel. Each suggestion points to a short guide. **Use in draft** puts the choice in the composer. |
-| [Follow-up turn](images/45-workbench-help-followup.png) | The person asks whether switching CLI will bring excluded messages back. The screen carries the curation passage and adds the handoff guide for this question. The answer cites both and explains how to check the next packet. |
+| [Quiet entry](../../../design/images/45-workbench-help-quiet.png) | Help opens from Conversation. The Master Index supplies the applicable curation guide up front. The selected CLI is idle. The person can read the guide or type their own question. |
+| [Propose Options](../../../design/images/45-workbench-help-options.png) | On request, the selected CLI suggests keeping a decision while excluding brainstorming, or inspecting exactly what will travel. Each suggestion points to a short guide. **Use in draft** puts the choice in the composer. |
+| [Follow-up turn](../../../design/images/45-workbench-help-direct.png) | The person asks whether switching CLI will bring excluded messages back. The screen carries the curation passage and adds the handoff guide for this question. The answer cites both and explains how to check the next packet. |
 
-![Workbench Help follow-up showing the added Master Index passage, the selected agent’s answer, and the cited guide](images/45-workbench-help-followup.png)
+![Workbench Help follow-up showing the added Master Index passage, the selected agent’s answer, and the cited guide](../../../design/images/45-workbench-help-direct.png)
 
 The same preparation applies to every screen. Help draws on product documentation. Requirements, Design, Development, and QA draw on their authorized project sources and retained history. The screen retrieves a bounded starting packet locally and updates it for each subsequent user message sent to the CLI. The user can inspect and cull the effective packet. Hooks record the harness’s reported activity for later analysis. [Screen context design](summary.md#how-the-screen-builds-the-next-turn) · [Recorder boundary](hooks.md)
 
@@ -44,4 +44,4 @@ The agent names the next control, explains the expected result, and cites the gu
 - Open Help from Conversation, then ask about switching CLI. Verify that the next-turn receipt shows the carried curation source and newly selected handoff passage, the reason for the addition, and the same exclusions as the preview.
 - Query a missing topic, an obsolete reference, and an unavailable publication. Each has a distinguishable result. A failed update leaves the last usable version visible.
 
-The screens and articles document a proposed feature. The gallery of earlier concepts is preserved for comparison. [Earlier screen gallery](compare.html) · [All 45 screens](summary.md#screen-index)
+The screens and articles document a proposed feature. The gallery of earlier concepts is preserved for comparison. [Earlier screen gallery](../../../design/ui-mocks.md) · [All 45 screens](summary.md#screen-index)

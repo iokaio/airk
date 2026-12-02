@@ -9,11 +9,11 @@ This folder holds a product-design exercise for a new AIRK Workbench: proposals,
 
 ## Where the exercise started
 
-The exercise began from the [Grok analysis](../grok-analyisis/summary.md) and the [Neon analysis](../neon-analyisis/summary.md). (The folder names are spelled `analyisis` in the repository.) The conclusion drawn from them:
+The exercise began from the [Grok analysis](../../../grok-analyisis/summary.md) and the [Neon analysis](../neon/summary.md). (The folder names are spelled `analyisis` in the repository.) The conclusion drawn from them:
 - developers already have many ways to search;
 - hook-based context injection offers little advantage.
 
-The [Bearing actor study](../Bearing/reports/actor-study-2026-12-01.md) is consistent with this: it delivered no Bearing facts in 36 treatment sessions.
+The [Bearing actor study](../../../Bearing/reports/actor-study-2026-12-01.md) is consistent with this: it delivered no Bearing facts in 36 treatment sessions.
 
 The new direction is for AIRK to help people do three things:
 - understand unfamiliar code and documents;
@@ -82,14 +82,14 @@ An ordinary connection has four tools: the three existing ones plus `workbench_h
 
 | Path | Contents |
 | --- | --- |
-| [summary.md](summary.md) and [images/](images/) | The first planning and supervision proposal, with 32 feature mocks |
-| [mockups/](mockups/) | The renderer and data that produce the first proposal's mocks |
+| [summary.md](summary.md) and [images/](../../design/images/) | The first planning and supervision proposal, with 32 feature mocks |
+| [mockups/](../../design/mockups/) | The renderer and data that produce the first proposal's mocks |
 | [agent-workbench/summary.md](agent-workbench/summary.md) | **The current proposal**: screen-local agents, with an index of all 45 screens |
-| [agent-workbench/compare.html](agent-workbench/compare.html) | An offline comparison of the first 44 alternative screens: quiet entry, requested options and selected direct-action examples. Its older "Hook context" label is superseded by screen-owned indexed context |
+| [agent-workbench/compare.html](../../design/ui-mocks.md) | An offline comparison of the first 44 alternative screens: quiet entry, requested options and selected direct-action examples. Its older "Hook context" label is superseded by screen-owned indexed context |
 | [agent-workbench/skills.md](agent-workbench/skills.md), [mcp.md](agent-workbench/mcp.md), [hooks.md](agent-workbench/hooks.md) | Proposed agent instructions, tool contracts and recording boundaries |
 | [agent-workbench/workbench-help.md](agent-workbench/workbench-help.md) and [master-index/](agent-workbench/master-index/) | The Help design and its three example guides |
-| [agent-workbench/images/](agent-workbench/images/) | The screen mocks. The newest screen, Workbench Help, is shown in three states ([quiet](agent-workbench/images/45-workbench-help-quiet.png), [options](agent-workbench/images/45-workbench-help-options.png), [follow-up](agent-workbench/images/45-workbench-help-followup.png)). The follow-up carries the curation guide forward, and adds the handoff guide when the user asks whether switching CLIs restores excluded messages |
-| [agent-workbench/mockups/](agent-workbench/mockups/) | The SVG sources, screen data and build script for the current mocks |
+| [agent-workbench/images/](../../design/images/) | The screen mocks. The newest screen, Workbench Help, is shown in three states ([quiet](../../design/images/45-workbench-help-quiet.png), [options](../../design/images/45-workbench-help-options.png), [follow-up](../../design/images/45-workbench-help-direct.png)). The follow-up carries the curation guide forward, and adds the handoff guide when the user asks whether switching CLIs restores excluded messages |
+| [agent-workbench/mockups/](../../design/mockups/) | The SVG sources, screen data and build script for the current mocks |
 
 ## Worked cases
 

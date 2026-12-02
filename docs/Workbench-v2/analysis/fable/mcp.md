@@ -1,10 +1,10 @@
 # MCP: tools for agent chat and for help
 
-A proposal. It follows the existing MCP crate: one canonical handler for each read in `crates/airk-mcp`, native names with an `airk_` prefix, typed errors as `{"error": {"code", "message"}}`, and "nothing found" as an outcome of a successful reply (decision A11 of the [agent assistance contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md)).
+A proposal. It follows the existing MCP crate: one canonical handler for each read in `crates/airk-mcp`, native names with an `airk_` prefix, typed errors as `{"error": {"code", "message"}}`, and "nothing found" as an outcome of a successful reply (decision A11 of the [agent assistance contract](../../../../crates/airk-core/src/agent_assist/CONTRACT.md)).
 
 ## 1. The tool surface
 
-MCP serves three tools today: `find_code`, `related_code` and `airk_help` ([tool_names.rs](../../../crates/airk-core/src/tool_names.rs)). I propose eight.
+MCP serves three tools today: `find_code`, `related_code` and `airk_help` ([tool_names.rs](../../../../crates/airk-core/src/tool_names.rs)). I propose eight.
 
 | Tool | State | Purpose |
 | --- | --- | --- |
@@ -114,7 +114,7 @@ The Explorer Assistance drafts and the Suggestions Inbox set the precedent. This
 
 ### The tool
 
-`airk_help` keeps its selectors: `topic`, `command`, `tool`, `question`, `max_bytes` and the continuation ([help contract](../../../crates/airk-mcp/src/help/CONTRACT.md)). I propose these additions.
+`airk_help` keeps its selectors: `topic`, `command`, `tool`, `question`, `max_bytes` and the continuation ([help contract](../../../../crates/airk-mcp/src/help/CONTRACT.md)). I propose these additions.
 
 | | |
 | --- | --- |

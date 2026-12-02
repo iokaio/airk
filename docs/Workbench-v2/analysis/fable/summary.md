@@ -6,14 +6,14 @@ For the project owner, 1 December 2026. Evidence is `feat/bearing` at `048358b60
 
 | The owner's conclusion | My view | Evidence |
 | --- | --- | --- |
-| Bearing failed | **Agree, with one correction to the wording.** Bearing failed to deliver. Its effect was never measured | The study delivered 0 Bearing facts in 36 treatment sessions ([report](../../Bearing/reports/actor-study-2026-12-01.md)). The failure link would fire on 0 of 29 counted openings and 0 of 12 pilot tasks ([Fable](../../Bearing/analysis/likelihood-fable.md), [Astra](../../Bearing/analysis/likelihood-astra.md)) |
-| Hook-injected aid did not prove useful | **Agree, and it holds beyond Bearing.** The ordinary additions (map, covering tests, related locations) did not prove useful either | The best earlier help saved 6.2 to 8.9 percent of cost, inside the noise, with correctness unchanged. Sonnet was at or near the ceiling on those tasks: 34 of 34 and 57 of 60 ([analysis, section 2.7](../../Bearing/analysis/bearing-analysis.md#27-earlier-results-for-contrast)) |
+| Bearing failed | **Agree, with one correction to the wording.** Bearing failed to deliver. Its effect was never measured | The study delivered 0 Bearing facts in 36 treatment sessions ([report](../../../Bearing/reports/actor-study-2026-12-01.md)). The failure link would fire on 0 of 29 counted openings and 0 of 12 pilot tasks ([Fable](../../../Bearing/analysis/likelihood-fable.md), [Astra](../../../Bearing/analysis/likelihood-astra.md)) |
+| Hook-injected aid did not prove useful | **Agree, and it holds beyond Bearing.** The ordinary additions (map, covering tests, related locations) did not prove useful either | The best earlier help saved 6.2 to 8.9 percent of cost, inside the noise, with correctness unchanged. Sonnet was at or near the ceiling on those tasks: 34 of 34 and 57 of 60 ([analysis, section 2.7](../../../Bearing/analysis/bearing-analysis.md#27-earlier-results-for-contrast)) |
 | Stop delivering facts into agent context | **Agree.** I would also stop the ordinary hook additions, which the vision does not mention | In the study, 357 hook events were refused for budget and 433 had nothing to add, against 88 additions. Earlier whole-product additions cost 1.8 to 8.8 KB a session |
 | Hooks become a record | **Agree strongly.** This is the part of the vision with direct evidence | The hook route delivered on 35 of 35 live trials. The counts that shaped every Bearing decision came from reading what agents did |
 | Focus on the person, in four roles | **Agree with the direction, disagree with the size of the first step.** | The role guides, Strategies, Planner and Review already exist. Nothing yet shows that a person completes work faster with them |
 | Supply trail and index context into the chat | **Partly disagree.** This pushes context at an agent again, by a different route | Same evidence as row 2. What differs is that the person sees and chooses the context, and it arrives with the question instead of in the middle of a turn |
 | Chat with any agent CLI from Workbench | **Disagree on order and scope.** It conflicts with four project rules and duplicates each vendor's own chat | [Section 8](#8-rule-conflicts-and-open-decisions) |
-| A help chat over a help index | **Agree, with a default that needs no agent.** AIRK has no text generator, so the baseline answer is ranked, cited topics | `airk_help` already answers questions from 116 help documents without an index ([contract](../../../crates/airk-mcp/src/help/CONTRACT.md)) |
+| A help chat over a help index | **Agree, with a default that needs no agent.** AIRK has no text generator, so the baseline answer is ranked, cited topics | `airk_help` already answers questions from 116 help documents without an index ([contract](../../../../crates/airk-mcp/src/help/CONTRACT.md)) |
 
 Three points behind those rows:
 
@@ -82,7 +82,7 @@ The Check step is the product's distinct value. It rests on witnesses only: the 
 
 | State | Code or contract | Note |
 | --- | --- | --- |
-| **Kept** | `crates/airkctl/src/hook.rs` and `hook/` (2,801 lines); `crates/airkctl/src/agents/config/hooks.rs` | The adapter and the hook entries (decisions A4 and A7 of the [agent assistance contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md)) |
+| **Kept** | `crates/airkctl/src/hook.rs` and `hook/` (2,801 lines); `crates/airkctl/src/agents/config/hooks.rs` | The adapter and the hook entries (decisions A4 and A7 of the [agent assistance contract](../../../../crates/airk-core/src/agent_assist/CONTRACT.md)) |
 | Kept | `crates/airk-core/src/agent_assist/receipt.rs` and its readers; `hook.rs`; `locate.rs` | Receipts (A21), the neutral event, folder-to-index resolution (A6) |
 | Kept | `find_code`, `related_code`, `covering_tests`, the session map (A1 to A3, A8 to A11, A15) | They stay as tools the agent or the person calls |
 | Kept | `crates/airk-core/src/workbench.rs`, `crates/airk-kernel/src/workbench.rs`, `crates/airk-mcp/src/workbench.rs` | The plan and recipe runner drives the Gather step |
@@ -95,7 +95,7 @@ The Check step is the product's distinct value. It rests on witnesses only: the 
 | Changed | `packages/ui/src/navigation.ts`, `MAIN_DESTINATIONS` | Twelve destinations become the v2 set |
 | Changed | I2 (`crates/airkctl/src/contract/CONTRACT.md`) and I3 (`crates/airk-https/src/admin_plane/CONTRACT.md`) | New trail reads, chat methods and an event stream. The Admin event stream is `not_yet_served` today |
 | Changed | `crates/airkctl/skills/airk-tools/SKILL.md` | It describes seven tools that MCP no longer serves. Replaced by the skill set |
-| **Removed** | The 40 prompt-gated cases under `service_runtime/agent_hooks/` (more than 62,000 nonblank lines by the [revised plan's](../../Bearing/revised-impl-plan.md) count; the folder holds 76,404 in 145 Rust files, and 53 scenario files) and their decisions A17 to A20, A23 to A63, A65, A67, A72 | Never delivered a fact in a study |
+| **Removed** | The 40 prompt-gated cases under `service_runtime/agent_hooks/` (more than 62,000 nonblank lines by the [revised plan's](../../../Bearing/revised-impl-plan.md) count; the folder holds 76,404 in 145 Rust files, and 53 scenario files) and their decisions A17 to A20, A23 to A63, A65, A67, A72 | Never delivered a fact in a study |
 | Removed | `agent_assist/prompt.rs`, `prompt/intent.rs`, `prompt/cue.rs`, `airkctl/src/hook/prompt_context.rs`, the 50 ms probe (A64-W) | The prompt gate |
 | Removed | Hook delivery of the map, covering tests and related locations, with its budgets, supplied-fact list and `crates/airk-mcp/src/hook_rank_permit.rs` | Needs decision 5 |
 | Removed | `packages/vscode/src/explorerAssistance/` (a separate stdio MCP server for help and drafts) | Its two jobs move to `airk_help` and `workbench_propose` |

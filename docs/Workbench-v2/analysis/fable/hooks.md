@@ -1,6 +1,6 @@
 # Hooks: from aid to trail
 
-A proposal. The hook adapters keep running, but they record what an agent did and add nothing to its context. The record is the **trail**. Today's behaviour is defined in the [agent assistance contract](../../../crates/airk-core/src/agent_assist/CONTRACT.md), cited below by decision number.
+A proposal. The hook adapters keep running, but they record what an agent did and add nothing to its context. The record is the **trail**. Today's behaviour is defined in the [agent assistance contract](../../../../crates/airk-core/src/agent_assist/CONTRACT.md), cited below by decision number.
 
 ## 1. Events captured for each agent CLI
 
@@ -25,7 +25,7 @@ What each client's tool events can say:
 | Read | Path, line range and a fingerprint of each returned line | Through the shell, so recorded as a command | `view` |
 | Search | Tool and path scope | Through the shell, so recorded as a command | `rg`, `grep`, `glob` |
 | Command | Shell command; typed receipts for `cargo test`, `dotnet test` and pytest | Shell command | Shell command |
-| Background command | **No hook on completion** (Claude Code 2.1.330, recorded in the [ledger](../../Bearing/ledger.md)) | Not probed | Not probed |
+| Background command | **No hook on completion** (Claude Code 2.1.330, recorded in the [ledger](../../../Bearing/ledger.md)) | Not probed | Not probed |
 
 **Every trail view and every `trail_query` reply names these gaps for its client.** A person must be able to tell "the agent read nothing" from "this client reports reads as commands".
 
@@ -93,7 +93,7 @@ The person's turn is sent with a **context packet**, schema `airk.workbench.cont
 **How suggested locations are chosen.** For each file the trail shows edited, and each name in the person's message, `related_code` returns locations with `basis: fact`. Two trail filters then apply:
 
 - **Drop what the session has already been shown,** when the stored fingerprint still matches the live file. This is Bearing's novelty rule, applied to a list the person can see.
-- **Prefer related locations of edited files that the session never opened.** The Bearing pilot found its hazards there: the public test passed while a second affected place was untouched ([Fable's estimate, section 2](../../Bearing/analysis/likelihood-fable.md)).
+- **Prefer related locations of edited files that the session never opened.** The Bearing pilot found its hazards there: the public test passed while a second affected place was untouched ([Fable's estimate, section 2](../../../Bearing/analysis/likelihood-fable.md)).
 
 The same list appears in the Check step as "related, not opened". It is a lead from index structure and is labelled so. It does not claim that the change affects those places.
 

@@ -9,16 +9,16 @@ Ten static mocks, each one self-contained HTML file with inline styles, no scrip
 
 | Screen | Mock | Web UI | VS Code | What it shows |
 | --- | --- | :---: | :---: | --- |
-| Home and role picker | [home.html](mocks/home.html) | Yes | Yes | The four roles, work in progress, index and agent state |
-| Architect journey | [journey-architect.html](mocks/journey-architect.html) | Yes | Yes | Step 2, Gather: component map, dated decisions, dependents with fact or candidate basis, gaps |
-| Developer journey | [journey-developer.html](mocks/journey-developer.html) | Yes | Yes | Step 5, Check: the agent's report beside the trail, and related places the session never opened |
-| QA journey | [journey-qa.html](mocks/journey-qa.html) | Yes | Yes | Step 3, Brief: requirements with their tests, the exact text the agent receives, what did not fit |
-| Writer journey | [journey-writer.html](mocks/journey-writer.html) | Yes | Yes | Step 5, Check: each sentence beside its cited source and that citation's state |
-| Agent chat | [chat.html](mocks/chat.html) | With a helper | Yes | The transcript, a relayed permission request, a pending proposal, and the Trail and Context panels |
-| Trail | [trail.html](mocks/trail.html) | Yes | Yes | Sessions, one session's events, and what the client cannot report |
-| Help chat | [help.html](mocks/help.html) | Yes | Yes | A question answered with cited help topics and links to the screens they describe |
-| Settings | [settings.html](mocks/settings.html) | Yes | Yes | Agents, skills and indexes |
-| Chat in the VS Code sidebar | [vscode-sidebar.html](mocks/vscode-sidebar.html) | | Yes | The narrow layout, and a table of what differs between the hosts |
+| Home and role picker | [home.html](../../design/ui-mocks.md) | Yes | Yes | The four roles, work in progress, index and agent state |
+| Architect journey | [journey-architect.html](../../design/ui-mocks.md) | Yes | Yes | Step 2, Gather: component map, dated decisions, dependents with fact or candidate basis, gaps |
+| Developer journey | [journey-developer.html](../../design/ui-mocks.md) | Yes | Yes | Step 5, Check: the agent's report beside the trail, and related places the session never opened |
+| QA journey | [journey-qa.html](../../design/ui-mocks.md) | Yes | Yes | Step 3, Brief: requirements with their tests, the exact text the agent receives, what did not fit |
+| Writer journey | [journey-writer.html](../../design/ui-mocks.md) | Yes | Yes | Step 5, Check: each sentence beside its cited source and that citation's state |
+| Agent chat | [chat.html](../../design/ui-mocks.md) | With a helper | Yes | The transcript, a relayed permission request, a pending proposal, and the Trail and Context panels |
+| Trail | [trail.html](../../design/ui-mocks.md) | Yes | Yes | Sessions, one session's events, and what the client cannot report |
+| Help chat | [help.html](../../design/ui-mocks.md) | Yes | Yes | A question answered with cited help topics and links to the screens they describe |
+| Settings | [settings.html](../../design/ui-mocks.md) | Yes | Yes | Agents, skills and indexes |
+| Chat in the VS Code sidebar | [vscode-sidebar.html](../../design/ui-mocks.md) | | Yes | The narrow layout, and a table of what differs between the hosts |
 
 Screens with no mock:
 
@@ -48,7 +48,7 @@ Explorer already mounts the Admin application inside VS Code through a native se
 | The application | One Preact application in `packages/ui`: every screen, the navigation and the presentation logic |
 | The browser host | `packages/admin` shrinks to the entry page, the sign-in session and the transport over the browser management contract (I3) |
 | The editor host | `packages/vscode` supplies one webview view, as a wide editor panel or a narrow sidebar, and the transport over the window's `airkctl session` (I2) |
-| The seam | One host interface, grown from today's [`ApiPort`](../../../packages/ui/src/apiPort.ts): calls, an event stream, and a list of capabilities |
+| The seam | One host interface, grown from today's [`ApiPort`](../../../../packages/ui/src/apiPort.ts): calls, an event stream, and a list of capabilities |
 | Capabilities | `openSource`, `editorBuffers`, `agentHost`, `saveFile`. A screen asks for a capability and never checks which host it is in |
 | Native side | Every read goes to the same canonical handler through either transport. Neither host implements a read |
 | Proof | One bundle digest in both builds, and the transport parity test in [mcp.md, section 7](mcp.md#7-parity) |

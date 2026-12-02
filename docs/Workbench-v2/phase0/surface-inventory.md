@@ -1,6 +1,6 @@
 # Workbench v2 Phase 0 · Surface Inventory and Parity Matrix
 
-**Base revision:** `feat/workbench2` at `3fd8f112d3b1cd09450bfbdd79aacdb3bf07c4bf` (inspected from live source on 1 December 2026).  
+**Base revision:** `feat/workbench2` at `3fd8f112d3b1cd09450bfbdd79aacdb3bf07c4bf` (inspected from live source on 1 December 2026).
 **Governing references:** [Design recommendations §9.2](../design-recommendations.md#92-the-merge-table) · [Design recommendations v2](../design-recommendations-v2.md) · [Decisions 1–17](../decisions.md) · [Implementation plan](../implementation-plan.md) · [Component contract map](../../architecture/airk-architecture.md#component-contract-map) · [Read-interface parity](../../read-interface-parity.md).
 
 This inventory enumerates every live Explorer and old Workbench route, command, setting, export, help topic, MCP/unified tool, hook registration, hook output, Bearing case, prompt-layer unit, and process owner across `packages/vscode`, `packages/admin`, `packages/ui`, `crates/airkctl`, `crates/airk-mcp` (including Help), `crates/airk-service`, and their owning contract crates (`crates/airk-core`, `crates/airk-endpoint`, `crates/airk-https`, `crates/airk-cli`).

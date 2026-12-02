@@ -27,6 +27,6 @@ For the project owner, 1 December 2026. A design proposal against `feat/bearing`
 | [hooks.md](hooks.md) | The trail: events for each agent CLI, the record, storage, privacy, how trail and retrieval form the chat context, and what happens to the Bearing code |
 | [mcp.md](mcp.md) | The eight MCP tools, the help tool and the help index |
 | [skills.md](skills.md) | The skills Workbench ships, and how one source reaches three agent vendors |
-| [mock-screens.md](mock-screens.md) | The screen list and flow, with links to the ten HTML mocks in [mocks/](mocks/) |
+| [mock-screens.md](mock-screens.md) | The screen list and flow, with links to the ten HTML mocks in [mocks/](../../design/ui-mocks.md) |
 
 The decisions that need the owner are in [summary.md, section 8](summary.md#8-rule-conflicts-and-open-decisions). Four of them amend project rules, and no phase that depends on one starts before it is taken.

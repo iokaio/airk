@@ -73,4 +73,4 @@ Fable estimated that even with reach repaired, the chance of a measurable benefi
 
 **To clean up:** the live AIRK service still carries the pilot setup: three small fixture indexes, with receipts and the failure link switched on. These should be removed when convenient. The [ledger](ledger.md) records exactly what was added.
 
-**Where the work goes next:** the Workbench redesign treats hooks as a record of agent actions rather than a channel for injecting facts. Its proposals are in [`docs/Workbench-v2/`](../Workbench-v2/) and [`docs/codex-analysis/`](../codex-analysis/).
+**Where the work goes next:** the Workbench redesign treats hooks as a record of agent actions rather than a channel for injecting facts. Its proposals are in [`docs/Workbench-v2/`](../Workbench-v2/) and [`docs/Workbench-v2/analysis/codex/README.md`](../Workbench-v2/analysis/codex/README.md).

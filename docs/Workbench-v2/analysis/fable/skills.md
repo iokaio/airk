@@ -2,7 +2,7 @@
 
 A proposal. A skill here is one Markdown file that tells an agent how to do one activity with AIRK's tools: which tool to call first, what counts as evidence, and how to report. It holds no code and no project content.
 
-AIRK installs no skill today. The one skill file in the tree, [`airk-tools`](../../../crates/airkctl/skills/airk-tools/SKILL.md), describes seven tools MCP no longer serves and is read only by a study harness. The deferred [guidance plan](../../explorer/guidance-plan.md) proposed shipped skills in October, and two of its ideas return below.
+AIRK installs no skill today. The one skill file in the tree, [`airk-tools`](../../../../crates/airkctl/skills/airk-tools/SKILL.md), describes seven tools MCP no longer serves and is read only by a study harness. The deferred [guidance plan](../../../explorer/guidance-plan.md) proposed shipped skills in October, and two of its ideas return below.
 
 ## 1. The skill set
 
@@ -65,7 +65,7 @@ Step 5 is the point of the design: the agent's report is drawn from receipts, an
 | Ownership | A folder is AIRK's when its name starts with `airk-` and its marker's digest matches its body |
 | Edited by the person | Reported as `modified`. Never overwritten or removed without the reviewed-change flow |
 | Commands | `airkctl agents skills status`, `install`, `repair` and `remove`, each with `--client`. They mirror `airkctl agents hooks` |
-| Writer | The existing [agent configuration writer contract](../../../crates/airkctl/src/agents/config/CONTRACT.md): preimage checks, retained copies, refusal over silent replacement |
+| Writer | The existing [agent configuration writer contract](../../../../crates/airkctl/src/agents/config/CONTRACT.md): preimage checks, retained copies, refusal over silent replacement |
 | Location | User level only, as for hooks (A7). Nothing is written into a repository. A project-level copy is the person's own reviewed action |
 | Upgrade | The installer runs `repair`, which rewrites only unmodified AIRK skills and adds none for a person who installed none |
 | Uninstall | `remove` runs before removal and deletes only unmodified AIRK folders |
