@@ -172,6 +172,13 @@ and wait for the fixture-only index hook to publish that edit before Cargo
 starts. Correlate the rendered note with the failed Bash tool result in the
 persisted transcript and the same actor in `failure-link-trace.jsonl`.
 
+Run `python -I -B bearing_a73_gate_order.py MODE TRANSCRIPT` on a private
+Claude JSONL from this fixture. MODE is `restart`, `parallel`, or
+`next-bash`. The checker verifies the edit, required Bash calls, and
+attachment order, then emits their transcript rows and the transcript hash
+as JSON. The restart receipt and native failure-link trace establish the
+service instance and rendering separately.
+
 ## Prove pilot tasks
 
 The [pilot task set](../../docs/Bearing/analysis/pilot-task-set.md) is built for phase 5 of the [revised plan](../../docs/Bearing/revised-impl-plan.md#4-phases). Task texts, patches and hidden checks are private and stay outside every checkout. The prover shows that each hidden check separates the states it must separate.

@@ -430,7 +430,7 @@ The existing pilot Rust fixture at
 `<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/fixture` now uses the
 maintained A73 source variant. The previously added index
 `idx_974f48664736d034b2dd4b8584134c4c` contains the final edit from the
-control, with the calculator value 23. Its current source SHA-256 is
+control, with the calculator value 23. Its source SHA-256 at that point was
 `4b7dce298b779fd3c04a6cb410445ac3822451634f934f3f4ebc2dc092b1d5c9`.
 The A73 private Claude profile is
 `<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/live-gates-pilot-213/claude-home-a73`.
@@ -462,3 +462,55 @@ The six route helper tests and the fixture Rust formatting check passed.
 The publication helper accepted the fixture calculator and refused an
 edit to a different file. Repository checking still stops at the existing
 missing historical artifact linked from `docs/arbiter/back-to-rust.md`.
+
+### Supplemental A73 delivery conditions
+
+**Passed on live signed 1.8.213.** All 15 Haiku trials delivered the
+A73 fact before the next new API request. The prior 20-trial gate covers
+the immediate-final-answer sequence and its switch-off control.
+
+| Condition | Delivered | Claude Code cost |
+| --- | --- | --- |
+| Fresh service process before each trial | 5 of 5 | USD 0.00707333 |
+| Cargo and a parallel Bash sibling | 5 of 5 | USD 0.00763138 |
+| Another Bash call as the next action | 5 of 5 | USD 0.00720268 |
+| **Total** | **15 of 15** | **USD 0.02190739** |
+
+Each trial used the same private Claude profile and Rust fixture. Haiku
+edited `calculate_total`, the fixture publication hook waited for the
+index job, and `cargo test --lib route_tests::fails -- --exact` rebuilt
+and exited 101. Each trial had a distinct publication job and native
+`rendered` invocation. Claude Code 2.1.330 reported `claude-haiku-5-5`.
+The session cap was USD 0.05 and the batch ceiling was USD 1.
+
+The restart trials used `airkctl service restart` before each session.
+The installed service reported five distinct PIDs and instance IDs, with
+807–926 ms of uptime at admission. In the parallel trials, Cargo and
+`echo route-sibling` shared the generating request ID and both tool
+results preceded the next request. The sibling was already generated
+when Cargo failed and was excluded from the delivery comparison. In the
+follow-up trials, `echo route-followup` was the first action of the next
+response. The persisted transcript linked each A73 attachment to the
+failed Cargo tool call and placed it before that next API request.
+[Transcript order checker](../../../scripts/bearing-study/bearing_a73_gate_order.py)
+
+One startup attempt ended before model execution because the private
+profile had no login. Claude recorded zero API time, zero tokens and
+USD 0.00. The paid roster began after a local authentication check
+confirmed the existing Claude.ai subscription login in that profile.
+
+The live service finished running at catalog revision 160, with the same install
+pointer and hook settings, and both pilot switches enabled. The
+pilot fixture now holds calculator value 38, with source SHA-256
+`39ea6e814e994c7c7112cabf5bb6b90d56fa6dd92c1770a698c32c7089db2ba9`.
+
+| Private receipt under `<HOME>/orca/workspaces/airk/bearing-rp-route-runtime/evidence/` | SHA-256 |
+| --- | --- |
+| `gates-live-a73-213-supplemental/gate.json` | `b25158e03906ede4d71e963b6e6474f886d8832a7b7675d5dc8b07bdfbea5ae9` |
+| `gates-live-a73-213-extra/gate.json` (startup attempt) | `231be4c37d71a8ba7a8b2556f54d884dbfda1c8423f670fbeeb101eb4ba6791f` |
+
+All 15 stored transcripts passed a second check of request order. The
+checker also accepted the expected sibling and follow-up order in
+controls and refused a note moved past the API request. The six existing
+route tests passed. The repository check stopped at the existing missing
+historical artifact linked from `docs/arbiter/back-to-rust.md`.
