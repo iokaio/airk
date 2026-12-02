@@ -52,6 +52,31 @@ impl OpenedDirectory {
         self.open_file(name)
     }
 
+    /// Open a regular single-linked image for a native mapping comparison.
+    /// On Windows this adds execute access and denies write/delete sharing.
+    pub fn open_executable(&self, name: &OsStr) -> io::Result<File> {
+        #[cfg(unix)]
+        {
+            self.open_regular_file(name)
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::{
+                FILE_EXECUTE, FILE_FLAG_OPEN_REPARSE_POINT, FILE_GENERIC_READ, FILE_SHARE_READ,
+            };
+
+            validate_child_name(name)?;
+            let file = std::fs::OpenOptions::new()
+                .access_mode(FILE_GENERIC_READ | FILE_EXECUTE)
+                .share_mode(FILE_SHARE_READ)
+                .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                .open(self.path.join(name))?;
+            require_file(&file)?;
+            Ok(file)
+        }
+    }
+
     /// Exclusively create one file; caller checks its exact-handle privacy.
     pub fn create_file(&self, name: &OsStr) -> io::Result<File> {
         self.file(name, true)

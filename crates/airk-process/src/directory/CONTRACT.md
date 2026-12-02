@@ -12,6 +12,9 @@ reviewed Rust receipt contracts. No runtime or recovery consumer lands here.
   following a symlink/reparse point. Parent traversal, unsupported roots and
   regular-file final objects refuse. It neither creates a directory nor
   changes permissions. Native errors stay observable.
+- `open_executable` provides the held local executable handle for an OS
+  image-mapping comparison. It enforces the normal regular, single-linked
+  leaf checks and denies write and delete sharing on Windows.
 - `open_child(single_component)` refuses absolute names, separators and parent
   traversal. On Unix it uses `openat` against the original directory descriptor
   with `O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC`. It never resolves through a new
