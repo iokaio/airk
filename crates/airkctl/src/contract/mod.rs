@@ -18,6 +18,7 @@ mod agent_entry;
 pub(crate) use agent_entry::{Agent, Class, Entry, Scope, Transport};
 
 mod schema;
+pub use airk_core::service_events::workbench::WorkbenchTrailReadRequest;
 pub use schema::document as schema_document;
 
 /// The I2 contract version this build implements. Bumped only with a reviewed

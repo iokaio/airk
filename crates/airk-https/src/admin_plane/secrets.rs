@@ -23,6 +23,13 @@ use std::sync::{
 };
 use subtle::ConstantTimeEq;
 
+use super::workbench::{Cursor as WorkbenchCursor, Pages as WorkbenchPages, WorkbenchPageLease};
+
+enum StoredCursor {
+    Management(airk_core::service_events::EventCursor),
+    Workbench(WorkbenchCursor),
+}
+
 /// At most this many launch codes are outstanding; the oldest is evicted.
 pub(super) const MAX_LAUNCH_CODES: usize = airk_endpoint::admin_contract::MAX_LAUNCH_CODES;
 
@@ -194,7 +201,8 @@ struct Session {
     preparations: Vec<PreparedMutation>,
     acknowledgments: VecDeque<(Incarnation, String)>,
     streams: Vec<Arc<AtomicU8>>,
-    event_cursors: VecDeque<(Incarnation, airk_core::service_events::EventCursor)>,
+    event_cursors: VecDeque<(Incarnation, StoredCursor)>,
+    workbench_pages: WorkbenchPages,
 }
 
 struct SessionLife(Arc<AtomicBool>);
@@ -310,6 +318,7 @@ impl Sessions {
             acknowledgments: VecDeque::new(),
             streams: Vec::new(),
             event_cursors: VecDeque::new(),
+            workbench_pages: WorkbenchPages::default(),
         });
         minted
     }
@@ -701,6 +710,66 @@ impl Sessions {
         }
     }
 
+    pub(super) fn workbench_pages(
+        &mut self,
+        cookie: &str,
+        now_ms: u64,
+    ) -> Option<&mut WorkbenchPages> {
+        self.purge(now_ms);
+        let session = self.find_mut(cookie)?;
+        session.workbench_pages.prune();
+        Some(&mut session.workbench_pages)
+    }
+
+    pub(super) fn reserve_workbench_page(
+        &mut self,
+        cookie: &str,
+        digest: [u8; 32],
+        now_ms: u64,
+    ) -> Result<Arc<WorkbenchPageLease>, AdminCode> {
+        self.purge(now_ms);
+        let mut total = 0;
+        for session in &mut self.sessions {
+            session.workbench_pages.prune();
+            total += session.workbench_pages.len();
+        }
+        let pages = self
+            .workbench_pages(cookie, now_ms)
+            .ok_or(AdminCode::AdminSessionInvalid)?;
+        if total >= airk_endpoint::admin_contract::MAX_STREAMS
+            || pages.len() >= airk_endpoint::admin_contract::MAX_STREAMS_PER_SESSION
+        {
+            return Err(AdminCode::AdminStreamLimit);
+        }
+        Ok(pages.reserve(digest))
+    }
+
+    pub(super) fn workbench_cursor(
+        &mut self,
+        cookie: &str,
+        token: Incarnation,
+        now_ms: u64,
+    ) -> Option<WorkbenchCursor> {
+        self.purge(now_ms);
+        self.find(cookie)?
+            .event_cursors
+            .iter()
+            .find_map(|(id, cursor)| match cursor {
+                StoredCursor::Workbench(cursor) if *id == token => Some(cursor.clone()),
+                _ => None,
+            })
+    }
+
+    pub(super) fn store_workbench_cursor(
+        &mut self,
+        cookie: &str,
+        token: Incarnation,
+        cursor: WorkbenchCursor,
+        now_ms: u64,
+    ) -> Result<(), AdminCode> {
+        self.store_cursor(cookie, token, StoredCursor::Workbench(cursor), now_ms)
+    }
+
     pub(super) fn reserve_stream(
         &mut self,
         cookie: &str,
@@ -734,8 +803,10 @@ impl Sessions {
             session
                 .event_cursors
                 .iter()
-                .find(|(stored, _)| *stored == token)
-                .map(|(_, cursor)| cursor.clone())
+                .find_map(|(stored, cursor)| match cursor {
+                    StoredCursor::Management(cursor) if *stored == token => Some(cursor.clone()),
+                    _ => None,
+                })
         });
         let lost = cursor.is_some() && native.is_none();
         let lease = Arc::new(AtomicU8::new(0));
@@ -759,6 +830,16 @@ impl Sessions {
         cookie: &str,
         token: Incarnation,
         cursor: airk_core::service_events::EventCursor,
+        now_ms: u64,
+    ) -> Result<(), AdminCode> {
+        self.store_cursor(cookie, token, StoredCursor::Management(cursor), now_ms)
+    }
+
+    fn store_cursor(
+        &mut self,
+        cookie: &str,
+        token: Incarnation,
+        cursor: StoredCursor,
         now_ms: u64,
     ) -> Result<(), AdminCode> {
         self.purge(now_ms);

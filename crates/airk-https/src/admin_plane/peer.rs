@@ -48,6 +48,13 @@ impl ConnectionPeer {
         }
     }
 
+    pub(super) fn workbench_peer(&self) -> super::workbench::WorkbenchPeer {
+        super::workbench::WorkbenchPeer {
+            client: self.client,
+            listener: self.server,
+        }
+    }
+
     /// The connection's proof, observed once and then cached.
     pub(crate) async fn proof(&self) -> PeerProof {
         if let Some(proof) = self.proof.get() {

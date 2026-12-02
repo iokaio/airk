@@ -18,11 +18,15 @@ mod peer;
 mod secrets;
 #[cfg(test)]
 mod tests;
+mod workbench;
 
 /// The embedded admin bundle's I4 digests `(inventory, bundle)` (split Phase 7).
 pub use assets::digests as embedded_asset_digests;
 pub use native::{NativeDispatch, NativeDispatchCheck, NativeServiceLive};
 pub(crate) use peer::ConnectionPeer;
+pub use workbench::{
+    WorkbenchLauncher, WorkbenchPageLease, WorkbenchPageSource, WorkbenchPeer, WorkbenchRead,
+};
 
 use airk_core::{
     identity::{Incarnation, Sha256Digest},
@@ -152,6 +156,7 @@ pub struct AdminPlane {
     selection: Option<SelectionAuthority>,
     /// Without it a search under an A2 grant answers `not_yet_served`.
     selection_reader: Option<SelectionReader>,
+    workbench_launcher: Option<WorkbenchLauncher>,
     delivery_guard_factory: Option<airk_mcp::read_attempt::ReadDeliveryGuardFactory>,
     read_parent: Option<airk_mcp::read_attempt::ReadAttemptContext>,
 }
@@ -297,6 +302,7 @@ impl AdminPlane {
             scope_check: None,
             selection: None,
             selection_reader: None,
+            workbench_launcher: None,
             delivery_guard_factory: None,
             read_parent: None,
         }
@@ -325,9 +331,16 @@ impl AdminPlane {
             scope_check: self.scope_check.clone(),
             selection: self.selection.clone(),
             selection_reader: self.selection_reader.clone(),
+            workbench_launcher: self.workbench_launcher.clone(),
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(parent),
         }
+    }
+
+    /// Install the verified native browser launcher. The default remains unavailable.
+    pub fn with_workbench_launcher(mut self, launcher: WorkbenchLauncher) -> Self {
+        self.workbench_launcher = Some(launcher);
+        self
     }
 
     /// Serve searches under A2 grants (selection authority S2).
@@ -411,7 +424,7 @@ impl AdminPlane {
             .map_or_else(String::new, |target| target.as_str().to_owned());
         let api = matches!(
             contract::route(target.as_bytes()),
-            PathMatch::Route { route } if is_api(&route)
+            PathMatch::Route { route } if route.is_api()
         );
         // Static GETs need no proof; it is observed once per connection.
         let proof = match (&peer, api) {
@@ -452,10 +465,10 @@ impl AdminPlane {
             Admission::Refuse { code, .. } => return refusal(code),
             Admission::NotAdmin => return refusal(AdminCode::AdminNotFound),
         };
-        if draining && is_api(&route) {
+        if draining && route.is_api() {
             return refusal(AdminCode::ServiceDraining);
         }
-        let _permit = if is_api(&route) {
+        let _permit = if route.is_api() {
             match self.admit_admin_request(matches!(route, Route::Exchange)) {
                 Ok(permit) => Some(permit),
                 Err(code) => return refusal(code),
@@ -492,12 +505,28 @@ impl AdminPlane {
                     Err(code) => refusal(code),
                 }
             }
+            Route::WorkbenchBootstrap | Route::WorkbenchRenew => {
+                let ([cookie], Some(peer)) = (cookies.as_slice(), peer.as_ref()) else {
+                    return refusal(AdminCode::AdminSessionInvalid);
+                };
+                let (parts, body) = request.into_parts();
+                let result = match read_body(body, MAX_REQUEST_BODY_BYTES).await {
+                    Ok(body) if route == Route::WorkbenchBootstrap => {
+                        workbench::bootstrap(self, cookie, peer.workbench_peer(), &body)
+                    }
+                    Ok(body) => {
+                        workbench::renew(self, cookie, &parts.headers, peer.workbench_peer(), &body)
+                    }
+                    Err(code) => Err(code),
+                };
+                result.unwrap_or_else(refusal)
+            }
             Route::Events => {
                 let cookie = match cookies.as_slice() {
                     [cookie] => cookie.as_str(),
                     _ => return refusal(AdminCode::AdminSessionInvalid),
                 };
-                match self.event_stream(cookie, request.into_body()).await {
+                match self.event_stream(cookie, peer.as_ref(), request).await {
                     Ok(response) => response,
                     Err(code) => refusal(code),
                 }
@@ -524,15 +553,31 @@ impl AdminPlane {
         Ok(AdminRequestPermit(self.secrets.clone()))
     }
 
-    async fn event_stream<B>(&self, cookie: &str, body: B) -> Result<HttpResponse, AdminCode>
+    async fn event_stream<B>(
+        &self,
+        cookie: &str,
+        peer: Option<&ConnectionPeer>,
+        request: Request<B>,
+    ) -> Result<HttpResponse, AdminCode>
     where
         B: Body<Data = Bytes> + Send + 'static,
         B::Error: Into<Box<dyn std::error::Error + Send + Sync>>,
     {
+        let (parts, body) = request.into_parts();
         let bytes = read_body(body, MAX_REQUEST_BODY_BYTES).await?;
-        let request: contract::EventStreamRequest =
-            serde_json::from_slice(&bytes).map_err(|_| AdminCode::AdminMalformedRequest)?;
-        events::open(self, cookie, request)
+        use contract::workbench_events::{AdminEventStreamRequest, decode_event_stream_request};
+
+        match decode_event_stream_request(&bytes)? {
+            AdminEventStreamRequest::Management(request) => events::open(self, cookie, request),
+            AdminEventStreamRequest::Workbench(request) => {
+                if self.workbench_launcher.is_none() {
+                    return Err(AdminCode::NotYetServed);
+                }
+                let peer = peer.ok_or(AdminCode::AdminSessionInvalid)?.workbench_peer();
+                let access = workbench::page_access(self, cookie, &parts.headers, peer)?;
+                events::open_workbench(self, cookie, access, request.workbench)
+            }
+        }
     }
 
     /// §4.5 step 3-4: consume the code, then mint a fresh session.
@@ -1245,13 +1290,6 @@ impl AdminPlane {
     fn sessions(&self) -> usize {
         self.secrets().sessions.len()
     }
-}
-
-fn is_api(route: &Route) -> bool {
-    matches!(
-        route,
-        Route::Exchange | Route::Logout | Route::Call { .. } | Route::Events
-    )
 }
 
 fn preparation_response(

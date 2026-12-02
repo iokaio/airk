@@ -17,6 +17,11 @@ export type AcknowledgedMutationCall = {
  */
 export type AdminCode = "admin_host_refused" | "admin_origin_refused" | "admin_fetch_metadata_refused" | "admin_bearer_refused" | "admin_not_found" | "admin_operation_unknown" | "admin_method_not_allowed" | "admin_upgrade_refused" | "admin_malformed_request" | "admin_request_too_large" | "admin_stream_limit" | "admin_exchange_rate_limited" | "admin_internal" | "not_yet_served" | "service_draining" | "admin_peer_refused" | "admin_preflight_refused" | "admin_session_invalid" | "admin_launch_code_invalid" | "upgrade_in_progress" | "cookie_on_bearer_plane" | "admin_review_unknown" | "admin_review_capacity" | "admin_confirmation_mismatch";
 
+/**
+ * The legacy shape and its stream contract stay separate.
+ */
+export type AdminEventStreamRequest = EventStreamRequest | WorkbenchEventStreamRequest;
+
 export type AgentCodeOperation = "find_code" | "related_code";
 
 /**
@@ -479,3 +484,225 @@ export type SuccessEnvelope = {
 };
 
 export type Surface = "pipe" | "airkctl" | "session" | "admin";
+
+export type WorkbenchChildSnapshot = {
+    adapter_id: string;
+    child_id: string;
+    child_request_id: string;
+    parent_click_id: string;
+    parent_process_owner_id: string;
+    phase: WorkbenchTurnPhase;
+    process_owner_id: string;
+    stop_status: WorkbenchStopStatus;
+    terminal_kind: WorkbenchTerminalKind | null;
+    uncertain_reason: WorkbenchUncertainReason | null;
+    vendor_session_id: string | null;
+    vendor_turn_id: string | null;
+};
+
+export type WorkbenchEditMode = "automatic" | "ask_before_editing" | "read_only";
+
+export type WorkbenchEventResume = {
+    cursor: string;
+    scope: WorkbenchEventScope;
+};
+
+export type WorkbenchEventScope = {
+    click_id: string;
+    conversation_id: string;
+    kind: "turn";
+} | {
+    index_id: string;
+    kind: "trail";
+    session_id: string;
+};
+
+export type WorkbenchEventSnapshot = {
+    kind: "turn";
+    turn: WorkbenchTurnSnapshot;
+} | {
+    kind: "trail";
+    through_sequence: number;
+};
+
+export type WorkbenchEventStart = {
+    scope: WorkbenchEventScope;
+    start_at?: WorkbenchReplayStart | null;
+};
+
+/**
+ * This wrapper is mutually exclusive with the legacy top-level cursor request.
+ */
+export type WorkbenchEventStreamRequest = {
+    workbench: WorkbenchEventSubscription;
+};
+
+export type WorkbenchEventSubscription = WorkbenchEventResume | WorkbenchEventStart;
+
+export type WorkbenchNativeEvent = {
+    event: WorkbenchOwnerEvent;
+    kind: "owner";
+} | {
+    kind: "trail";
+    notice: WorkbenchTrailNotice;
+};
+
+export type WorkbenchOwnerEvent = {
+    cursor: WorkbenchTurnCursor;
+    kind: "turn";
+    turn: WorkbenchTurnSnapshot;
+} | {
+    cursor: WorkbenchTurnCursor;
+    kind: "output";
+    text: string;
+} | {
+    action: string;
+    child_id: string | null;
+    cursor: WorkbenchTurnCursor;
+    kind: "permission_request";
+    options: Array<WorkbenchPermissionOption>;
+    outside_write_root: boolean | null;
+    permission_id: string;
+    target_path: string | null;
+    target_root: string | null;
+} | {
+    cursor: WorkbenchTurnCursor;
+    kind: "permission_resolved";
+    permission_id: string;
+    resolution: WorkbenchPermissionResolution;
+} | {
+    child: WorkbenchChildSnapshot;
+    cursor: WorkbenchTurnCursor;
+    kind: "child";
+};
+
+/**
+ * Explicit page open and single-use bind. A pending launch names no agent turn.
+ */
+export type WorkbenchPageBootstrapRequest = {
+    kind: "prepare";
+} | {
+    bootstrap: string;
+    kind: "bind";
+};
+
+/**
+ * The successful Admin envelope's result. Both secrets are response-body only.
+ */
+export type WorkbenchPageBootstrapResult = {
+    bootstrap: string;
+    expires_in_ms: number;
+    kind: "prepared";
+} | {
+    kind: "bound";
+    lease_ms: number;
+    owner_id: string;
+    page_credential: string;
+};
+
+export type WorkbenchPageRenewRequest = {
+    schema: "airk.workbench.page-renew/1";
+};
+
+export type WorkbenchPageRenewResult = {
+    lease_ms: number;
+    owner_id: string;
+    schema: "airk.workbench.page-renew/1";
+};
+
+export type WorkbenchPermissionOption = {
+    choice_id: string;
+    label: string;
+};
+
+export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
+
+export type WorkbenchReplayStart = "retained" | "current";
+
+export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
+
+export type WorkbenchStreamLine = {
+    cursor: string;
+    event: WorkbenchNativeEvent;
+    kind: "event";
+} | {
+    cursor: string;
+    kind: "checkpoint";
+    snapshot: WorkbenchEventSnapshot;
+} | {
+    kind: "resync";
+    reason: WorkbenchStreamResync;
+} | {
+    kind: "closing";
+};
+
+export type WorkbenchStreamResync = "overflow" | "cursor_unavailable" | "native_gap" | "scope_ended" | "owner_ended" | "session_expired" | "session_ended" | "service_restarted";
+
+export type WorkbenchTerminalKind = "completed" | "failed" | "cancelled" | "refused";
+
+/**
+ * Content-free projection of a committed, admitted 1D trail row.
+ */
+export type WorkbenchTrailNotice = {
+    event_id: string;
+    index_id: string;
+    observation_kind: WorkbenchTrailObservationKind;
+    sequence: number;
+    session_id: string;
+    status: WorkbenchTrailStatus;
+    turn_id: string | null;
+};
+
+export type WorkbenchTrailObservationKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "gap";
+
+export type WorkbenchTrailStatus = "observed" | "asserted";
+
+export type WorkbenchTurnCursor = {
+    click_id: string;
+    conversation_id: string;
+    owner_id: string;
+    sequence: number;
+};
+
+export type WorkbenchTurnHistory = {
+    kind: "fresh";
+} | {
+    kind: "resume";
+    vendor_session_id: string;
+};
+
+export type WorkbenchTurnKind = "work" | "read_only";
+
+export type WorkbenchTurnPhase = "admitted" | "acknowledged" | "streaming" | "waiting_for_approval" | "terminal" | "uncertain";
+
+export type WorkbenchTurnReceipt = {
+    adapter_id: string;
+    adapter_version: string;
+    allow_subagents: boolean;
+    child_limit: number;
+    click_id: string;
+    conversation_id: string;
+    destination: string;
+    effective_edit_mode: WorkbenchEditMode;
+    executable: string;
+    history: WorkbenchTurnHistory;
+    intended_write_folder: string | null;
+    owner_id: string;
+    packet_id: string;
+    packet_sha256: string;
+    process_owner_id: string;
+    read_scope_id: string;
+    turn_kind: WorkbenchTurnKind;
+};
+
+export type WorkbenchTurnSnapshot = {
+    phase: WorkbenchTurnPhase;
+    receipt: WorkbenchTurnReceipt;
+    stop_status: WorkbenchStopStatus;
+    terminal_kind: WorkbenchTerminalKind | null;
+    uncertain_reason: WorkbenchUncertainReason | null;
+    vendor_session_id: string | null;
+    vendor_turn_id: string | null;
+};
+
+export type WorkbenchUncertainReason = "vendor_ack_missing" | "vendor_completion_missing" | "owner_lost_after_fence" | "restart_outcome_unknown";

@@ -204,11 +204,14 @@
  "redacted_request_headers": [
   "authorization",
   "cookie",
-  "x-airk-csrf"
+  "x-airk-csrf",
+  "x-airk-workbench-page"
  ],
  "exchange_secret_fields": [
   "code",
-  "csrf"
+  "csrf",
+  "bootstrap",
+  "page_credential"
  ],
  "bare_status_exceptions": [
   400,

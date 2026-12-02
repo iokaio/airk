@@ -6,6 +6,11 @@ use contract::{EventStreamRequest, StreamLine, StreamResync};
 use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 use tokio::sync::mpsc;
 
+mod workbench_stream;
+use contract::workbench_events::{WorkbenchStreamLine, WorkbenchStreamResync};
+use workbench_stream::Watch;
+pub(super) use workbench_stream::open_workbench;
+
 pub(super) type Wait = Arc<dyn Fn() -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync>;
 
 struct Permit {
@@ -35,20 +40,63 @@ impl Drop for Permit {
     }
 }
 
+enum StreamEnd {
+    Management(StreamResync),
+    Workbench(WorkbenchStreamResync),
+}
+
+type Terminal = Arc<Mutex<Option<StreamEnd>>>;
+
+fn record_terminal(terminal: &Terminal, reason: StreamEnd) {
+    terminal
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .get_or_insert(reason);
+}
+
+impl StreamEnd {
+    fn frame(self) -> Frame<Bytes> {
+        Frame::data(match self {
+            Self::Management(reason) => line(StreamLine::Resync { reason }),
+            Self::Workbench(reason) => line(WorkbenchStreamLine::Resync { reason }),
+        })
+    }
+}
+
 struct StreamBody {
     receiver: mpsc::Receiver<Bytes>,
     queued: Arc<AtomicUsize>,
-    terminal: Arc<Mutex<Option<StreamResync>>>,
+    terminal: Terminal,
+    workbench: Option<Watch>,
     permit: Option<Permit>,
     clock: Clock,
     task: tokio::task::AbortHandle,
     stage: u8,
 }
 
-fn line(line: StreamLine) -> Bytes {
+fn line(line: impl serde::Serialize) -> Bytes {
     let mut bytes = serde_json::to_vec(&line).expect("bounded stream contract serializes");
     bytes.push(b'\n');
     Bytes::from(bytes)
+}
+
+impl StreamBody {
+    fn revocation(&self) -> Option<StreamEnd> {
+        let permit = self.permit.as_ref()?;
+        guarded(&permit.secrets, permit.selection.as_ref())
+            .sessions
+            .stream_live(&permit.cookie, (self.clock)());
+        let state = permit.lease.load(Ordering::SeqCst);
+        if let Some(watch) = &self.workbench {
+            return watch.end(state).map(StreamEnd::Workbench);
+        }
+        match state {
+            1 => Some(StreamEnd::Management(StreamResync::SessionExpired)),
+            2 => Some(StreamEnd::Management(StreamResync::SessionEnded)),
+            3 => Some(StreamEnd::Management(StreamResync::ServiceRestarted)),
+            _ => None,
+        }
+    }
 }
 
 impl Body for StreamBody {
@@ -61,47 +109,33 @@ impl Body for StreamBody {
         if self.stage == 3 {
             return Poll::Ready(None);
         }
-        if self.stage == 0
-            && let Some(permit) = &self.permit
-        {
-            guarded(&permit.secrets, permit.selection.as_ref())
-                .sessions
-                .stream_live(&permit.cookie, (self.clock)());
-            let reason = match permit.lease.load(Ordering::SeqCst) {
-                1 => Some(StreamResync::SessionExpired),
-                2 => Some(StreamResync::SessionEnded),
-                3 => Some(StreamResync::ServiceRestarted),
-                _ => None,
-            };
-            if let Some(reason) = reason {
-                *self
-                    .terminal
-                    .lock()
-                    .unwrap_or_else(|error| error.into_inner()) = Some(reason);
+        if self.stage == 0 {
+            let received = self.receiver.poll_recv(cx);
+            // The body owns revocation. Check after dequeue and before
+            // emitting either private data or the producer's ending.
+            if let Some(reason) = self.revocation() {
                 self.task.abort();
                 self.receiver.close();
-                self.stage = 1;
+                self.stage = 2;
+                return Poll::Ready(Some(Ok(reason.frame())));
             }
-        }
-        if self.stage == 0 {
-            match self.receiver.poll_recv(cx) {
+            match received {
                 Poll::Ready(Some(bytes)) => {
                     self.queued.fetch_sub(bytes.len(), Ordering::SeqCst);
                     return Poll::Ready(Some(Ok(Frame::data(bytes))));
                 }
                 Poll::Pending => return Poll::Pending,
-                Poll::Ready(None) => self.stage = 1,
-            }
-        }
-        if self.stage == 1 {
-            self.stage = 2;
-            let reason = self
-                .terminal
-                .lock()
-                .unwrap_or_else(|error| error.into_inner())
-                .take();
-            if let Some(reason) = reason {
-                return Poll::Ready(Some(Ok(Frame::data(line(StreamLine::Resync { reason })))));
+                Poll::Ready(None) => {
+                    let reason = self
+                        .terminal
+                        .lock()
+                        .unwrap_or_else(|error| error.into_inner())
+                        .take();
+                    if let Some(reason) = reason {
+                        self.stage = 2;
+                        return Poll::Ready(Some(Ok(reason.frame())));
+                    }
+                }
             }
         }
         self.stage = 3;
@@ -181,6 +215,7 @@ pub(super) fn open(
         receiver,
         queued,
         terminal,
+        workbench: None,
         permit: Some(permit),
         clock: plane.clock.clone(),
         task: task.abort_handle(),
@@ -203,7 +238,7 @@ struct Source {
     cookie: String,
     lease: Arc<AtomicU8>,
     queued: Arc<AtomicUsize>,
-    terminal: Arc<Mutex<Option<StreamResync>>>,
+    terminal: Terminal,
     native_admission: Option<Arc<dyn Fn() -> Result<(), AdminCode> + Send + Sync>>,
     wait: Wait,
     selection: Option<SelectionAuthority>,
@@ -211,10 +246,7 @@ struct Source {
 
 impl Source {
     fn stop(&self, reason: StreamResync) {
-        *self
-            .terminal
-            .lock()
-            .unwrap_or_else(|error| error.into_inner()) = Some(reason);
+        record_terminal(&self.terminal, StreamEnd::Management(reason));
     }
     fn live(&self) -> bool {
         guarded(&self.secrets, self.selection.as_ref())
@@ -225,7 +257,9 @@ impl Source {
             .as_ref()
             .is_some_and(|admit| admit().is_err())
         {
-            self.lease.store(2, Ordering::SeqCst);
+            let _ = self
+                .lease
+                .compare_exchange(0, 2, Ordering::SeqCst, Ordering::SeqCst);
         }
         self.lease.load(Ordering::SeqCst) == 0
     }
@@ -238,9 +272,11 @@ impl Source {
             self.stop(StreamResync::Overflow);
             return false;
         }
-        if sender.try_send(bytes).is_err() {
+        if let Err(error) = sender.try_send(bytes) {
             self.queued.fetch_sub(len, Ordering::SeqCst);
-            self.stop(StreamResync::Overflow);
+            if matches!(error, mpsc::error::TrySendError::Full(_)) {
+                self.stop(StreamResync::Overflow);
+            }
             return false;
         }
         true
@@ -337,6 +373,9 @@ impl Source {
                     // This observer is the channel's sole producer. Refuse
                     // overflow before registering a cursor for an event that
                     // cannot enter the bounded delivery queue.
+                    if sender.is_closed() {
+                        return;
+                    }
                     if sender.capacity() == 0 {
                         self.stop(StreamResync::Overflow);
                         return;

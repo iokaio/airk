@@ -474,3 +474,159 @@ export type WindowSelection = {
     namespace: string;
     project_ids: Array<string>;
 };
+
+export type WorkbenchChildSnapshot = {
+    adapter_id: string;
+    child_id: string;
+    child_request_id: string;
+    parent_click_id: string;
+    parent_process_owner_id: string;
+    phase: WorkbenchTurnPhase;
+    process_owner_id: string;
+    stop_status: WorkbenchStopStatus;
+    terminal_kind: WorkbenchTerminalKind | null;
+    uncertain_reason: WorkbenchUncertainReason | null;
+    vendor_session_id: string | null;
+    vendor_turn_id: string | null;
+};
+
+export type WorkbenchEditMode = "automatic" | "ask_before_editing" | "read_only";
+
+export type WorkbenchOwnerEvent = {
+    cursor: WorkbenchTurnCursor;
+    kind: "turn";
+    turn: WorkbenchTurnSnapshot;
+} | {
+    cursor: WorkbenchTurnCursor;
+    kind: "output";
+    text: string;
+} | {
+    action: string;
+    child_id: string | null;
+    cursor: WorkbenchTurnCursor;
+    kind: "permission_request";
+    options: Array<WorkbenchPermissionOption>;
+    outside_write_root: boolean | null;
+    permission_id: string;
+    target_path: string | null;
+    target_root: string | null;
+} | {
+    cursor: WorkbenchTurnCursor;
+    kind: "permission_resolved";
+    permission_id: string;
+    resolution: WorkbenchPermissionResolution;
+} | {
+    child: WorkbenchChildSnapshot;
+    cursor: WorkbenchTurnCursor;
+    kind: "child";
+};
+
+export type WorkbenchPermissionOption = {
+    choice_id: string;
+    label: string;
+};
+
+export type WorkbenchPermissionResolution = "answered" | "expired" | "unresolved";
+
+export type WorkbenchStopStatus = "not_started" | "running" | "stopping" | "stopped" | "stop_unconfirmed";
+
+export type WorkbenchTerminalKind = "completed" | "failed" | "cancelled" | "refused";
+
+/**
+ * An address in one admitted trail. Native authorization is checked independently.
+ */
+export type WorkbenchTrailCursor = {
+    index_id: string;
+    owner_id: string;
+    scope_identity: string;
+    sequence: number;
+    session_id: string;
+};
+
+/**
+ * Content-free projection of a committed, admitted 1D trail row.
+ */
+export type WorkbenchTrailNotice = {
+    event_id: string;
+    index_id: string;
+    observation_kind: WorkbenchTrailObservationKind;
+    sequence: number;
+    session_id: string;
+    status: WorkbenchTrailStatus;
+    turn_id: string | null;
+};
+
+export type WorkbenchTrailObservationKind = "command_launch" | "command_exit" | "agent_statement" | "output_assertion" | "file_action" | "test_receipt" | "gap";
+
+export type WorkbenchTrailReadEvent = {
+    cursor: WorkbenchTrailCursor;
+    notice: WorkbenchTrailNotice;
+};
+
+export type WorkbenchTrailReadOutcome = {
+    events: Array<WorkbenchTrailReadEvent>;
+    gap: boolean;
+    next_cursor: WorkbenchTrailCursor | null;
+    status: "trail_read";
+};
+
+/**
+ * I2-specific read parameters for the authenticated Workbench owner channel.
+ */
+export type WorkbenchTrailReadRequest = {
+    cursor?: WorkbenchTrailCursor | null;
+    index_id: string;
+    session_id: string;
+};
+
+export type WorkbenchTrailStatus = "observed" | "asserted";
+
+export type WorkbenchTurnCursor = {
+    click_id: string;
+    conversation_id: string;
+    owner_id: string;
+    sequence: number;
+};
+
+export type WorkbenchTurnHistory = {
+    kind: "fresh";
+} | {
+    kind: "resume";
+    vendor_session_id: string;
+};
+
+export type WorkbenchTurnKind = "work" | "read_only";
+
+export type WorkbenchTurnPhase = "admitted" | "acknowledged" | "streaming" | "waiting_for_approval" | "terminal" | "uncertain";
+
+export type WorkbenchTurnReceipt = {
+    adapter_id: string;
+    adapter_version: string;
+    allow_subagents: boolean;
+    child_limit: number;
+    click_id: string;
+    conversation_id: string;
+    destination: string;
+    effective_edit_mode: WorkbenchEditMode;
+    executable: string;
+    history: WorkbenchTurnHistory;
+    intended_write_folder: string | null;
+    owner_id: string;
+    packet_id: string;
+    packet_sha256: string;
+    process_owner_id: string;
+    read_scope_id: string;
+    turn_kind: WorkbenchTurnKind;
+};
+
+export type WorkbenchTurnSnapshot = {
+    phase: WorkbenchTurnPhase;
+    receipt: WorkbenchTurnReceipt;
+    stop_status: WorkbenchStopStatus;
+    terminal_kind: WorkbenchTerminalKind | null;
+    uncertain_reason: WorkbenchUncertainReason | null;
+    vendor_session_id: string | null;
+    vendor_turn_id: string | null;
+};
+
+export type WorkbenchUncertainReason = "vendor_ack_missing" | "vendor_completion_missing" | "owner_lost_after_fence" | "restart_outcome_unknown";

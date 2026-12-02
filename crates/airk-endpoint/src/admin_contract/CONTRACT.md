@@ -69,9 +69,30 @@ handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
   32 reviews; `admin_review_capacity` is 409/`refused`, nonretryable when custody
   cannot be reserved. Handler custody and UI consumers land separately.
 
+## Workbench I3 additions (draft for WB-1E)
+
+The legacy events POST body is exactly `EventStreamRequest {cursor?}`.
+It keeps its current opaque cursor, resync reasons, limits and encoding.
+The same endpoint accepts a separate closed `WorkbenchEventStreamRequest
+{workbench}` wrapper with its own NDJSON lines. Its subscription is either
+`{scope,cursor}` with a non-null cursor or `{scope,start_at?}` for an
+initial observation. Setting both fields refuses `admin_malformed_request`
+before any native read. Unknown fields and mixed legacy and Workbench
+shapes receive the same refusal.
+
+The page bootstrap is `POST /admin/api/v1/workbench/bootstrap`. The
+versioned page renewal is `POST /admin/api/v1/workbench/renew`. Both
+require existing Admin session, same-human peer, origin and anti-forgery
+admission. Renewal also requires the separate `x-airk-workbench-page`
+credential. Keep this header and the `bootstrap` and `page_credential`
+body fields in the redaction lists. The bootstrap response is an
+authenticated secret channel. Credentials never enter URLs, browser
+history or Referer.
+[Admin transport and I2 projection](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events-draft-for-wb-1e)
+
 ## Invariants
 
-- **Events/rate completion (§5.1):** events POST accepts only
+- **Legacy management events (§5.1):** the legacy POST body is
   `EventStreamRequest {cursor?}`. Its opaque cursor is retained in the current
   session and service, with at most the existing 256 event positions retained
   per session. Unknown/evicted cursor positions resynchronize; they never
@@ -83,7 +104,10 @@ handler [`admin_plane`](../../../airk-https/src/admin_plane/CONTRACT.md).
   emit Closing at termination. Existing 2/session, 16/service, 256-event/1-MiB
   queue and 120-second stream limits remain unchanged. Delivery does not extend
   session idle lifetime. Stream cancellation releases its reservation.
-  Exchange admits at most the existing 8-code capacity per existing 60-second
+  The separate Workbench wrapper refuses mixed `cursor` and `start_at`
+  with `admin_malformed_request` before native dispatch.
+- **Admin request rates:** exchange admits at most the existing 8-code
+  capacity per existing 60-second
   launch-code lifetime, counting attempts before body/secret work. Other Admin
   work uses a separate 16-active-request budget derived from session capacity.
   The public evidence plane has no new rate or admission policy.

@@ -57,6 +57,8 @@ MALFORMED = refuse(400, "admin_malformed_request")
 TOO_LARGE = refuse(413, "admin_request_too_large")
 SHELL, LAUNCH, REDIRECT = {"kind": "shell"}, {"kind": "launch"}, {"kind": "redirect"}
 EXCHANGE, LOGOUT, EVENTS = {"kind": "exchange"}, {"kind": "logout"}, {"kind": "events"}
+WORKBENCH_BOOTSTRAP = {"kind": "workbench_bootstrap"}
+WORKBENCH_RENEW = {"kind": "workbench_renew"}
 STOP = {"kind": "call", "operation": "service.stop"}
 LIVE = {"created_at_ms": NOW - 60_000, "last_used_at_ms": NOW - 1_000, "same_instance": True, "token_matches": True}
 
@@ -207,6 +209,16 @@ def admission_cases():
     yield case("events_websocket_upgrade_refused", api("/admin/api/v1/events", method="GET", upgrade=True), UPGRADE,
                session=LIVE)
     yield case("events_query_not_found", api("/admin/api/v1/events?cursor=1"), NOT_FOUND, session=LIVE)
+    bootstrap = "/admin/api/v1/workbench/bootstrap"
+    renew = "/admin/api/v1/workbench/renew"
+    yield case("workbench_bootstrap_post_requires_current_admin", api(bootstrap),
+               admit(WORKBENCH_BOOTSTRAP), session=LIVE)
+    yield case("workbench_bootstrap_get_refused", api(bootstrap, method="GET"), METHOD, session=LIVE)
+    yield case("workbench_bootstrap_cookie_required", api(bootstrap, cookie=[]), SESSION_INVALID)
+    yield case("workbench_bootstrap_query_refused", api(bootstrap + "?bootstrap=synthetic"), NOT_FOUND, session=LIVE)
+    yield case("workbench_renew_does_not_renew_admin_idle", api(renew), admit(WORKBENCH_RENEW), session=LIVE)
+    yield case("workbench_renew_cookie_required", api(renew, cookie=[]), SESSION_INVALID)
+    yield case("workbench_renew_get_refused", api(renew, method="GET"), METHOD, session=LIVE)
     yield case("logout_with_live_session", api("/admin/api/v1/session/logout"), admit(LOGOUT), session=LIVE)
     yield case("logout_without_session", api("/admin/api/v1/session/logout", cookie=[]), SESSION_INVALID)
     # The bearer plane and unrelated paths stay with the existing pipeline.
@@ -244,6 +256,11 @@ def path_cases():
     yield path("/admin/api/v1/call/" + "a" * 30 + "." + "b" * 33, route({"kind": "call",
                                                                        "operation": "a" * 30 + "." + "b" * 33}))
     yield path("/admin/api/v1/events", route(EVENTS))
+    yield path("/admin/api/v1/workbench/bootstrap", route(WORKBENCH_BOOTSTRAP))
+    yield path("/admin/api/v1/workbench/renew", route(WORKBENCH_RENEW))
+    yield path("/admin/api/v1/workbench/bootstrap#synthetic", gone)
+    yield path("/admin/api/v1/workbench/bootstrap/", gone)
+    yield path("/admin/api/v1/workbench/renew?credential=synthetic", gone)
     for target in ("/admin//", "/admin/launch/", "/admin/launch?c=x", "/admin/launch#c=x", "/admin/assets/",
                    "/admin/assets/../secret", "/admin/assets/.hidden", "/admin/assets/app.js.", "/admin/assets/a..b.js",
                    "/admin/assets/App.js", "/admin/assets/sub/app.js", "/admin/assets/%2e%2e/x", "/admin/%2e%2e/mcp",
@@ -417,8 +434,8 @@ def headers_document():
         "set_cookie": {"value": COOKIE,
                        "header": "airk_admin=" + COOKIE + "; HttpOnly; SameSite=Strict; Path=/"},
         "clear_cookie": "airk_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0",
-        "redacted_request_headers": ["authorization", "cookie", "x-airk-csrf"],
-        "exchange_secret_fields": ["code", "csrf"],
+        "redacted_request_headers": ["authorization", "cookie", "x-airk-csrf", "x-airk-workbench-page"],
+        "exchange_secret_fields": ["code", "csrf", "bootstrap", "page_credential"],
         "bare_status_exceptions": [400, 431],
     }
 

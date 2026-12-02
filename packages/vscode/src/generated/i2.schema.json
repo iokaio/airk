@@ -1854,6 +1854,686 @@
         "project_ids"
       ],
       "type": "object"
+    },
+    "WorkbenchChildSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter_id": {
+          "type": "string"
+        },
+        "child_id": {
+          "type": "string"
+        },
+        "child_request_id": {
+          "type": "string"
+        },
+        "parent_click_id": {
+          "type": "string"
+        },
+        "parent_process_owner_id": {
+          "type": "string"
+        },
+        "phase": {
+          "$ref": "#/$defs/WorkbenchTurnPhase"
+        },
+        "process_owner_id": {
+          "type": "string"
+        },
+        "stop_status": {
+          "$ref": "#/$defs/WorkbenchStopStatus"
+        },
+        "terminal_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchTerminalKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uncertain_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchUncertainReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vendor_session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor_turn_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "child_id",
+        "child_request_id",
+        "parent_click_id",
+        "parent_process_owner_id",
+        "process_owner_id",
+        "adapter_id",
+        "phase",
+        "stop_status",
+        "vendor_session_id",
+        "vendor_turn_id",
+        "terminal_kind",
+        "uncertain_reason"
+      ],
+      "type": "object"
+    },
+    "WorkbenchEditMode": {
+      "enum": [
+        "automatic",
+        "ask_before_editing",
+        "read_only"
+      ],
+      "type": "string"
+    },
+    "WorkbenchOwnerEvent": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "$ref": "#/$defs/WorkbenchTurnCursor"
+            },
+            "kind": {
+              "const": "turn",
+              "type": "string"
+            },
+            "turn": {
+              "$ref": "#/$defs/WorkbenchTurnSnapshot"
+            }
+          },
+          "required": [
+            "kind",
+            "cursor",
+            "turn"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "$ref": "#/$defs/WorkbenchTurnCursor"
+            },
+            "kind": {
+              "const": "output",
+              "type": "string"
+            },
+            "text": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "cursor",
+            "text"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "action": {
+              "type": "string"
+            },
+            "child_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "cursor": {
+              "$ref": "#/$defs/WorkbenchTurnCursor"
+            },
+            "kind": {
+              "const": "permission_request",
+              "type": "string"
+            },
+            "options": {
+              "items": {
+                "$ref": "#/$defs/WorkbenchPermissionOption"
+              },
+              "type": "array"
+            },
+            "outside_write_root": {
+              "type": [
+                "boolean",
+                "null"
+              ]
+            },
+            "permission_id": {
+              "type": "string"
+            },
+            "target_path": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "target_root": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "cursor",
+            "permission_id",
+            "child_id",
+            "action",
+            "options",
+            "target_path",
+            "target_root",
+            "outside_write_root"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "cursor": {
+              "$ref": "#/$defs/WorkbenchTurnCursor"
+            },
+            "kind": {
+              "const": "permission_resolved",
+              "type": "string"
+            },
+            "permission_id": {
+              "type": "string"
+            },
+            "resolution": {
+              "$ref": "#/$defs/WorkbenchPermissionResolution"
+            }
+          },
+          "required": [
+            "kind",
+            "cursor",
+            "permission_id",
+            "resolution"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "child": {
+              "$ref": "#/$defs/WorkbenchChildSnapshot"
+            },
+            "cursor": {
+              "$ref": "#/$defs/WorkbenchTurnCursor"
+            },
+            "kind": {
+              "const": "child",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "cursor",
+            "child"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkbenchPermissionOption": {
+      "additionalProperties": false,
+      "properties": {
+        "choice_id": {
+          "type": "string"
+        },
+        "label": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "choice_id",
+        "label"
+      ],
+      "type": "object"
+    },
+    "WorkbenchPermissionResolution": {
+      "enum": [
+        "answered",
+        "expired",
+        "unresolved"
+      ],
+      "type": "string"
+    },
+    "WorkbenchStopStatus": {
+      "enum": [
+        "not_started",
+        "running",
+        "stopping",
+        "stopped",
+        "stop_unconfirmed"
+      ],
+      "type": "string"
+    },
+    "WorkbenchTerminalKind": {
+      "enum": [
+        "completed",
+        "failed",
+        "cancelled",
+        "refused"
+      ],
+      "type": "string"
+    },
+    "WorkbenchTrailCursor": {
+      "additionalProperties": false,
+      "description": "An address in one admitted trail. Native authorization is checked independently.",
+      "properties": {
+        "index_id": {
+          "type": "string"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "scope_identity": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "owner_id",
+        "index_id",
+        "session_id",
+        "scope_identity",
+        "sequence"
+      ],
+      "type": "object"
+    },
+    "WorkbenchTrailNotice": {
+      "additionalProperties": false,
+      "description": "Content-free projection of a committed, admitted 1D trail row.",
+      "properties": {
+        "event_id": {
+          "type": "string"
+        },
+        "index_id": {
+          "type": "string"
+        },
+        "observation_kind": {
+          "$ref": "#/$defs/WorkbenchTrailObservationKind"
+        },
+        "sequence": {
+          "format": "uint64",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "status": {
+          "$ref": "#/$defs/WorkbenchTrailStatus"
+        },
+        "turn_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "event_id",
+        "index_id",
+        "session_id",
+        "turn_id",
+        "sequence",
+        "status",
+        "observation_kind"
+      ],
+      "type": "object"
+    },
+    "WorkbenchTrailObservationKind": {
+      "enum": [
+        "command_launch",
+        "command_exit",
+        "agent_statement",
+        "output_assertion",
+        "file_action",
+        "test_receipt",
+        "gap"
+      ],
+      "type": "string"
+    },
+    "WorkbenchTrailReadEvent": {
+      "additionalProperties": false,
+      "properties": {
+        "cursor": {
+          "$ref": "#/$defs/WorkbenchTrailCursor"
+        },
+        "notice": {
+          "$ref": "#/$defs/WorkbenchTrailNotice"
+        }
+      },
+      "required": [
+        "cursor",
+        "notice"
+      ],
+      "type": "object"
+    },
+    "WorkbenchTrailReadOutcome": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "events": {
+              "items": {
+                "$ref": "#/$defs/WorkbenchTrailReadEvent"
+              },
+              "type": "array"
+            },
+            "gap": {
+              "type": "boolean"
+            },
+            "next_cursor": {
+              "anyOf": [
+                {
+                  "$ref": "#/$defs/WorkbenchTrailCursor"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "status": {
+              "const": "trail_read",
+              "type": "string"
+            }
+          },
+          "required": [
+            "status",
+            "events",
+            "next_cursor",
+            "gap"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkbenchTrailReadRequest": {
+      "additionalProperties": false,
+      "description": "I2-specific read parameters for the authenticated Workbench owner channel.",
+      "properties": {
+        "cursor": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchTrailCursor"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "index_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "index_id",
+        "session_id"
+      ],
+      "type": "object"
+    },
+    "WorkbenchTrailStatus": {
+      "enum": [
+        "observed",
+        "asserted"
+      ],
+      "type": "string"
+    },
+    "WorkbenchTurnCursor": {
+      "additionalProperties": false,
+      "properties": {
+        "click_id": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "sequence": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        }
+      },
+      "required": [
+        "owner_id",
+        "conversation_id",
+        "click_id",
+        "sequence"
+      ],
+      "type": "object"
+    },
+    "WorkbenchTurnHistory": {
+      "oneOf": [
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "fresh",
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind"
+          ],
+          "type": "object"
+        },
+        {
+          "additionalProperties": false,
+          "properties": {
+            "kind": {
+              "const": "resume",
+              "type": "string"
+            },
+            "vendor_session_id": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "vendor_session_id"
+          ],
+          "type": "object"
+        }
+      ]
+    },
+    "WorkbenchTurnKind": {
+      "enum": [
+        "work",
+        "read_only"
+      ],
+      "type": "string"
+    },
+    "WorkbenchTurnPhase": {
+      "enum": [
+        "admitted",
+        "acknowledged",
+        "streaming",
+        "waiting_for_approval",
+        "terminal",
+        "uncertain"
+      ],
+      "type": "string"
+    },
+    "WorkbenchTurnReceipt": {
+      "additionalProperties": false,
+      "properties": {
+        "adapter_id": {
+          "type": "string"
+        },
+        "adapter_version": {
+          "type": "string"
+        },
+        "allow_subagents": {
+          "type": "boolean"
+        },
+        "child_limit": {
+          "format": "uint32",
+          "minimum": 0,
+          "type": "integer"
+        },
+        "click_id": {
+          "type": "string"
+        },
+        "conversation_id": {
+          "type": "string"
+        },
+        "destination": {
+          "type": "string"
+        },
+        "effective_edit_mode": {
+          "$ref": "#/$defs/WorkbenchEditMode"
+        },
+        "executable": {
+          "type": "string"
+        },
+        "history": {
+          "$ref": "#/$defs/WorkbenchTurnHistory"
+        },
+        "intended_write_folder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "owner_id": {
+          "type": "string"
+        },
+        "packet_id": {
+          "type": "string"
+        },
+        "packet_sha256": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "process_owner_id": {
+          "type": "string"
+        },
+        "read_scope_id": {
+          "pattern": "^[0-9a-f]{64}$",
+          "type": "string"
+        },
+        "turn_kind": {
+          "$ref": "#/$defs/WorkbenchTurnKind"
+        }
+      },
+      "required": [
+        "owner_id",
+        "conversation_id",
+        "click_id",
+        "process_owner_id",
+        "adapter_id",
+        "packet_id",
+        "packet_sha256",
+        "intended_write_folder",
+        "read_scope_id",
+        "executable",
+        "adapter_version",
+        "destination",
+        "effective_edit_mode",
+        "history",
+        "turn_kind",
+        "allow_subagents",
+        "child_limit"
+      ],
+      "type": "object"
+    },
+    "WorkbenchTurnSnapshot": {
+      "additionalProperties": false,
+      "properties": {
+        "phase": {
+          "$ref": "#/$defs/WorkbenchTurnPhase"
+        },
+        "receipt": {
+          "$ref": "#/$defs/WorkbenchTurnReceipt"
+        },
+        "stop_status": {
+          "$ref": "#/$defs/WorkbenchStopStatus"
+        },
+        "terminal_kind": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchTerminalKind"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "uncertain_reason": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WorkbenchUncertainReason"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "vendor_session_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "vendor_turn_id": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "receipt",
+        "phase",
+        "vendor_session_id",
+        "vendor_turn_id",
+        "terminal_kind",
+        "uncertain_reason",
+        "stop_status"
+      ],
+      "type": "object"
+    },
+    "WorkbenchUncertainReason": {
+      "enum": [
+        "vendor_ack_missing",
+        "vendor_completion_missing",
+        "owner_lost_after_fence",
+        "restart_outcome_unknown"
+      ],
+      "type": "string"
     }
   },
   "$schema": "https://json-schema.org/draft/2020-12/schema",
@@ -1870,7 +2550,11 @@
     "Entry",
     "AgentManualEntry",
     "AgentConfigRefusal",
-    "AgentEvidence"
+    "AgentEvidence",
+    "WorkbenchTrailReadRequest",
+    "WorkbenchTrailReadOutcome",
+    "WorkbenchOwnerEvent",
+    "WorkbenchTurnSnapshot"
   ],
   "title": "airkctl I2 contract"
 }

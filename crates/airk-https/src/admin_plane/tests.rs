@@ -5,6 +5,7 @@ mod event_stream;
 mod preparation;
 mod session_permit;
 mod ui_pilot_cases;
+mod workbench_delivery;
 use super::*;
 use airk_endpoint::admin_contract::{COOKIE_NAME, MAX_SESSIONS, session_cookie};
 use http_body_util::Full;

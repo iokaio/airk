@@ -189,7 +189,7 @@ a JSON null when no value is known.
 | Request method and fields | Outcome and authority |
 | --- | --- |
 | `hello {protocol,owner_kind}` | First frame only. Version 1 and `browser_page` or `vscode_panel` return `hello {protocol,owner_id,lease_ms}` after native and view authentication. `lease_ms` is 30,000. |
-| `renew_owner {}` | `owner_renewed {lease_ms}` for the original live owner before expiry. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
+| `renew_owner {}` | `owner_renewed {lease_ms}` for the original live panel owner before expiry. Browser page renewal uses the versioned I3 page route. Invalid native or per-view binding, expiry and explicit closure have separate refusals below. |
 | `send {conversation_id,click_id,packet,adapter_id,history,turn_kind,edit_mode,allow_subagents}` | `turn {turn}`. `packet` is the complete frozen 1B request. `history` is `{kind:"fresh"}` or `{kind:"resume",vendor_session_id}`. `turn_kind` is `work` or `read_only`. `edit_mode` is `automatic`, `ask_before_editing`, or `read_only`. Propose Options and Help use `read_only` with child admission off. |
 | `read {conversation_id,click_id,cursor?}` | `turn_read {turn,events,next_cursor,gap}` for this owner. The cursor observes events and cannot authorize a send. |
 | `decide_permission {conversation_id,click_id,permission_id,choice_id}` | `permission_relayed {permission_id}` once an offered answer is forwarded to the exact active vendor turn. The human answers a child's request under the parent conversation and click. |
@@ -248,6 +248,55 @@ inside path, and null when the comparison cannot be made. A missing
 comparison does not establish in-root write authority. The private host
 retains vendor request IDs and the mapping from presentation option IDs to
 offered vendor responses.
+
+### Scoped trail read and I3 parity
+
+This additive `workbench-lifecycle/1` amendment uses the existing
+authenticated `workbench open` owner framing. Advertise `trail_read`
+only when the owner and selected native trail read support it.
+
+- Request method `trail_read {index_id,session_id,cursor?}`. The active
+  W4 selection must admit the exact index, selected roots and current 1D
+  policy. Recheck the bound owner and scope before a native read or result
+  delivery. It does not use generic Invoke or the MCP `trail_query` catalog.
+- Outcome `{status:"trail_read",events,next_cursor,gap}`. Each event is
+  `{cursor,notice}`. The cursor is
+  `{owner_id,index_id,session_id,scope_identity,sequence}` with a canonical
+  64-lowercase-hex W4 scope identity and the original 1D sequence. Match
+  the live owner generation, exact index, session and current grant. A
+  cursor names a previous admitted position and grants no authority. The
+  I2 owner checks its retained issuance under the live grant before using
+  the projection helper, including when the same scope is reselected.
+- The notice is `{event_id,index_id,session_id,turn_id,sequence,status,observation_kind}`.
+  Its nullable `turn_id` is present as null for a session-level record.
+  Retain the admitted row's status and observation kind. The 1D owner
+  supplies detail under its own policy. Private output, prompts and
+  permission answers are outside this projection.
+- Page to at most 32 notices under the existing I2 frame bound.
+  `next_cursor` is the last notice cursor, or explicitly null if the
+  page is empty. `gap:true` means the native owner cannot verify the
+  requested retained range. A numeric hole in admitted sequences or an
+  authorized 1D row with `observation_kind:"gap"` does not set that flag.
+  Suppress out-of-root rows and publish no cursor for them.
+
+For parity, compare projections of the same admitted native observations
+in order. From I2 remove request IDs, owner reply and event wrappers, and
+the projected trail cursors. From I3 remove the NDJSON line and checkpoint
+wrappers, opaque delivery cursors and HTTP headers. Drop only transport
+timing and compare equivalent gap coverage separately, keeping I3 reason
+codes and I2's explicit gap in their respective transport contracts.
+
+The retained trail notice must match in all seven fields listed above.
+The owner event keeps its native `kind`, native turn cursor and complete
+event-specific fields. The retained turn snapshot keeps its complete
+`receipt`, `phase`, vendor session and turn IDs, nullable terminal and
+uncertain dispositions and `stop_status`. Keep the owner and process
+identities and both receipt digests inside it. Snapshot equivalence
+requires the same native turn receipt and observation. Reconnect and
+`trail_read` only observe, and replacement authority cannot claim the old
+owner's turn buffer.
+[Native observation owner](../../../airk-core/src/service_events/CONTRACT.md) ·
+[I3 delivery](../../../airk-https/src/admin_plane/CONTRACT.md#workbench-events-draft-for-wb-1e)
 
 ### Coordinator command frames
 

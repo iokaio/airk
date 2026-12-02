@@ -346,6 +346,7 @@ impl AdminPlane {
             scope_check: self.scope_check.clone(),
             selection: self.selection.clone(),
             selection_reader,
+            workbench_launcher: None,
             delivery_guard_factory: self.delivery_guard_factory.clone(),
             read_parent: Some(read_context.clone()),
             native_admission: Some(Arc::new(move || {

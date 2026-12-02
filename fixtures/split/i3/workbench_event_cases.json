@@ -1,0 +1,1061 @@
+{
+  "bootstrap": {
+    "bind": {
+      "bootstrap": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "kind": "bind"
+    },
+    "bound": {
+      "kind": "bound",
+      "lease_ms": 30000,
+      "owner_id": "01010101010101010101010101010101",
+      "page_credential": "QQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQQ"
+    },
+    "effects": {
+      "child_starts": 0,
+      "new_turns": 0,
+      "permission_relays": 0,
+      "vendor_resumes": 0,
+      "vendor_sends": 0
+    },
+    "header": "x-airk-workbench-page",
+    "path": "/admin/api/v1/workbench/bootstrap",
+    "prepare": {
+      "kind": "prepare"
+    },
+    "prepared": {
+      "bootstrap": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+      "expires_in_ms": 30000,
+      "kind": "prepared"
+    },
+    "second_redemption_http": {
+      "code": "admin_session_invalid",
+      "status": 401
+    },
+    "synthetic_secrets_in_urls_or_logs": false
+  },
+  "cases": [
+    {
+      "expected": {
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "lines": [
+          {
+            "cursor": "00000000000000000000000000000001",
+            "event": {
+              "event": {
+                "cursor": {
+                  "click_id": "03030303030303030303030303030303",
+                  "conversation_id": "02020202020202020202020202020202",
+                  "owner_id": "01010101010101010101010101010101",
+                  "sequence": 1
+                },
+                "kind": "turn",
+                "turn": {
+                  "phase": "acknowledged",
+                  "receipt": {
+                    "adapter_id": "claude",
+                    "adapter_version": "fixture",
+                    "allow_subagents": true,
+                    "child_limit": 1,
+                    "click_id": "03030303030303030303030303030303",
+                    "conversation_id": "02020202020202020202020202020202",
+                    "destination": "fixture",
+                    "effective_edit_mode": "ask_before_editing",
+                    "executable": "/fixture/bin/claude",
+                    "history": {
+                      "kind": "fresh"
+                    },
+                    "intended_write_folder": "/fixture/work",
+                    "owner_id": "01010101010101010101010101010101",
+                    "packet_id": "08080808080808080808080808080808",
+                    "packet_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "process_owner_id": "04040404040404040404040404040404",
+                    "read_scope_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "turn_kind": "work"
+                  },
+                  "stop_status": "running",
+                  "terminal_kind": null,
+                  "uncertain_reason": null,
+                  "vendor_session_id": "fixture-session",
+                  "vendor_turn_id": "fixture-turn"
+                }
+              },
+              "kind": "owner"
+            },
+            "kind": "event"
+          },
+          {
+            "cursor": "00000000000000000000000000000002",
+            "event": {
+              "event": {
+                "cursor": {
+                  "click_id": "03030303030303030303030303030303",
+                  "conversation_id": "02020202020202020202020202020202",
+                  "owner_id": "01010101010101010101010101010101",
+                  "sequence": 2
+                },
+                "kind": "output",
+                "text": "synthetic private output"
+              },
+              "kind": "owner"
+            },
+            "kind": "event"
+          }
+        ],
+        "producer_waits_for_reader": false
+      },
+      "input": {
+        "producer_sequences": [
+          1,
+          2
+        ],
+        "reader_paused": true,
+        "request": {
+          "workbench": {
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        }
+      },
+      "name": "slow_consumer_preserves_complete_ordered_lines"
+    },
+    {
+      "expected": {
+        "delivered_prefix_count": 256,
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "failed_line_has_cursor": false,
+        "lines": [
+          {
+            "kind": "resync",
+            "reason": "overflow"
+          },
+          {
+            "kind": "closing"
+          }
+        ]
+      },
+      "input": {
+        "encoded_bytes_per_line": 100,
+        "producer_lines": 257,
+        "reader_paused": true,
+        "request": {
+          "workbench": {
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        }
+      },
+      "name": "overflow_finishes_the_queued_prefix_then_discloses_loss"
+    },
+    {
+      "expected": {
+        "delivered_prefix_count": 16,
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "failed_line_has_cursor": false,
+        "lines": [
+          {
+            "kind": "resync",
+            "reason": "overflow"
+          },
+          {
+            "kind": "closing"
+          }
+        ]
+      },
+      "input": {
+        "next_encoded_line_bytes": 16,
+        "queued_encoded_bytes": 1048576,
+        "queued_lines": 16,
+        "request": {
+          "workbench": {
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        }
+      },
+      "name": "byte_overflow_applies_before_the_line_count_limit"
+    },
+    {
+      "expected": {
+        "credential_reuse_http": {
+          "code": "admin_session_invalid",
+          "status": 401
+        },
+        "discarded_count": 2,
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "lines": [
+          {
+            "kind": "resync",
+            "reason": "session_ended"
+          },
+          {
+            "kind": "closing"
+          }
+        ]
+      },
+      "input": {
+        "can_write_final_lines": true,
+        "logout": true,
+        "queued_sequences": [
+          2,
+          3
+        ],
+        "request": {
+          "workbench": {
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        }
+      },
+      "name": "logout_purges_unemitted_private_lines_before_terminal_control"
+    },
+    {
+      "expected": {
+        "credential_reuse_http": {
+          "code": "admin_session_invalid",
+          "status": 401
+        },
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "lines": [
+          {
+            "kind": "resync",
+            "reason": "service_restarted"
+          },
+          {
+            "kind": "closing"
+          }
+        ],
+        "old_owner_terminal_inferred": false
+      },
+      "input": {
+        "old_stream_can_write_final_lines": true,
+        "request": {
+          "workbench": {
+            "cursor": "00000000000000000000000000000002",
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        },
+        "service_generation_changed": true
+      },
+      "name": "service_replacement_ends_old_delivery_and_refuses_old_page"
+    },
+    {
+      "expected": {
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "lines": [
+          {
+            "cursor": "00000000000000000000000000000003",
+            "event": {
+              "event": {
+                "action": "edit",
+                "child_id": "06060606060606060606060606060606",
+                "cursor": {
+                  "click_id": "03030303030303030303030303030303",
+                  "conversation_id": "02020202020202020202020202020202",
+                  "owner_id": "01010101010101010101010101010101",
+                  "sequence": 3
+                },
+                "kind": "permission_request",
+                "options": [
+                  {
+                    "choice_id": "deny",
+                    "label": "Deny"
+                  }
+                ],
+                "outside_write_root": false,
+                "permission_id": "05050505050505050505050505050505",
+                "target_path": "/fixture/work/src/lib.rs",
+                "target_root": "/fixture/work"
+              },
+              "kind": "owner"
+            },
+            "kind": "event"
+          },
+          {
+            "cursor": "00000000000000000000000000000004",
+            "event": {
+              "event": {
+                "cursor": {
+                  "click_id": "03030303030303030303030303030303",
+                  "conversation_id": "02020202020202020202020202020202",
+                  "owner_id": "01010101010101010101010101010101",
+                  "sequence": 4
+                },
+                "kind": "permission_resolved",
+                "permission_id": "05050505050505050505050505050505",
+                "resolution": "answered"
+              },
+              "kind": "owner"
+            },
+            "kind": "event"
+          },
+          {
+            "cursor": "00000000000000000000000000000005",
+            "event": {
+              "event": {
+                "child": {
+                  "adapter_id": "claude",
+                  "child_id": "06060606060606060606060606060606",
+                  "child_request_id": "09090909090909090909090909090909",
+                  "parent_click_id": "03030303030303030303030303030303",
+                  "parent_process_owner_id": "04040404040404040404040404040404",
+                  "phase": "terminal",
+                  "process_owner_id": "0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a0a",
+                  "stop_status": "stopped",
+                  "terminal_kind": "completed",
+                  "uncertain_reason": null,
+                  "vendor_session_id": null,
+                  "vendor_turn_id": null
+                },
+                "cursor": {
+                  "click_id": "03030303030303030303030303030303",
+                  "conversation_id": "02020202020202020202020202020202",
+                  "owner_id": "01010101010101010101010101010101",
+                  "sequence": 5
+                },
+                "kind": "child"
+              },
+              "kind": "owner"
+            },
+            "kind": "event"
+          },
+          {
+            "cursor": "00000000000000000000000000000006",
+            "event": {
+              "event": {
+                "cursor": {
+                  "click_id": "03030303030303030303030303030303",
+                  "conversation_id": "02020202020202020202020202020202",
+                  "owner_id": "01010101010101010101010101010101",
+                  "sequence": 6
+                },
+                "kind": "turn",
+                "turn": {
+                  "phase": "terminal",
+                  "receipt": {
+                    "adapter_id": "claude",
+                    "adapter_version": "fixture",
+                    "allow_subagents": true,
+                    "child_limit": 1,
+                    "click_id": "03030303030303030303030303030303",
+                    "conversation_id": "02020202020202020202020202020202",
+                    "destination": "fixture",
+                    "effective_edit_mode": "ask_before_editing",
+                    "executable": "/fixture/bin/claude",
+                    "history": {
+                      "kind": "fresh"
+                    },
+                    "intended_write_folder": "/fixture/work",
+                    "owner_id": "01010101010101010101010101010101",
+                    "packet_id": "08080808080808080808080808080808",
+                    "packet_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "process_owner_id": "04040404040404040404040404040404",
+                    "read_scope_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "turn_kind": "work"
+                  },
+                  "stop_status": "stopping",
+                  "terminal_kind": "completed",
+                  "uncertain_reason": null,
+                  "vendor_session_id": "fixture-session",
+                  "vendor_turn_id": "fixture-turn"
+                }
+              },
+              "kind": "owner"
+            },
+            "kind": "event"
+          },
+          {
+            "cursor": "00000000000000000000000000000007",
+            "event": {
+              "event": {
+                "cursor": {
+                  "click_id": "03030303030303030303030303030303",
+                  "conversation_id": "02020202020202020202020202020202",
+                  "owner_id": "01010101010101010101010101010101",
+                  "sequence": 7
+                },
+                "kind": "turn",
+                "turn": {
+                  "phase": "terminal",
+                  "receipt": {
+                    "adapter_id": "claude",
+                    "adapter_version": "fixture",
+                    "allow_subagents": true,
+                    "child_limit": 1,
+                    "click_id": "03030303030303030303030303030303",
+                    "conversation_id": "02020202020202020202020202020202",
+                    "destination": "fixture",
+                    "effective_edit_mode": "ask_before_editing",
+                    "executable": "/fixture/bin/claude",
+                    "history": {
+                      "kind": "fresh"
+                    },
+                    "intended_write_folder": "/fixture/work",
+                    "owner_id": "01010101010101010101010101010101",
+                    "packet_id": "08080808080808080808080808080808",
+                    "packet_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                    "process_owner_id": "04040404040404040404040404040404",
+                    "read_scope_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                    "turn_kind": "work"
+                  },
+                  "stop_status": "stopped",
+                  "terminal_kind": "completed",
+                  "uncertain_reason": null,
+                  "vendor_session_id": "fixture-session",
+                  "vendor_turn_id": "fixture-turn"
+                }
+              },
+              "kind": "owner"
+            },
+            "kind": "event"
+          }
+        ],
+        "terminal_turn_closed_stream": false
+      },
+      "input": {
+        "interrupted_sequence": 3,
+        "request": {
+          "workbench": {
+            "cursor": "00000000000000000000000000000002",
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        },
+        "retained_sequences": [
+          3,
+          4,
+          5,
+          6,
+          7
+        ],
+        "same_live_page": true
+      },
+      "name": "reconnect_at_last_complete_cursor_only_observes"
+    },
+    {
+      "expected": {
+        "current_lines": [
+          {
+            "cursor": "00000000000000000000000000000007",
+            "kind": "checkpoint",
+            "snapshot": {
+              "kind": "turn",
+              "turn": {
+                "phase": "terminal",
+                "receipt": {
+                  "adapter_id": "claude",
+                  "adapter_version": "fixture",
+                  "allow_subagents": true,
+                  "child_limit": 1,
+                  "click_id": "03030303030303030303030303030303",
+                  "conversation_id": "02020202020202020202020202020202",
+                  "destination": "fixture",
+                  "effective_edit_mode": "ask_before_editing",
+                  "executable": "/fixture/bin/claude",
+                  "history": {
+                    "kind": "fresh"
+                  },
+                  "intended_write_folder": "/fixture/work",
+                  "owner_id": "01010101010101010101010101010101",
+                  "packet_id": "08080808080808080808080808080808",
+                  "packet_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+                  "process_owner_id": "04040404040404040404040404040404",
+                  "read_scope_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                  "turn_kind": "work"
+                },
+                "stop_status": "stopped",
+                "terminal_kind": "completed",
+                "uncertain_reason": null,
+                "vendor_session_id": "fixture-session",
+                "vendor_turn_id": "fixture-turn"
+              }
+            }
+          }
+        ],
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "i2_turn_read": {
+          "events": [],
+          "gap": true,
+          "next_cursor": null,
+          "status": "turn_read",
+          "turn": {
+            "phase": "terminal",
+            "receipt": {
+              "adapter_id": "claude",
+              "adapter_version": "fixture",
+              "allow_subagents": true,
+              "child_limit": 1,
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "destination": "fixture",
+              "effective_edit_mode": "ask_before_editing",
+              "executable": "/fixture/bin/claude",
+              "history": {
+                "kind": "fresh"
+              },
+              "intended_write_folder": "/fixture/work",
+              "owner_id": "01010101010101010101010101010101",
+              "packet_id": "08080808080808080808080808080808",
+              "packet_sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+              "process_owner_id": "04040404040404040404040404040404",
+              "read_scope_id": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+              "turn_kind": "work"
+            },
+            "stop_status": "stopped",
+            "terminal_kind": "completed",
+            "uncertain_reason": null,
+            "vendor_session_id": "fixture-session",
+            "vendor_turn_id": "fixture-turn"
+          }
+        },
+        "lines": [
+          {
+            "kind": "resync",
+            "reason": "native_gap"
+          },
+          {
+            "kind": "closing"
+          }
+        ],
+        "retain_gap_indicator": true
+      },
+      "input": {
+        "current_request": {
+          "workbench": {
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            },
+            "start_at": "current"
+          }
+        },
+        "oldest_retained_sequence": 7,
+        "request": {
+          "workbench": {
+            "cursor": "00000000000000000000000000000002",
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        }
+      },
+      "name": "retained_gap_remains_visible_after_current_checkpoint"
+    },
+    {
+      "expected": {
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "lines": [
+          {
+            "kind": "resync",
+            "reason": "cursor_unavailable"
+          },
+          {
+            "kind": "closing"
+          }
+        ]
+      },
+      "input": {
+        "cursor_ownership": [
+          "other_page",
+          "other_scope",
+          "evicted"
+        ],
+        "request": {
+          "workbench": {
+            "cursor": "00000000000000000000000000000002",
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        }
+      },
+      "name": "foreign_cursor_has_the_same_refusal_as_evicted"
+    },
+    {
+      "expected": {
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "i2": {
+          "events": [
+            {
+              "cursor": {
+                "index_id": "idx_07070707070707070707070707070707",
+                "owner_id": "01010101010101010101010101010101",
+                "scope_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202"
+              },
+              "notice": {
+                "event_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+                "index_id": "idx_07070707070707070707070707070707",
+                "observation_kind": "agent_statement",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202",
+                "status": "asserted",
+                "turn_id": null
+              }
+            }
+          ],
+          "gap": false,
+          "next_cursor": {
+            "index_id": "idx_07070707070707070707070707070707",
+            "owner_id": "01010101010101010101010101010101",
+            "scope_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sequence": 91,
+            "session_id": "02020202020202020202020202020202"
+          },
+          "status": "trail_read"
+        },
+        "lines": [
+          {
+            "cursor": "00000000000000000000000000000008",
+            "event": {
+              "kind": "trail",
+              "notice": {
+                "event_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+                "index_id": "idx_07070707070707070707070707070707",
+                "observation_kind": "agent_statement",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202",
+                "status": "asserted",
+                "turn_id": null
+              }
+            },
+            "kind": "event"
+          }
+        ]
+      },
+      "input": {
+        "committed": true,
+        "private_values": [
+          "synthetic private output",
+          "synthetic permission answer"
+        ],
+        "request": {
+          "workbench": {
+            "scope": {
+              "index_id": "idx_07070707070707070707070707070707",
+              "kind": "trail",
+              "session_id": "02020202020202020202020202020202"
+            }
+          }
+        }
+      },
+      "name": "admitted_committed_trail_notice_keeps_only_reference_metadata"
+    },
+    {
+      "expected": {
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "i2": {
+          "events": [
+            {
+              "cursor": {
+                "index_id": "idx_07070707070707070707070707070707",
+                "owner_id": "01010101010101010101010101010101",
+                "scope_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202"
+              },
+              "notice": {
+                "event_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+                "index_id": "idx_07070707070707070707070707070707",
+                "observation_kind": "agent_statement",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202",
+                "status": "asserted",
+                "turn_id": null
+              }
+            },
+            {
+              "cursor": {
+                "index_id": "idx_07070707070707070707070707070707",
+                "owner_id": "01010101010101010101010101010101",
+                "scope_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+                "sequence": 94,
+                "session_id": "02020202020202020202020202020202"
+              },
+              "notice": {
+                "event_id": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+                "index_id": "idx_07070707070707070707070707070707",
+                "observation_kind": "gap",
+                "sequence": 94,
+                "session_id": "02020202020202020202020202020202",
+                "status": "observed",
+                "turn_id": "03030303030303030303030303030303"
+              }
+            }
+          ],
+          "gap": false,
+          "next_cursor": {
+            "index_id": "idx_07070707070707070707070707070707",
+            "owner_id": "01010101010101010101010101010101",
+            "scope_identity": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+            "sequence": 94,
+            "session_id": "02020202020202020202020202020202"
+          },
+          "status": "trail_read"
+        },
+        "lines": [
+          {
+            "cursor": "00000000000000000000000000000008",
+            "event": {
+              "kind": "trail",
+              "notice": {
+                "event_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+                "index_id": "idx_07070707070707070707070707070707",
+                "observation_kind": "agent_statement",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202",
+                "status": "asserted",
+                "turn_id": null
+              }
+            },
+            "kind": "event"
+          },
+          {
+            "cursor": "00000000000000000000000000000009",
+            "event": {
+              "kind": "trail",
+              "notice": {
+                "event_id": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+                "index_id": "idx_07070707070707070707070707070707",
+                "observation_kind": "gap",
+                "sequence": 94,
+                "session_id": "02020202020202020202020202020202",
+                "status": "observed",
+                "turn_id": "03030303030303030303030303030303"
+              }
+            },
+            "kind": "event"
+          }
+        ]
+      },
+      "input": {
+        "native": {
+          "known_sequence_hole": [
+            92,
+            93
+          ],
+          "retained_range_complete": true,
+          "row_gaps": [
+            {
+              "count": null,
+              "kind": "stream_interrupted",
+              "sequence": 94
+            }
+          ],
+          "rows": [
+            {
+              "event_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+              "index_id": "idx_07070707070707070707070707070707",
+              "observation_kind": "agent_statement",
+              "sequence": 91,
+              "session_id": "02020202020202020202020202020202",
+              "status": "asserted",
+              "turn_id": null
+            },
+            {
+              "event_id": "0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c0c",
+              "index_id": "idx_07070707070707070707070707070707",
+              "observation_kind": "gap",
+              "sequence": 94,
+              "session_id": "02020202020202020202020202020202",
+              "status": "observed",
+              "turn_id": "03030303030303030303030303030303"
+            }
+          ]
+        },
+        "request": {
+          "workbench": {
+            "scope": {
+              "index_id": "idx_07070707070707070707070707070707",
+              "kind": "trail",
+              "session_id": "02020202020202020202020202020202"
+            }
+          }
+        }
+      },
+      "name": "known_sequence_hole_and_1d_gap_row_stay_in_the_admitted_trail"
+    },
+    {
+      "expected": {
+        "cursor_issued_for_row": false,
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "i2": {
+          "events": [],
+          "gap": false,
+          "next_cursor": null,
+          "status": "trail_read"
+        },
+        "lines": []
+      },
+      "input": {
+        "native": {
+          "retained_range_complete": true,
+          "rows": [
+            {
+              "event_id": "0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d0d",
+              "sequence": 92,
+              "source_relative_path": "private/outside.rs",
+              "source_root_admitted": false
+            }
+          ]
+        },
+        "request": {
+          "workbench": {
+            "scope": {
+              "index_id": "idx_07070707070707070707070707070707",
+              "kind": "trail",
+              "session_id": "02020202020202020202020202020202"
+            }
+          }
+        }
+      },
+      "name": "out_of_root_trail_row_is_suppressed_before_projection"
+    },
+    {
+      "expected": {
+        "effects": {
+          "child_starts": 0,
+          "new_turns": 0,
+          "permission_relays": 0,
+          "vendor_resumes": 0,
+          "vendor_sends": 0
+        },
+        "i2": {
+          "events": [
+            {
+              "cursor": {
+                "index_id": "idx_07070707070707070707070707070707",
+                "owner_id": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+                "scope_identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202"
+              },
+              "notice": {
+                "event_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+                "index_id": "idx_07070707070707070707070707070707",
+                "observation_kind": "agent_statement",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202",
+                "status": "asserted",
+                "turn_id": null
+              }
+            }
+          ],
+          "gap": false,
+          "next_cursor": {
+            "index_id": "idx_07070707070707070707070707070707",
+            "owner_id": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+            "scope_identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc",
+            "sequence": 91,
+            "session_id": "02020202020202020202020202020202"
+          },
+          "status": "trail_read"
+        },
+        "lines": [
+          {
+            "cursor": "0000000000000000000000000000000a",
+            "event": {
+              "kind": "trail",
+              "notice": {
+                "event_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+                "index_id": "idx_07070707070707070707070707070707",
+                "observation_kind": "agent_statement",
+                "sequence": 91,
+                "session_id": "02020202020202020202020202020202",
+                "status": "asserted",
+                "turn_id": null
+              }
+            },
+            "kind": "event"
+          }
+        ],
+        "old_owner_http": {
+          "code": "admin_session_invalid",
+          "status": 401
+        },
+        "old_turn_events": []
+      },
+      "input": {
+        "native": {
+          "durable_rows": [
+            {
+              "event_id": "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b",
+              "index_id": "idx_07070707070707070707070707070707",
+              "observation_kind": "agent_statement",
+              "sequence": 91,
+              "session_id": "02020202020202020202020202020202",
+              "status": "asserted",
+              "turn_id": null
+            }
+          ],
+          "old_turn_buffer_available": false
+        },
+        "new_grant": {
+          "owner_id": "0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e",
+          "scope_identity": "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+        },
+        "old_owner_request": {
+          "workbench": {
+            "cursor": "00000000000000000000000000000002",
+            "scope": {
+              "click_id": "03030303030303030303030303030303",
+              "conversation_id": "02020202020202020202020202020202",
+              "kind": "turn"
+            }
+          }
+        },
+        "request": {
+          "workbench": {
+            "scope": {
+              "index_id": "idx_07070707070707070707070707070707",
+              "kind": "trail",
+              "session_id": "02020202020202020202020202020202"
+            }
+          }
+        }
+      },
+      "name": "replacement_grant_reads_durable_trail_without_inheriting_the_turn"
+    }
+  ],
+  "limits": {
+    "cursor_positions_per_session": 256,
+    "native_page": 32,
+    "per_session": 2,
+    "poll_ms": 1000,
+    "queued_bytes": 1048576,
+    "queued_lines": 256,
+    "service": 16,
+    "stream_seconds": 120
+  },
+  "renewal": {
+    "effects": {
+      "child_starts": 0,
+      "new_turns": 0,
+      "permission_relays": 0,
+      "vendor_resumes": 0,
+      "vendor_sends": 0
+    },
+    "event_read_renews_page": false,
+    "invalid_bodies": [
+      {
+        "id": "01010101010101010101010101010101",
+        "request": {
+          "renew_owner": {}
+        }
+      },
+      {
+        "schema": "airk.workbench.page-renew/1",
+        "window_lease": "01010101010101010101010101010101"
+      },
+      {
+        "schema": "airk.workbench.page-renew/2"
+      }
+    ],
+    "path": "/admin/api/v1/workbench/renew",
+    "renews_admin_idle": false,
+    "renews_another_owner": false,
+    "request": {
+      "schema": "airk.workbench.page-renew/1"
+    },
+    "result": {
+      "lease_ms": 30000,
+      "owner_id": "01010101010101010101010101010101",
+      "schema": "airk.workbench.page-renew/1"
+    },
+    "w1_in_place_of_page_proof": {
+      "code": "admin_session_invalid",
+      "status": 401
+    }
+  },
+  "schema": "airk.workbench.event-delivery.cases/1"
+}

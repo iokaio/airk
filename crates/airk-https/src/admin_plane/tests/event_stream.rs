@@ -64,6 +64,30 @@ async fn frame(response: &mut HttpResponse) -> Value {
 }
 
 #[tokio::test]
+async fn reserved_workbench_events_cannot_dispatch_native_reads() {
+    let (plane, sent, _) = r04_recovery_plane(vec![]);
+    let (cookie, csrf) = sign_in(&plane).await;
+    let scope = json!({"kind":"turn","conversation_id":"01".repeat(16),"click_id":"02".repeat(16)});
+    let mut malformed = open(
+        &plane,
+        &cookie,
+        &csrf,
+        json!({"workbench":{"scope":scope,"cursor":"03".repeat(16),"start_at":"current"}}),
+    )
+    .await;
+    assert_eq!(malformed.status(), 400);
+    assert_eq!(
+        frame(&mut malformed).await["error"]["code"],
+        "admin_malformed_request"
+    );
+
+    let mut pending = open(&plane, &cookie, &csrf, json!({"workbench":{"scope":scope}})).await;
+    assert_eq!(pending.status(), 503);
+    assert_eq!(frame(&mut pending).await["error"]["code"], "not_yet_served");
+    assert!(sent.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
 async fn admin_events_preserve_full_native_event_and_reconnect_with_session_cursor() {
     let (plane, sent, clock) =
         r04_recovery_plane(vec![Some(page(1, 1, false)), Some(page(2, 1, false))]);

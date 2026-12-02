@@ -56,6 +56,13 @@ pub fn document() -> serde_json::Value {
     root::<ExchangeResponse>(&mut generator, &mut roots);
     root::<StreamLine>(&mut generator, &mut roots);
     root::<EventStreamRequest>(&mut generator, &mut roots);
+    root::<super::workbench_events::AdminEventStreamRequest>(&mut generator, &mut roots);
+    root::<super::workbench_events::WorkbenchEventStreamRequest>(&mut generator, &mut roots);
+    root::<super::workbench_events::WorkbenchStreamLine>(&mut generator, &mut roots);
+    root::<super::workbench_events::WorkbenchPageBootstrapRequest>(&mut generator, &mut roots);
+    root::<super::workbench_events::WorkbenchPageBootstrapResult>(&mut generator, &mut roots);
+    root::<super::workbench_events::WorkbenchPageRenewRequest>(&mut generator, &mut roots);
+    root::<super::workbench_events::WorkbenchPageRenewResult>(&mut generator, &mut roots);
     root::<OperationRow>(&mut generator, &mut roots);
     root::<airk_core::service_resources::SetGpuAllowed>(&mut generator, &mut roots);
     root::<airk_core::service_resources::ResourceConfiguration>(&mut generator, &mut roots);

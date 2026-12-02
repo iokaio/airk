@@ -5,9 +5,8 @@
 //!
 //! Contract step C5: types, pure decision functions and their reviewed
 //! fixtures (`fixtures/split/i3/*.json`). Its one consumer is the Phase 5
-//! admin plane handler. It is a leaf: it
-//! depends only on serde, serde_json and schemars, never on another module of
-//! this crate.
+//! admin plane handler. Shared native types may come from Core. The contract
+//! has no dependencies on other endpoint modules.
 //!
 //! Every decision takes injected observations (headers, peer proof, session
 //! lookup result, clock), so each platform's and browser's rule is tested on
@@ -18,6 +17,7 @@ use std::fmt;
 
 mod schema;
 pub use schema::document as schema_document;
+pub mod workbench_events;
 
 /// The I3 contract version this build implements (path version `v1`).
 pub const I3_CONTRACT: u32 = 1;
@@ -72,9 +72,14 @@ pub const ASSET_CACHE_CONTROL: &str = "private, max-age=31536000, immutable";
 /// `Set-Cookie` that clears the session (L4), with the attributes it was set with.
 pub const CLEAR_SESSION_COOKIE: &str = "airk_admin=; HttpOnly; SameSite=Strict; Path=/; Max-Age=0";
 /// Request headers whose values are never logged or reported (L9).
-pub const REDACTED_REQUEST_HEADERS: &[&str] = &["authorization", "cookie", "x-airk-csrf"];
-/// Body fields of the session exchange whose values are never logged (L9).
-pub const EXCHANGE_SECRET_FIELDS: &[&str] = &["code", "csrf"];
+pub const REDACTED_REQUEST_HEADERS: &[&str] = &[
+    "authorization",
+    "cookie",
+    CSRF_HEADER,
+    workbench_events::WORKBENCH_PAGE_HEADER,
+];
+/// Body fields of the session and Workbench exchanges whose values are never logged (L9).
+pub const EXCHANGE_SECRET_FIELDS: &[&str] = &["code", "csrf", "bootstrap", "page_credential"];
 /// Statuses hyper may answer bare, without the envelope, for an oversize or
 /// malformed header block (cookie bombing is a denial of service only; L5).
 pub const BARE_STATUS_EXCEPTIONS: &[u16] = &[400, 431];
@@ -783,13 +788,20 @@ pub enum Route {
         operation: String,
     },
     Events,
+    WorkbenchBootstrap,
+    WorkbenchRenew,
 }
 
 impl Route {
-    fn is_api(&self) -> bool {
+    pub fn is_api(&self) -> bool {
         matches!(
             self,
-            Self::Exchange | Self::Logout | Self::Call { .. } | Self::Events
+            Self::Exchange
+                | Self::Logout
+                | Self::Call { .. }
+                | Self::Events
+                | Self::WorkbenchBootstrap
+                | Self::WorkbenchRenew
         )
     }
 }
@@ -826,6 +838,8 @@ pub fn route(target: &[u8]) -> PathMatch {
         "/admin/api/v1/session" => Some(Route::Exchange),
         "/admin/api/v1/session/logout" => Some(Route::Logout),
         "/admin/api/v1/events" => Some(Route::Events),
+        workbench_events::WORKBENCH_PAGE_BOOTSTRAP_PATH => Some(Route::WorkbenchBootstrap),
+        workbench_events::WORKBENCH_PAGE_RENEW_PATH => Some(Route::WorkbenchRenew),
         _ => {
             if let Some(name) = path.strip_prefix("/admin/assets/") {
                 is_asset_name(name).then(|| Route::Asset {

@@ -6,6 +6,9 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 
+pub mod workbench;
+pub mod workbench_lifecycle;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum EventError {
     CursorExpired,

@@ -157,3 +157,13 @@ Decision 19 resolved by the user: Option 1, two executables `airk` and `airksvc`
 WB-1C-ADMIT returned (`ctx_df16f6387ea9`): private I2 admission-claim transfer and one-use standalone Send; I3 browser handoff documented for 1E. Worker evidence: 24 focused tests, repository check; one real standalone Haiku turn with the frozen 652-byte attachment digest matched, USD 0.00080939 list estimate. Paid-test total about USD 0.0033 of USD 200. Antigravity is reviewing.
 
 User confirmation on decision 19: only `airksvc` loads the Qwen 4B scoring model, once, in the resident service, when settings and use require it; the `airk` client never loads a model. Recorded in decisions.md.
+
+WB-REV-1C-ADMIT-CODE (Antigravity `ctx_cec0262cbe6d`): REVISE. Blocker: `intended_write_folder` generated as a non-null string although read-only claims carry null. Follow-ups: issuer-side owner and claim-id checks; tests for null folder, lease-field rejection, admin owner rejection and unextended claim deadline. Runtime invariants verified (peer and launcher binding, single use with tombstones, substitution burns the claim, 5 s claim TTL capped by the owner lease, no private output, canary gated and ignored). Sent to `wb-host`.
+
+WB-REV-CLI-2 (Grok `ctx_d8632d78a095`): REVISE on one editorial blocker only (record decision 19 as decided and drop Options 2 and 3); the terminal owner, claim use, index pause/resume/watch mapping, shared draft transition and Option 1 rename plan were confirmed. Sent to `wb-cli` for a final edit; commit follows without another review round.
+
+## 2 December 2026 — WB-1E accepted
+
+Codex `wb-native` (`ctx_a16c7ea51c0b`) on `eb710faff`: I3 browser page bootstrap and `airk.workbench.page-renew/1`, Workbench events on the Admin NDJSON stream with shared native validation, I2 `trail_read` projection, and Antigravity's four security fixes (revocation reason kept local and emitted ahead of overflow, child events bound to the parent click, dead page sources release their slot, handler regressions). Worker evidence: 23 delivery and 8 contract tests, scoped Clippy, I2 and I3 regeneration checks. Coordinator: `cargo fmt --check` and repository check exit 0. The browser launcher and I3 admission-claim handoff stay refused (503) until connected. Antigravity confirms the four fixes on the committed code.
+
+Coordinator error corrected in the same commit: decision 19 (`b64f070a7`) linked to the uncommitted `cli-parity.md`, which broke the repository check; the link is now plain text until that file lands. `b64f070a7` and `5c315f0d3` were committed without running the repository check.
