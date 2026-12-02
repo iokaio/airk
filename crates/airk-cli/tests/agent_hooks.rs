@@ -56,6 +56,12 @@ fn check_indexed_result_transports(service: &common::Service) -> Result<()> {
     use serde_json::json;
     use std::time::{Duration, Instant};
 
+    common::block_on(common::set_agent_tool(
+        &service.control,
+        "tools.related.enabled",
+        true,
+    ))?;
+
     let mut session = common::http::HttpMcpSession::start(&service.control, service.open_scope())?;
     let initialized = session.request(
         1,

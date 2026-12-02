@@ -2,7 +2,7 @@
 //! One logical read's original deadline, cancellation and selection retry credit.
 use std::{
     sync::{
-        Arc,
+        Arc, OnceLock,
         atomic::{AtomicBool, Ordering},
     },
     time::{Duration, Instant},
@@ -73,6 +73,7 @@ impl std::error::Error for ReadAttemptClosed {}
 
 #[derive(Clone)]
 pub struct ReadAttemptContext {
+    tool_settings: Arc<OnceLock<Arc<airk_core::agent_assist::settings::AssistSettings>>>,
     context_answer_started: Arc<AtomicBool>,
     request_id: Option<airk_core::identity::Incarnation>,
     wire_attempt: Option<airk_core::read_attempt::ReadAttemptBudget>,
@@ -106,6 +107,7 @@ pub struct ReadAttemptContext {
 impl ReadAttemptContext {
     pub fn new(deadline: Instant, canceled: CancellationToken) -> Self {
         Self {
+            tool_settings: Arc::new(OnceLock::new()),
             context_answer_started: Arc::new(AtomicBool::new(false)),
             request_id: None,
             wire_attempt: None,
@@ -242,6 +244,17 @@ impl ReadAttemptContext {
     /// [`Self::for_call`] once the call names its tool.
     pub fn for_transport(canceled: CancellationToken) -> Self {
         Self::for_tool("airk_answer", canceled)
+    }
+
+    pub(crate) fn tool_settings(&self) -> Arc<airk_core::agent_assist::settings::AssistSettings> {
+        self.tool_settings
+            .get_or_init(airk_core::agent_assist::settings::current)
+            .clone()
+    }
+
+    /// Return the canonical refusal for a disabled explicit tool operation.
+    pub fn tool_availability_refusal(&self, tool: &str) -> Option<rmcp::model::CallToolResult> {
+        crate::tool_catalog::tool_availability_refusal(tool, self)
     }
 
     /// This context for one tool call: a non-Answer tool is narrowed to its own

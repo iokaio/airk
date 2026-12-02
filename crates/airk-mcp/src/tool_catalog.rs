@@ -1,8 +1,41 @@
 // SPDX-License-Identifier: Apache-2.0
 //! Shared native schema and selector decorators for advertised tools and admission.
-use rmcp::model::Tool;
+use crate::read_attempt::ReadAttemptContext;
+use airk_core::agent_assist::settings;
+use rmcp::model::{CallToolResult, Tool};
 use serde_json::{Map, Value, json};
 use std::sync::Arc;
+
+type ToolSetting = (&'static str, fn(&settings::AssistSettings) -> bool);
+
+fn tool_setting(operation: &str) -> Option<ToolSetting> {
+    Some(match operation {
+        "session_map" => ("tools.map.enabled", |settings| settings.tools_map_enabled),
+        "covering_tests" => ("tools.coveringTests.enabled", |settings| {
+            settings.tools_covering_tests_enabled
+        }),
+        "related_code" => ("tools.related.enabled", |settings| {
+            settings.tools_related_enabled
+        }),
+        _ => return None,
+    })
+}
+
+pub(crate) fn tool_availability_refusal(
+    tool: &str,
+    context: &ReadAttemptContext,
+) -> Option<CallToolResult> {
+    let operation = airk_core::tool_names::operation(tool);
+    let (key, enabled) = tool_setting(operation)?;
+    let settings = context.tool_settings();
+    (!enabled(&settings)).then(|| {
+        CallToolResult::structured_error(json!({"error": {
+            "code": "tool_disabled",
+            "message": format!("{operation} requires {key} to be enabled in agent settings."),
+            "retryable": false,
+        }}))
+    })
+}
 
 pub(crate) fn native_tools() -> Vec<Tool> {
     static TOOLS: std::sync::OnceLock<Vec<Tool>> = std::sync::OnceLock::new();
@@ -12,6 +45,13 @@ pub(crate) fn native_tools() -> Vec<Tool> {
 // Exact bundled definitions only; per-session projects/admission/runtime state stays outside.
 pub(super) fn build_tools() -> Vec<Tool> {
     let mut tools = crate::AirkServer::shared_tool_router().list_all();
+    for tool in &mut tools {
+        if let Some((key, _)) = tool_setting(airk_core::tool_names::operation(&tool.name))
+            && let Some(description) = &mut tool.description
+        {
+            *description = format!("Requires {key} in agent settings. {description}").into();
+        }
+    }
     tools.sort_by(|a, b| a.name.cmp(&b.name));
     tools
 }

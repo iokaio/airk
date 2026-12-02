@@ -1435,7 +1435,7 @@ impl AirkServer {
 
     #[tool(
         name = "airk_session_map",
-        description = "The repository map AIRK gives an agent at session start, from index structure only: what the repository is, how to test each test project, where tests live, and the main components with their entry points, sized by the map rule. focus=components or testing gives the smaller map a sub-agent of that kind receives.",
+        description = "Maps the indexed repository structure, test projects and their commands, test locations, and main component entry points. Use focus=components or focus=testing for a narrower map.",
         annotations(
             read_only_hint = true,
             destructive_hint = false,

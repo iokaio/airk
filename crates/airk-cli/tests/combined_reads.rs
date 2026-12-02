@@ -2,7 +2,7 @@
 //! Actual native readers and CLI/MCP transports over an isolated authority-1
 //! component-format fixture. This is not Genesis or installer qualification.
 mod common;
-use common::{ctl::Ctl, http, read_retry};
+use common::{ctl::Ctl, http, read_retry, set_agent_tool};
 #[path = "combined_reads/single_member_retry.rs"]
 mod single_member_retry;
 
@@ -516,6 +516,7 @@ async fn workbench_preview_i2_accepts_only_inline_stdin() -> Result<()> {
 async fn workbench_projection_preserves_refusals_and_help_continuations() -> Result<()> {
     let fixture = Fixture::with_indexes(false, 3)?;
     let _service = fixture.start().await?;
+    set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
     let mut i2 = AgentParitySession::start(&fixture)?;
     let indexes = [fixture.indexes[0], fixture.indexes[2]];
     let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes))?;
@@ -680,6 +681,7 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
 {
     let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
     let _service = fixture.start().await?;
+    set_agent_tool(&fixture.control, "tools.related.enabled", true).await?;
     let ControlResponse::Health { observation } =
         airk_cli::service_runtime::request(&fixture.control, ControlMethod::Health).await?
     else {
@@ -7452,6 +7454,270 @@ async fn workbench_settings_commands_apply_only_through_the_owner() -> Result<()
     }
     Ok(())
 }
+
+#[tokio::test]
+async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp() -> Result<()> {
+    let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    assert!(!fixture.control.join("agent-settings.json").exists());
+
+    let indexes = [fixture.indexes[0], fixture.indexes[2]];
+    let index = indexes[0].to_string();
+    let clock = pipe::clock(&fixture.control).await?;
+    let mut session = AgentParitySession::start(&fixture)?;
+    let selection = json!({"namespace":clock.namespace,"expected_catalog_revision":clock.revision,
+        "index_ids":[indexes[0]],"project_ids":[fixture.projects[0]]});
+    let selected = session.call(json!({"scope_select":{"selection":selection}}))?;
+    assert_eq!(selected["status"], "scope", "{selected}");
+    let mut mcp = McpSession::start_scope(&fixture, http::Scope::indexes(indexes))?;
+    let tools = [
+        ("session_map", "tools.map.enabled", json!({})),
+        (
+            "covering_tests",
+            "tools.coveringTests.enabled",
+            json!({"path":"api/probe.rs","symbol":"wb_probe"}),
+        ),
+        (
+            "related_code",
+            "tools.related.enabled",
+            json!({"target":"wb_probe"}),
+        ),
+    ];
+    let (status, cli_catalog, stderr) =
+        airkctl_full(&fixture, &["tools", "list", "--json"]).await?;
+    assert_eq!(status, 0, "{stderr}");
+    let session_catalog = session.call(json!({"invoke":{
+        "argv":["tools","list","--json"],"deadline_ms":15000
+    }}))?;
+    assert_eq!(session_catalog["exit_code"], 0, "{session_catalog}");
+    let session_catalog = session_catalog["stdout"]
+        .as_str()
+        .context("I2 catalog missing")?;
+    for catalog in [&*cli_catalog, session_catalog] {
+        for (operation, key, _) in &tools {
+            assert!(
+                catalog.contains(operation),
+                "{operation} missing from {catalog}"
+            );
+            assert!(catalog.contains(key), "{key} missing from {catalog}");
+        }
+    }
+
+    let mut mcp_request = 22;
+    for enabled in [None, Some(0), Some(1), Some(2), None] {
+        if let Some(position) = enabled {
+            set_agent_tool(&fixture.control, tools[position].1, true).await?;
+        }
+        let listed = mcp.request(mcp_request, "tools/list", json!({}))?;
+        mcp_request += 1;
+        let mut public_names = listed_tools(&listed)?;
+        public_names.sort_unstable();
+        assert_eq!(
+            public_names,
+            [
+                "airk_help",
+                "find_code",
+                "read_work",
+                "related_code",
+                "trail_query"
+            ]
+        );
+        let related = listed["result"]["tools"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|tool| tool["name"] == "related_code")
+            .context("related_code missing")?;
+        assert!(
+            related["description"]
+                .as_str()
+                .unwrap()
+                .contains(tools[2].1)
+        );
+        for (position, (operation, key, args)) in tools.iter().enumerate() {
+            let available = Some(position) == enabled;
+            let mut args = args.clone();
+            args["response_mode"] = json!("full");
+            let mut cli_args = args.clone();
+            if *operation == "covering_tests" {
+                cli_args["assist_rank_permit"] = json!("obsolete");
+            }
+            let args = args.to_string();
+            let cli_args = cli_args.to_string();
+            let native = format!("airk_{operation}");
+            let (status, stdout, stderr) = airkctl_full(
+                &fixture,
+                &[
+                    "--output", "json", "tools", "call", &native, "--index", &index, "--args",
+                    &cli_args,
+                ],
+            )
+            .await?;
+            assert_eq!(status == 0, available, "{operation}: {stdout} {stderr}");
+            let cli: Value = serde_json::from_str(&stdout)
+                .with_context(|| format!("{operation} CLI response: {stdout} {stderr}"))?;
+            let invoked = session.call(json!({"invoke":{
+                "argv":["--output","json","tools","call",operation,"--args",args],"deadline_ms":15000
+            }}))?;
+            assert_eq!(invoked["status"], "invoked", "{invoked}");
+            assert_eq!(
+                invoked["exit_code"] == 0,
+                available,
+                "{operation}: {invoked}"
+            );
+            let window: Value = serde_json::from_str(
+                invoked["stdout"]
+                    .as_str()
+                    .context("I2 read response missing")?,
+            )?;
+            if !available {
+                let error: Value = serde_json::from_str(&stderr)?;
+                assert_eq!(error["code"], "tool_disabled", "{error}");
+                assert_eq!(invoked["error"]["code"], "tool_disabled", "{invoked}");
+            }
+            let mut envelopes = vec![cli, window];
+            if *operation == "related_code" {
+                for name in [*operation, &native] {
+                    let wire = mcp.call_mcp(mcp_request, name, serde_json::from_str(&args)?)?;
+                    mcp_request += 1;
+                    assert!(wire.get("error").is_none(), "{wire}");
+                    envelopes.push(wire["result"].clone());
+                }
+            }
+            for envelope in envelopes {
+                let result = body(&envelope)?;
+                assert_eq!(envelope["isError"] == true, !available, "{result}");
+                if available {
+                    assert!(result["error"].is_null(), "{result}");
+                    assert!(
+                        result["schema"].is_string() || result["members"].is_array(),
+                        "{result}"
+                    );
+                } else {
+                    assert_eq!(result["error"]["code"], "tool_disabled", "{result}");
+                    assert_eq!(result["error"]["retryable"], false, "{result}");
+                    assert!(result["error"]["message"].as_str().unwrap().contains(key));
+                }
+            }
+        }
+        if let Some(position) = enabled {
+            set_agent_tool(&fixture.control, tools[position].1, false).await?;
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+async fn enabled_explicit_tools_do_not_trigger_hook_reads() -> Result<()> {
+    use airk_core::{
+        agent_assist::hook::{
+            HOOK_SCHEMA, HookClient, HookEvent, HookEventKind, HookReason, StartSource, ToolKind,
+        },
+        usage::{RecordingMode, UsageOperation},
+    };
+
+    let fixture = Fixture::with_runtime_topology(false, 3, false, None, false, false, true)?;
+    let _service = fixture.start().await?;
+    for key in [
+        "tools.map.enabled",
+        "tools.coveringTests.enabled",
+        "tools.related.enabled",
+    ] {
+        set_agent_tool(&fixture.control, key, true).await?;
+    }
+    let project = &fixture.registrations[0];
+    let kernel = airk_kernel::Kernel::open_service_collection(
+        Path::new(&project.root),
+        Some(PathBuf::from(&project.data_root)),
+        &project.collection,
+    )?;
+    let operations = [
+        UsageOperation::SessionMap,
+        UsageOperation::CoveringTests,
+        UsageOperation::RelatedCode,
+    ];
+    let counts = || -> Result<Vec<Option<u64>>> {
+        let view = kernel.usage_report(1)?;
+        assert_eq!(view.policy.mode, RecordingMode::AggregatesOnly);
+        Ok(operations
+            .iter()
+            .map(|operation| {
+                view.report
+                    .operations
+                    .get(operation)
+                    .map(|summary| summary.calls)
+            })
+            .collect())
+    };
+    let baseline = counts()?;
+    for event in [
+        HookEventKind::SessionStart {
+            source: StartSource::Startup,
+        },
+        HookEventKind::SubagentStart {
+            agent_type: Some("Explore".into()),
+        },
+        HookEventKind::PreToolUse {
+            tool: ToolKind::Edit,
+            paths: vec!["api/probe.rs".into()],
+        },
+        HookEventKind::PostToolUse {
+            tool: ToolKind::Read,
+            paths: vec!["api/probe.rs".into()],
+        },
+        HookEventKind::PostToolUse {
+            tool: ToolKind::Edit,
+            paths: vec!["api/probe.rs".into()],
+        },
+    ] {
+        let reply = airk_cli::service_runtime::request(
+            &fixture.control,
+            ControlMethod::AgentHook {
+                event: HookEvent {
+                    schema: HOOK_SCHEMA.into(),
+                    client: HookClient::ClaudeCode,
+                    session: "explicit-tool-settings".into(),
+                    agent: None,
+                    cwd: project.root.clone(),
+                    event,
+                    profile: None,
+                    observations: Vec::new(),
+                    tool_evidence: None,
+                    failure_link: None,
+                    command_result: None,
+                },
+            },
+        )
+        .await?;
+        let ControlResponse::AgentHook { reply } = reply else {
+            anyhow::bail!("legacy hook reply missing")
+        };
+        assert_eq!((reply.reason, reply.add), (HookReason::Disabled, None));
+    }
+    assert_eq!(counts()?, baseline);
+
+    let index = fixture.indexes[0].to_string();
+    let (code, stdout, stderr) = airkctl_full(
+        &fixture,
+        &[
+            "tools",
+            "call",
+            "session_map",
+            "--index",
+            &index,
+            "--args",
+            r#"{"response_mode":"full"}"#,
+        ],
+    )
+    .await?;
+    assert_eq!(code, 0, "{stdout} {stderr}");
+    assert!(
+        counts()?[0] > baseline[0],
+        "explicit map call was not counted"
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> {
     use airk_core::agent_assist::settings::{SettingChange, SettingsApply, SettingsDocument};
@@ -7695,6 +7961,8 @@ async fn workbench_reads_observe_loopback_disclosure_and_native_parity() -> Resu
         loopback["result"]["gaps"],
         json!([{"kind":"source_scope_omitted","count":1}])
     );
+    assert_eq!(loopback["result"]["lead_coverage"], "unavailable");
+    assert_eq!(loopback["result"]["related_leads"], json!([]));
     assert!(!loopback.to_string().contains("synthetic-hidden.md"));
     assert_eq!(
         loopback,

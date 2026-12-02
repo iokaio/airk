@@ -1419,7 +1419,12 @@ fn durable_key_reads_match_cli_and_mcp_and_reject_filter_combinations() -> anyho
 fn find_code_and_related_code_read_alike_through_mcp_and_the_cli() -> anyhow::Result<()> {
     let root = tempfile::tempdir()?;
     let state = tempfile::tempdir()?;
-    let _service = common::Service::reviewed(root.path(), state.path(), "project-a");
+    let service = common::Service::reviewed(root.path(), state.path(), "project-a");
+    common::block_on(common::set_agent_tool(
+        &service.control,
+        "tools.related.enabled",
+        true,
+    ))?;
     fs::write(
         root.path().join("tariff.py"),
         "def apply_tariff(total):\n    return total + total // 10\n\n\ndef checkout(items):\n    return apply_tariff(sum(items))\n",

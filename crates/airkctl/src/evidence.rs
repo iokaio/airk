@@ -242,12 +242,11 @@ pub enum EvidenceCommand {
         #[arg(long)]
         detail: bool,
     },
-    /// The repository map an agent is given at session start (`airk_session_map`): what the
-    /// repository is, how to test each test project, where tests live, the main components.
+    /// Request the indexed repository map (`airk_session_map`). Enable tools.map.enabled in Agent settings.
     Map {
         #[command(flatten)]
         reply: ReplyOptions,
-        /// full (default), components or testing: the smaller map a sub-agent of that kind gets.
+        /// Choose the full map or focus it on components or testing.
         #[arg(long)]
         focus: Option<String>,
     },

@@ -149,6 +149,43 @@ pub fn block_on<T: Send>(
     })
 }
 
+pub(crate) async fn set_agent_tool(control: &Path, key: &str, enabled: bool) -> anyhow::Result<()> {
+    use airk_core::agent_assist::settings::{SettingChange, SettingsApply};
+
+    let Response::AgentSettings { document } = airk_cli::service_runtime::request(
+        control,
+        Method::AgentSettings {
+            section: String::new(),
+        },
+    )
+    .await?
+    else {
+        anyhow::bail!("fixture agent settings unavailable")
+    };
+    let response = airk_cli::service_runtime::request(
+        control,
+        Method::AgentSettingsApplyOwner {
+            request: SettingsApply {
+                expected_revision: document.revision,
+                section: String::new(),
+                changes: vec![SettingChange {
+                    key: key.into(),
+                    value: Some(serde_json::json!(enabled)),
+                }],
+                restore_all: false,
+                remove_section: false,
+            },
+        },
+    )
+    .await?;
+    anyhow::ensure!(
+        matches!(response, Response::AgentSettings { .. }),
+        "owner setting {key} was refused: {}",
+        serde_json::to_string(&response)?
+    );
+    Ok(())
+}
+
 pub fn rpc(control: &Path, method: Method) -> Response {
     tokio::runtime::Builder::new_current_thread()
         .enable_all()

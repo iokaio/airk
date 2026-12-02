@@ -873,6 +873,9 @@ async fn call_at_capacity(
     limit: usize,
     context: crate::read_attempt::ReadAttemptContext,
 ) -> anyhow::Result<CallToolResult> {
+    if let Some(refusal) = context.tool_availability_refusal(&tool) {
+        return Ok(refusal);
+    }
     let value = match backend
         .call_with_read_context(tool.clone(), arguments, limit, context.clone())
         .await

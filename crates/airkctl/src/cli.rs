@@ -2682,6 +2682,11 @@ fn tool_call_response(cx: &mut Context, response: ControlResponse, local_help: b
         ControlResponse::ToolResult { result } => {
             let printed = print_json(cx, &result);
             if result["isError"].as_bool().unwrap_or(false) {
+                if let Some(body) = result.get("structuredContent")
+                    && body["error"]["code"] == "tool_disabled"
+                {
+                    return fail(cx, &workbench::native_read_failure(body));
+                }
                 let message = if local_help {
                     "AIRK help request failed"
                 } else {

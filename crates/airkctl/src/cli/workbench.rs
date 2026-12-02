@@ -309,7 +309,7 @@ fn native_body(result: &Value) -> Cow<'_, Value> {
     Cow::Borrowed(result)
 }
 
-fn native_read_failure(body: &Value) -> ErrorLine {
+pub(super) fn native_read_failure(body: &Value) -> ErrorLine {
     let retry = airk_core::combined_reads::read_retry::validated_retry(body);
     let native = retry
         .as_ref()

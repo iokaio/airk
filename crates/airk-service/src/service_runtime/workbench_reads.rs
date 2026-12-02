@@ -97,7 +97,8 @@ pub(super) async fn call(
         .map_err(|error| SelectionRead::Failed(error.into()))?
         .map(|query| query.validate())
         .transpose()
-        .map_err(SelectionRead::Failed)?;
+        .map_err(SelectionRead::Failed)?
+        .filter(|_| context.tool_availability_refusal("related_code").is_none());
     let owner = Arc::clone(state);
     let read_context = context.clone();
     let mut result = tokio::task::spawn_blocking(move || {

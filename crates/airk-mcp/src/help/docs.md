@@ -397,9 +397,9 @@ It takes no token. Any Authorization header is ignored, and any local process th
 title: What is the session map?
 words: session map, repository map, map, session start, orientation, startup context, project map, what does the agent see at start
 
-When a Claude Code session starts, AIRK adds a short map of the indexed repository: its languages and file counts, each test project with the command that tests it, where tests live, and the main components and entry points. It is added once per session, again after a compaction, and not when a session resumes.
+Enable tools.map.enabled in Agent settings to request the map. It summarizes the indexed repository's languages, file counts, test projects and commands, main components, and entry points.
 
-The map is built from index structure only (paths, languages, roles, project files). No free text from a file is copied in, so a file cannot plant instructions in it, and it is labeled as facts from the index, not instructions. The same index revision gives the same bytes. A sub-agent gets a smaller map: components for sub-agents that explore, search, plan or research, otherwise testing.
+The map uses index structure such as paths, roles and project files. The same index revision gives the same bytes. Choose components or testing for a narrower view.
 
 ## map-size
 title: How big is the session map, and why were parts left out?
@@ -411,21 +411,19 @@ The budget follows the index size: under 500 files 1,000 tokens; under 5,000 fil
 title: How do I see the session map myself?
 words: airkctl map, show map, preview map, print map, map command, what will the agent get
 
-Run airkctl map from the indexed folder (or with --root FOLDER). It prints the same map a session gets. --focus full|components|testing shows the smaller map a sub-agent of that kind gets. --reply-detail lean|rich and --output json change the presentation, not the content. The operation is airk_session_map; people use it through the CLI, and agents receive it from the session-start hook.
+Enable tools.map.enabled in Agent settings, then run airkctl map from the indexed folder or with --root FOLDER. Use --focus full|components|testing to choose what it covers. Use --output json for the complete result. The native operation is airk_session_map.
 
 ## tests-after-edit
 title: What does my agent get after it edits a file?
 words: covering tests, tests after edit, run tests, which tests, after edit, edit hook, test command, posttooluse, tests that cover, test hint after read
 
-When the agent reads relevant source in an indexed folder, AIRK can suggest one test whose connection to the code is confirmed in the working copy. The read hint gives the relationship. After an edit AIRK can suggest additional covering tests and commands that select those tests. It checks session observations to avoid repeating relationships the agent has already seen. The default limit after an edit is four test files and 1,600 bytes.
-
-Nothing runs a test. The hook never denies a tool, rewrites arguments or replaces a result. It adds nothing when the folder is not indexed or is silenced, when no test is linked, or when the same fact was already given in the session. Turn off hooks.facts.coveringTests to disable both kinds of suggestion. Turn off hooks.covering.onRead for edit-only suggestions. The default for both is on. hooks.prompt.ranking controls the order of verified read suggestions: off preserves the original order, literal matches bounded clues from the latest prompt, and qwen requests eligible local reranking. The service keeps clues only in session memory. hooks.covering.includeCommand controls commands after edits. hooks.covering.maxTests and hooks.addition.maxBytes set the limits.
+The edit hook submits an observation and exits without output. To look up verification tests after an edit, enable tools.coveringTests.enabled in Agent settings and call airkctl tests PATH. The result identifies the relationship and includes available commands. AIRK runs no tests.
 
 ## tests-cli
 title: How do I find the tests that cover a file or a symbol?
 words: airkctl tests, covering tests, which tests cover, tests for a file, tests for a function, test command, find tests, test links
 
-Run airkctl tests PATH [--symbol NAME], where PATH is the collection-relative path of an indexed file and --symbol narrows the links to one name the file defines. The reply gives:
+Enable tools.coveringTests.enabled in Agent settings. Run airkctl tests PATH [--symbol NAME], where PATH is the collection-relative path of an indexed file and --symbol narrows the links to one name the file defines. The reply gives:
 - role: source, test, configuration, build or document;
 - links: at most 8 test files, strongest first, each with evidence (reference, mention or naming), confidence (high, medium or low), the names it uses and up to 6 test definitions;
 - commands: one per selector, with a trust label (verified, consistent or catalog), the project file and the test files it selects;
@@ -457,9 +455,7 @@ A command is given only when every placeholder in it has a value. Each command c
 title: What does my agent get while it is tracing code?
 words: related locations, tracing, trace code, call path, reading code, after search, after read, related hook, hooks.related
 
-After the agent has searched or read for a while (by default 3 reads or searches in a session, hooks.related.tracingReads), AIRK offers two to four related_code locations. Only facts qualify, never candidates. Each is confirmed in the working folder, offered once in a session, and is never a file the agent already read. Nothing is added when the search or read named no indexed definition.
-
-Related settings: hooks.facts.related, hooks.related.tools (readAndSearch, read or search), hooks.related.min and max, hooks.related.skipRead and hooks.prompt.useNames.
+Enable tools.related.enabled in Agent settings and call related_code with a target and purpose set to trace. The result lists the path from entry point to outcome and marks ambiguous links as candidates. Related locations in the Workbench trail use the same setting.
 
 ## find-code-what
 title: What does find_code do?
@@ -491,7 +487,7 @@ Run airkctl find QUERY [--kind definition|uses|text] [--path PREFIX] [--limit N]
 title: What does related_code do?
 words: related_code, related code, what belongs together, callers, callees, change impact, impact analysis, what to change, call path, trace
 
-related_code answers what belongs with a target (a path, path:line or symbol) or with a described change. For a change it returns 5 to 10 locations. Each has a role (definition, caller, callee, configuration or document), a one-line reason built from index structure, and a basis: fact, or candidate. A called name counts as a fact only when it has exactly one definition in scope; otherwise it is a candidate, at most two per name. Covering tests and the commands that run only them follow.
+Enable tools.related.enabled in Agent settings. related_code answers what belongs with a target (a path, path:line or symbol) or with a described change. For a change it returns 5 to 10 locations. Each has a role (definition, caller, callee, configuration or document), a one-line reason built from index structure, and a basis: fact, or candidate. A called name counts as a fact only when it has exactly one definition in scope; otherwise it is a candidate, at most two per name. Covering tests and the commands that run only them follow.
 
 With purpose trace it returns the call path in order, from entry point to outcome.
 
@@ -562,9 +558,9 @@ words: help, help command, cli help, --help, documentation, reference, where is 
 title: What are AIRK's hooks?
 words: hooks, claude code hooks, hook, airkctl hook, hook claude-code, hook adapter, events, what are hooks, sessionstart, posttooluse
 
-Hooks are commands Claude Code runs on its own events. AIRK registers one command, airkctl hook claude-code, for seven: SessionStart, SubagentStart, UserPromptSubmit, PreToolUse, PostToolUse, PreCompact and SessionEnd. The command reads Claude's JSON on standard input (at most 1 MiB), asks the service and prints context for the events that take it, or nothing.
+AIRK installs user-level hooks for Claude Code, Codex and Copilot. Each registered command reads a bounded event from standard input, submits an observation to the service, and exits 0 with empty stdout and stderr. The Copilot blocking pre-tool event stays unregistered.
 
-They live only in your user-level Claude settings (CLAUDE_CONFIG_DIR/settings.json, else ~/.claude/settings.json), never in a repository. They add the session map, covering tests after an edit and related locations while tracing. The client time limits are 5, 5, 3, 3, 10, 3 and 3 seconds. Only Claude Code has hooks today.
+The session map, covering tests and related locations are available on request when their individual Agent settings are enabled.
 
 ## hooks-install
 title: How do I install the hooks?

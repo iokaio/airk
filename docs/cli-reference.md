@@ -227,7 +227,7 @@ Commands:
   tests          The tests that cover an indexed file, or one symbol it defines, and the command that runs only those (`airk_covering_tests`). Static reading; runs nothing
   find           Where a name or phrase is in the indexed code: definitions, then uses, then text (`find_code`), each with the range of its enclosing definition and the file's role
   related        What belongs with a target or a described change (`related_code`): definition, callers, callees, configuration and documents, each with a role and a reason, then covering tests
-  map            The repository map an agent is given at session start (`airk_session_map`): what the repository is, how to test each test project, where tests live, the main components
+  map            Request the indexed repository map (`airk_session_map`). Enable tools.map.enabled in Agent settings
   search         Search indexed evidence; results carry file, line and revision citations
   files          List indexed files under an optional path prefix, with continuation cursors
   read           Read an indexed file's lines (--start-line/--end-line) from the published revision, with a citation
@@ -3440,7 +3440,7 @@ Options:
 ## airkctl map
 
 ```text
-The repository map an agent is given at session start (`airk_session_map`): what the repository is, how to test each test project, where tests live, the main components
+Request the indexed repository map (`airk_session_map`). Enable tools.map.enabled in Agent settings
 
 Usage: airkctl map [OPTIONS]
 
@@ -3457,7 +3457,7 @@ Options:
           [possible values: lean, rich]
 
       --focus <FOCUS>
-          full (default), components or testing: the smaller map a sub-agent of that kind gets
+          Choose the full map or focus it on components or testing
 
       --service-runtime-dir <SERVICE_RUNTIME_DIR>
           The AIRK service's control directory

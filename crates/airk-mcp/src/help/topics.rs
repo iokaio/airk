@@ -9,7 +9,7 @@ pub(super) const TOPICS: &[Topic] = &[
         title: "What AIRK does",
         text: r#"AIRK indexes local code and documents and returns bounded evidence with original locations, hashes and exact indexed revision identities. Sources remain read-only.
 One per-user airk service hosts index owners, source watching and local inference in-process. airkctl owns public commands; VS Code uses one airkctl session per window. Agents connect directly to loopback HTTP MCP with no token. An agent's reads use the scope its connection was configured with, else the default of its working folder.
-An agent's MCP connection offers find_code, related_code, airk_help, trail_query and read_work. With the hooks installed, Claude Code also receives the session map at start and the covering tests after an edit. People reach every other operation with airkctl, Explorer, Workbench and Admin.
+An agent's MCP connection offers find_code, related_code, airk_help, trail_query and read_work. The installed hooks submit observations and exit without output. Agent settings control access to the session map, covering tests and related locations. Other native operations are available through airkctl, Explorer, Workbench and Admin.
 Ask airk_help a question in plain words (question="how do I install the hooks?") for the help documents that answer it. Use topic=topics for the list, topic=ID for one document, command="service status" for exact CLI help, or tool="find_code" for a tool's current description and schema.
 Bundled Help is not live configuration, source-freshness proof or platform qualification."#,
     },
@@ -36,7 +36,7 @@ Preserve complete --output json results, error lines, truncation, continuation a
         title: "MCP connections and response modes",
         text: r#"Agents connect directly to the discovered loopback HTTP /mcp endpoint. It takes no token or credential helper (U110): any Authorization header is ignored, and any local process that can reach 127.0.0.1 can read every index of this installation. The service serves plain HTTP on 127.0.0.1 only, so there is no certificate to trust. Stdio MCP, the stable launcher and per-agent proxy processes are retired.
 An agent never names its scope. A read uses the scope written when the agent was connected (airkctl agents connect --scope NAME, sent as the X-AIRK-Scope header), else the workspace default of the most specific stored folder containing the client's open folder, else it refuses scope_required.
-The connection offers find_code, related_code, airk_help, trail_query and read_work. Inspect tools/list or airkctl tools list --json for current availability; a cached tool list may need a reconnect after an upgrade. Terse is the default; response_mode=full adds detailed provenance, coverage and readiness. Preserve full errors and continuations."#,
+The connection offers find_code, related_code, airk_help, trail_query and read_work. Tool descriptions list any required agent settings. A cached tool list may need a reconnect after an upgrade. Terse is the default; response_mode=full adds detailed provenance, coverage and readiness. Preserve full errors and continuations."#,
     },
     Topic {
         id: "tools",
@@ -51,7 +51,7 @@ For CLI tool calls, pass a UTF-8 JSON object using --args-file. Inputs are bound
         text: r#"Index: independently owned derived evidence over admitted roots. Index set: grouping whose memberships select indexes; deleting it differs from deleting an index. Project binding: opaque native source/storage/collection identity. Publication token: exact indexed revision including incarnation.
 Service: the one resident native owner. Index owner/worker: in-process index component, even when an older field says worker. Inference owner: bounded shared in-process model lifetime. Fencing generation prevents stale publication/delivery.
 Discovery readiness describes committed extraction inventory; semantic readiness describes selected vector work. Freshness is observed source-intent/indexing watermarks, not live-file proof. Window scope is native editor authority; open default scope is an agent's assigned set; grant-bound scope is reviewed/fenced authority.
-Session map: the repository summary a hook adds at session start, built from index structure only. Covering tests: the test files that use or name a piece of code, with the command that runs only those. Agent settings: agent-settings.json in the service's control folder, edited on the Admin "Agent settings" page.
+Session map: a repository summary built from index structure and requested through airk_session_map when enabled. Covering tests: the test files that use or name a piece of code, with the command that runs only those. Agent settings: agent-settings.json in the service's control folder, edited on the Admin "Agent settings" page.
 Matched pair: airk and airkctl staged/verified together. Build receipt binds source/toolchain/profile. Retained receipt records original outcome/recovery. Unknown outcome may have effects despite a lost acknowledgment and never authorizes a blind new mutation."#,
     },
 ];
