@@ -718,6 +718,16 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 json!({"query":"wb_probe","kind":"definition","path":"api/probe.rs","reply_detail":"rich"}),
             ),
             (10, "related_code", json!({"target":"wb_probe"})),
+            (
+                11,
+                "related_code",
+                json!({"target":"wb_trace_entry","purpose":"change","limit":24,"max_bytes":16384}),
+            ),
+            (
+                12,
+                "related_code",
+                json!({"target":"wb_trace_entry","purpose":"trace","limit":24,"max_bytes":16384}),
+            ),
         ] {
             let mut full = args.clone();
             full["response_mode"] = json!("full");
@@ -802,7 +812,9 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 &body(&serde_json::from_slice(&workbench.stdout)?)?,
                 &body(&mcp_result["result"])?,
             )?;
-            let mut window = stable(logical_comparison_copy(&body(&window)?)?)?;
+            let window_body = body(&window)?;
+            let open_body = body(&open)?;
+            let mut window = stable(logical_comparison_copy(&window_body)?)?;
             let mut admin = stable(logical_comparison_copy(&body(&admin["result"]["result"])?)?)?;
             // Window and Admin admit the same Project memberships under their
             // own owner-plane identities. Keep every scope/member ID and
@@ -834,7 +846,7 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
             if let Some(difference) = first_difference(&window, &admin, "") {
                 anyhow::bail!("I2 and I3 {operation} full native bodies differ at {difference}");
             }
-            for result in [&window, &body(&open)?] {
+            for result in [&window_body, &open_body] {
                 assert_eq!(result["schema"], "airk.combined-read/1");
                 assert_eq!(
                     result["partial"], include_unpublished,
@@ -843,22 +855,34 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                 );
                 assert_eq!(result["agent_evidence"]["operation"], operation);
                 let rows = result["ranking"].as_array().context("agent rank missing")?;
-                assert_eq!(rows.len(), 2, "{result}");
-                let origins = rows
-                    .iter()
-                    .map(|rank| airk_core::combined_reads::materialize_ranked_origin(result, rank))
-                    .collect::<Result<Vec<_>>>()?;
-                for (position, origin) in [0usize, 2].into_iter().zip(origins.iter()) {
-                    assert_eq!(origin.index_id, fixture.indexes[position]);
-                    assert_eq!(
-                        origin.source_root_id,
-                        SourceRootId::from_identity(Incarnation::from_bytes(
-                            [50 + position as u8; 16]
-                        ))
-                    );
-                    assert_eq!(origin.source_relative_path, "api/probe.rs");
+                if args["target"] == "wb_trace_entry" {
+                    assert_related_fixture_evidence(
+                        result,
+                        &fixture,
+                        args["purpose"]
+                            .as_str()
+                            .context("fixture purpose missing")?,
+                    )?;
+                } else {
+                    assert_eq!(rows.len(), 2, "{result}");
+                    let origins = rows
+                        .iter()
+                        .map(|rank| {
+                            airk_core::combined_reads::materialize_ranked_origin(result, rank)
+                        })
+                        .collect::<Result<Vec<_>>>()?;
+                    for (position, origin) in [0usize, 2].into_iter().zip(origins.iter()) {
+                        assert_eq!(origin.index_id, fixture.indexes[position]);
+                        assert_eq!(
+                            origin.source_root_id,
+                            SourceRootId::from_identity(Incarnation::from_bytes(
+                                [50 + position as u8; 16]
+                            ))
+                        );
+                        assert_eq!(origin.source_relative_path, "api/probe.rs");
+                    }
+                    assert_ne!(origins[0].publication.token, origins[1].publication.token);
                 }
-                assert_ne!(origins[0].publication.token, origins[1].publication.token);
                 assert_eq!(
                     result["agent_evidence"]["continuation"]["state"],
                     if include_unpublished {
@@ -878,6 +902,77 @@ async fn agent_code_combined_native_routes_preserve_origins_and_unpublished_memb
                     );
                 }
             }
+        }
+    }
+    Ok(())
+}
+
+fn assert_related_fixture_evidence(result: &Value, fixture: &Fixture, purpose: &str) -> Result<()> {
+    let ranked = result["ranking"].as_array().context("agent rank missing")?;
+    let origins = ranked
+        .iter()
+        .map(|row| airk_core::combined_reads::materialize_ranked_origin(result, row))
+        .collect::<Result<Vec<_>>>()?;
+    let members = result["members"]
+        .as_array()
+        .context("combined members missing")?;
+    for position in [0usize, 2] {
+        let index = fixture.indexes[position];
+        let member = members
+            .iter()
+            .find(|member| member["index_id"] == json!(index))
+            .context("published trace member missing")?;
+        let reply = member_body(result, member)?;
+        assert_eq!(reply["purpose"], purpose);
+        assert_eq!(reply["target"]["name"], "wb_trace_entry");
+        assert_eq!(reply["more"], 0, "{reply}");
+        assert_eq!(reply["dropped"], 0, "{reply}");
+        assert!(reply["limit_reached"].is_null(), "{reply}");
+        let locations = reply["locations"]
+            .as_array()
+            .context("related locations missing")?;
+        let member_origins = origins.iter().filter(|origin| origin.index_id == index);
+        assert_eq!(member_origins.clone().count(), locations.len());
+        for origin in member_origins {
+            assert_eq!(
+                origin.source_root_id,
+                SourceRootId::from_identity(Incarnation::from_bytes([50 + position as u8; 16]))
+            );
+            assert_eq!(reply["revision"], json!(origin.publication.token));
+            assert!(matches!(
+                origin.source_relative_path.as_str(),
+                "api/trace.rs" | "api/trace_alternate.rs"
+            ));
+        }
+        if purpose == "trace" {
+            assert_eq!(locations.len(), 2, "{reply}");
+            for (location, (name, line, reason)) in locations.iter().zip([
+                (
+                    "wb_trace_entry",
+                    1,
+                    "step 1: wb_trace_entry calls wb_trace_leaf",
+                ),
+                ("wb_trace_leaf", 2, "step 2: wb_trace_leaf"),
+            ]) {
+                assert_eq!(location["name"], name);
+                assert_eq!(location["role"], "step");
+                assert_eq!(location["basis"], "fact");
+                assert_eq!(location["path"], "api/trace.rs");
+                assert_eq!(location["range"], json!({"start":line,"end":line}));
+                assert_eq!(location["why"], reason);
+            }
+        } else {
+            let mut candidates = locations
+                .iter()
+                .filter(|location| location["basis"] == "candidate")
+                .map(|location| {
+                    assert_eq!(location["name"], "wb_trace_ambiguous");
+                    assert_eq!(location["role"], "callee");
+                    location["path"].as_str().context("candidate path missing")
+                })
+                .collect::<Result<Vec<_>>>()?;
+            candidates.sort_unstable();
+            assert_eq!(candidates, ["api/trace.rs", "api/trace_alternate.rs"]);
         }
     }
     Ok(())
@@ -1041,6 +1136,26 @@ impl Fixture {
                     "// Nested definition.\npub fn wb_probe() -> i32 { 20 }\n"
                 };
                 fs::write(source.join("api/probe.rs"), text)?;
+                fs::write(
+                    source.join("api/trace.rs"),
+                    "pub fn wb_trace_entry() -> i32 { wb_trace_ambiguous() + wb_trace_leaf() }\npub fn wb_trace_leaf() -> i32 { 10 }\npub fn wb_trace_ambiguous() -> i32 { 20 }\n",
+                )?;
+                fs::write(
+                    source.join("api/trace_alternate.rs"),
+                    "pub fn wb_trace_ambiguous() -> i32 { 30 }\n",
+                )?;
+                if n == 0 {
+                    for component in [
+                        "component_for_api_configuration_and_repository_sources",
+                        "component_for_index_publication_and_repository_sources",
+                        "component_for_transport_admission_and_repository_sources",
+                        "component_for_workbench_navigation_and_repository_sources",
+                    ] {
+                        let directory = source.join(component);
+                        fs::create_dir(&directory)?;
+                        fs::write(directory.join("main.rs"), "fn main() {}\n")?;
+                    }
+                }
             }
             airk_store::service::data_scope::bind(&data, &control, namespace)?;
             let collection = format!("combined{n}");
@@ -7600,8 +7715,108 @@ async fn workbench_tools_require_their_own_settings_across_cli_session_and_mcp()
                 }
             }
         }
+        if enabled == Some(0) {
+            assert_explicit_session_map_parity(&fixture, &mut session)?;
+        }
         if let Some(position) = enabled {
             set_agent_tool(&fixture.control, tools[position].1, false).await?;
+        }
+    }
+    Ok(())
+}
+
+fn assert_explicit_session_map_parity(
+    fixture: &Fixture,
+    session: &mut AgentParitySession,
+) -> Result<()> {
+    let index = fixture.indexes[0];
+    let index_arg = index.to_string();
+    let root_id = SourceRootId::from_identity(Incarnation::from_bytes([50; 16]));
+    let registration = &fixture.registrations[0];
+    let publication = airk_kernel::Kernel::open_service_collection(
+        Path::new(&registration.root),
+        Some(PathBuf::from(&registration.data_root)),
+        &registration.collection,
+    )?
+    .status()?
+    .publication
+    .context("map fixture publication missing")?
+    .token;
+    for (focus, args, budget) in [
+        ("full", json!({"response_mode":"full"}), 1000),
+        (
+            "components",
+            json!({"response_mode":"full","focus":"components","max_tokens":100}),
+            100,
+        ),
+    ] {
+        let args = args.to_string();
+        let argv = [
+            "--output",
+            "json",
+            "tools",
+            "call",
+            "session_map",
+            "--index",
+            &index_arg,
+            "--args",
+            &args,
+        ];
+        let cli = Ctl::new()
+            .arg("--service-runtime-dir")
+            .arg(&fixture.control)
+            .args(argv)
+            .output()?;
+        ensure!(
+            cli.status.success(),
+            "{focus} CLI map: {}",
+            String::from_utf8_lossy(&cli.stderr)
+        );
+        let window = session.call(json!({"invoke":{"argv":argv,"deadline_ms":15000}}))?;
+        assert_eq!(window["exit_code"], 0, "{window}");
+        let cli = body(&serde_json::from_slice(&cli.stdout)?)?;
+        let window = body(&serde_json::from_str(
+            window["stdout"].as_str().context("I2 map stdout missing")?,
+        )?)?;
+        assert_parity(focus, &cli, &window)?;
+
+        assert_eq!(cli["schema"], "airk.agent.map/1", "{cli}");
+        assert_eq!(cli["focus"], focus);
+        assert_eq!(cli["read_scope"]["source"], "named");
+        assert_eq!(cli["read_scope"]["index_ids"], json!([index]));
+        let members = cli["scope_observation"]["members"]
+            .as_array()
+            .context("map scope members missing")?;
+        assert_eq!(members.len(), 1);
+        assert_eq!(members[0]["index_id"], json!(index));
+        assert_eq!(members[0]["source_root_ids"], json!([root_id]));
+        let observed: airk_store::current::CurrentToken = serde_json::from_str(
+            cli["publication"]
+                .as_str()
+                .context("map publication missing")?,
+        )?;
+        assert_eq!(observed.incarnation, publication.incarnation);
+        assert_eq!(observed.sequence, publication.generation);
+        assert_eq!(observed.digest, publication.revision);
+
+        assert_eq!(cli["budget_tokens"], budget);
+        let text = cli["text"].as_str().context("map text missing")?;
+        assert_eq!(cli["approximate_tokens"], json!(text.len().div_ceil(4)));
+        assert!(
+            text.len() <= budget * 4 && text.contains("Main components"),
+            "{text}"
+        );
+        let cuts = cli["cuts"].as_array().context("map cuts missing")?;
+        if focus == "full" {
+            assert!(cuts.is_empty() && text.contains("How to test"), "{cli}");
+        } else {
+            assert!(!text.contains("How to test"), "{text}");
+            assert!(
+                cuts.iter().any(|cut| cut
+                    .as_str()
+                    .is_some_and(|line| line.starts_with("Main components:"))),
+                "{cli}"
+            );
         }
     }
     Ok(())
