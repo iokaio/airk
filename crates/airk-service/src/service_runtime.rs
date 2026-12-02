@@ -46,6 +46,7 @@ mod tools_call;
 mod usage;
 mod window_plane;
 mod workbench_reads;
+mod workbench_scoring;
 
 fn connection_failure_code<'a>(error: &anyhow::Error, fallback: &'a str) -> &'a str {
     if error
@@ -730,6 +731,14 @@ fn canonical_control(
             && let Err(code) = check()
         {
             return Ok((ControlResponse::Failure { code: code.into() }, false));
+        }
+        if effect_check.is_some() && scoring_owner_control(&method) {
+            return Ok((
+                ControlResponse::Failure {
+                    code: "owner_control_required".into(),
+                },
+                false,
+            ));
         }
         let mut shutdown = matches!(method, ControlMethod::Shutdown);
         let resident_only = matches!(method, ControlMethod::ArbiterResidentFocusRank { .. });
@@ -1445,6 +1454,9 @@ fn canonical_control(
                     },
                 }
             }
+            ControlMethod::WorkbenchScoring { request } => {
+                workbench_scoring::response(request, effect_check.is_none())
+            }
             ControlMethod::AgentSettings { section } => agent_hooks::settings_read(&section),
             ControlMethod::AgentSettingsApply { request } => {
                 agent_hooks::settings_apply(&request, false)
@@ -1499,6 +1511,14 @@ async fn deliver_control_response(
     write.await
 }
 
+fn scoring_owner_control(method: &ControlMethod) -> bool {
+    match method {
+        ControlMethod::WorkbenchScoring { request } => request.owner_binding().is_some(),
+        ControlMethod::AgentSettingsApply { request } => request.changes_workbench_scoring(),
+        _ => false,
+    }
+}
+
 /// The admin plane's calls reach this instance's own control endpoint, so
 /// they run the same canonical handlers as every pipe client.
 fn admin_dispatch(
@@ -1515,7 +1535,8 @@ fn admin_dispatch(
                     | ControlMethod::AgentSettingsApply { .. }
                     | ControlMethod::WorkbenchRecordsOwner { .. }
                     | ControlMethod::WorkbenchRecordDisclosure { .. }
-            ) {
+            ) || scoring_owner_control(&method)
+            {
                 return Ok(ControlResponse::Failure {
                     code: "owner_control_required".into(),
                 });

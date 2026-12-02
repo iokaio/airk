@@ -176,9 +176,15 @@ def validate_cuda_payload(builder, cuda, runtime, target, build, files):
             raise ValueError("Exact native optional payload differs: " + name)
 
 
+def validate_install_manifest(install):
+    if not isinstance(install, dict) or set(install) != {"schema", "version", "os", "arch", "files"}:
+        raise ValueError("Runtime install manifest fields differ from the current package contract")
+
+
 def validate_runtime(runtime, version, target, source, *, cuda=None):
     files = inventory(runtime)
     install = bounded_json(runtime / "airk-install.json")
+    validate_install_manifest(install)
     pair = bounded_json(runtime / "airk-runtime.json", 4096)
     build = bounded_json(runtime / "airk-build.json", 65_536)
     operating_system = "windows" if "windows" in target else "macos" if "apple" in target else "linux"

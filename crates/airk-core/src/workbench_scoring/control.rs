@@ -1,0 +1,92 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use super::{Backend, Target, Vendor};
+use crate::identity::Sha256Digest;
+use serde::{Deserialize, Serialize};
+
+pub const SEARCH_KEY: &str = "workbench.scoring.search";
+pub const CONTEXT_KEY: &str = "workbench.scoring.screenContext";
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "operation", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Request {
+    Status,
+    Provision {
+        expected_revision: String,
+        profile_sha256: Sha256Digest,
+    },
+    Import {
+        expected_revision: String,
+        profile_sha256: Sha256Digest,
+        directory: String,
+    },
+    Cancel {
+        expected_revision: String,
+        profile_sha256: Sha256Digest,
+    },
+    Recover {
+        expected_revision: String,
+        profile_sha256: Sha256Digest,
+    },
+    Remove {
+        expected_revision: String,
+        profile_sha256: Sha256Digest,
+    },
+}
+
+impl Request {
+    pub fn owner_binding(&self) -> Option<(&str, Sha256Digest)> {
+        match self {
+            Self::Status => None,
+            Self::Provision {
+                expected_revision,
+                profile_sha256,
+            }
+            | Self::Import {
+                expected_revision,
+                profile_sha256,
+                ..
+            }
+            | Self::Cancel {
+                expected_revision,
+                profile_sha256,
+            }
+            | Self::Recover {
+                expected_revision,
+                profile_sha256,
+            }
+            | Self::Remove {
+                expected_revision,
+                profile_sha256,
+            } => Some((expected_revision.as_str(), *profile_sha256)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Availability {
+    Unavailable,
+    Unverified,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RouteStatus {
+    pub vendor: Vendor,
+    pub backend: Backend,
+    pub availability: Availability,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Status {
+    pub schema: String,
+    pub configuration_revision: String,
+    pub search_enabled: bool,
+    pub screen_context_enabled: bool,
+    pub target: Option<Target>,
+    pub routes: Vec<RouteStatus>,
+    pub offer: Option<Sha256Digest>,
+    pub ordinary_retrieval: bool,
+}

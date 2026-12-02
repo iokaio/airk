@@ -545,6 +545,26 @@ class ServicePairReleaseContracts(MainReleaseFixture):
                     with self.assertRaises(FileExistsError):
                         release.stage_signing(root / "candidate", target, COMMIT, PAIR_VERSION)
 
+    def test_predecessor_packaging_refuses_a_resealed_scoring_offer(self):
+        target = "x86_64-pc-windows-msvc"
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            files, receipt, executables = pair_fixture(root / "candidate", target)
+            install = json.loads(files["airk-install.json"])
+            install["scoring_offer"] = {"profile_count": 1}
+            files["airk-install.json"] = json.dumps(install).encode()
+            save_pair_candidate(root / "candidate", files, receipt, executables)
+            with self.assertRaisesRegex(ValueError, "Runtime install manifest fields differ"):
+                release.verify_native(root / "candidate", target, COMMIT, PAIR_VERSION, False)
+
+            runtime = root / "runtime"
+            for name, content in files.items():
+                destination = runtime / name
+                destination.parent.mkdir(parents=True, exist_ok=True)
+                destination.write_bytes(content)
+            with self.assertRaisesRegex(ValueError, "Runtime install manifest fields differ"):
+                release.native.validate_runtime(runtime, PAIR_VERSION, target, receipt["source"])
+
     def test_promoted_merge_ref_candidate_verifies_only_with_the_identical_tree(self):
         target = "x86_64-pc-windows-msvc"
         for case in ("same tree", "no tree expected", "other tree", "missing receipt tree"):

@@ -640,6 +640,10 @@ pub enum ControlMethod {
     WorkbenchRecordsOwner {
         request: crate::workbench_records::transfer::owner::Request,
     },
+    /// Inspect local scoring or request a model operation through the owner pipe.
+    WorkbenchScoring {
+        request: crate::workbench_scoring::Request,
+    },
     /// Read or explicitly change loopback disclosure on the private owner pipe.
     WorkbenchRecordDisclosure {
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -803,7 +807,8 @@ impl ControlMethod {
             | Self::AgentSettingsApply { .. }
             | Self::AgentSettingsApplyOwner { .. }
             | Self::WorkbenchRecordsOwner { .. }
-            | Self::WorkbenchRecordDisclosure { .. } => {
+            | Self::WorkbenchRecordDisclosure { .. }
+            | Self::WorkbenchScoring { .. } => {
                 return Some("console_method_not_reviewed");
             }
             // Exhaustive review: a new service method must be considered here before
@@ -1801,6 +1806,9 @@ pub enum ControlResponse {
     /// Result of an explicit owner-pipe saved-record operation.
     WorkbenchRecords {
         result: serde_json::Value,
+    },
+    WorkbenchScoring {
+        scoring: crate::workbench_scoring::Status,
     },
     /// Owner-pipe policy result with the warning shown on every read or change.
     WorkbenchRecordDisclosure {

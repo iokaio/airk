@@ -1,0 +1,213 @@
+// SPDX-License-Identifier: Apache-2.0
+
+use airk_core::{
+    agent_assist::settings::{SettingsDocument, store},
+    identity::Sha256Digest,
+    service::ControlResponse,
+    workbench_scoring::{
+        Availability, Backend, CONTEXT_KEY, Request, RouteStatus, SEARCH_KEY, Status, Target,
+        Vendor, backend,
+    },
+};
+
+mod probe;
+
+#[derive(Clone, Copy)]
+struct Route {
+    vendor: Vendor,
+    backend: Backend,
+    availability: Availability,
+    verified_offer: Option<Sha256Digest>,
+}
+
+impl Route {
+    fn pending(vendor: Vendor, backend: Backend, unverified: bool) -> Self {
+        Self {
+            vendor,
+            backend,
+            availability: if unverified {
+                Availability::Unverified
+            } else {
+                Availability::Unavailable
+            },
+            verified_offer: None,
+        }
+    }
+}
+
+fn selected_offer(target: Target, detected: &[Vendor], routes: &[Route]) -> Option<Sha256Digest> {
+    routes
+        .iter()
+        .filter(|row| detected.contains(&row.vendor) && row.backend == backend(target, row.vendor))
+        .filter_map(|row| {
+            row.verified_offer
+                .map(|offer| (row.backend != Backend::Cuda, row.vendor, offer))
+        })
+        .min()
+        .map(|(_, _, offer)| offer)
+}
+
+fn enabled(settings: &SettingsDocument, key: &str) -> bool {
+    settings
+        .entries
+        .iter()
+        .find(|entry| entry.key == key)
+        .and_then(|entry| entry.value.as_bool())
+        .unwrap_or(false)
+}
+
+pub(super) fn response(request: Request, owner_channel: bool) -> ControlResponse {
+    let failure = |code: &str| ControlResponse::Failure { code: code.into() };
+    let binding = request.owner_binding();
+    if binding.is_some() && !owner_channel {
+        return failure("scoring_owner_required");
+    }
+    let Some(store) = store() else {
+        return failure("agent_settings_unavailable");
+    };
+    let settings = store.document("");
+    let target = Target::HOST;
+    let detected = probe::vendors();
+    let routes: Vec<_> = target
+        .into_iter()
+        .flat_map(|target| {
+            detected.iter().copied().map(move |vendor| {
+                Route::pending(vendor, backend(target, vendor), vendor == Vendor::Radeon)
+            })
+        })
+        .collect();
+
+    // The embedded candidate currently has no authenticated qualification rows.
+    // Observed PCI identity only supports diagnostics.
+    let offer = target.and_then(|target| selected_offer(target, &detected, &routes));
+    if let Some((revision, digest)) = binding {
+        if revision != settings.revision {
+            return failure("settings_revision_changed");
+        }
+        if offer != Some(digest) {
+            return failure("scoring_offer_unavailable");
+        }
+        return failure("scoring_acquisition_unavailable");
+    }
+    ControlResponse::WorkbenchScoring {
+        scoring: Status {
+            schema: "airk.workbench.scoring-status/1".into(),
+            configuration_revision: settings.revision.clone(),
+            search_enabled: enabled(&settings, SEARCH_KEY),
+            screen_context_enabled: enabled(&settings, CONTEXT_KEY),
+            target,
+            routes: routes
+                .into_iter()
+                .map(|route| RouteStatus {
+                    vendor: route.vendor,
+                    backend: route.backend,
+                    availability: route.availability,
+                })
+                .collect(),
+            offer,
+            ordinary_retrieval: offer.is_none(),
+        },
+    }
+}
+
+#[cfg(test)]
+fn force_profile(
+    target: Target,
+    detected: &[Vendor],
+    routes: &[Route],
+    vendor: Vendor,
+    wanted_backend: Backend,
+    wanted_profile: Sha256Digest,
+) -> Option<Sha256Digest> {
+    let webgpu = backend(target, Vendor::Other);
+    (detected.contains(&vendor)
+        && (wanted_backend == backend(target, vendor) || wanted_backend == webgpu)
+        && routes.iter().any(|row| {
+            row.vendor == vendor
+                && row.backend == wanted_backend
+                && row.verified_offer == Some(wanted_profile)
+        }))
+    .then_some(wanted_profile)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nvidia_cuda_selection_has_no_production_webgpu_fallback() {
+        let target = Target::WindowsX64;
+        let detected = [Vendor::Nvidia];
+        let cuda = Sha256Digest::from_bytes([1; 32]);
+        let webgpu = Sha256Digest::from_bytes([2; 32]);
+        let routes = [
+            Route {
+                verified_offer: Some(webgpu),
+                ..Route::pending(Vendor::Nvidia, Backend::D3d12, false)
+            },
+            Route {
+                verified_offer: Some(cuda),
+                ..Route::pending(Vendor::Nvidia, Backend::Cuda, false)
+            },
+        ];
+        assert_eq!(selected_offer(target, &detected, &routes), Some(cuda));
+        assert_eq!(selected_offer(target, &detected, &routes[..1]), None);
+        assert_eq!(
+            force_profile(
+                target,
+                &detected,
+                &routes,
+                Vendor::Nvidia,
+                Backend::D3d12,
+                webgpu
+            ),
+            Some(webgpu)
+        );
+        assert_eq!(
+            force_profile(
+                target,
+                &detected,
+                &routes,
+                Vendor::Nvidia,
+                Backend::D3d12,
+                cuda
+            ),
+            None
+        );
+        assert_eq!(
+            Route::pending(Vendor::Radeon, Backend::D3d12, true).availability,
+            Availability::Unverified
+        );
+    }
+
+    #[tokio::test]
+    async fn web_dispatch_refuses_scoring_settings_before_owner_forwarding() -> anyhow::Result<()> {
+        use airk_core::identity::Incarnation;
+        use airk_core::service::ControlMethod;
+
+        let request = serde_json::from_value(serde_json::json!({
+            "expected_revision":"absent",
+            "changes":[{"key": SEARCH_KEY, "value":true}]
+        }))?;
+        let web = super::super::admin_dispatch(
+            std::path::PathBuf::new(),
+            Incarnation::from_bytes([1; 16]),
+        );
+        assert!(matches!(
+            web(ControlMethod::AgentSettingsApply { request }).await?,
+            ControlResponse::Failure { code } if code == "owner_control_required"
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn web_acquisition_is_refused_before_reading_settings() {
+        let request = Request::Provision {
+            expected_revision: "absent".into(),
+            profile_sha256: Sha256Digest::from_bytes([1; 32]),
+        };
+        assert!(
+            matches!(response(request, false), ControlResponse::Failure { code } if code == "scoring_owner_required")
+        );
+    }
+}

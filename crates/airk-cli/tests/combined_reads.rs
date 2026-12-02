@@ -7763,7 +7763,7 @@ async fn workbench_settings_owner_pipe_preserves_admin_boundary() -> Result<()> 
     let ControlResponse::AgentSettings { document } = response else {
         anyhow::bail!("owner apply failed: {}", serde_json::to_string(&response)?);
     };
-    assert_eq!(document.digest, "654cd07439fca87d");
+    assert_eq!(document.digest, "c6b0be75691ad6b3");
     let data: Value =
         serde_json::from_slice(&fs::read(fixture.control.join("agent-settings.json"))?)?;
     assert_eq!(data["workbench.childLimit"], 8);

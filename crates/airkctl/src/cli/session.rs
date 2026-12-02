@@ -792,7 +792,9 @@ fn relay_rule(method: &ControlMethod) -> Relay {
         | M::AdminScopeGrant { .. }
         | M::AgentSettingsApplyOwner { .. }
         | M::WorkbenchRecordsOwner { .. }
-        | M::WorkbenchRecordDisclosure { .. } => Relay::Refuse,
+        | M::WorkbenchRecordDisclosure { .. }
+        | M::WorkbenchScoring { .. } => Relay::Refuse,
+        M::AgentSettingsApply { request } if request.changes_workbench_scoring() => Relay::Refuse,
         // W5 belongs to the window plane (contracts §2.5,
         // `fixtures/split/i1/window_plane.json`), not to the operation table.
         M::AssistanceWindows {} => Relay::Forward,

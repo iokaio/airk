@@ -206,6 +206,7 @@ def verify_native(directory, target, commit, version, signed, *, tree=None, cuda
                 raise ValueError("Inference library/notice digest differs")
         if paired:
             install = json.loads(zipped.read("airk-install.json"))
+            native.validate_install_manifest(install)
             pair = json.loads(zipped.read("airk-runtime.json"))
             build = json.loads(zipped.read("airk-build.json"))
             architecture = "aarch64" if target.startswith("aarch64-") else "x86_64"

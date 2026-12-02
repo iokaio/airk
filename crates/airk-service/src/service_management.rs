@@ -1142,6 +1142,7 @@ fn execute(registry: &mut ServiceRegistry, method: ControlMethod) -> Result<Cont
         | ControlMethod::AgentSettingsApplyOwner { .. }
         | ControlMethod::WorkbenchRecordsOwner { .. }
         | ControlMethod::WorkbenchRecordDisclosure { .. }
+        | ControlMethod::WorkbenchScoring { .. }
         | ControlMethod::Lifecycle { .. }
         | ControlMethod::LifecycleStatus
         | ControlMethod::RecordClientError { .. }

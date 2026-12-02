@@ -86,6 +86,7 @@ pub mod workbench;
 pub mod workbench_admission;
 pub mod workbench_owner;
 pub mod workbench_packet;
+pub mod workbench_scoring;
 pub use code::*;
 pub use search_filters::{EvidenceKind, SearchFilters};
 
